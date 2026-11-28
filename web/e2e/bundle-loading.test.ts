@@ -58,11 +58,13 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
         }
     }
 
-    // Guests enable the plum botanical illustration by default, so its lazy
-    // canvas chunk and static imports may load on the initial home visit.
+    // Guests enable the botanical illustration by default ("auto"), so its lazy
+    // canvas chunk, static imports, and at most one dynamically imported species
+    // chunk may load on the initial home visit; other species must remain lazy.
     const botanicalKey = Object.keys(manifest).find((k) =>
         manifest[k].src?.includes("BotanicalSceneCanvas")
     );
+    const botanicalSpeciesFiles = new Set<string>();
     if (botanicalKey) {
         const bQueue = [botanicalKey];
         const bSeen = new Set<string>();
@@ -79,8 +81,23 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
                     if (!bSeen.has(imp)) bQueue.push(imp);
                 }
             }
+            if (c?.dynamicImports) {
+                for (const dyn of c.dynamicImports) {
+                    const dynChunk = manifest[dyn];
+                    if (
+                        dynChunk?.src?.includes("botanical/species/") &&
+                        dynChunk.file.endsWith(".js")
+                    ) {
+                        botanicalSpeciesFiles.add(dynChunk.file);
+                    }
+                }
+            }
         }
     }
+    assert(
+        botanicalSpeciesFiles.size >= 2,
+        "Botanical species must be code-split into separate dynamic chunks",
+    );
 
     const server = Deno.serve(
         { hostname: "127.0.0.1", port: 0, onListen() {} },
@@ -147,12 +164,24 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
                 await page.locator(".topbar").waitFor();
 
                 // Every requested JS file must belong to canonical initial static closure
+                // or be the single active botanical species dynamic chunk.
+                const requestedSpeciesFiles = new Set<string>();
                 for (const reqFile of jsRequests) {
+                    if (botanicalSpeciesFiles.has(reqFile)) {
+                        requestedSpeciesFiles.add(reqFile);
+                        continue;
+                    }
                     assert(
                         initialFiles.has(reqFile),
                         `Initial home visit requested unexpected JS file: ${reqFile}`,
                     );
                 }
+                assert(
+                    requestedSpeciesFiles.size <= 1,
+                    `Initial home visit must load at most one botanical species chunk, got: ${
+                        Array.from(requestedSpeciesFiles).join(", ")
+                    }`,
+                );
 
                 // Verify forbidden files were NOT requested
                 const askChunk = Object.values(manifest).find((c) =>
