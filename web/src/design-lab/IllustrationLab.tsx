@@ -83,7 +83,6 @@ function BotanicalCanvasWorkbench({
         | "solidLight"
     >("light");
     const [sceneSide, setSceneSide] = useState<"right" | "left">("right");
-    const [forceVisitor, setForceVisitor] = useState(true);
     const [showGuides, setShowGuides] = useState(true);
     const [motionLabel, setMotionLabel] = useState<
         "生长绘制中" | "阵风拂动中" | "静息零功耗休眠"
@@ -241,7 +240,6 @@ function BotanicalCanvasWorkbench({
                     frameSeq,
                     runtime: runtimeRef.current,
                     sceneSide,
-                    forceVisitor,
                     cache: renderCache,
                     dpr,
                 });
@@ -297,7 +295,6 @@ function BotanicalCanvasWorkbench({
         surfaceMode,
         sceneSide,
         resolvedArchetype,
-        forceVisitor,
         previewAccent,
     ]);
 
@@ -313,7 +310,7 @@ function BotanicalCanvasWorkbench({
             driftersRef.current,
             resolveDiurnalWindScale(localHour),
             1,
-            { isDark, forceVisitor },
+            { isDark },
         );
         scheduleRef.current?.();
     };
@@ -454,13 +451,6 @@ function BotanicalCanvasWorkbench({
                         checked={showGuides}
                         onCheckedChange={setShowGuides}
                         aria-label="显示首页安全区参考线"
-                    />
-                </SettingsRow>
-                <SettingsRow title="强制显示偶遇生灵（宿雀/草虫）">
-                    <Switch
-                        checked={forceVisitor}
-                        onCheckedChange={setForceVisitor}
-                        aria-label="强制显示偶遇生灵"
                     />
                 </SettingsRow>
             </SettingsGroup>
