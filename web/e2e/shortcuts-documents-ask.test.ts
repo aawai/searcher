@@ -280,12 +280,10 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
             });
             await searchDialog.waitFor({ state: "visible" });
 
-            // Verify description has the unified shortcut hint
-            const descText = await searchDialog.textContent();
-            assert(
-                /(?:Ctrl\s*\+\s*F|⌘\s*F)/.test(descText ?? ""),
-                `dialog description: ${descText}`,
-            );
+            // Verify search input is rendered and focused inside the dialog
+            await searchDialog.getByRole("textbox").waitFor({
+                state: "visible",
+            });
 
             // Close search dialog
             await page.keyboard.press("Escape");

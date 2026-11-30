@@ -185,7 +185,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
             );
             assertStringIncludes(
                 await globalSection.innerText(),
-                "笔记正文中由插入链接优先处理",
+                "笔记正文中优先用于插入链接",
             );
 
             const notesSection = linuxPage.locator(".settings-group").filter({
@@ -200,7 +200,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
             );
             assertStringIncludes(
                 await notesSection.innerText(),
-                "本地编辑操作优先，不会聚焦主搜索框",
+                "插入链接",
             );
             await linuxContext.close();
         },

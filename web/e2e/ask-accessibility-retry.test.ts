@@ -356,7 +356,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
         await page.getByRole("menuitemradio", { name: /无工具模型/ }).click();
         await page.getByRole("button", { name: "更多设置" }).click();
         await page.getByText(
-            "当前模型不支持工具调用。切换到支持工具的模型后，可使用搜索笔记、搜索应用和联网搜索。",
+            "当前模型不支持检索工具，切换模型后可用。",
             { exact: true },
         ).waitFor({ state: "visible" });
         assertEquals(

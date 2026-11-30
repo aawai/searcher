@@ -208,7 +208,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 await page.getByRole("option", { name: /灵感网页/ }).waitFor();
                 assertEquals(await groupNames(page), [
                     "问 AI",
-                    "我的",
+                    "笔记",
                     "应用",
                     "网页",
                 ]);
@@ -260,7 +260,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
             assertEquals(
                 await page.getByRole("option", { selected: true })
                     .textContent(),
-                "灵感来源笔记",
+                "灵感来源",
             );
             await search.press("Enter");
             await libraryPanel(page).waitFor();

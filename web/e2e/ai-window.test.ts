@@ -360,7 +360,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await dialog(page).waitFor();
                     assert(
                         (await dialog(page).textContent())?.includes(
-                            "已生成的内容保留在历史对话中",
+                            "已生成的内容会保留在历史对话中",
                         ),
                     );
                     await dialog(page).getByRole("button", { name: "取消" })
@@ -423,7 +423,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await dialog(page).waitFor();
                     assert(
                         (await dialog(page).textContent())?.includes(
-                            "临时对话及其消息、附件和未发送的输入将被删除",
+                            "临时对话不会被保存，离开后内容将无法恢复",
                         ),
                     );
                     await dialog(page).getByRole("button", { name: "取消" })
@@ -533,7 +533,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
 
                     await page.goBack();
                     await dialog(page).waitFor();
-                    await dialog(page).getByRole("button", { name: "继续切换" })
+                    await dialog(page).getByRole("button", { name: "仍要切换" })
                         .click();
                     await page.waitForURL((url) =>
                         url.toString() !== streaming
@@ -978,7 +978,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
             await page.getByRole("button", { name: "关闭AI 问答" }).click();
             await dialog(page).waitFor({ state: "visible" });
             assert(
-                (await dialog(page).textContent())?.includes("未发送的输入"),
+                (await dialog(page).textContent())?.includes("未发送的内容"),
             );
             await dialog(page).getByRole("button", { name: "取消" }).click();
             await dialog(page).waitFor({ state: "hidden" });

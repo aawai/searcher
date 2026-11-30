@@ -222,7 +222,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             try {
                 const refresh = page.getByRole("button", {
-                    name: "刷新设备列表",
+                    name: /^刷新/,
                 });
                 await refresh.click();
                 await refresh.getByText("刷新中…").waitFor({
@@ -252,8 +252,8 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             } finally {
                 devicesGate.resolve();
             }
-            await page.getByRole("button", { name: "刷新设备列表" })
-                .getByText("刷新", { exact: true }).waitFor({
+            await page.getByRole("button", { name: "刷新", exact: true })
+                .waitFor({
                     state: "visible",
                 });
             await page.close();
@@ -338,7 +338,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await revokeDeviceDialog.getByRole("button", { name: "确认退出" })
                 .click();
             const pendingDeviceBtn = revokeDeviceDialog.getByRole("button", {
-                name: "处理中…",
+                name: "退出中…",
             });
             await pendingDeviceBtn.waitFor({ state: "visible" });
             assertEquals(await pendingDeviceBtn.isDisabled(), true);
@@ -399,7 +399,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
 
             // While in flight: pending disabled state and text changes to "处理中…"
             const pendingRevokeBtn = revokeOthersDialog.getByRole("button", {
-                name: "处理中…",
+                name: "退出中…",
             });
             await pendingRevokeBtn.waitFor({ state: "visible" });
             assertEquals(await pendingRevokeBtn.isDisabled(), true);
@@ -750,7 +750,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await confirmProvBtn.click();
 
             const pendingProvBtn = provDialog.getByRole("button", {
-                name: "正在删除…",
+                name: "删除中…",
             });
             await pendingProvBtn.waitFor({ state: "visible" });
             assertEquals(await pendingProvBtn.isDisabled(), true);
@@ -854,7 +854,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await confirmDupBtn.click();
 
             const pendingDupBtn = dupDialog.getByRole("button", {
-                name: "正在添加…",
+                name: "添加中…",
             });
             await pendingDupBtn.waitFor({ state: "visible" });
             assertEquals(await pendingDupBtn.isDisabled(), true);
@@ -1300,7 +1300,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 }).click();
                 await item.waitFor({ state: "detached" });
                 await page.getByRole("menu").waitFor({ state: "detached" });
-                await toast.getByText(`已删除对话 “${title}”`, { exact: true })
+                await toast.getByText(`已删除对话“${title}”`, { exact: true })
                     .waitFor({ state: "visible" });
             }
 

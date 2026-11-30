@@ -62,7 +62,7 @@ Deno.test("home-masthead-document: entries render excerpts, copy code, unpin, op
         assertEquals(
             await tasksEntry.locator(".home-masthead__entry-summary")
                 .textContent(),
-            "2 项任务 · 1 已完成",
+            "2 项待办 · 已完成 1 项",
         );
 
         // Unpin via the ⋯ menu removes the entry from home.
