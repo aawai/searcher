@@ -98,7 +98,7 @@ export function registerAvatarRoutes(
             return failResponse(
                 c,
                 413,
-                `头像图片大小不能超过 ${AVATAR_UPLOAD_MAX_MIB} MiB`,
+                `头像图片大小不能超过 ${AVATAR_UPLOAD_MAX_MIB} MB`,
             );
         }
 
@@ -143,7 +143,7 @@ export function registerAvatarRoutes(
     routes.delete("/api/account/avatar", async (c) => {
         const user = c.get("user");
         await service.remove(user.id);
-        return c.success({ avatarUrl: null }, "头像已移除");
+        return c.success({ avatarUrl: null });
     });
 
     routes.get(

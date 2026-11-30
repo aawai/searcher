@@ -32,10 +32,16 @@ export function createRequestIntake<T, E extends Env = DefaultVariables>(
                 event: "validation-failed",
             });
 
+            const firstMessage = params.error.issues[0]?.message;
+            const message = typeof firstMessage === "string" &&
+                    /[\u4e00-\u9fff]/.test(firstMessage)
+                ? firstMessage
+                : "请求参数校验失败";
+
             return failResponse(
                 c,
                 STATUS_CODE.BadRequest,
-                "Validation failed",
+                message,
                 { issues: params.error.issues },
             );
         }

@@ -164,16 +164,22 @@ export async function executeToolCall(
         return {
             toolName: "documents",
             result: null,
-            error: `不支持或未知的工具调用: ${callName}`,
+            error: `不支持的工具调用：${callName}`,
         };
     }
+
+    const toolLabels: Record<"documents" | "apps" | "webSearch", string> = {
+        documents: "搜索笔记",
+        apps: "搜索应用",
+        webSearch: "联网搜索",
+    };
 
     if (canonicalName === "documents") {
         if (!ctx.allowedTools?.documents) {
             return {
                 toolName: canonicalName,
                 result: null,
-                error: `工具 ${canonicalName} 未在当前会话中启用`,
+                error: `“${toolLabels[canonicalName]}”工具未在当前对话中启用`,
             };
         }
     } else if (ctx.allowedTools) {
@@ -184,7 +190,7 @@ export async function executeToolCall(
             return {
                 toolName: canonicalName,
                 result: null,
-                error: `工具 ${canonicalName} 未在当前会话中启用`,
+                error: `“${toolLabels[canonicalName]}”工具未在当前对话中启用`,
             };
         }
     }
@@ -267,8 +273,7 @@ export async function executeToolCall(
                 return {
                     toolName: "webSearch",
                     result: null,
-                    error:
-                        "SearXNG web search is not configured or disabled on this server.",
+                    error: "当前服务器未配置或未启用联网搜索服务",
                 };
             }
 
@@ -300,7 +305,7 @@ export async function executeToolCall(
                 return {
                     toolName: "webSearch",
                     result: null,
-                    error: `SearXNG search failed with status ${resp.status}`,
+                    error: `联网搜索请求失败（状态码 ${resp.status}）`,
                 };
             }
 
@@ -317,7 +322,7 @@ export async function executeToolCall(
                     return {
                         title: typeof record.title === "string"
                             ? record.title
-                            : "Untitled",
+                            : "无标题网页",
                         url: typeof record.url === "string" ? record.url : "",
                         content: typeof record.content === "string"
                             ? record.content
@@ -348,7 +353,7 @@ export async function executeToolCall(
         return {
             toolName: canonicalName,
             result: null,
-            error: `Unknown tool name: ${callName}`,
+            error: "不支持的工具调用",
         };
     } catch (err: unknown) {
         return {

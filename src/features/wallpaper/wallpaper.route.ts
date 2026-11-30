@@ -15,9 +15,6 @@ export function registerWallpaperRoutes(
     // Returns { url: '/api/wallpaper/<id>' }
     routes.post("/api/wallpaper", async (c) => {
         const user = c.get("user");
-        if (!user) {
-            return failResponse(c, 401, "请先登录");
-        }
 
         let formData: FormData;
         try {
@@ -28,27 +25,23 @@ export function registerWallpaperRoutes(
 
         const file = formData.get("image");
         if (!file || !(file instanceof File)) {
-            return failResponse(c, 400, "请提供有效的 image 文件字段");
+            return failResponse(c, 400, "请选择有效的壁纸图片文件");
         }
 
         // Check size before arrayBuffer read where possible
         if (file.size > 5 * 1024 * 1024) {
-            return failResponse(c, 413, "壁纸文件大小不能超过 5 MiB");
+            return failResponse(c, 413, "壁纸文件大小不能超过 5 MB");
         }
 
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-
-        if (bytes.length > 5 * 1024 * 1024) {
-            return failResponse(c, 413, "壁纸文件大小不能超过 5 MiB");
-        }
         let focalX: number | undefined = undefined;
         let focalY: number | undefined = undefined;
         const rawFocalX = formData.get("focalX");
         if (rawFocalX !== null && typeof rawFocalX === "string") {
             const num = Number(rawFocalX);
             if (!Number.isFinite(num) || num < 0 || num > 1) {
-                return failResponse(c, 400, "focalX 必须在 0 到 1 之间");
+                return failResponse(c, 400, "壁纸焦点位置需在 0 到 1 之间");
             }
             focalX = num;
         }
@@ -56,7 +49,7 @@ export function registerWallpaperRoutes(
         if (rawFocalY !== null && typeof rawFocalY === "string") {
             const num = Number(rawFocalY);
             if (!Number.isFinite(num) || num < 0 || num > 1) {
-                return failResponse(c, 400, "focalY 必须在 0 到 1 之间");
+                return failResponse(c, 400, "壁纸焦点位置需在 0 到 1 之间");
             }
             focalY = num;
         }
@@ -79,12 +72,13 @@ export function registerWallpaperRoutes(
             const message = error instanceof Error
                 ? error.message
                 : "保存壁纸失败";
-            if (message.includes("5 MiB")) {
+            if (message.includes("5 MB")) {
                 return failResponse(c, 413, message);
             }
             if (
                 message.includes("格式") ||
                 message.includes("图片") ||
+                message.includes("焦点") ||
                 message.includes("focal")
             ) {
                 return failResponse(c, 400, message);
@@ -95,7 +89,6 @@ export function registerWallpaperRoutes(
 
     routes.get("/api/wallpaper", async (c) => {
         const user = c.get("user");
-        if (!user) return failResponse(c, 401, "请先登录");
 
         try {
             const records = await service.listUserWallpapers(user.id);
@@ -108,7 +101,7 @@ export function registerWallpaperRoutes(
             })));
         } catch (error) {
             if (error instanceof ManifestCorruptionError) {
-                return failResponse(c, 500, "壁纸存储元数据损坏，无法写入");
+                return failResponse(c, 500, "壁纸存储元数据损坏，无法读取");
             }
             return failResponse(c, 500, "服务器内部错误");
         }
@@ -118,19 +111,12 @@ export function registerWallpaperRoutes(
     // Returns authenticated image bytes with private revalidation, ETag and nosniff.
     routes.get("/api/wallpaper/:id", async (c) => {
         const user = c.get("user");
-        if (!user) {
-            return failResponse(c, 401, "请先登录");
-        }
-
-        const id = c.req.param("id");
-        if (!id) {
-            return failResponse(c, 404, "壁纸不存在");
-        }
+        const id = c.req.param("id") ?? "";
 
         try {
             const result = await service.getWallpaper(id, user.id);
             if (!result) {
-                return failResponse(c, 404, "壁纸不存在或无权访问");
+                return failResponse(c, 404, "壁纸不存在");
             }
             const etag =
                 `"${result.record.id}-${result.record.size}-${result.record.createdAt}"`;
@@ -167,19 +153,12 @@ export function registerWallpaperRoutes(
     // 3. PROTECTED DELETE /api/wallpaper/:id
     routes.delete("/api/wallpaper/:id", async (c) => {
         const user = c.get("user");
-        if (!user) {
-            return failResponse(c, 401, "请先登录");
-        }
-
-        const id = c.req.param("id");
-        if (!id) {
-            return failResponse(c, 404, "壁纸不存在");
-        }
+        const id = c.req.param("id") ?? "";
 
         try {
             const deleted = await service.deleteWallpaper(id, user.id);
             if (!deleted) {
-                return failResponse(c, 404, "壁纸不存在或无权删除");
+                return failResponse(c, 404, "壁纸不存在");
             }
             return c.success({ deleted: true });
         } catch (error) {
@@ -197,37 +176,30 @@ export function registerWallpaperRoutes(
             focalX: json(
                 v.optional(
                     v.pipe(
-                        v.number("focalX 必须为数值"),
-                        v.finite("focalX 必须为有限数值"),
-                        v.minValue(0, "focalX 最小为 0"),
-                        v.maxValue(1, "focalX 最大为 1"),
+                        v.number("壁纸焦点位置必须为数值"),
+                        v.finite("壁纸焦点位置必须为有限数值"),
+                        v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                        v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                     ),
                 ),
             ),
             focalY: json(
                 v.optional(
                     v.pipe(
-                        v.number("focalY 必须为数值"),
-                        v.finite("focalY 必须为有限数值"),
-                        v.minValue(0, "focalY 最小为 0"),
-                        v.maxValue(1, "focalY 最大为 1"),
+                        v.number("壁纸焦点位置必须为数值"),
+                        v.finite("壁纸焦点位置必须为有限数值"),
+                        v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                        v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                     ),
                 ),
             ),
         }),
         async (c, data) => {
             const user = c.get("user");
-            if (!user) {
-                return failResponse(c, 401, "请先登录");
-            }
-
-            const id = c.req.param("id");
-            if (!id) {
-                return failResponse(c, 404, "壁纸不存在");
-            }
+            const id = c.req.param("id") ?? "";
 
             if (data.focalX === undefined && data.focalY === undefined) {
-                return failResponse(c, 400, "至少提供 focalX 或 focalY");
+                return failResponse(c, 400, "请提供要调整的壁纸焦点位置");
             }
 
             try {
@@ -237,7 +209,7 @@ export function registerWallpaperRoutes(
                     data,
                 );
                 if (!updated) {
-                    return failResponse(c, 404, "壁纸不存在或无权访问");
+                    return failResponse(c, 404, "壁纸不存在");
                 }
                 return c.success({
                     id: updated.id,

@@ -393,9 +393,7 @@ async function generateOpenAICandidate(
         }
     } catch (error) {
         throw new OpenAIClientError(
-            `图像 Provider 连接失败；确认其支持 ${
-                referenceImage ? "/images/edits" : "/images/generations"
-            }: ${
+            `图像服务商连接失败，请确认其支持图像生成与编辑接口：${
                 redactApiKey(
                     error instanceof Error ? error.message : String(error),
                     apiKey,
@@ -460,7 +458,7 @@ async function generateGeminiCandidate(
         });
     } catch (error) {
         throw new OpenAIClientError(
-            `Gemini 图像 Provider 连接失败: ${
+            `Gemini 图像服务商连接失败：${
                 redactApiKey(
                     error instanceof Error ? error.message : String(error),
                     apiKey,

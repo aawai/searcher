@@ -138,7 +138,7 @@ Deno.test("DocumentsService - create: validates notebook ownership", async () =>
                 notebookId: "nb-u2-1",
             }),
         DocumentNotFoundError,
-        "笔记本不存在或无权访问",
+        "笔记本不存在",
     );
 
     // Non-existent notebook -> 404 owner hiding
@@ -149,7 +149,7 @@ Deno.test("DocumentsService - create: validates notebook ownership", async () =>
                 notebookId: "non-existent",
             }),
         DocumentNotFoundError,
-        "笔记本不存在或无权访问",
+        "笔记本不存在",
     );
 });
 
@@ -920,14 +920,14 @@ Deno.test("DocumentsService - list: cursor validation & tamper resistance", asyn
     await assertRejects(
         () => service.list("user-1", { cursor: "not-a-valid-base64-json" }),
         DocumentValidationError,
-        "无效的游标",
+        "分页参数无效，请刷新页面重试",
     );
 
     // Tampered user (user-2 uses user-1 cursor)
     await assertRejects(
         () => service.list("user-2", { cursor }),
         DocumentValidationError,
-        "无效的游标",
+        "分页参数无效，请刷新页面重试",
     );
 
     // Scope mismatch (cursor from 'all' used with scope 'favorite')
@@ -938,7 +938,7 @@ Deno.test("DocumentsService - list: cursor validation & tamper resistance", asyn
                 cursor,
             }),
         DocumentValidationError,
-        "无效的游标",
+        "分页参数无效，请刷新页面重试",
     );
 
     // Invalid limit
@@ -1015,7 +1015,7 @@ Deno.test("DocumentsService - search: FTS matches title & body, excludes trash, 
                 cursor: p1.nextCursor!,
             }),
         DocumentValidationError,
-        "无效的游标",
+        "分页参数无效，请刷新页面重试",
     );
 });
 
@@ -1143,7 +1143,7 @@ Deno.test("DocumentsService - short-term search honours cursor ownership and pag
                 cursor: p1.nextCursor!,
             }),
         DocumentValidationError,
-        "无效的游标",
+        "分页参数无效，请刷新页面重试",
     );
 });
 

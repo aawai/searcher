@@ -33,7 +33,7 @@ function copySemanticHeaders(source: Response, target: Response): void {
 }
 
 export function notFoundResponse(c: Context): Response {
-    return failResponse(c, STATUS_CODE.NotFound, "Not Found");
+    return failResponse(c, STATUS_CODE.NotFound, "请求的接口或资源不存在");
 }
 
 export function errorResponse(err: unknown, c: Context): Response {
@@ -60,6 +60,6 @@ export function errorResponse(err: unknown, c: Context): Response {
     return failResponse(
         c,
         STATUS_CODE.InternalServerError,
-        "Internal Server Error",
+        "服务器内部错误，请稍后重试",
     );
 }

@@ -653,8 +653,8 @@ function AskWorkspaceContent(
                 <div className="ask-guest__content">
                     <EmptyState
                         illustration="empty-ask"
-                        title="AI 问答需要登录账号"
-                        description="登录账号后即可向 AI 提问、检索个人笔记与保存历史对话。"
+                        title="登录后使用 AI 问答"
+                        description="可向 AI 提问、检索个人笔记并保存历史对话。"
                         action={
                             <Button
                                 variant="default"
@@ -662,7 +662,7 @@ function AskWorkspaceContent(
                                     <Link to={authPath("login", location)} />
                                 }
                             >
-                                登录后提问
+                                去登录
                             </Button>
                         }
                     />
@@ -911,7 +911,7 @@ function AskWorkspaceContent(
 
             <UndoToast
                 open={undoConversation !== null}
-                message={`已删除对话 “${undoConversation?.title ?? ""}”`}
+                message={`已删除对话“${undoConversation?.title ?? ""}”`}
                 onUndo={() => void undoDelete()}
                 onClose={() => {
                     if (undoConversation) clearTimeout(undoConversation.timer);

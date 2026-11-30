@@ -318,7 +318,7 @@ Deno.test("backup prevalidation: enforces payload size and magic bytes content-t
         });
         const svgRes = await systemService.validateBackupZip(svgZip);
         assertEquals(svgRes.valid, false);
-        assertMatch(svgRes.error ?? "", /不是合法的栅格图片/);
+        assertMatch(svgRes.error ?? "", /不是有效的图片/);
 
         // Case 3: Content-Type mismatch (manifest says image/jpeg, but payload has PNG magic bytes)
         const mismatchManifest = [

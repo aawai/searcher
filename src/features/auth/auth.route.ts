@@ -18,7 +18,7 @@ const usernameRules = AUTH_CREDENTIAL_RULES.username;
 const passwordRules = AUTH_CREDENTIAL_RULES.password;
 const usernamePattern = new RegExp(AUTH_USERNAME_PATTERN);
 const usernameLengthMessage =
-    `用户名需为 ${usernameRules.minLength}–${usernameRules.maxLength} 个字符，只能使用字母、数字或下划线`;
+    `用户名须为 ${usernameRules.minLength}–${usernameRules.maxLength} 位字母、数字或下划线`;
 const passwordLengthMessage =
     `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
 const usernameSchema = v.pipe(
@@ -75,7 +75,7 @@ const loginPasswordSchema = v.pipe(
 );
 
 const rememberMeSchema = v.optional(
-    v.boolean("rememberMe 必须是布尔值"),
+    v.boolean("保持登录选项格式无效"),
     false,
 );
 export function registerAuthRoutes(
@@ -453,7 +453,7 @@ export function registerAuthRoutes(
         );
         // Omit "storage" so offline document drafts (IndexedDB) and guest appearance preferences (localStorage) survive logout.
         c.header("Clear-Site-Data", '"cookies", "cache"');
-        return c.success(undefined, "退出成功");
+        return c.success(undefined);
     });
 
     // 5. PROTECTED GET /api/auth/devices (Spec §14: device list)
@@ -471,13 +471,20 @@ export function registerAuthRoutes(
         if (currentToken) {
             await auth.revokeOtherUserSessions(user.id, currentToken);
         }
-        return c.success(undefined, "已退出其他设备");
+        return c.success(undefined);
     });
 
     // 7. PROTECTED DELETE /api/auth/devices/:id (Spec §14: logout specific device)
     routes.delete(
         "/api/auth/devices/:id",
-        validator({ id: param(v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/))) }),
+        validator({
+            id: param(
+                v.pipe(
+                    v.string("设备 ID 格式无效"),
+                    v.regex(/^[0-9a-f]{16}$/, "设备 ID 格式无效"),
+                ),
+            ),
+        }),
         async (c, data) => {
             const user = c.get("user");
             const targetSessionId = data.id;
@@ -488,7 +495,7 @@ export function registerAuthRoutes(
                 targetSessionId,
             );
             if (!revoked) {
-                return failResponse(c, 404, "会话设备不存在");
+                return failResponse(c, 404, "登录设备不存在");
             }
 
             // If revoked the current session, also clear cookie
@@ -504,7 +511,7 @@ export function registerAuthRoutes(
                     ),
                 );
             }
-            return c.success(undefined, "已撤销该设备会话");
+            return c.success(undefined);
         },
     );
 
@@ -678,7 +685,7 @@ export function registerAuthRoutes(
                     return failResponse(
                         c,
                         409,
-                        "账户凭据已在其他会话中更新，请重新登录",
+                        "账户密码已在其他设备更新，请重新登录",
                     );
                 }
                 return failResponse(c, 401, "未登录或登录已失效");
@@ -691,7 +698,7 @@ export function registerAuthRoutes(
                     c.req.header("host"),
                 ),
             );
-            return c.success(undefined, "密码修改成功，已在所有设备退出");
+            return c.success(undefined);
         },
     );
 }

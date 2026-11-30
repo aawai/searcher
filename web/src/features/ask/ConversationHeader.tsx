@@ -178,7 +178,7 @@ export function ConversationHeader({
                     {isTemporary && (
                         <span
                             className="ask-header__temp-badge"
-                            title="临时对话：切换或离开后不会保存"
+                            title="切换或关闭后不会保存"
                         >
                             临时对话
                         </span>
@@ -283,7 +283,7 @@ export function ConversationHeader({
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>系统指令…</span>
+                            <span>系统指令</span>
                         </DropdownMenuItem>
 
                         {messages.length > 0 && (
@@ -319,7 +319,7 @@ export function ConversationHeader({
                                     />
                                 )}
                             <span>
-                                {isTemporary ? "保存此对话" : "转为临时对话"}
+                                {isTemporary ? "保存到历史" : "转为临时对话"}
                             </span>
                         </DropdownMenuItem>
 
@@ -361,7 +361,7 @@ export function ConversationHeader({
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
-                                    <span>删除对话</span>
+                                    <span>删除</span>
                                 </DropdownMenuItem>
                             </>
                         )}

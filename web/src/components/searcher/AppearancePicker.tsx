@@ -202,9 +202,9 @@ export function AppearancePicker(
             : darkWallpaperMode === "ambient"
             ? (wallpaper ? "氛围流光" : "未设置")
             : darkWallpaperMode === "custom"
-            ? (darkWallpaper ? "深色独立" : "未设置")
+            ? (darkWallpaper ? "独立壁纸" : "未设置")
             : (wallpaper ? "跟随浅色" : "未设置")
-        : (wallpaper ? "已启用" : "已停用");
+        : (wallpaper ? "已启用" : "未设置");
     const todayDateKey = formatLocalDateKey(new Date());
     const solarTerm = resolveSolarTerm(todayDateKey).term;
     const todayAutoSpecies = resolveBotanicalSpecies("auto", todayDateKey);

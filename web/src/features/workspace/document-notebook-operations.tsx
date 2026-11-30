@@ -224,7 +224,7 @@ export function useDocumentNotebookOperations({
             onChanged();
         } catch (err) {
             setReorderError(
-                err instanceof Error ? err.message : "调整笔记本排序失败",
+                err instanceof Error ? err.message : "笔记本排序失败",
             );
         } finally {
             setReorderingId(null);
@@ -377,7 +377,6 @@ function CreateNotebookDialog(
                             <Input
                                 id="create-notebook-name"
                                 autoFocus
-                                placeholder="输入笔记本名称…"
                                 value={name}
                                 onChange={(e) => onName(e.target.value)}
                                 disabled={pending}
@@ -386,12 +385,12 @@ function CreateNotebookDialog(
                         </FormField>
 
                         <FormField
-                            label="所属父笔记本"
+                            label="上级笔记本"
                             labelFor="create-notebook-parent"
                         >
                             <Select
                                 items={{
-                                    "": "无（作为根笔记本）",
+                                    "": "无（顶层）",
                                     ...Object.fromEntries(
                                         roots.map((root) => [
                                             root.id,
@@ -407,13 +406,13 @@ function CreateNotebookDialog(
                             >
                                 <SelectTrigger
                                     id="create-notebook-parent"
-                                    aria-label="所属父笔记本"
+                                    aria-label="上级笔记本"
                                 >
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="">
-                                        无（作为根笔记本）
+                                        无（顶层）
                                     </SelectItem>
                                     {roots.map((root) => (
                                         <SelectItem
@@ -491,7 +490,6 @@ function RenameNotebookDialog(
                         <Input
                             id="rename-notebook-name"
                             autoFocus
-                            placeholder="输入笔记本名称…"
                             value={name}
                             onChange={(e) => onName(e.target.value)}
                             disabled={pending}
@@ -560,18 +558,18 @@ function MoveNotebookDialog(
                 </DialogHeader>
                 <form onSubmit={onSubmit} className="documents-dialog-form">
                     <FormField
-                        label="所属父笔记本"
+                        label="上级笔记本"
                         labelFor={hasChildren
                             ? undefined
                             : "move-notebook-parent"}
                         hint={hasChildren
-                            ? "含有子笔记本的根笔记本不能移动为子笔记本。"
+                            ? "包含子笔记本时，无法移至其他笔记本下。"
                             : undefined}
                     >
                         {!hasChildren && (
                             <Select
                                 items={{
-                                    "": "无（作为根笔记本）",
+                                    "": "无（顶层）",
                                     ...Object.fromEntries(
                                         parents.map((root) => [
                                             root.id,
@@ -587,13 +585,13 @@ function MoveNotebookDialog(
                             >
                                 <SelectTrigger
                                     id="move-notebook-parent"
-                                    aria-label="所属父笔记本"
+                                    aria-label="上级笔记本"
                                 >
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="">
-                                        无（作为根笔记本）
+                                        无（顶层）
                                     </SelectItem>
                                     {parents.map((root) => (
                                         <SelectItem
@@ -658,8 +656,8 @@ function DeleteNotebookDialog(
                 <AlertDialogHeader>
                     <AlertDialogTitle>删除笔记本</AlertDialogTitle>
                     <AlertDialogDescription>
-                        “{target
-                            ?.name}”中的笔记会移至根目录，子笔记本会提升为根笔记本。
+                        删除后，“{target
+                            ?.name}”中的笔记和子笔记本将移至顶层，不会被删除。
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 

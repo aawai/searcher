@@ -419,7 +419,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                             variant="default"
                             render={<Link to={authPath("login", location)} />}
                         >
-                            请先登录
+                            前往登录
                         </Button>
                     }
                 />
@@ -543,8 +543,8 @@ export function TrashContent({ host }: { host: PageHost }) {
                         <AlertDialogTitle>彻底删除</AlertDialogTitle>
                         <AlertDialogDescription>
                             {deleteTarget?.type === "webapp"
-                                ? `确定彻底删除应用“${deleteTarget.name}”吗？彻底删除后无法恢复。`
-                                : `确定彻底删除笔记“${deleteTarget?.title}”吗？彻底删除后无法恢复。`}
+                                ? `将永久删除应用“${deleteTarget.name}”，删除后无法恢复。`
+                                : `将永久删除笔记“${deleteTarget?.title}”，删除后无法恢复。`}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

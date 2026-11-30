@@ -194,7 +194,7 @@ export function ZenLayout(
             {user && showHomeApps && (
                 <section
                     className="pinned-area"
-                    aria-label="应用库与固定内容"
+                    aria-label="首页应用"
                     data-masthead-sheet={dockShift === null
                         ? undefined
                         : "open"}

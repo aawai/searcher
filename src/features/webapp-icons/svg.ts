@@ -20,7 +20,7 @@ const DANGEROUS_TAGS = [
 export function sanitizeSvg(svgContent: string): string {
     const trimmed = svgContent.trim();
     if (!trimmed.toLowerCase().includes("<svg")) {
-        throw new Error("无效的 SVG 内容：缺少 <svg> 根标签");
+        throw new Error("SVG 图片格式无效");
     }
 
     // 1. Remove XML declarations and DOCTYPE (protect against XXE)
@@ -60,7 +60,7 @@ export function sanitizeSvg(svgContent: string): string {
 
     // Ensure it still contains a valid <svg> tag
     if (!sanitized.toLowerCase().includes("<svg")) {
-        throw new Error("SVG 净化后无有效内容");
+        throw new Error("SVG 图片不含可显示的图形内容");
     }
 
     return sanitized.trim();

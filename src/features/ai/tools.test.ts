@@ -145,7 +145,7 @@ Deno.test("Tools: lookup_documents rejects disabled and missing session opt-in",
             assertEquals(result.toolName, "documents");
             assertEquals(result.result, null);
             assertEquals(
-                result.error?.includes("未在当前会话中启用"),
+                result.error?.includes("未在当前对话中启用"),
                 true,
             );
         }
@@ -200,7 +200,7 @@ Deno.test("Tools: executeToolCall web search surfaces SearXNG HTTP failures as t
             );
             assertEquals(res.toolName, "webSearch");
             assertEquals(res.result, null);
-            assertEquals(res.error, "SearXNG search failed with status 503");
+            assertEquals(res.error, "联网搜索请求失败（状态码 503）");
         } finally {
             await server.shutdown();
         }

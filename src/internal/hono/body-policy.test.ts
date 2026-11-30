@@ -124,7 +124,7 @@ Deno.test("Contract: Normal endpoint > 64 KiB rejected with 413 and unified mess
         const data = await res.json();
         assertEquals(data, {
             code: 413,
-            message: "请求体超过 64 KiB 上限",
+            message: "请求内容超过 64 KB 上限",
             status: false,
         });
     } finally {
@@ -152,7 +152,7 @@ Deno.test("Contract: POST /api/ai/chat/stream exceeding 32 MiB rejected with 413
         const data = await res.json();
         assertEquals(data, {
             code: 413,
-            message: "AI 请求体超过 32 MiB 上限",
+            message: "对话内容及附件超过 32 MB 上限",
             status: false,
         });
     } finally {
@@ -181,7 +181,7 @@ Deno.test("Contract: Without Content-Length (streamed), normal endpoint > 64 KiB
         const data = await res.json();
         assertEquals(data, {
             code: 413,
-            message: "请求体超过 64 KiB 上限",
+            message: "请求内容超过 64 KB 上限",
             status: false,
         });
     } finally {
@@ -313,7 +313,7 @@ Deno.test("Contract: WebApp Icons upload: within bodyLimit but icon file > 2 MiB
         const data = await res.json();
         assertEquals(data, {
             code: 413,
-            message: "图标文件大小不能超过 2 MiB",
+            message: "图标文件大小不能超过 2 MB",
             status: false,
         });
     } finally {
@@ -373,7 +373,7 @@ Deno.test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB 
         const data = await res.json();
         assertEquals(data, {
             code: 413,
-            message: "壁纸文件大小不能超过 5 MiB",
+            message: "壁纸文件大小不能超过 5 MB",
             status: false,
         });
     } finally {
@@ -458,7 +458,7 @@ Deno.test("Contract: streamed AI body above 32 MiB is rejected without Content-L
         assertEquals(res.status, 413);
         assertEquals(await res.json(), {
             code: 413,
-            message: "AI 请求体超过 32 MiB 上限",
+            message: "对话内容及附件超过 32 MB 上限",
             status: false,
         });
     } finally {
@@ -483,7 +483,7 @@ Deno.test("Contract: POST /api/account/avatar enforces 10 MiB + 64 KiB upload li
         assertEquals(res.status, 413);
         assertEquals(await res.json(), {
             code: 413,
-            message: "头像图片超过 10 MiB 上限",
+            message: "头像图片超过 10 MB 上限",
             status: false,
         });
     } finally {

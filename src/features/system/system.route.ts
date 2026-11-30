@@ -10,27 +10,33 @@ import { users } from "../../db/schema.ts";
 import { eq } from "drizzle-orm";
 import { THEME_IDS } from "../../shared/contracts.ts";
 
-const _SystemSettingsPatchSchema = v.object({
-    auditRetentionDays: v.optional(
-        v.pipe(
-            v.number("审计保留天数必须为数字"),
-            v.integer("审计保留天数必须为整数"),
-            v.minValue(1, "审计保留天数最少为 1 天"),
-            v.maxValue(3650, "审计保留天数最多为 3650 天"),
+const SystemSettingsPatchEntries = {
+    auditRetentionDays: json(
+        v.optional(
+            v.pipe(
+                v.number("审计保留天数必须为数字"),
+                v.integer("审计保留天数必须为整数"),
+                v.minValue(1, "审计保留天数最少为 1 天"),
+                v.maxValue(3650, "审计保留天数最多为 3650 天"),
+            ),
         ),
     ),
-    allowRegistration: v.optional(v.boolean("开放注册必须为布尔值")),
-    defaultEngine: v.optional(
-        v.picklist(
-            ["google", "bing", "baidu", "duckduckgo"],
-            "不支持的默认搜索引擎",
+    allowRegistration: json(v.optional(v.boolean("允许访客注册格式无效"))),
+    defaultEngine: json(
+        v.optional(
+            v.picklist(
+                ["google", "bing", "baidu", "duckduckgo"],
+                "不支持的默认搜索引擎",
+            ),
         ),
     ),
-    defaultTheme: v.optional(v.picklist(THEME_IDS, "不支持的默认主题")),
-    defaultSearchTarget: v.optional(
-        v.picklist(["same", "new"], "不支持的搜索打开方式"),
+    defaultTheme: json(v.optional(v.picklist(THEME_IDS, "不支持的默认主题"))),
+    defaultSearchTarget: json(
+        v.optional(
+            v.picklist(["same", "new"], "不支持的搜索打开方式"),
+        ),
     ),
-});
+};
 
 export function registerSystemRoutes(
     routes: Routes<AppEnv>,
@@ -75,26 +81,7 @@ export function registerSystemRoutes(
     // 3. PATCH /api/admin/system/settings
     routes.patch(
         "/api/admin/system/settings",
-        validator({
-            auditRetentionDays: json(
-                v.optional(
-                    v.pipe(
-                        v.number(),
-                        v.integer(),
-                        v.minValue(1),
-                        v.maxValue(3650),
-                    ),
-                ),
-            ),
-            allowRegistration: json(v.optional(v.boolean())),
-            defaultEngine: json(
-                v.optional(
-                    v.picklist(["google", "bing", "baidu", "duckduckgo"]),
-                ),
-            ),
-            defaultTheme: json(v.optional(v.picklist(THEME_IDS))),
-            defaultSearchTarget: json(v.optional(v.picklist(["same", "new"]))),
-        }),
+        validator(SystemSettingsPatchEntries),
         async (c, data) => {
             const user = c.get("user");
             if (user.role !== "admin") {
@@ -123,7 +110,7 @@ export function registerSystemRoutes(
                 },
             });
 
-            return c.success(updated, "系统设置更新成功");
+            return c.success(updated);
         },
     );
 
@@ -198,7 +185,7 @@ export function registerSystemRoutes(
                     importedProvidersCount: result.importedProvidersCount,
                 },
             });
-            return c.success(result, "系统配置导入成功");
+            return c.success(result);
         } catch (err) {
             return failResponse(c, 400, (err as Error).message);
         }
@@ -249,7 +236,7 @@ export function registerSystemRoutes(
 
         const file = formData.get("backup");
         if (!file || !(file instanceof File)) {
-            return failResponse(c, 400, "请提供有效的 backup ZIP 文件");
+            return failResponse(c, 400, "请上传有效的 ZIP 备份文件");
         }
 
         const buffer = await file.arrayBuffer();
@@ -283,7 +270,7 @@ export function registerSystemRoutes(
 
         const file = formData.get("backup");
         if (!file || !(file instanceof File)) {
-            return failResponse(c, 400, "请提供有效的 backup ZIP 文件");
+            return failResponse(c, 400, "请上传有效的 ZIP 备份文件");
         }
 
         const buffer = await file.arrayBuffer();
@@ -308,10 +295,7 @@ export function registerSystemRoutes(
                 },
             });
 
-            return c.success(
-                result,
-                "系统数据恢复成功，当前快照已保存。请重新加载页面以生效。",
-            );
+            return c.success(result);
         } catch (err) {
             return failResponse(c, 400, (err as Error).message);
         }

@@ -17,13 +17,13 @@ export const keyboardDragAccessibility: DragAccessibility = {
     announcements,
     screenReaderInstructions: {
         draggable:
-            "按空格键开始拖动，用方向键移动，再按空格键放置，按 Escape 取消。",
+            "按空格键开始拖动，用方向键移动，再按空格键放置，按 Esc 取消。",
     },
 };
 
 export const pointerDragAccessibility: DragAccessibility = {
     announcements,
     screenReaderInstructions: {
-        draggable: "使用指针拖动，按 Escape 取消。也可以通过操作菜单移动项目。",
+        draggable: "拖动以移动，按 Esc 取消；也可以通过操作菜单调整顺序。",
     },
 };

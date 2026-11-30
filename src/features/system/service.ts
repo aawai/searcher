@@ -1,6 +1,7 @@
 import { backup, DatabaseSync } from "node:sqlite";
 import { dirname, join } from "@std/path";
 import * as fflate from "fflate";
+import { logger } from "@logger";
 import { DatabaseStore } from "../../db/database.ts";
 import { migrateDatabase } from "../../db/migrate.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
@@ -57,7 +58,7 @@ const ConfigExportImportSchema = v.object({
                     v.trim(),
                     v.url("Base URL 必须是合法的 URL 格式"),
                 ),
-                enabled: v.optional(v.boolean("enabled 必须为布尔值"), true),
+                enabled: v.optional(v.boolean("启用状态格式无效"), true),
                 models: v.optional(
                     v.array(
                         v.object({
@@ -72,15 +73,15 @@ const ConfigExportImportSchema = v.object({
                                 v.minLength(1, "模型显示名称不能为空"),
                             ),
                             enabled: v.optional(
-                                v.boolean("enabled 必须为布尔值"),
+                                v.boolean("启用状态格式无效"),
                                 true,
                             ),
                             visibleToUsers: v.optional(
-                                v.boolean("visibleToUsers 必须为布尔值"),
+                                v.boolean("用户可见性格式无效"),
                                 true,
                             ),
                             isDefault: v.optional(
-                                v.boolean("isDefault 必须为布尔值"),
+                                v.boolean("默认模型标记格式无效"),
                                 false,
                             ),
                         }),
@@ -521,7 +522,7 @@ export class SystemService {
         warnings: string[];
     }> {
         if (zipBytes.length > 50 * 1024 * 1024) {
-            throw new Error("备份文件超过 50 MiB");
+            throw new Error("备份文件不能超过 50 MB");
         }
         const files: fflate.Unzipped = {};
         let total = 0;
@@ -587,7 +588,7 @@ export class SystemService {
             !files["manifest.json"] || !files["database.sqlite"] ||
             !files["assets/system-settings.json"]
         ) {
-            throw new Error("备份文件缺少 manifest、database 或系统设置");
+            throw new Error("备份文件不完整，缺少必要的数据或配置文件");
         }
         const manifest: BackupManifest = JSON.parse(
             new TextDecoder("utf-8", { fatal: true }).decode(
@@ -805,15 +806,24 @@ export class SystemService {
                         failures.push(cause);
                     }
                     if (failures.length) {
+                        logger.error({
+                            event: "backup-restore-rollback-incomplete",
+                            snapshotPath,
+                            error: String(error),
+                            failures: failures.map(String),
+                        });
                         throw new AggregateError(
                             [error, ...failures],
-                            `恢复失败且自动回滚不完整；原快照位于 ${snapshotPath}`,
+                            "数据还原失败且自动回滚未完全成功，请查看服务端日志并使用还原前快照处理",
                         );
                     }
+                    logger.error({
+                        event: "backup-restore-rolled-back",
+                        snapshotPath,
+                        error: String(error),
+                    });
                     throw new Error(
-                        `恢复失败，已回滚；原快照位于 ${snapshotPath}: ${
-                            String(error)
-                        }`,
+                        "数据还原失败，已自动回滚至还原前状态（备份快照已保留在服务器数据目录）",
                     );
                 } finally {
                     for (const item of staged) {

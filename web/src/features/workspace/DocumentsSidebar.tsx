@@ -837,7 +837,7 @@ export function DocumentsSidebar({
                                         onClick={() => ops.move(notebook)}
                                     >
                                         <FolderInput className="icon-md" />
-                                        <span>移动到…</span>
+                                        <span>移动</span>
                                     </Item>
                                     <Item
                                         disabled={siblingIndex === 0}
@@ -1041,7 +1041,7 @@ export function DocumentsSidebar({
             <div
                 className="documents-fixed-entries"
                 role="group"
-                aria-label="固定入口"
+                aria-label="快捷视图"
             >
                 <Button
                     variant="ghost"
@@ -1129,7 +1129,7 @@ export function DocumentsSidebar({
                         </TooltipTrigger>
                         <TooltipContent>
                             {parentName
-                                ? `新建子笔记本（在「${parentName}」下）`
+                                ? `在“${parentName}”下新建子笔记本`
                                 : "新建笔记本"}
                         </TooltipContent>
                     </Tooltip>
@@ -1285,7 +1285,7 @@ export function DocumentsSidebar({
                                 )}
                                 {loadingMore && (
                                     <LoadingState density="compact">
-                                        正在加载更多笔记…
+                                        正在加载更多…
                                     </LoadingState>
                                 )}
                                 {!loading && !loadingMore && nextCursor && (

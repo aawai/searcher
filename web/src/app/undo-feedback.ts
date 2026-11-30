@@ -31,7 +31,7 @@ export function undoErrorMessage(subjects: readonly UndoSubject[]): string {
                     subject.kind === "capture"
                         ? "撤销记录"
                         : "恢复"
-                }“${subject.name}”失败：${subject.error}，可以重试。`,
+                }“${subject.name}”失败：${subject.error}`,
             ]
             : []
     ).join(" ");

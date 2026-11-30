@@ -99,7 +99,7 @@ export function SearcherAssistantMessage() {
                 <div className="ask-sources-section">
                     <div className="ask-sources-section__label">
                         <Search size="1em" className="icon-sm" />
-                        <span>搜索参考来源 ({allSources.length})</span>
+                        <span>参考来源（{allSources.length}）</span>
                     </div>
                     <div className="ask-sources-grid">
                         {allSources.map((source, idx) => {
@@ -200,7 +200,7 @@ export function SearcherAssistantMessage() {
                                 className="icon-sm"
                             />
                             <span className="ask-tools-card__label">
-                                工具调用与检索 ({toolCallParts.length})
+                                检索过程（{toolCallParts.length}）
                             </span>
                         </div>
                         <ChevronDown
@@ -255,18 +255,19 @@ export function SearcherAssistantMessage() {
                                         </div>
                                         <div className="ask-tool-item__payload">
                                             <div>
-                                                参数:{" "}
-                                                {JSON.stringify(call.args)}
+                                                参数：{JSON.stringify(
+                                                    call.args,
+                                                )}
                                             </div>
                                             {matchingResult?.error && (
                                                 <div className="ask-tool-item__error">
-                                                    错误: {matchingResult.error}
+                                                    错误：{matchingResult.error}
                                                 </div>
                                             )}
                                             {matchingResult?.result !==
                                                     undefined && (
                                                 <div className="ask-tool-item__result">
-                                                    结果: {typeof matchingResult
+                                                    结果：{typeof matchingResult
                                                             .result === "string"
                                                         ? matchingResult.result
                                                         : JSON.stringify(
@@ -320,7 +321,7 @@ export function SearcherAssistantMessage() {
                                     ? sanitizeFailureReason(
                                         rawMessage?.failureReason,
                                     )
-                                    : "已保留当前内容，可以重试生成新的回答。"}
+                                    : "已保留当前内容，可点击重试。"}
                             </p>
                         </div>
                     </div>
@@ -331,7 +332,6 @@ export function SearcherAssistantMessage() {
                                 variant="outline"
                                 className="ask-message-retry"
                                 aria-label="重试生成"
-                                title="重试生成"
                             >
                                 <RotateCcw size="1em" className="icon-sm" />
                                 重试

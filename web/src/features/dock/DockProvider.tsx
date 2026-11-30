@@ -21,7 +21,7 @@ import {
     normalizeDockPreferences,
 } from "@shared/dock.ts";
 import type { PreferencesDto } from "@shared/contracts.ts";
-import { useAppState } from "../../app/state.tsx";
+import { errorMessage, useAppState } from "../../app/state.tsx";
 import type { ExtendedWebApp } from "../app-library/library-types.ts";
 import { api, json } from "../../lib/api.ts";
 import { getLocal, setLocal } from "../../lib/local.ts";
@@ -129,12 +129,10 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                 }
                 layoutLoadedRef.current = true;
             })
-            .catch((err) => {
+            .catch(() => {
                 if (!active()) return;
                 layoutLoadedRef.current = true;
-                setError(
-                    err instanceof Error ? err.message : "加载本地布局失败",
-                );
+                setError("读取任务栏设置失败");
             });
         return () => {
             sessionRef.current++;
@@ -149,11 +147,9 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
             if (!isActive(currentSession)) return;
             try {
                 await setLocal(layoutKey, currentLayout);
-            } catch (err) {
+            } catch {
                 if (isActive(currentSession)) {
-                    setError(
-                        err instanceof Error ? err.message : "保存本地布局失败",
-                    );
+                    setError("保存任务栏设置失败");
                 }
             }
         });
@@ -219,7 +215,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
             } catch {
                 // Ignore cache fallback read errors
             }
-            setError(err instanceof Error ? err.message : "加载应用失败");
+            setError(errorMessage(err));
         } finally {
             if (isActive(currentSession) && refreshEpochRef.current === epoch) {
                 setReady(true);
@@ -287,10 +283,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                     }
                 } catch (err) {
                     if (!isActive(currentSession)) return;
-                    const message = err instanceof Error
-                        ? err.message
-                        : "保存任务栏偏好失败";
-                    setError(message);
+                    setError(errorMessage(err));
                     if (mutationRevisionRef.current === revision) {
                         latestPreferencesRef.current =
                             confirmedPreferencesRef.current;
@@ -324,9 +317,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                     };
                 });
             } catch (err) {
-                setError(
-                    err instanceof Error ? err.message : "更新任务栏固定失败",
-                );
+                setError(errorMessage(err));
             }
         },
         [mutatePreferences],
@@ -349,9 +340,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                     systemOrder: [...ids],
                 }));
             } catch (err) {
-                setError(
-                    err instanceof Error ? err.message : "更新入口顺序失败",
-                );
+                setError(errorMessage(err));
             }
         },
         [mutatePreferences],
@@ -376,11 +365,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                     };
                 });
             } catch (err) {
-                setError(
-                    err instanceof Error
-                        ? err.message
-                        : "更新系统入口显示状态失败",
-                );
+                setError(errorMessage(err));
             }
         },
         [mutatePreferences],
@@ -406,9 +391,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                     appIds: validIds,
                 }));
             } catch (err) {
-                setError(
-                    err instanceof Error ? err.message : "更新应用顺序失败",
-                );
+                setError(errorMessage(err));
             }
         },
         [mutatePreferences],

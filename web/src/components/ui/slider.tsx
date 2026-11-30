@@ -55,13 +55,13 @@ function Slider(
                     { length: thumbCount },
                     (_, index) => {
                         const thumbLabel = thumbCount > 1 && ariaLabel
-                            ? `${ariaLabel} (${
+                            ? `${ariaLabel}（${
                                 index === 0
                                     ? "最小值"
                                     : index === 1
                                     ? "最大值"
                                     : index + 1
-                            })`
+                            }）`
                             : ariaLabel;
                         return (
                             <SliderPrimitive.Thumb

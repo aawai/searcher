@@ -262,7 +262,7 @@ export function WallpaperCompositionDialog({
                         data-testid="wallpaper-focal-reset-btn"
                     >
                         <RotateCcw size="1em" className="icon-sm" />
-                        <span>居中重置</span>
+                        <span>重置居中</span>
                     </Button>
                 </div>
 
@@ -271,7 +271,7 @@ export function WallpaperCompositionDialog({
                     className="wallpaper-composition-hint"
                     data-testid="wallpaper-focal-hint"
                 >
-                    搜索框和应用底板位于桌面预览的标记区域（约 38% 高度）；建议将主体放在区域外。
+                    桌面预览中的标记区域为搜索框与应用位置，建议将画面主体避开该区域。
                 </p>
 
                 <div className="wallpaper-composition-previews">
@@ -329,7 +329,7 @@ export function WallpaperCompositionDialog({
                             data-testid="wallpaper-preview-mobile"
                             tabIndex={0}
                             role="slider"
-                            aria-label="移动端 9:19.5 壁纸预览与构图焦点调整"
+                            aria-label="手机 9:19.5 壁纸预览与构图焦点调整"
                             aria-describedby={focalHintId}
                             aria-valuenow={Math.round(focal.focalX * 100)}
                             aria-valuetext={`X: ${focalXPercent}, Y: ${focalYPercent}`}

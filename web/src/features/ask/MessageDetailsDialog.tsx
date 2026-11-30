@@ -44,12 +44,12 @@ export function MessageDetailsDialog({
                         <dt>状态</dt>
                         <dd>
                             {message.status === "complete"
-                                ? "完成"
+                                ? "已完成"
                                 : message.status === "streaming"
-                                ? "正在生成"
+                                ? "生成中"
                                 : message.status === "interrupted"
                                 ? "已中断"
-                                : "失败"}
+                                : "生成失败"}
                         </dd>
                     </div>
 
@@ -91,7 +91,7 @@ export function MessageDetailsDialog({
                         )
                         : (
                             <p className="ask-message-details__note">
-                                服务商未返回 Token 使用量统计
+                                服务商未返回用量数据
                             </p>
                         )}
                 </div>

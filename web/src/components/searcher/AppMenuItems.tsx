@@ -90,7 +90,7 @@ export function AppMenuItems(
                             aria-hidden="true"
                         />
                     )}
-                <span>{dockPinned ? "取消任务栏固定" : "固定到任务栏"}</span>
+                <span>{dockPinned ? "取消固定" : "固定到任务栏"}</span>
             </Item>
             {actions.onSetHomeFixed && !app.groupId &&
                 (actions.homeSurface !== "home" || app.isHomeFixed) && (
@@ -113,7 +113,9 @@ export function AppMenuItems(
                                 aria-hidden="true"
                             />
                         )}
-                    <span>{app.isHomeFixed ? "取消固定" : "固定到首页"}</span>
+                    <span>
+                        {app.isHomeFixed ? "取消首页固定" : "固定到首页"}
+                    </span>
                 </Item>
             )}
             {actions.onToggleManaging && (

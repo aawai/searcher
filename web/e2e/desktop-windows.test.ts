@@ -363,7 +363,10 @@ Deno.test("desktop windows contracts", async (t) => {
                 "https://example.com/image".length - 1,
             );
             assertEquals((await frame.boundingBox())?.width, resized.width);
-            await frame.getByRole("button", { name: "取消调整" }).click();
+            await frame.locator(".window-frame__operation").getByRole(
+                "button",
+                { name: "取消", exact: true },
+            ).click();
         } finally {
             await context.close();
         }
@@ -411,18 +414,26 @@ Deno.test("desktop windows contracts", async (t) => {
             const beginResize = async () => {
                 await frame.getByRole("button", { name: "设置窗口菜单" }).tap();
                 await page.getByRole("menuitem", { name: "调整左边" }).tap();
-                await frame.getByText("拖动标题栏调整所选边").waitFor();
+                await frame.getByText("拖动标题栏或按方向键调整大小").waitFor();
             };
             await beginResize();
-            for (const name of ["取消调整", "完成调整"]) {
-                const size = await hitSize(frame.getByRole("button", { name }));
+            for (const name of ["取消", "完成"]) {
+                const size = await hitSize(
+                    frame.locator(".window-frame__operation").getByRole(
+                        "button",
+                        { name, exact: true },
+                    ),
+                );
                 assert(
                     size.width >= 44 && size.height >= 44,
                     JSON.stringify(size),
                 );
             }
-            await frame.getByRole("button", { name: "取消调整" }).tap();
-            await frame.getByText("拖动标题栏调整所选边").waitFor({
+            await frame.locator(".window-frame__operation").getByRole(
+                "button",
+                { name: "取消", exact: true },
+            ).tap();
+            await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
                 state: "detached",
             });
             await beginResize();
@@ -446,7 +457,7 @@ Deno.test("desktop windows contracts", async (t) => {
             await frame.waitFor({ state: "visible" });
             await beginResize();
             await drag(before.x + 60, before.y + 22, 60);
-            await frame.getByText("拖动标题栏调整所选边").waitFor({
+            await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
                 state: "detached",
             });
             const completed = await frame.boundingBox();
@@ -655,7 +666,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 state: "visible",
             });
             assertEquals(
-                await page.locator('nav[aria-label="工作区任务栏"]').count(),
+                await page.locator('nav[aria-label="任务栏"]').count(),
                 0,
             );
             assertEquals(await page.locator("[data-window-id]").count(), 0);

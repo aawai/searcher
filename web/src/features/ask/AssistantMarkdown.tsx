@@ -39,7 +39,7 @@ function CodeBlock({
     return (
         <div className="ask-codeblock">
             <div className="ask-codeblock__header">
-                <span className="ask-codeblock__lang">{lang || "code"}</span>
+                <span className="ask-codeblock__lang">{lang}</span>
                 <Button
                     variant="ghost"
                     size="sm"
@@ -72,7 +72,7 @@ function CodeBlock({
             </div>
             {copyError && (
                 <p role="alert" className="ask-codeblock__error">
-                    无法写入剪贴板，请手动选择代码复制。
+                    复制失败，请手动选中复制
                 </p>
             )}
             <pre

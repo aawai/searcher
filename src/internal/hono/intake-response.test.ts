@@ -94,7 +94,7 @@ Deno.test("errorResponse 对未知错误不泄露内部信息", async () => {
     assertEquals(res.status, 500);
     assertEquals(await res.json(), {
         code: 500,
-        message: "Internal Server Error",
+        message: "服务器内部错误，请稍后重试",
         status: false,
     });
 });
@@ -178,7 +178,7 @@ Deno.test("notFoundResponse 提供标准的 404 envelope 响应", async () => {
     assertEquals(res.status, 404);
     assertEquals(await res.json(), {
         code: STATUS_CODE.NotFound,
-        message: "Not Found",
+        message: "请求的接口或资源不存在",
         status: false,
     });
 });
@@ -238,7 +238,7 @@ Deno.test("createRequestIntake 与 Handler/HandlerData 支持自定义 Env 和�
     const failJson = await resFail.json();
     assertEquals(failJson.code, 400);
     assertEquals(failJson.status, false);
-    assertEquals(failJson.message, "Validation failed");
+    assertEquals(failJson.message, "请求参数校验失败");
     assertEquals(Array.isArray(failJson.data?.issues), true);
     assertEquals(failJson.data.issues[0]?.path, ["page"]);
     assertEquals(typeof failJson.data.issues[0]?.message, "string");

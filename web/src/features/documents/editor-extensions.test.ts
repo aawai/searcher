@@ -424,7 +424,7 @@ Deno.test("editor-extensions: invalid MIME and oversized images are rejected wit
                 ),
         );
         assert(handledHuge);
-        assertEquals(lastError, "图片大小不能超过 10MB");
+        assertEquals(lastError, "图片大小不能超过 10 MB");
 
         await editor.destroy();
     } finally {

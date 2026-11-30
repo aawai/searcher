@@ -126,7 +126,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     <SettingsRow
                         title="基于当前图标美化"
                         labelFor="ai-use-reference-icon"
-                        description="将当前真实图标作为参考图发给 AI，保留品牌特征并统一桌面风格"
+                        description="以当前图标为参考重绘，保留原有特征并统一风格"
                     >
                         <img
                             src={referenceIcon.previewUrl}
@@ -146,8 +146,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 )
                 : (
                     <SettingsRow
-                        title="参考图标"
-                        description="暂无可用原图，将按名称与风格从零生成；也可先通过“网站图标”或“上传图片”获取原图。"
+                        title="参考图"
+                        description="暂无可用参考图，将根据名称与风格直接生成；也可先通过“网站图标”或“上传图片”获取"
                     />
                 )}
             <SettingsRow title="模型" labelFor="ai-model-select">
@@ -225,8 +225,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
             <SettingsRow
                 title="图片协议"
                 message={effectiveReference && imageProtocol === "openai"
-                    ? "携带参考图时将调用 /images/edits 接口；部分中转站不支持该接口，可改用 Gemini 原生。"
-                    : "仅用于本次生成，不修改模型配置。"}
+                    ? "使用参考图时将调用 /images/edits 接口；若服务商不支持，可改用 Gemini 原生"
+                    : undefined}
                 messageId="ai-image-protocol-hint"
             >
                 <RadioGroup
@@ -270,7 +270,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 title="提示词"
                 description={isPromptCustomized
                     ? "已手动覆盖提示词，将原样发送"
-                    : "默认按风格与参考图自动组装，可展开完全自定义"}
+                    : "默认根据风格与参考图自动生成"}
             >
                 {isPromptCustomized && (
                     <Button
@@ -309,7 +309,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     <Textarea
                         id="ai-custom-prompt"
                         className="app-ai-prompt-textarea"
-                        placeholder="输入完整英文或中文生图提示词"
+                        placeholder="输入提示词（支持中英文）"
                         rows={7}
                         maxLength={ICON_PROMPT_MAX_LENGTH}
                         value={effectivePrompt}
@@ -319,12 +319,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     />
                 </SettingsRow>
             )}
-            <SettingsRow
-                title="生成图标"
-                description={effectiveReference
-                    ? `基于当前图标生成 ${count} 张统一风格图标`
-                    : `根据名称与风格生成 ${count} 张图标`}
-            >
+            <SettingsRow title="">
                 {candidates.length > 0 && (
                     <Button
                         type="button"
@@ -461,8 +456,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                         服务商
                                     </span>
                                     <span className="app-ai-confirm-value app-ai-confirm-value--emphasis">
-                                        {confirmSnapshot.providerName}{" "}
-                                        ({confirmSnapshot.baseUrl})
+                                        {confirmSnapshot.providerName}（
+                                        {confirmSnapshot.baseUrl}）
                                     </span>
                                 </div>
                                 <div className="app-ai-confirm-item">
@@ -470,8 +465,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                         模型
                                     </span>
                                     <span className="app-ai-confirm-value">
-                                        {confirmSnapshot.modelDisplayName}{" "}
-                                        ({confirmSnapshot.modelId})
+                                        {confirmSnapshot.modelDisplayName}（
+                                        {confirmSnapshot.modelId}）
                                     </span>
                                 </div>
                                 <div className="app-ai-confirm-item">
@@ -492,7 +487,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                                         className="app-ai-ref-thumb"
                                                     />
                                                     <span>
-                                                        基于当前图标美化（{confirmSnapshot
+                                                        参考图重绘（{confirmSnapshot
                                                             .count} 张）
                                                     </span>
                                                 </>

@@ -62,7 +62,7 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
         if (isImage) {
             if (!ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower)) {
                 throw new AttachmentValidationError(
-                    `不支持的图片格式: ${att.mimeType}，仅支持 PNG、JPEG、WebP`,
+                    `不支持的图片格式（${att.mimeType}），仅支持 PNG、JPEG、WebP`,
                 );
             }
             // Verify actual decoded MIME / magic bytes
@@ -77,14 +77,14 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                 : mimeLower;
             if (detectedMime !== normalizedDeclared) {
                 throw new AttachmentValidationError(
-                    `图片附件 ${att.name} 实际文件格式 (${detectedMime}) 与声明格式 (${att.mimeType}) 不符`,
+                    `图片附件 ${att.name} 的文件内容与类型不符`,
                 );
             }
             // If data is a base64 data URL, estimate/check size
             const size = estimateBase64Size(att.data);
             if (size > MAX_IMAGE_SIZE) {
                 throw new AttachmentValidationError(
-                    `图片附件 ${att.name} 大小超过 5 MiB 上限`,
+                    `图片附件 ${att.name} 大小超过 5 MB 上限`,
                 );
             }
         } else if (isText) {
@@ -92,7 +92,7 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
             const size = new TextEncoder().encode(att.data).length;
             if (size > MAX_TEXT_SIZE) {
                 throw new AttachmentValidationError(
-                    `文本附件 ${att.name} 大小超过 1 MiB 上限`,
+                    `文本附件 ${att.name} 大小超过 1 MB 上限`,
                 );
             }
         }

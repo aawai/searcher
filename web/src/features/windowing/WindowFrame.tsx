@@ -552,9 +552,9 @@ export function WindowFrame(
         setAnnouncement(
             `${
                 kind === "move"
-                    ? "移动"
-                    : "调整大小"
-            }：拖动标题栏或方向键调整，Shift 微调，Enter 提交，Escape 取消`,
+                    ? "移动窗口"
+                    : "调整窗口大小"
+            }：拖动标题栏或按方向键调整，Shift 微调，Enter 确认，Esc 取消`,
         );
     };
     /** Maximizing keeps the normal rectangle so restoring returns to it. */
@@ -861,8 +861,8 @@ export function WindowFrame(
                     <div className="window-frame__operation">
                         <span>
                             {operation.kind === "resize"
-                                ? "拖动标题栏调整所选边"
-                                : "拖动标题栏移动窗口"}
+                                ? "拖动标题栏或按方向键调整大小"
+                                : "拖动标题栏或按方向键移动窗口"}
                         </span>
                         <Button
                             variant="ghost"
@@ -872,7 +872,7 @@ export function WindowFrame(
                                 setAnnouncement("已取消窗口调整");
                             }}
                         >
-                            取消调整
+                            取消
                         </Button>
                         <Button
                             variant="default"
@@ -881,7 +881,7 @@ export function WindowFrame(
                                 setAnnouncement("已完成窗口调整");
                             }}
                         >
-                            完成调整
+                            完成
                         </Button>
                     </div>
                 )}

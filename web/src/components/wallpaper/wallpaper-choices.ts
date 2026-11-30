@@ -14,7 +14,7 @@ export const DARK_WALLPAPER_MODE_CHOICES: ReadonlyArray<
 > = [
     ["follow", "跟随浅色", "跟随"],
     ["ambient", "氛围流光", "流光"],
-    ["canvas", "深黑画布", "纯黑"],
+    ["canvas", "深黑画布", "深黑"],
     ["custom", "独立壁纸", "独立"],
 ];
 
@@ -102,7 +102,7 @@ export const BOTANICAL_SPECIES_SHORT_NOTES: Readonly<
 export const BOTANICAL_SPECIES_NOTES: Readonly<
     Record<BotanicalSpecies, string>
 > = {
-    auto: "依二十四节气择枝轮换，每日一景。",
+    auto: "依二十四节气择枝轮换，每日一景",
     ginkgo: "金扇没骨，水渍凝边，偶栖七星草虫。",
     maple: "高崖垂挂，霜枝红叶，偶有寒雀驻足。",
     eucalyptus: "青灰圆叶，昼凝晨露，夜起微萤。",

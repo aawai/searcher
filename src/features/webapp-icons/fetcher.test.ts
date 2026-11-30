@@ -87,7 +87,7 @@ Deno.test("icon fetch rejects redirects when maxRedirects=0 and stops oversized 
                 fetchFn: mockFetch,
             }),
         Error,
-        "超出允许大小限制",
+        "图标文件超过大小限制",
     );
     assertEquals(redirect, "error");
     assertEquals(cancelled, true);

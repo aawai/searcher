@@ -167,19 +167,22 @@ export function EngineSelector(
             </DropdownMenuTrigger>
             <DropdownMenuContent sideOffset={10}>
                 <DropdownMenuRadioGroup
-                    aria-label="搜索方式"
+                    aria-label="搜索引擎"
                     value={engine}
                     onValueChange={chooseEngine}
                 >
                     {SEARCH_ENGINES.map((item) => {
                         const status = reachability[item.id];
                         const statusText = status
-                            ? `${
-                                status.ok ? "最近检测可连接" : "最近检测失败"
-                            }（${
-                                new Date(status.checkedAt)
-                                    .toLocaleString()
-                            } · ${status.latency}ms）`
+                            ? (status.ok
+                                ? `可连接（${
+                                    new Date(status.checkedAt)
+                                        .toLocaleString()
+                                } · ${status.latency}ms）`
+                                : `连接失败（${
+                                    new Date(status.checkedAt)
+                                        .toLocaleString()
+                                }）`)
                             : "";
                         return (
                             <DropdownMenuRadioItem

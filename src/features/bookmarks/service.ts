@@ -64,7 +64,7 @@ export class WebAppNotFoundError extends Error {
 }
 
 export class WebAppGroupNotFoundError extends Error {
-    constructor(message = "应用文件夹不存在") {
+    constructor(message = "文件夹不存在") {
         super(message);
         this.name = "WebAppGroupNotFoundError";
     }

@@ -110,7 +110,7 @@ export function SearcherUserMessage() {
             <div className="ask-user-footer">
                 <BranchPickerPrimitive.Root
                     className="ask-branch-pager"
-                    aria-label="提问分支切换"
+                    aria-label="提问版本切换"
                     hideWhenSingleBranch
                 >
                     <BranchPickerPrimitive.Previous asChild>
@@ -179,7 +179,7 @@ export function SearcherUserMessage() {
                                 variant="ghost"
                                 size="icon"
                                 className="ask-action-icon-btn"
-                                aria-label="编辑提问并从此处分支"
+                                aria-label="编辑提问"
                             >
                                 <Pencil
                                     size="1em"

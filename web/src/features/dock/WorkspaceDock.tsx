@@ -701,7 +701,7 @@ export function WorkspaceDock(
             revealDock();
             requestAnimationFrame(() => {
                 const dockNav = document.querySelector<HTMLElement>(
-                    "nav[aria-label='工作区任务栏']",
+                    "nav[aria-label='任务栏']",
                 );
                 if (dockNav) {
                     const target = dockNav.querySelector<HTMLElement>(
@@ -1296,7 +1296,7 @@ export function WorkspaceDock(
                             data-ending-style={barPresence.ending
                                 ? ""
                                 : undefined}
-                            aria-label="工作区任务栏"
+                            aria-label="任务栏"
                             onTouchStartCapture={(event) => {
                                 if (event.touches.length === 1) {
                                     suppressTouchMouseRef.current = false;
@@ -1512,7 +1512,7 @@ export function WorkspaceDock(
                                                             className="icon-sm"
                                                             aria-hidden="true"
                                                         />
-                                                        自动隐退
+                                                        自动隐藏
                                                     </span>
                                                     <Switch
                                                         size="sm"
@@ -1523,7 +1523,7 @@ export function WorkspaceDock(
                                                         ) => setLayout({
                                                             autoHide: checked,
                                                         })}
-                                                        aria-label="自动隐退任务栏"
+                                                        aria-label="自动隐藏任务栏"
                                                         data-dock-quick-auto-hide
                                                     />
                                                 </div>
@@ -1532,7 +1532,6 @@ export function WorkspaceDock(
                                         </>
                                     )}
                                     <DropdownMenuItem
-                                        aria-label="管理任务栏"
                                         onClick={() => setManagementOpen(true)}
                                     >
                                         <Settings2
@@ -1541,7 +1540,7 @@ export function WorkspaceDock(
                                             aria-hidden="true"
                                         />
                                         <span className="dock-menu-item-text">
-                                            自定义入口
+                                            管理任务栏
                                         </span>
                                         <ChevronRight
                                             size="1em"
@@ -1550,7 +1549,6 @@ export function WorkspaceDock(
                                         />
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
-                                        aria-label="收起任务栏"
                                         data-dock-action="collapse"
                                         onClick={() =>
                                             setLayout({ collapsed: true })}
@@ -1643,7 +1641,6 @@ export function WorkspaceDock(
                                                             </DropdownMenuItem>
                                                             <DropdownMenuSeparator />
                                                             <DropdownMenuItem
-                                                                aria-label="取消任务栏固定"
                                                                 onClick={() =>
                                                                     void setPinned(
                                                                         app.id,
@@ -1655,7 +1652,7 @@ export function WorkspaceDock(
                                                                     className="icon-sm"
                                                                     aria-hidden="true"
                                                                 />
-                                                                取消任务栏固定
+                                                                取消固定
                                                             </DropdownMenuItem>
                                                         </DropdownMenuSubContent>
                                                     </DropdownMenuSub>
@@ -1691,7 +1688,7 @@ export function WorkspaceDock(
                                         side={menuSide}
                                         sideOffset={10}
                                     >
-                                        同步提示：{error}（可重试）
+                                        同步失败：{error}（点击重试）
                                     </TooltipContent>
                                 </Tooltip>
                             )}
@@ -1804,7 +1801,6 @@ export function WorkspaceDock(
                                     <>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
-                                            aria-label="取消任务栏固定"
                                             onClick={() => {
                                                 closeItemMenu();
                                                 void setPinned(
@@ -1818,7 +1814,7 @@ export function WorkspaceDock(
                                                 className="icon-sm"
                                                 aria-hidden="true"
                                             />
-                                            取消任务栏固定
+                                            取消固定
                                         </DropdownMenuItem>
                                     </>
                                 )}
@@ -1830,7 +1826,6 @@ export function WorkspaceDock(
             {/* Management Dialog */}
             <Dialog open={managementOpen} onOpenChange={setManagementOpen}>
                 <DialogContent
-                    aria-label="管理任务栏"
                     className="dock-management"
                     surface="grouped"
                     data-dock-modal="management"
@@ -1882,14 +1877,14 @@ export function WorkspaceDock(
                                     </RadioGroup>
                                 </SettingsRow>
                                 <SettingsRow
-                                    title="自动隐退"
-                                    description="空闲时贴边隐藏，移近边缘或按快捷键唤出"
+                                    title="自动隐藏"
+                                    description="空闲时贴边隐藏，光标移近边缘或按快捷键唤出"
                                 >
                                     <Switch
                                         checked={layout.autoHide}
                                         onCheckedChange={(checked) =>
                                             setLayout({ autoHide: checked })}
-                                        aria-label="自动隐退任务栏"
+                                        aria-label="自动隐藏任务栏"
                                         data-dock-auto-hide-toggle
                                     />
                                 </SettingsRow>

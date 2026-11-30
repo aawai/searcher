@@ -22,8 +22,8 @@ export const WEBAPP_ICON_UPLOAD_MAX_SIZE = WEBAPP_ICON_UPLOAD_MAX_BYTES +
     64 * 1024;
 export const UPLOAD_LARGE_MAX_SIZE = 50 * 1024 * 1024; // 50 MiB
 
-export const MSG_JSON_LIMIT = "请求体超过 64 KiB 上限";
-export const MSG_AI_STREAM_LIMIT = "AI 请求体超过 32 MiB 上限";
+export const MSG_JSON_LIMIT = "请求内容超过 64 KB 上限";
+export const MSG_AI_STREAM_LIMIT = "对话内容及附件超过 32 MB 上限";
 export const MSG_UPLOAD_LIMIT = "上传文件大小超过限制";
 
 export const DEFAULT_BODY_POLICY: BodyPolicy = {
@@ -52,17 +52,17 @@ export const LARGE_UPLOAD_POLICY: BodyPolicy = {
 
 export const DOCUMENT_JSON_POLICY: BodyPolicy = {
     maxSize: DOCUMENT_JSON_MAX_BYTES,
-    limitMessage: "笔记请求体超过 8 MiB 上限",
+    limitMessage: "笔记内容超过 8 MB 上限",
     bodyType: "json",
 };
 export const DOCUMENT_ASSET_UPLOAD_POLICY: BodyPolicy = {
     maxSize: DOCUMENT_ASSET_MAX_BYTES + JSON_DEFAULT_MAX_SIZE,
-    limitMessage: "笔记图片超过 10 MiB 上限",
+    limitMessage: "笔记图片超过 10 MB 上限",
     bodyType: "multipart",
 };
 export const AVATAR_UPLOAD_POLICY: BodyPolicy = {
     maxSize: AVATAR_UPLOAD_MAX_BYTES + JSON_DEFAULT_MAX_SIZE,
-    limitMessage: "头像图片超过 10 MiB 上限",
+    limitMessage: "头像图片超过 10 MB 上限",
     bodyType: "multipart",
 };
 

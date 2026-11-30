@@ -70,11 +70,11 @@ export function resolveTreeDrop(input: {
         const target = over.node.notebook;
         if (zone === "inside") {
             if (target.parentId !== null) return invalid("笔记本最多两层");
-            if (hasChildren) return invalid("含子笔记本的笔记本只能放在根级");
+            if (hasChildren) return invalid("包含子笔记本时只能放在顶层");
             return { valid: true, kind: "notebook", id, parentId: target.id };
         }
         if (target.parentId !== null && hasChildren) {
-            return invalid("含子笔记本的笔记本只能放在根级");
+            return invalid("包含子笔记本时只能放在顶层");
         }
         return {
             valid: true,
@@ -97,5 +97,5 @@ export function resolveTreeDrop(input: {
             return { valid: true, kind: "notebook", id, parentId: null };
         }
     }
-    return invalid("请放置在笔记本前后或根笔记本内");
+    return invalid("请放置在笔记本前后或顶层笔记本内");
 }

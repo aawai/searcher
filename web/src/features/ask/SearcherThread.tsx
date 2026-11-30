@@ -125,7 +125,7 @@ export function SearcherThread({
                 ? "回答已中断，详情见当前消息。"
                 : terminalMessageStatus === "complete"
                 ? "回答生成完成。"
-                : "生成请求已结束。",
+                : "回答生成已结束。",
         );
     }, [isStreaming, terminalMessageStatus]);
     return (
@@ -151,7 +151,7 @@ export function SearcherThread({
                             <h2 className="ask-empty-hero__title">
                                 {selectedModelId
                                     ? "开始新的问答"
-                                    : "配置模型后即可开始提问。"}
+                                    : "配置模型后即可开始提问"}
                             </h2>
                             {!selectedModelId && (
                                 <Button
@@ -159,7 +159,7 @@ export function SearcherThread({
                                     className="ask-empty-hero__cta"
                                     render={<Link to={routes.settings("ai")} />}
                                 >
-                                    配置模型
+                                    前往 AI 设置
                                 </Button>
                             )}
                         </div>

@@ -26,8 +26,8 @@ export interface DocumentHistoryDialogProps {
 
 const REASON_LABELS: Record<string, string> = {
     manual: "手动保存",
-    snapshot: "自动保存快照",
-    conflict_resolution: "冲突解决",
+    snapshot: "自动保存",
+    conflict_resolution: "处理冲突",
     restore: "版本恢复",
     system: "系统保存",
 };
@@ -111,7 +111,9 @@ export function DocumentHistoryDialog({
                 setError("恢复版本失败，请重试");
             }
         } catch (err) {
-            setError(err instanceof Error ? err.message : "恢复版本时发生异常");
+            setError(
+                err instanceof Error ? err.message : "恢复版本失败，请重试",
+            );
         } finally {
             setRestoring(false);
         }
@@ -123,7 +125,7 @@ export function DocumentHistoryDialog({
                 <DialogHeader>
                     <DialogTitle>历史版本</DialogTitle>
                     <DialogDescription>
-                        恢复会创建新的当前版本，历史记录不会丢失。
+                        恢复后会生成新版本，原有历史记录将保留。
                     </DialogDescription>
                 </DialogHeader>
 
@@ -136,13 +138,10 @@ export function DocumentHistoryDialog({
                 <div className="document-history-body">
                     {/* Version List */}
                     <div className="document-history-list-pane">
-                        <span className="document-history-label">
-                            版本记录
-                        </span>
                         {loading
                             ? (
                                 <LoadingState density="compact">
-                                    加载版本中…
+                                    正在加载历史版本…
                                 </LoadingState>
                             )
                             : (
@@ -206,49 +205,40 @@ export function DocumentHistoryDialog({
                     </div>
 
                     {/* Version Preview */}
-                    {selectedVersion
-                        ? (
-                            <div className="document-history-preview">
-                                <div className="document-history-preview-head">
-                                    <div className="document-history-preview-titles">
-                                        <h4 className="document-history-preview-title">
-                                            {selectedVersion.title ||
-                                                "无标题笔记"}
-                                        </h4>
-                                        <span className="document-history-preview-meta">
-                                            版本 #{selectedVersion.version} ·
-                                            {" "}
-                                            {new Date(
-                                                selectedVersion.createdAt,
-                                            ).toLocaleString("zh-CN")}
-                                        </span>
-                                    </div>
-                                    <Button
-                                        type="button"
-                                        variant="default"
-                                        size="sm"
-                                        disabled={restoring}
-                                        onClick={() =>
-                                            void handleRestore(
-                                                selectedVersion,
-                                            )}
-                                    >
-                                        {restoring ? "恢复中…" : "恢复此版本"}
-                                    </Button>
+                    {selectedVersion && (
+                        <div className="document-history-preview">
+                            <div className="document-history-preview-head">
+                                <div className="document-history-preview-titles">
+                                    <h4 className="document-history-preview-title">
+                                        {selectedVersion.title || "无标题笔记"}
+                                    </h4>
+                                    <span className="document-history-preview-meta">
+                                        版本 #{selectedVersion.version} ·{" "}
+                                        {new Date(
+                                            selectedVersion.createdAt,
+                                        ).toLocaleString("zh-CN")}
+                                    </span>
                                 </div>
-                                <div className="document-history-content">
-                                    <pre className="document-history-pre">
-                                        {selectedVersion.body ||
-                                            "（正文为空）"}
-                                    </pre>
-                                </div>
+                                <Button
+                                    type="button"
+                                    variant="default"
+                                    size="sm"
+                                    disabled={restoring}
+                                    onClick={() =>
+                                        void handleRestore(
+                                            selectedVersion,
+                                        )}
+                                >
+                                    {restoring ? "恢复中…" : "恢复此版本"}
+                                </Button>
                             </div>
-                        )
-                        : (
-                            <div className="document-history-placeholder">
-                                选择版本以预览
+                            <div className="document-history-content">
+                                <pre className="document-history-pre">
+                                    {selectedVersion.body || "（正文为空）"}
+                                </pre>
                             </div>
-                        )}
+                        </div>
+                    )}
                 </div>
                 <DialogFooter>
                     <DialogClose

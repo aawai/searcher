@@ -15,6 +15,7 @@ import {
 } from "../../../../src/shared/icon-prompts.ts";
 import type { PreferencesDto } from "../../../../src/shared/contracts.ts";
 import { type api, json } from "../../lib/api.ts";
+import { errorMessage } from "../../app/state.tsx";
 
 interface Candidate {
     dataUrl: string;
@@ -223,7 +224,7 @@ export function useLogoSession(options: LogoSessionOptions) {
             setImageProtocol(nextProtocol);
         }).catch((error) => {
             if (isCurrent(sessionKey) && latest.current.enabled) {
-                latest.current.onError(String(error));
+                latest.current.onError(errorMessage(error));
             }
         }).finally(() => {
             if (isCurrent(sessionKey)) setLoadingModels(false);

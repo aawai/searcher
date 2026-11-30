@@ -142,10 +142,7 @@ export function CreateUserDialog({
         >
             <DialogContent finalFocus={finalFocus}>
                 <DialogHeader>
-                    <DialogTitle>创建新用户</DialogTitle>
-                    <DialogDescription>
-                        新建的普通用户将继承当前系统默认偏好。
-                    </DialogDescription>
+                    <DialogTitle>新建用户</DialogTitle>
                 </DialogHeader>
                 <form className="admin-form" onSubmit={handleSubmit}>
                     {error && (
@@ -171,7 +168,6 @@ export function CreateUserDialog({
                                 autoCapitalize="none"
                                 spellCheck={false}
                                 pattern="^[a-zA-Z0-9_]{3,32}$"
-                                placeholder="设置用户名"
                                 aria-describedby="create-username-hint"
                                 value={username}
                                 onChange={(e) => setUsername(e.target.value)}
@@ -188,7 +184,6 @@ export function CreateUserDialog({
                                 required
                                 maxLength={40}
                                 autoComplete="off"
-                                placeholder="设置显示名称"
                                 value={displayName}
                                 onChange={(e) => setDisplayName(e.target.value)}
                             />
@@ -211,7 +206,7 @@ export function CreateUserDialog({
                         <FormField
                             label="初始密码"
                             labelFor="create-password"
-                            hint={`${passwordRule}，用户首次登录时使用`}
+                            hint={passwordRule}
                             error={passwordError || undefined}
                             messageId="create-password-hint"
                             invalid={Boolean(passwordError)}
@@ -221,7 +216,6 @@ export function CreateUserDialog({
                                 ref={passwordRef}
                                 id="create-password"
                                 name="password"
-                                placeholder={`至少 ${passwordRules.minLength} 个字符`}
                                 required
                                 minLength={passwordRules.minLength}
                                 maxLength={passwordRules.maxLength}
@@ -252,7 +246,7 @@ export function CreateUserDialog({
                             disabled={busy || !username.trim() ||
                                 !displayName.trim() || !password}
                         >
-                            {busy ? "正在创建…" : "创建"}
+                            {busy ? "创建中…" : "创建"}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -355,7 +349,7 @@ export function ResetPasswordDialog({
                                     {isSelf
                                         ? (
                                             <p>
-                                                请前往「账户与安全」验证当前密码后修改登录凭据。修改完成后，其他设备上的旧会话将自动失效。
+                                                请前往“账户与安全”验证当前密码后修改密码，修改后其他设备上的登录将自动失效。
                                             </p>
                                         )
                                         : (
@@ -403,7 +397,7 @@ export function ResetPasswordDialog({
                                     重置密码：@{activeUser?.username ?? ""}
                                 </DialogTitle>
                                 <DialogDescription>
-                                    将注销该用户的全部会话，并要求其下次登录时修改密码。
+                                    将退出该用户的全部登录设备，并要求其下次登录时修改密码。
                                 </DialogDescription>
                             </DialogHeader>
                             <form
@@ -453,7 +447,7 @@ export function ResetPasswordDialog({
                                         variant="default"
                                         disabled={busy || !newPassword}
                                     >
-                                        {busy ? "正在重置…" : "重置密码"}
+                                        {busy ? "重置中…" : "重置密码"}
                                     </Button>
                                 </DialogFooter>
                             </form>
@@ -528,7 +522,7 @@ export function DeleteUserDialog({
                     <DialogTitle>删除用户</DialogTitle>
                     <DialogDescription>
                         删除 @{username}{" "}
-                        后，其会话将被立即终止，笔记、应用和偏好将无法访问。此操作不可撤销。
+                        后，其登录状态将立即失效，笔记、应用和偏好将无法访问。此操作不可撤销。
                     </DialogDescription>
                 </DialogHeader>
                 <form className="admin-form" onSubmit={handleSubmit}>
@@ -572,7 +566,7 @@ export function DeleteUserDialog({
                             variant="destructive"
                             disabled={busy || confirmText !== username}
                         >
-                            {busy ? "正在删除…" : "删除用户"}
+                            {busy ? "删除中…" : "删除用户"}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -627,7 +621,7 @@ export function DisableUserAlertDialog({
                             if (user) void onConfirm(user);
                         }}
                     >
-                        {busy ? "正在禁用…" : "禁用"}
+                        {busy ? "禁用中…" : "禁用"}
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
@@ -856,7 +850,7 @@ export function UserDetailDialog({
                                                 className="admin-pill"
                                                 data-tone="warning"
                                             >
-                                                需下次登录修改密码
+                                                下次登录需改密
                                             </span>
                                         )
                                         : "正常"}
@@ -875,14 +869,13 @@ export function UserDetailDialog({
                                     {isSelf
                                         ? (
                                             <p>
-                                                当前登录管理员账户受保护。修改密码或个人资料请前往「账户与安全」。
+                                                当前登录管理员账户受保护。修改密码或个人资料请前往“账户与安全”。
                                             </p>
                                         )
                                         : (
                                             <>
                                                 <p>
-                                                    其他管理员账户不能在后台禁用、删除或重置密码。如需重置密码，请通过服务端
-                                                    CLI 执行：
+                                                    其他管理员账户不能在后台禁用、删除或重置密码。如需重置密码，请在服务器终端执行：
                                                 </p>
                                                 <code className="admin-cli-snippet">
                                                     deno task admin:reset --
@@ -938,7 +931,7 @@ export function UserDetailDialog({
                                 <span>
                                     {activeUser.disabled
                                         ? "启用用户"
-                                        : "禁用用户…"}
+                                        : "禁用用户"}
                                 </span>
                             </Button>
                             <Button

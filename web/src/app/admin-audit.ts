@@ -246,7 +246,7 @@ const METADATA_FIELDS: Readonly<
                 : String(value),
     },
     defaultSearchTarget: {
-        label: "结果打开方式",
+        label: "搜索打开方式",
         format: (value) =>
             value === "new"
                 ? "新标签页"

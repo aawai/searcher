@@ -20,7 +20,7 @@ export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
 ];
 export const OMNIBOX_GROUP_LABELS: Record<OmniboxGroupId, string> = {
     ai: "问 AI",
-    mine: "我的",
+    mine: "笔记",
     apps: "应用",
     web: "网页",
     commands: "命令",

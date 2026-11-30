@@ -39,12 +39,12 @@ export const CANONICAL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
 
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
     none: "关闭",
-    minimal: "最低",
-    low: "快速",
-    medium: "标准",
-    high: "深入",
-    xhigh: "极深",
-    max: "最大",
+    minimal: "极低",
+    low: "低",
+    medium: "中",
+    high: "高",
+    xhigh: "极高",
+    max: "最高",
     auto: "自动",
 };
 

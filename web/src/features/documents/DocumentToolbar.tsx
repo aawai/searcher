@@ -119,7 +119,7 @@ export function DocumentToolbar({
         buttons: ToolbarButtonSpec[];
     }> = [
         {
-            label: "历史",
+            label: "撤销与重做",
             buttons: [
                 {
                     label: "撤销",
@@ -174,13 +174,13 @@ export function DocumentToolbar({
                 commandButton("table", "表格", Table, false),
                 commandButton("horizontalRule", "分隔线", Minus, false),
                 {
-                    label: "插入分页符",
+                    label: "分页符",
                     Icon: SeparatorHorizontal,
                     disabled,
                     onAction: onInsertPageBreak,
                 },
                 {
-                    label: "插入图片",
+                    label: "图片",
                     Icon: Image,
                     disabled,
                     onAction: onUploadImage,
@@ -237,7 +237,7 @@ export function DocumentToolbar({
             ref={toolbarRef}
             className="document-editor-toolbar"
             role="toolbar"
-            aria-label="笔记编辑格式工具栏"
+            aria-label="格式工具栏"
             aria-orientation="horizontal"
             tabIndex={tabStopIndex < 0 ? 0 : -1}
             onFocusCapture={handleFocusCapture}

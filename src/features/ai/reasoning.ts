@@ -62,18 +62,16 @@ export function validateReasoningEffort(
 
     if (capability.status === "unknown" && capability.levels.length === 0) {
         throw new ReasoningValidationError(
-            `模型 ${
-                modelId ? `"${modelId}" ` : ""
-            }的推理能力未知且未配置有效强度`,
+            `模型${modelId ? `“${modelId}”` : ""}未配置可用的推理强度`,
         );
     }
 
     if (!capability.levels.includes(effort)) {
         const supported = capability.levels.length > 0
-            ? capability.levels.join(", ")
+            ? capability.levels.join("、")
             : "无";
         throw new ReasoningValidationError(
-            `推理强度 "${effort}" 不受模型支持。支持的推理强度: ${supported}`,
+            `当前模型不支持该推理强度（支持：${supported}）`,
         );
     }
 }
@@ -110,9 +108,7 @@ export function resolveEffectiveReasoningEffort(params: {
     if (explicitEffort !== undefined) {
         validateReasoningEffort(explicitEffort, capability, modelId);
         if (transport && !supportedLevels.includes(explicitEffort)) {
-            throw new ReasoningValidationError(
-                `传输适配器 "${transport.type}" 无法映射指定的推理强度 "${explicitEffort}"`,
-            );
+            throw new ReasoningValidationError("当前模型不支持所选的推理强度");
         }
         return explicitEffort;
     }
@@ -234,13 +230,11 @@ export function resolveEffectiveGenerationConfig(params: {
 
     if (isReasoningStrict) {
         if (requestConfig.temperature !== undefined) {
-            throw new ReasoningValidationError(
-                "严格推理模型不允许自定义 temperature 参数",
-            );
+            throw new ReasoningValidationError("当前模型不支持自定义温度参数");
         }
         if (requestConfig.topP !== undefined) {
             throw new ReasoningValidationError(
-                "严格推理模型不允许自定义 top_p 参数",
+                "当前模型不支持自定义采样阈值（Top-P）",
             );
         }
         const maxTokens = requestConfig.maxTokens ??
@@ -334,9 +328,7 @@ export function mapReasoningTransport(
 
     const supported = getTransportSupportedLevels(transport, capability);
     if (!supported.includes(effort)) {
-        throw new ReasoningValidationError(
-            `传输适配器 "${transport.type}" 无法映射指定的推理强度 "${effort}"`,
-        );
+        throw new ReasoningValidationError("当前模型不支持所选的推理强度");
     }
 
     switch (transport.type) {
@@ -375,20 +367,18 @@ export function buildProviderGenerationParams(
         config.temperature !== undefined &&
         (config.temperature < 0 || config.temperature > 2)
     ) {
-        throw new ReasoningValidationError("temperature 必须在 0 到 2 之间");
+        throw new ReasoningValidationError("温度参数需在 0 到 2 之间");
     }
 
     if (config.topP !== undefined && (config.topP < 0 || config.topP > 1)) {
-        throw new ReasoningValidationError("topP 必须在 0 到 1 之间");
+        throw new ReasoningValidationError("采样阈值（Top-P）需在 0 到 1 之间");
     }
 
     if (
         config.maxTokens !== undefined &&
         (!Number.isInteger(config.maxTokens) || config.maxTokens <= 0)
     ) {
-        throw new ReasoningValidationError(
-            "maxTokens 必须是大于 0 的正整数",
-        );
+        throw new ReasoningValidationError("最大输出长度需为大于 0 的正整数");
     }
 
     validateReasoningEffort(config.reasoningEffort, capability);
@@ -397,13 +387,11 @@ export function buildProviderGenerationParams(
     // Explicit values must throw 4xx rather than being silently stripped.
     if (options?.isReasoningStrict) {
         if (config.temperature !== undefined) {
-            throw new ReasoningValidationError(
-                "严格推理模型不允许自定义 temperature 参数",
-            );
+            throw new ReasoningValidationError("当前模型不支持自定义温度参数");
         }
         if (config.topP !== undefined) {
             throw new ReasoningValidationError(
-                "严格推理模型不允许自定义 topP 参数",
+                "当前模型不支持自定义采样阈值（Top-P）",
             );
         }
     }

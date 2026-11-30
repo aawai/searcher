@@ -3,7 +3,6 @@ import {
     Dialog,
     DialogClose,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -11,11 +10,7 @@ import {
 import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/searcher/semantic.tsx";
 import type { AiMessageDto } from "./types.ts";
-import {
-    formatShortcut,
-    type ShortcutPlatform,
-    SHORTCUTS,
-} from "../shortcuts/shortcut-catalog.ts";
+import type { ShortcutPlatform } from "../shortcuts/shortcut-catalog.ts";
 
 interface ConversationSearchDialogProps {
     open: boolean;
@@ -30,7 +25,6 @@ export function ConversationSearchDialog({
     onOpenChange,
     messages,
     onSelectMessage,
-    platform,
 }: ConversationSearchDialogProps) {
     const [query, setQuery] = useState("");
 
@@ -48,25 +42,21 @@ export function ConversationSearchDialog({
             <DialogContent className="ask-search-dialog">
                 <DialogHeader>
                     <DialogTitle>对话内搜索</DialogTitle>
-                    <DialogDescription>
-                        快捷键：{" "}
-                        {formatShortcut(SHORTCUTS.askFind.binding, platform)}
-                    </DialogDescription>
                 </DialogHeader>
 
                 <SearchField
-                    placeholder="搜索本对话"
+                    placeholder="搜索当前对话"
                     value={query}
                     onValueChange={setQuery}
                     clearLabel="清空搜索"
                     autoFocus
                 />
 
-                <p className="ask-search-dialog__status">
-                    {trimmed
-                        ? `找到 ${results.length} 条匹配消息`
-                        : "请输入搜索词"}
-                </p>
+                {trimmed && results.length > 0 && (
+                    <p className="ask-search-dialog__status">
+                        找到 {results.length} 条匹配消息
+                    </p>
+                )}
 
                 <div className="ask-search-dialog__results">
                     {results.map((m) => {
@@ -91,7 +81,7 @@ export function ConversationSearchDialog({
                             >
                                 <span className="ask-search-result__meta">
                                     <span className="ask-search-result__role">
-                                        {m.role === "user" ? "你" : "AI 回复"}
+                                        {m.role === "user" ? "你" : "AI"}
                                     </span>
                                     <span>
                                         {new Date(m.createdAt)
@@ -106,7 +96,7 @@ export function ConversationSearchDialog({
                     })}
                     {trimmed && results.length === 0 && (
                         <div className="ask-search-dialog__empty">
-                            未找到包含 “{query}” 的消息
+                            未找到包含“{query}”的消息
                         </div>
                     )}
                 </div>

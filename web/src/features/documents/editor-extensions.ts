@@ -276,8 +276,12 @@ export function createDocumentImageNodeViewPlugin(
                 nodeViews: {
                     image: (node, view, getPos) =>
                         new DocumentImageView(
-                            node, view, getPos,
-                            typeof documentId === "function" ? documentId() : documentId,
+                            node,
+                            view,
+                            getPos,
+                            typeof documentId === "function"
+                                ? documentId()
+                                : documentId,
                         ),
                 },
             },
@@ -366,7 +370,7 @@ async function uploadAndInsertFile(
         return false;
     }
     if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
-        options.onError("图片大小不能超过 10MB");
+        options.onError("图片大小不能超过 10 MB");
         return false;
     }
 

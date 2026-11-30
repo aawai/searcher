@@ -36,9 +36,19 @@ const NumericQuery = v.pipe(
     Version,
 );
 const Title = v.nullable(
-    v.pipe(v.string(), v.maxLength(DOCUMENT_TITLE_MAX_LENGTH)),
+    v.pipe(
+        v.string("标题必须为字符串"),
+        v.maxLength(
+            DOCUMENT_TITLE_MAX_LENGTH,
+            `标题最多 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
+        ),
+    ),
 );
-const Integer = v.pipe(v.number(), v.integer(), v.safeInteger());
+const Integer = v.pipe(
+    v.number("参数必须为数字"),
+    v.integer("参数必须为整数"),
+    v.safeInteger("参数超出有效范围"),
+);
 const HOME_ORDER_MAX_ITEMS = 500;
 const HomeOrderIds = v.pipe(
     v.array(Id, "笔记 ID 列表必须是数组"),
@@ -52,14 +62,32 @@ const HomeOrderIds = v.pipe(
         "笔记 ID 不能重复",
     ),
 );
-const Body = v.pipe(v.string(), v.maxLength(DOCUMENT_BODY_MAX_LENGTH));
-const Name = v.pipe(v.string(), v.trim(), v.minLength(1, "笔记本名称不能为空"));
+const Body = v.pipe(
+    v.string("正文必须为字符串"),
+    v.maxLength(DOCUMENT_BODY_MAX_LENGTH, "笔记正文超出长度限制"),
+);
+const Name = v.pipe(
+    v.string("笔记本名称必须为字符串"),
+    v.trim(),
+    v.minLength(1, "笔记本名称不能为空"),
+);
 const Limit = v.optional(
-    v.pipe(NumericQuery, v.maxValue(DOCUMENT_PAGE_MAX_LIMIT)),
+    v.pipe(
+        NumericQuery,
+        v.maxValue(
+            DOCUMENT_PAGE_MAX_LIMIT,
+            `每页条数不能超过 ${DOCUMENT_PAGE_MAX_LIMIT}`,
+        ),
+    ),
     String(DOCUMENT_PAGE_DEFAULT_LIMIT),
 );
 const Cursor = v.optional(Id);
-const Margin = v.pipe(v.number(), v.finite(), v.minValue(5), v.maxValue(50));
+const Margin = v.pipe(
+    v.number("页边距必须为数字"),
+    v.finite("页边距必须为有效数值"),
+    v.minValue(5, "页边距需在 5–50 mm 之间"),
+    v.maxValue(50, "页边距需在 5–50 mm 之间"),
+);
 const pageQuery = { limit: query(Limit), cursor: query(Cursor) };
 const entityParam = { id: param(Id) };
 
@@ -149,7 +177,7 @@ export function registerDocumentsRoutes(
         (c, data) =>
             documentResponse(c, async () => {
                 if (data.scope === "notebook" && !data.notebookId) {
-                    return c.fail(400, "笔记本范围需要 notebookId");
+                    return c.fail(400, "请指定要查看的笔记本");
                 }
                 const scope: DocumentScope = data.scope === "notebook"
                     ? { type: "notebook", notebookId: data.notebookId! }
@@ -379,8 +407,15 @@ export function registerDocumentsRoutes(
         "/api/documents/:id/settings",
         validator({
             ...entityParam,
-            paperSize: json(v.picklist(["a4", "letter"])),
-            orientation: json(v.picklist(["portrait", "landscape"])),
+            paperSize: json(
+                v.picklist(["a4", "letter"], "纸张大小仅支持 A4 或 Letter"),
+            ),
+            orientation: json(
+                v.picklist(
+                    ["portrait", "landscape"],
+                    "纸张方向仅支持纵向或横向",
+                ),
+            ),
             marginTopMm: json(Margin),
             marginRightMm: json(Margin),
             marginBottomMm: json(Margin),
@@ -400,10 +435,10 @@ export function registerDocumentsRoutes(
                 const body = await c.req.parseBody();
                 const file = body.file;
                 if (!(file instanceof File)) {
-                    return c.fail(400, "需要上传 file");
+                    return c.fail(400, "请选择要上传的图片文件");
                 }
                 if (file.size > DOCUMENT_ASSET_MAX_BYTES) {
-                    return c.fail(400, "笔记图片超过 10 MiB 上限");
+                    return c.fail(400, "笔记图片超过 10 MB 上限");
                 }
                 return c.success(
                     await assets.upload(c.get("user").id, data.id, {

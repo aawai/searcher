@@ -437,9 +437,7 @@ export class PreferencesService {
                         !dock.systemOrder.every((id) => isValidDockSystemId(id))
                     ) {
                         throw new PreferencesValidationError(
-                            `任务栏入口已更新，请刷新页面后重试；系统入口必须完整包含且不重复: ${
-                                DOCK_SYSTEM_IDS.join(", ")
-                            }`,
+                            "任务栏入口配置已变更，请刷新页面后重试",
                         );
                     }
                     systemOrder = [...dock.systemOrder];

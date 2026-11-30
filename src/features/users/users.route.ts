@@ -18,7 +18,7 @@ const usernameRules = AUTH_CREDENTIAL_RULES.username;
 const passwordRules = AUTH_CREDENTIAL_RULES.password;
 const usernamePattern = new RegExp(AUTH_USERNAME_PATTERN);
 const usernameLengthMessage =
-    `用户名需为 ${usernameRules.minLength}–${usernameRules.maxLength} 位的字母、数字或下划线`;
+    `用户名须为 ${usernameRules.minLength}–${usernameRules.maxLength} 位字母、数字或下划线`;
 const passwordLengthMessage =
     `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
 const pageSchema = v.pipe(
@@ -33,7 +33,7 @@ const limitSchema = v.pipe(
     v.transform((value) => Math.min(50, Number(value))),
 );
 const filterSchema = v.optional(
-    v.picklist(["all", "admin", "disabled"]),
+    v.picklist(["all", "admin", "disabled"], "不支持的用户筛选条件"),
     "all",
 );
 
@@ -75,7 +75,7 @@ const passwordSchema = v.pipe(
     v.maxLength(passwordRules.maxLength, passwordLengthMessage),
 );
 
-const disabledSchema = v.boolean("disabled 必须是布尔值");
+const disabledSchema = v.boolean("禁用状态格式无效");
 
 const idParamSchema = v.pipe(
     v.string("用户 ID 必须是字符串"),
@@ -324,7 +324,7 @@ export function registerUserRoutes(
             const targetId = data.id;
 
             if (currentUser.id === targetId) {
-                return failResponse(c, 403, "禁止修改当前登录管理员的状态");
+                return failResponse(c, 403, "不能禁用当前登录的管理员账户");
             }
 
             const currentTime = now();
@@ -389,7 +389,7 @@ export function registerUserRoutes(
                 },
             });
 
-            return c.success(undefined, "用户状态已更新");
+            return c.success(undefined);
         },
     );
 
@@ -507,10 +507,7 @@ export function registerUserRoutes(
                 },
             });
 
-            return c.success(
-                undefined,
-                "密码已重置，已强制该用户下次登录修改密码，并撤销全部会话",
-            );
+            return c.success(undefined);
         },
     );
 
@@ -533,7 +530,7 @@ export function registerUserRoutes(
             const targetId = data.id;
 
             if (currentUser.id === targetId) {
-                return failResponse(c, 403, "禁止删除当前登录的管理员账户");
+                return failResponse(c, 403, "不能删除当前登录的管理员账户");
             }
 
             const targetUser = await store.run(async (db) => {
@@ -551,7 +548,7 @@ export function registerUserRoutes(
             }
 
             if (targetUser.role === "admin") {
-                return failResponse(c, 403, "禁止删除管理员账户");
+                return failResponse(c, 403, "不能删除管理员账户");
             }
 
             // Two-stage confirmation check
@@ -564,7 +561,8 @@ export function registerUserRoutes(
                 return c.json({
                     code: 400,
                     status: false,
-                    message: "请确认删除用户；该用户将无法登录，所有设备将退出",
+                    message:
+                        "请确认删除该用户，删除后该用户将无法登录并在所有设备退出",
                     data: {
                         requiresConfirmation: true,
                         userId: targetId,
@@ -603,7 +601,7 @@ export function registerUserRoutes(
                 },
             });
 
-            return c.success(undefined, "用户已删除，所有设备已退出");
+            return c.success(undefined);
         },
     );
 }

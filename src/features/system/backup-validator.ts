@@ -138,19 +138,19 @@ export function validateBackupConsistency(
         const bytes = files[payloadPath];
         if (bytes.length !== record.size) {
             throw new BackupValidationError(
-                `壁纸 ${record.id} 实际大小 (${bytes.length}) 与清单声明大小 (${record.size}) 不一致`,
+                `壁纸 ${record.id} 实际大小（${bytes.length}）与清单声明大小（${record.size}）不一致`,
             );
         }
 
         const raster = validateRasterMagicBytes(bytes);
         if (!raster.valid) {
             throw new BackupValidationError(
-                `壁纸 ${record.id} 文件内容不是合法的栅格图片: ${raster.reason}`,
+                `壁纸 ${record.id} 文件内容不是有效的图片：${raster.reason}`,
             );
         }
         if (raster.contentType !== record.contentType) {
             throw new BackupValidationError(
-                `壁纸 ${record.id} 实际内容类型 (${raster.contentType}) 与清单声明 (${record.contentType}) 不一致`,
+                `壁纸 ${record.id} 实际内容类型（${raster.contentType}）与清单声明（${record.contentType}）不一致`,
             );
         }
     }

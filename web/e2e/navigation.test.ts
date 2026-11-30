@@ -99,7 +99,7 @@ Deno.test("production navigation contracts", async (t) => {
                 const [path, heading] of [
                     ["/settings", "搜索"],
                     ["/settings/appearance", "外观"],
-                    ["/settings/ai", "AI 问答"],
+                    ["/settings/ai", "AI 设置"],
                     ["/settings/data", "数据与同步"],
                     ["/settings/shortcuts", "快捷键"],
                 ]
@@ -139,7 +139,7 @@ Deno.test("production navigation contracts", async (t) => {
             await search.fill("/settings");
             await page.getByRole("option", { name: /打开设置/ }).click();
             await page.waitForURL(origin + "/settings");
-            for (const label of ["外观", "AI 问答", "数据与同步", "快捷键"]) {
+            for (const label of ["外观", "AI 设置", "数据与同步", "快捷键"]) {
                 await page.getByRole("navigation", { name: "设置分类" })
                     .getByRole("link", { name: label, exact: true })
                     .click();
@@ -281,7 +281,7 @@ Deno.test("production navigation contracts", async (t) => {
         "register after a guest CTA retains destination through auth mode switching",
         async () => {
             await visit("/trash?filter=documents");
-            await page.getByRole("link", { name: "请先登录", exact: true })
+            await page.getByRole("link", { name: "前往登录", exact: true })
                 .click();
             await page.getByRole("link", { name: "注册", exact: true })
                 .click();
@@ -366,7 +366,7 @@ Deno.test("production navigation contracts", async (t) => {
             await context.clearCookies();
             const settingsNav = await openSettings(page);
             await settingsNav.getByRole("link", {
-                name: "AI 问答",
+                name: "AI 设置",
                 exact: true,
             }).click();
             await page.getByRole("link", { name: "登录", exact: true })
@@ -385,9 +385,9 @@ Deno.test("production navigation contracts", async (t) => {
         "login restores ask, trash and account queries; direct and external next return home",
         async () => {
             for (
-                const [path, label] of [["/ask?q=foo", "登录后提问"], [
+                const [path, label] of [["/ask?q=foo", "去登录"], [
                     "/trash?filter=documents",
-                    "请先登录",
+                    "前往登录",
                 ], ["/account?section=password", "前往登录"]]
             ) {
                 await context.clearCookies();
@@ -480,7 +480,7 @@ Deno.test("production navigation contracts", async (t) => {
                 "账户与安全",
                 "搜索",
                 "外观",
-                "AI 问答",
+                "AI 设置",
                 "数据与同步",
                 "快捷键",
             ];

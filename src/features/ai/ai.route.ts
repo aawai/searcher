@@ -105,7 +105,7 @@ const RenameConversationSchema = v.object({
         v.string("标题必须为字符串"),
         v.trim(),
         v.minLength(1, "标题不能为空"),
-        v.maxLength(200, "标题最多200个字符"),
+        v.maxLength(200, "标题最多 200 个字符"),
     ),
 });
 
@@ -228,7 +228,7 @@ export function registerAiRoutes(
                     body,
                     isAdmin,
                 );
-                return c.success(provider, "Provider 创建成功");
+                return c.success(provider);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -272,7 +272,7 @@ export function registerAiRoutes(
                     body,
                     isAdmin,
                 );
-                return c.success(provider, "Provider 更新成功");
+                return c.success(provider);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -298,7 +298,7 @@ export function registerAiRoutes(
             const providerId = data.id;
             try {
                 await service.deleteProvider(user.id, providerId, isAdmin);
-                return c.success(null, "Provider 删除成功");
+                return c.success(null);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -328,7 +328,7 @@ export function registerAiRoutes(
                     providerId,
                     isAdmin,
                 );
-                return c.success(models, "模型列表刷新成功");
+                return c.success(models);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -387,7 +387,7 @@ export function registerAiRoutes(
                     body,
                     isAdmin,
                 );
-                return c.success(updated, "模型配置更新成功");
+                return c.success(updated);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -461,7 +461,7 @@ export function registerAiRoutes(
                         systemInstruction: data.systemInstruction,
                     },
                 );
-                return c.success(updated, "对话设置更新成功");
+                return c.success(updated);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -486,7 +486,7 @@ export function registerAiRoutes(
             const conversationId = data.id;
             try {
                 await service.deleteConversation(user.id, conversationId);
-                return c.success(null, "对话已删除");
+                return c.success(null);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -514,7 +514,7 @@ export function registerAiRoutes(
                     user.id,
                     conversationId,
                 );
-                return c.success(restored, "对话已恢复");
+                return c.success(restored);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -619,7 +619,7 @@ export function registerAiRoutes(
                 return c.fail(404, "附件不存在");
             }
             if (blob.userId !== user.id && user.role !== "admin") {
-                return c.fail(403, "无权访问此附件");
+                return c.fail(404, "附件不存在");
             }
             const commaIndex = blob.data.indexOf(",");
             const base64Str = commaIndex >= 0
@@ -700,7 +700,7 @@ export function registerAiRoutes(
                     conversationId,
                     c.req.header("X-Searcher-Temporary-Lease"),
                 );
-                return c.success(null, "临时会话释放请求已处理");
+                return c.success(null);
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
@@ -757,7 +757,7 @@ export function registerAiRoutes(
                     if (hasImages && !model.supportsVision) {
                         return c.fail(
                             STATUS_CODE.BadRequest,
-                            "当前模型不支持图片多模态分析",
+                            "当前模型不支持识别图片",
                         );
                     }
                 }
@@ -786,7 +786,7 @@ export function registerAiRoutes(
                     !supportedLevels.includes(body.reasoningEffort)
                 ) {
                     throw new ReasoningValidationError(
-                        `传输适配器 "${transport.type}" 无法映射指定的推理强度 "${body.reasoningEffort}"`,
+                        "当前模型不支持所选的推理强度",
                     );
                 }
                 const effectiveEffort = resolveEffectiveReasoningEffort({
@@ -912,15 +912,15 @@ export function registerAiRoutes(
                 }
                 if (err instanceof OpenAIClientError) {
                     const message = err.statusCode === 429
-                        ? "图像服务商请求过于频繁，请稍后重试。"
+                        ? "图像服务商请求过于频繁，请稍后重试"
                         : err.statusCode === 401 || err.statusCode === 403
-                        ? "图像服务商拒绝了请求，请检查服务商配置。"
+                        ? "图像服务商拒绝了请求，请检查服务商配置"
                         : (err.statusCode === 404 || err.statusCode === 405 ||
                                 err.statusCode === 501) &&
                                 data.referenceIconAssetId &&
                                 data.imageProtocol === "openai"
-                        ? "当前 OpenAI 图像服务商不支持参考图编辑接口（/images/edits），请关闭“基于当前图标美化”或切换 Gemini 原生协议。"
-                        : "图标生成失败，请检查服务商配置后重试。";
+                        ? "当前 OpenAI 图像服务商不支持参考图编辑，请关闭“基于当前图标美化”或切换 Gemini 原生协议"
+                        : "图标生成失败，请检查服务商配置后重试";
                     return c.fail(400, message);
                 }
                 throw err;

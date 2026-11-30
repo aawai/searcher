@@ -109,7 +109,7 @@ Deno.test("Attachments: validateAttachments rejects image larger than 5 MiB", ()
                 },
             ]),
         AttachmentValidationError,
-        "图片附件 big.png 大小超过 5 MiB 上限",
+        "图片附件 big.png 大小超过 5 MB 上限",
     );
 });
 
@@ -128,7 +128,7 @@ Deno.test("Attachments: validateAttachments rejects mismatched declared vs detec
                 },
             ]),
         AttachmentValidationError,
-        "与声明格式 (image/jpeg) 不符",
+        "的文件内容与类型不符",
     );
 });
 
@@ -163,7 +163,7 @@ Deno.test("Attachments: validateAttachments rejects text larger than 1 MiB", () 
                 },
             ]),
         AttachmentValidationError,
-        "文本附件 huge.txt 大小超过 1 MiB 上限",
+        "文本附件 huge.txt 大小超过 1 MB 上限",
     );
 });
 

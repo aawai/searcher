@@ -23,7 +23,7 @@ const AssistantMarkdown = lazy(() =>
 );
 
 const STATUS_LABEL = {
-    pending: "正在查找笔记并生成回答",
+    pending: "正在生成回答",
     streaming: "正在生成回答",
     done: "回答完成",
     interrupted: "回答已中断",

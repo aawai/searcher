@@ -267,7 +267,7 @@ Deno.test("dock preferences: legacy data is read lazily, rejects old snapshots, 
         assertEquals(oldPatch.status, 400);
         assertEquals(
             (await oldPatch.json() as Envelope<never>).message,
-            "任务栏入口已更新，请刷新页面后重试；系统入口必须完整包含且不重复: home, apps, notes, ai, settings, trash",
+            "任务栏入口配置已变更，请刷新页面后重试",
         );
         assertEquals(await readStored(), before);
 

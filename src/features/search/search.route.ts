@@ -17,27 +17,27 @@ import { PersonalSearchService } from "./personal.ts";
 
 const EngineSchema = v.picklist(
     ["google", "bing", "baidu", "duckduckgo"],
-    "搜索引擎必须为 google, bing, baidu 或 duckduckgo",
+    "不支持的搜索引擎",
 );
 
 const SuggestionQuerySchema = v.pipe(
     v.string("查询关键词必须为字符串"),
     v.trim(),
     v.minLength(1, "查询关键词不能为空"),
-    v.maxLength(200, "查询关键词最多200字符"),
+    v.maxLength(200, "查询关键词最多 200 个字符"),
 );
 
 const SuggestionLanguageSchema = v.pipe(
     v.string("联想语言必须为字符串"),
     v.minLength(1, "联想语言不能为空"),
-    v.maxLength(64, "联想语言最多64字符"),
+    v.maxLength(64, "联想语言最多 64 个字符"),
     v.check((language) => {
         try {
             return Intl.getCanonicalLocales(language).length === 1;
         } catch {
             return false;
         }
-    }, "联想语言必须为有效的 BCP 47 语言标签"),
+    }, "语言设置格式无效"),
     v.transform((language) => Intl.getCanonicalLocales(language)[0]),
 );
 
@@ -46,18 +46,18 @@ const PersonalQuerySchema = v.pipe(
     v.trim(),
     v.maxLength(
         PERSONAL_SEARCH_QUERY_MAX_LENGTH,
-        `查询关键词最多${PERSONAL_SEARCH_QUERY_MAX_LENGTH}字符`,
+        `查询关键词最多 ${PERSONAL_SEARCH_QUERY_MAX_LENGTH} 个字符`,
     ),
 );
 
 const PersonalLimitSchema = v.optional(
     v.pipe(
-        v.string("limit 必须为整数"),
-        v.regex(/^[1-9]\d*$/, "limit 必须为正整数"),
+        v.string("返回条数必须为整数"),
+        v.regex(/^[1-9]\d*$/, "返回条数必须为正整数"),
         v.transform(Number),
         v.maxValue(
             PERSONAL_SEARCH_MAX_LIMIT,
-            `limit 不能超过 ${PERSONAL_SEARCH_MAX_LIMIT}`,
+            `返回条数不能超过 ${PERSONAL_SEARCH_MAX_LIMIT}`,
         ),
     ),
 );
@@ -67,7 +67,7 @@ const RecordHistorySchema = v.object({
         v.string("搜索关键词必须为字符串"),
         v.trim(),
         v.minLength(1, "搜索关键词不能为空"),
-        v.maxLength(200, "搜索关键词最多200字符"),
+        v.maxLength(200, "搜索关键词最多 200 个字符"),
     ),
     engineId: EngineSchema,
 });

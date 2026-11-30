@@ -616,7 +616,7 @@ export function createDocumentSession(
                         if (appliedServer === null) {
                             snapshot = {
                                 ...snapshot,
-                                error: "笔记已在别处修改",
+                                error: "笔记已在其他位置更新",
                             };
                             options.onTaskConflict?.(serverDoc);
                         } else if (offerDraft !== null) {
@@ -1222,7 +1222,7 @@ export function createDocumentSession(
                         ...snapshot,
                         conflict: conflictDoc,
                         saveStatus: "conflict",
-                        error: err.message || "恢复历史版本冲突",
+                        error: err.message || "版本冲突，无法恢复历史版本",
                     };
                     await persistDraftToStorage(
                         snapshot.title,

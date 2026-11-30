@@ -598,7 +598,7 @@ export function SearcherSearchInput(
                                     <Search size="1em" className="icon-lg" />
                                 </Button>
                             </TooltipTrigger>
-                            <TooltipContent>搜索（Enter）</TooltipContent>
+                            <TooltipContent>搜索</TooltipContent>
                         </Tooltip>
                     </div>
                 </form>

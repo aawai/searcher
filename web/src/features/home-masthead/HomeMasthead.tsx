@@ -486,7 +486,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             variant="ghost"
             size="icon"
             className="home-masthead__side-collapse"
-            aria-label="收起首页刊头"
+            aria-label="收起今日概览"
             aria-expanded="true"
             onClick={handleSideCollapse}
         >
@@ -692,7 +692,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
         return (
             <section
                 className="home-masthead"
-                aria-label="首页刊头"
+                aria-label="今日概览"
                 {...focusContainer}
                 data-mode="side"
                 data-side={placement.side}
@@ -831,12 +831,12 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             })
             : undefined;
     const peekLabel = peekTaskCount > 0
-        ? `展开首页刊头，${peekTaskCount} 项待办`
-        : "展开首页刊头";
+        ? `展开今日概览，${peekTaskCount} 项待办`
+        : "展开今日概览";
     return (
         <section
             className="home-masthead"
-            aria-label="首页刊头"
+            aria-label="今日概览"
             {...focusContainer}
             data-mode="narrow"
             data-collapsed={effectiveCollapsed ? "true" : "false"}
@@ -868,7 +868,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                             size="sm"
                             className="home-masthead__collapse"
                             aria-expanded={!effectiveCollapsed}
-                            aria-label="收起首页刊头"
+                            aria-label="收起今日概览"
                             onClick={() => {
                                 focusPeekOnCollapse.current = true;
                                 setCollapsed(true);

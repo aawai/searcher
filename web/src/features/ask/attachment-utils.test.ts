@@ -6,7 +6,7 @@ Deno.test("attachment-utils: rejects image if vision not supported", () => {
     const result = validateAttachmentFile(file, 0, false);
     assertEquals(result.valid, false);
     if (!result.valid) {
-        assertEquals(result.reason.includes("不支持视觉"), true);
+        assertEquals(result.reason.includes("不支持图片"), true);
     }
 });
 
@@ -25,7 +25,7 @@ Deno.test("attachment-utils: rejects image if over 5MiB", () => {
     const result = validateAttachmentFile(file, 0, true);
     assertEquals(result.valid, false);
     if (!result.valid) {
-        assertEquals(result.reason.includes("5 MiB"), true);
+        assertEquals(result.reason.includes("5 MB"), true);
     }
 });
 

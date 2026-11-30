@@ -266,7 +266,7 @@ export function useDocumentActions({
                         <DialogHeader>
                             <DialogTitle>重命名笔记</DialogTitle>
                             <DialogDescription>
-                                留空时使用正文中第一个可读标题或段落；没有可用内容时显示“无标题笔记”。
+                                留空将自动取正文首行作为标题。
                             </DialogDescription>
                         </DialogHeader>
 
@@ -349,7 +349,7 @@ export function useDocumentActions({
                         >
                             <Select
                                 items={{
-                                    "": "根目录",
+                                    "": "顶层",
                                     ...Object.fromEntries(
                                         notebooks.map((nb) => [nb.id, nb.name]),
                                     ),
@@ -369,7 +369,7 @@ export function useDocumentActions({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="">根目录</SelectItem>
+                                    <SelectItem value="">顶层</SelectItem>
                                     {notebooks.map((nb) => (
                                         <SelectItem key={nb.id} value={nb.id}>
                                             {nb.name}
@@ -393,7 +393,7 @@ export function useDocumentActions({
                                 variant="default"
                                 disabled={isMoving}
                             >
-                                {isMoving ? "移动中…" : "确认移动"}
+                                {isMoving ? "移动中…" : "移动"}
                             </Button>
                         </DialogFooter>
                     </form>
@@ -436,7 +436,7 @@ export function useDocumentActions({
                                 void handleTrashConfirm();
                             }}
                         >
-                            {isTrashing ? "正在移至回收站…" : "移至回收站"}
+                            {isTrashing ? "移入中…" : "移至回收站"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
@@ -449,10 +449,7 @@ export function useDocumentActions({
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>操作失败</DialogTitle>
-                        <DialogDescription>
-                            无法更新笔记。
-                        </DialogDescription>
+                        <DialogTitle>更新笔记失败</DialogTitle>
                     </DialogHeader>
 
                     <StatusBanner

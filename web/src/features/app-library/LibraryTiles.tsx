@@ -193,8 +193,12 @@ export function FolderTile({
                                 key={app.id}
                                 type="button"
                                 className="launcher-folder-mini"
-                                title={`打开 ${app.name}`}
-                                aria-label={`打开 ${app.name}`}
+                                title={managing
+                                    ? `编辑 ${app.name}`
+                                    : `打开 ${app.name}`}
+                                aria-label={managing
+                                    ? `编辑 ${app.name}`
+                                    : `打开 ${app.name}`}
                                 onPointerDown={(event) => {
                                     touchPress.current =
                                         event.pointerType === "touch";
@@ -267,7 +271,7 @@ export function FolderTile({
                         className="icon-sm"
                         aria-hidden="true"
                     />
-                    <span>打开文件夹</span>
+                    <span>打开</span>
                 </ContextMenuItem>
                 {actions.onSetGroupHomeFixed &&
                     (actions.homeSurface !== "home" ||
@@ -324,7 +328,7 @@ export function FolderTile({
                                 aria-hidden="true"
                             />
                         )}
-                    <span>显示为{large ? "小" : "大"}文件夹</span>
+                    <span>切换为{large ? "小" : "大"}文件夹</span>
                 </ContextMenuItem>
                 <ContextMenuItem
                     onClick={() => actions.onRenameFolder(tile.group)}

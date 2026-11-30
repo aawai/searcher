@@ -109,7 +109,7 @@ function describeConfigImport(preview: ConfigImportPreviewDto): string {
     ];
     if (preview.skippedProvidersCount > 0) {
         sentences.push(
-            `同名的个人服务商 ${preview.skippedProvidersCount} 个保持不变。`,
+            `${preview.skippedProvidersCount} 个同名个人服务商保持不变。`,
         );
     }
     if (providersTouched) sentences.push("文件中未列出的服务商保持不变。");
@@ -223,7 +223,7 @@ export function AdminBackupRestore() {
             const keyNote = res.createdProvidersCount > 0
                 ? "新服务商默认禁用，在 AI 设置中配置 API Key 后启用。"
                 : "";
-            setConfigSuccess(`已导入「${pendingImport.fileName}」。${keyNote}`);
+            setConfigSuccess(`已导入“${pendingImport.fileName}”。${keyNote}`);
             setPendingImport(null);
         } catch (err) {
             setConfigError(errorMessage(err));
@@ -335,7 +335,7 @@ export function AdminBackupRestore() {
             }>("/api/admin/backup/restore", { method: "POST", body: formData });
             setRestoreWarnings(restored.warnings);
             setRestoreSuccess(
-                "备份已还原，还原前快照已保存。重新加载页面后生效；若被登出，需重新登录。",
+                "备份已还原（已保留还原前快照），重新加载页面后生效；如登录已失效，请重新登录。",
             );
             setRestoreModalOpen(false);
         } catch (err) {
@@ -348,10 +348,7 @@ export function AdminBackupRestore() {
 
     return (
         <div className="admin-ops-section">
-            <AdminPanelHeader
-                title="备份"
-                description="导出完整实例快照、执行校验还原，或迁移轻量系统配置"
-            />
+            <AdminPanelHeader title="备份" />
 
             <div className="admin-backup-grid">
                 <section
@@ -375,17 +372,10 @@ export function AdminBackupRestore() {
                                     下载完整备份
                                 </h3>
                                 <p className="admin-ops-card-desc">
-                                    导出一致性实例快照（ZIP），不中断当前服务
+                                    导出完整 ZIP 备份，不中断当前服务
                                 </p>
                             </div>
                         </div>
-                        <span className="admin-pill" data-tone="success">
-                            <span
-                                className="admin-pill-dot"
-                                aria-hidden="true"
-                            />
-                            <span>安全只读</span>
-                        </span>
                     </header>
 
                     <div className="admin-ops-card-body admin-ops-card-body--padded">
@@ -397,7 +387,7 @@ export function AdminBackupRestore() {
                                 />
                                 <div className="admin-ops-check-text">
                                     <span className="admin-ops-check-label">
-                                        SQLite 数据库
+                                        用户与工作区数据
                                     </span>
                                     <span className="admin-ops-check-meta">
                                         用户账户、应用、笔记、AI 配置与审计记录
@@ -425,7 +415,7 @@ export function AdminBackupRestore() {
                                 />
                                 <div className="admin-ops-check-text">
                                     <span className="admin-ops-check-label">
-                                        壁纸与图标资产
+                                        壁纸与图标文件
                                     </span>
                                     <span className="admin-ops-check-meta">
                                         本地存储的壁纸原图与应用图标文件
@@ -441,8 +431,8 @@ export function AdminBackupRestore() {
                             />
                             <span>
                                 备份不含 <code>ENCRYPTION_KEY</code>
-                                。跨部署恢复时须提供原实例密钥，否则既有 AI
-                                服务商 API Key 无法解密。
+                                ，跨部署还原时须使用相同的加密密钥，否则已保存的
+                                AI 服务商 API Key 无法解密。
                             </span>
                         </div>
 
@@ -484,7 +474,7 @@ export function AdminBackupRestore() {
                                     从备份还原
                                 </h3>
                                 <p className="admin-ops-card-desc">
-                                    校验完整性后覆盖当前数据库与资产
+                                    校验备份后覆盖当前数据与壁纸、图标文件
                                 </p>
                             </div>
                         </div>
@@ -493,7 +483,7 @@ export function AdminBackupRestore() {
                                 className="admin-pill-dot"
                                 aria-hidden="true"
                             />
-                            <span>高风险覆盖操作</span>
+                            <span>覆盖当前数据</span>
                         </span>
                     </header>
 
@@ -537,7 +527,7 @@ export function AdminBackupRestore() {
                                         : "2"}
                                 </span>
                                 <span className="admin-ops-step-label">
-                                    预检校验
+                                    校验备份
                                 </span>
                             </li>
                             <li
@@ -600,8 +590,8 @@ export function AdminBackupRestore() {
                                         拖入 ZIP 备份文件，或点击选择
                                     </p>
                                     <p className="admin-ops-dropzone-hint">
-                                        支持 Searcher 导出的 .zip 快照（上限 50
-                                        MiB）
+                                        支持 Searcher 导出的 ZIP 备份（最大 50
+                                        MB）
                                     </p>
                                     <Button
                                         type="button"
@@ -663,7 +653,7 @@ export function AdminBackupRestore() {
                                 tone="error"
                                 density="compact"
                             >
-                                预检失败：{validationError}
+                                校验失败：{validationError}
                             </StatusBanner>
                         )}
 
@@ -680,7 +670,7 @@ export function AdminBackupRestore() {
                                 >
                                     <FileCheck size="1em" aria-hidden="true" />
                                     <span>
-                                        {validating ? "正在验证…" : "预检备份"}
+                                        {validating ? "校验中…" : "校验备份"}
                                     </span>
                                 </Button>
                             </div>
@@ -697,7 +687,7 @@ export function AdminBackupRestore() {
                                         aria-hidden="true"
                                     />
                                     <span>
-                                        校验通过 · 数据库完整性与资产检查正常
+                                        校验通过，备份文件完整可用
                                     </span>
                                 </div>
 
@@ -763,7 +753,7 @@ export function AdminBackupRestore() {
                                             aria-hidden="true"
                                         />
                                         <span>
-                                            还原前会自动保存当前实例快照，失败时尝试回滚。
+                                            还原前会自动保存当前数据快照，失败时尝试回滚。
                                         </span>
                                     </p>
 
@@ -807,8 +797,8 @@ export function AdminBackupRestore() {
                                             />
                                             <span>
                                                 {restoring
-                                                    ? "正在还原…"
-                                                    : "还原此备份…"}
+                                                    ? "还原中…"
+                                                    : "还原此备份"}
                                             </span>
                                         </Button>
 
@@ -856,7 +846,7 @@ export function AdminBackupRestore() {
                             </h3>
                             <p className="admin-ops-card-desc">
                                 仅包含系统设置与系统级 AI
-                                服务商结构，不含用户数据与 API Key
+                                服务商配置，不含用户数据与 API Key
                             </p>
                         </div>
                     </div>
@@ -887,8 +877,7 @@ export function AdminBackupRestore() {
                             导出配置
                         </h4>
                         <p className="admin-ops-config-pane-desc">
-                            生成轻量 JSON
-                            文件，适合版本记录或将当前系统策略快速复制到新实例。
+                            导出当前系统策略与 AI 配置，便于归档或迁移到新实例。
                         </p>
                         <div className="admin-ops-action-row">
                             <Button
@@ -911,7 +900,7 @@ export function AdminBackupRestore() {
                             导入配置
                         </h4>
                         <p className="admin-ops-config-pane-desc">
-                            选择配置文件后会先执行差异预览，确认将影响的设置与服务商后再写入。
+                            选择文件后会先预览变更内容，确认后再应用。
                         </p>
                         <div className="admin-ops-action-row">
                             <input
@@ -937,7 +926,7 @@ export function AdminBackupRestore() {
                             >
                                 <Upload size="1em" aria-hidden="true" />
                                 <span>
-                                    {configBusy ? "正在读取…" : "导入 JSON"}
+                                    {configBusy ? "读取中…" : "导入 JSON"}
                                 </span>
                             </Button>
                             {configFileName && !pendingImport && (
@@ -962,7 +951,7 @@ export function AdminBackupRestore() {
                 <AlertDialogContent finalFocus={configTriggerRef}>
                     <AlertDialogHeader>
                         <AlertDialogTitle>
-                            导入「{pendingImport?.fileName}」？
+                            导入“{pendingImport?.fileName}”？
                         </AlertDialogTitle>
                         <AlertDialogDescription>
                             {pendingImport &&
@@ -979,7 +968,7 @@ export function AdminBackupRestore() {
                             disabled={configBusy}
                             onClick={handleConfirmImport}
                         >
-                            {configBusy ? "正在导入…" : "导入"}
+                            {configBusy ? "导入中…" : "导入"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
@@ -995,8 +984,8 @@ export function AdminBackupRestore() {
                     <AlertDialogHeader>
                         <AlertDialogTitle>还原此备份？</AlertDialogTitle>
                         <AlertDialogDescription>
-                            将用「{selectedZipFile
-                                ?.name}」覆盖当前的数据库、系统设置、图标和壁纸。
+                            将用“{selectedZipFile
+                                ?.name}”覆盖当前的数据库、系统设置、图标和壁纸。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -1008,7 +997,7 @@ export function AdminBackupRestore() {
                             disabled={restoring}
                             onClick={handleExecuteRestore}
                         >
-                            {restoring ? "正在还原…" : "还原备份"}
+                            {restoring ? "还原中…" : "还原备份"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>

@@ -486,7 +486,7 @@ Deno.test("Config Import: fails closed when ENCRYPTION_KEY missing without parti
         await assertRejects(
             () => service.importConfig(configWithProviders),
             Error,
-            "AI Provider 加密密钥未配置",
+            "服务器未配置加密密钥，请联系管理员处理",
         );
 
         // 设置未被部分应用，保持初始状态

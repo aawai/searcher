@@ -44,15 +44,15 @@ export function validateAttachmentFile(
         if (!supportsVision) {
             return {
                 valid: false,
-                reason: "当前模型不支持视觉输入 (Vision)，请选择支持视觉的模型",
+                reason: "当前模型不支持图片，请切换支持图片的模型",
             };
         }
         if (file.size > ATTACHMENT_LIMITS.maxImageSize) {
             return {
                 valid: false,
-                reason: `图片大小不能超过 5 MiB (当前 ${
+                reason: `图片大小不能超过 5 MB（当前 ${
                     (file.size / 1024 / 1024).toFixed(1)
-                } MiB)`,
+                } MB）`,
             };
         }
         return { valid: true, type: "image" };
@@ -62,9 +62,9 @@ export function validateAttachmentFile(
         if (file.size > ATTACHMENT_LIMITS.maxTextSize) {
             return {
                 valid: false,
-                reason: `文本文件大小不能超过 1 MiB (当前 ${
+                reason: `文本文件大小不能超过 1 MB（当前 ${
                     (file.size / 1024 / 1024).toFixed(1)
-                } MiB)`,
+                } MB）`,
             };
         }
         return { valid: true, type: "text" };
@@ -72,9 +72,9 @@ export function validateAttachmentFile(
 
     return {
         valid: false,
-        reason: `不支持的文件类型: ${
-            mime || file.name
-        }。支持图片 (PNG/JPEG/WebP) 和文本 (TXT/MD/CSV/JSON)`,
+        reason: `不支持该文件格式（${
+            file.name || mime
+        }），仅支持 PNG/JPEG/WebP 图片和 TXT/MD/CSV/JSON 文本`,
     };
 }
 

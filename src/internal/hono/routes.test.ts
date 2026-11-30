@@ -208,7 +208,7 @@ Deno.test("Routes 将 Hono 与普通异常交给全局 error handler", async () 
     assertEquals(errorResponseResult.status, 500);
     assertEquals(await errorResponseResult.json(), {
         code: 500,
-        message: "Internal Server Error",
+        message: "服务器内部错误，请稍后重试",
         status: false,
     });
 });

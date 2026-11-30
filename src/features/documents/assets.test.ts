@@ -293,7 +293,7 @@ Deno.test({
                         originalName: "fake.png",
                     }),
                 DocumentValidationError,
-                "图片内容与声明的 MIME 类型不符",
+                "图片文件内容与文件类型不符，请重新选择有效图片",
             );
 
             // 4. SVG (XML text) rejected
@@ -375,7 +375,7 @@ Deno.test({
                         originalName: "empty.png",
                     }),
                 DocumentValidationError,
-                "图片大小必须在 1 字节至 10 MiB 之间",
+                "笔记图片不能为空",
             );
 
             // 2. Exactly 10 MiB (10485760 bytes) with PNG header allowed
@@ -401,7 +401,7 @@ Deno.test({
                         originalName: "too-large.png",
                     }),
                 DocumentValidationError,
-                "图片大小必须在 1 字节至 10 MiB 之间",
+                "笔记图片大小不能超过 10 MB",
             );
         } finally {
             await store.close();
@@ -482,14 +482,14 @@ And plain text: See asset://${assetCode.assetId} for details.
             await assertRejects(
                 () => service.delete("user-1", "doc-ref", assetInline.assetId),
                 DocumentValidationError,
-                "无法删除正在被笔记引用的资产",
+                "该图片正在被笔记引用，无法删除",
             );
 
             // 2. Deleting assetDef is rejected with DocumentValidationError
             await assertRejects(
                 () => service.delete("user-1", "doc-ref", assetDef.assetId),
                 DocumentValidationError,
-                "无法删除正在被笔记引用的资产",
+                "该图片正在被笔记引用，无法删除",
             );
 
             // 3. Deleting assetCode SUCCEEDS because it is only in code / text, not an image reference!
