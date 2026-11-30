@@ -108,21 +108,21 @@ function getCapabilitySourceLabel(source: string | undefined): string {
 function getReasoningEffortLabel(effort: ReasoningEffort): string {
     switch (effort) {
         case "none":
-            return "无 / 关闭 (none)";
+            return "关闭";
         case "minimal":
-            return "最低 (minimal)";
+            return "极低";
         case "low":
-            return "快速 (low)";
+            return "低";
         case "medium":
-            return "标准 (medium)";
+            return "中";
         case "high":
-            return "深入 (high)";
+            return "高";
         case "xhigh":
-            return "极深 (xhigh)";
+            return "极高";
         case "max":
-            return "最大 (max)";
+            return "最高";
         case "auto":
-            return "自动 (auto)";
+            return "自动";
         default:
             return effort;
     }
@@ -132,18 +132,24 @@ function describeReasoning(
     cap: ReasoningCapability,
 ): { label: string; title: string } {
     if (cap.status === "supported") {
-        const levels = cap.levels.length > 0 ? cap.levels.join("/") : "支持";
+        const levels = cap.levels.length > 0
+            ? cap.levels.map(getReasoningEffortLabel).join("/")
+            : "支持";
         return {
-            label: `推理 ${levels}${cap.source === "manual" ? "（手动）" : ""}`,
+            label: `推理：${levels}${
+                cap.source === "manual" ? "（手动）" : ""
+            }`,
             title: `来源：${getCapabilitySourceLabel(cap.source)}，默认强度：${
-                cap.defaultLevel ?? "无"
+                cap.defaultLevel
+                    ? getReasoningEffortLabel(cap.defaultLevel)
+                    : "无"
             }`,
         };
     }
     if (cap.status === "unsupported") {
         return { label: "无推理", title: "该模型不支持推理或已手动关闭" };
     }
-    return { label: "推理未知", title: "服务商未声明推理支持状态" };
+    return { label: "未识别推理能力", title: "服务商未声明推理支持状态" };
 }
 
 function isModelUsable(model: AiModelDto): boolean {
@@ -419,7 +425,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             }
             setConfiguringModel(null);
             setModelConfigError("");
-            setStatus("已恢复该模型的自动发现能力");
+            setStatus("已恢复该模型的自动识别配置");
         } finally {
             setWorking(false);
         }
@@ -456,7 +462,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             setApiKey("");
             setIsModalOpen(false);
             setProviderFormError("");
-            setStatus(editing ? "服务商配置已保存" : "服务商和模型已同步");
+            setStatus(editing ? "服务商配置已保存" : "已添加服务商并同步模型");
         } catch (e) {
             setProviderFormError(errorMessage(e));
         } finally {
@@ -499,7 +505,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             : { enabled: checked };
         const result = await changeModel(model.id, patch);
         if (result.ok && !checked && wasDefault) {
-            setStatus("已停用原默认模型，本服务商默认标记已清除");
+            setStatus("已停用该模型，并取消其默认设置");
         }
     }
 
@@ -512,7 +518,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             visibleToUsers: checked,
         });
         if (result.ok && !checked && wasDefault) {
-            setStatus("已取消该模型的用户可见状态，本服务商默认标记已清除");
+            setStatus("已对用户隐藏该模型，并取消其默认设置");
         }
     }
 
@@ -674,7 +680,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     onClick={openAdd}
                 >
                     <Plus size="1em" className="icon-sm" aria-hidden="true" />
-                    <span>添加 AI 服务商</span>
+                    <span>添加服务商</span>
                 </Button>
             </header>
 
@@ -782,7 +788,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                             model.enabled &&
                                             !model.visibleToUsers && (
                                             <Badge variant="secondary">
-                                                未对用户开放
+                                                仅管理员可见
                                             </Badge>
                                         )}
                                     </div>
@@ -842,7 +848,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                         className="ai-model-default-radio"
                                         aria-label={`设为本服务商默认 ${model.displayName}`}
                                     >
-                                        默认（本服务商）
+                                        默认
                                     </RadioGroupItem>
                                     <Button
                                         type="button"
@@ -1010,7 +1016,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 {!provider.enabled && (
                                     <div className="ai-provider-disabled-banner">
                                         <span>
-                                            该服务商已禁用，旗下模型暂不可用于对话。
+                                            该服务商已禁用，其模型暂不可用
                                         </span>
                                         {manageable && (
                                             <div className="ai-provider-disabled-banner-actions">
@@ -1022,7 +1028,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                                     onClick={() =>
                                                         openEdit(provider)}
                                                 >
-                                                    编辑并配置
+                                                    编辑
                                                 </Button>
                                                 <Button
                                                     type="button"
@@ -1034,7 +1040,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                                             provider,
                                                         )}
                                                 >
-                                                    立即启用
+                                                    启用
                                                 </Button>
                                             </div>
                                         )}
@@ -1186,9 +1192,6 @@ export function AiSettings({ host }: { host: PageHost }) {
                         <DialogTitle>
                             {editing ? "编辑 AI 服务商" : "添加 AI 服务商"}
                         </DialogTitle>
-                        <DialogDescription>
-                            OpenAI 兼容 API，保存时自动验证连接。
-                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={save} className="ai-provider-form">
                         <FormFields>
@@ -1204,7 +1207,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 />
                             </FormField>
                             <FormField
-                                label="Base URL"
+                                label="接口地址（Base URL）"
                                 labelFor="ai-provider-base-url"
                             >
                                 <Input
@@ -1218,7 +1221,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 />
                             </FormField>
                             <FormField
-                                label="发现模式"
+                                label="模型发现方式"
                                 labelFor="ai-discovery-mode"
                             >
                                 <Select
@@ -1235,7 +1238,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 >
                                     <SelectTrigger
                                         id="ai-discovery-mode"
-                                        aria-label="发现模式"
+                                        aria-label="模型发现方式"
                                     >
                                         <SelectValue />
                                     </SelectTrigger>
@@ -1257,8 +1260,8 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 labelFor="ai-api-key"
                                 hint={editing && editingProvider &&
                                         !editingProvider.enabled
-                                    ? "加密保存在服务端；填写有效 API Key 后将自动勾选启用。"
-                                    : "加密保存在服务端。"}
+                                    ? "加密保存；填写新 API Key 后将自动启用该服务商"
+                                    : "加密保存"}
                                 messageId="ai-api-key-hint"
                             >
                                 <SecretInput
@@ -1284,7 +1287,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                     }}
                                     placeholder={editing
                                         ? "留空保持现有 Key"
-                                        : "输入 API Key"}
+                                        : "sk-..."}
                                     showLabel="显示 API Key"
                                     hideLabel="隐藏 API Key"
                                 />
@@ -1298,9 +1301,6 @@ export function AiSettings({ host }: { host: PageHost }) {
                                         >
                                             启用该服务商
                                         </label>
-                                        <span className="ai-provider-enable-hint">
-                                            禁用后该服务商下所有模型均不可用于对话。
-                                        </span>
                                     </div>
                                     <Switch
                                         id="ai-provider-enabled-switch"
@@ -1327,10 +1327,10 @@ export function AiSettings({ host }: { host: PageHost }) {
                                             )}
                                     >
                                         <RadioGroupItem value="user">
-                                            仅自己
+                                            个人（仅自己）
                                         </RadioGroupItem>
                                         <RadioGroupItem value="system">
-                                            所有用户
+                                            系统共享（所有用户）
                                         </RadioGroupItem>
                                     </RadioGroup>
                                 </FormField>
@@ -1356,7 +1356,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 disabled={working}
                             >
                                 {working
-                                    ? "正在验证…"
+                                    ? "验证中…"
                                     : editing
                                     ? "保存并验证"
                                     : "验证并添加"}
@@ -1550,7 +1550,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                         <AlertDialogTitle>删除服务商？</AlertDialogTitle>
                         <AlertDialogDescription>
                             {activeDeleteTarget
-                                ? `“${activeDeleteTarget.name}” 及其模型将被永久删除。`
+                                ? `“${activeDeleteTarget.name}”及其模型将被永久删除。`
                                 : "该服务商及其模型将被永久删除。"}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
@@ -1563,7 +1563,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                             disabled={isDeleting}
                             onClick={() => void handleConfirmDelete()}
                         >
-                            {isDeleting ? "正在删除…" : "删除"}
+                            {isDeleting ? "删除中…" : "删除"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>

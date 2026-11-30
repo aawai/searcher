@@ -85,21 +85,21 @@ const WallpaperCompositions = v.optional(
                 v.maxLength(2048),
                 v.check(
                     (val) => parseWallpaperSource(val) !== null,
-                    "壁纸构图 source 格式非法",
+                    "壁纸地址格式无效",
                 ),
             ),
             v.object({
                 focalX: v.pipe(
-                    v.number("focalX 必须为数值"),
-                    v.finite("focalX 必须为有限数值"),
-                    v.minValue(0, "focalX 最小为 0"),
-                    v.maxValue(1, "focalX 最大为 1"),
+                    v.number("壁纸焦点位置必须为数值"),
+                    v.finite("壁纸焦点位置必须为有限数值"),
+                    v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                    v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                 ),
                 focalY: v.pipe(
-                    v.number("focalY 必须为数值"),
-                    v.finite("focalY 必须为有限数值"),
-                    v.minValue(0, "focalY 最小为 0"),
-                    v.maxValue(1, "focalY 最大为 1"),
+                    v.number("壁纸焦点位置必须为数值"),
+                    v.finite("壁纸焦点位置必须为有限数值"),
+                    v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                    v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                 ),
             }),
         ),
@@ -115,23 +115,23 @@ const WallpaperPresentations = v.optional(
                     (val) =>
                         val.startsWith("data:") ||
                         parseWallpaperSource(val) !== null,
-                    "壁纸效果 source 格式非法",
+                    "壁纸地址格式无效",
                 ),
             ),
             v.object({
                 composition: v.optional(
                     v.object({
                         focalX: v.pipe(
-                            v.number("focalX 必须为数值"),
-                            v.finite("focalX 必须为有限数值"),
-                            v.minValue(0, "focalX 最小为 0"),
-                            v.maxValue(1, "focalX 最大为 1"),
+                            v.number("壁纸焦点位置必须为数值"),
+                            v.finite("壁纸焦点位置必须为有限数值"),
+                            v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                            v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                         ),
                         focalY: v.pipe(
-                            v.number("focalY 必须为数值"),
-                            v.finite("focalY 必须为有限数值"),
-                            v.minValue(0, "focalY 最小为 0"),
-                            v.maxValue(1, "focalY 最大为 1"),
+                            v.number("壁纸焦点位置必须为数值"),
+                            v.finite("壁纸焦点位置必须为有限数值"),
+                            v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+                            v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
                         ),
                     }),
                 ),
@@ -143,29 +143,29 @@ const GenerationConfig = v.object({
     temperature: v.optional(
         v.nullable(
             v.pipe(
-                v.number("temperature 必须为数值"),
-                v.finite("temperature 必须为有限数值"),
-                v.minValue(0, "temperature 最小为 0"),
-                v.maxValue(2, "temperature 最大为 2"),
+                v.number("温度参数必须为数值"),
+                v.finite("温度参数必须为有限数值"),
+                v.minValue(0, "温度参数需在 0 到 2 之间"),
+                v.maxValue(2, "温度参数需在 0 到 2 之间"),
             ),
         ),
     ),
     topP: v.optional(
         v.nullable(
             v.pipe(
-                v.number("topP 必须为数值"),
-                v.finite("topP 必须为有限数值"),
-                v.minValue(0, "topP 最小为 0"),
-                v.maxValue(1, "topP 最大为 1"),
+                v.number("采样阈值（Top-P）必须为数值"),
+                v.finite("采样阈值（Top-P）必须为有限数值"),
+                v.minValue(0, "采样阈值（Top-P）需在 0 到 1 之间"),
+                v.maxValue(1, "采样阈值（Top-P）需在 0 到 1 之间"),
             ),
         ),
     ),
     maxTokens: v.optional(
         v.nullable(
             v.pipe(
-                v.number("maxTokens 必须为整数"),
-                v.integer("maxTokens 必须为整数"),
-                v.minValue(1, "maxTokens 最小为 1"),
+                v.number("最大输出长度必须为整数"),
+                v.integer("最大输出长度必须为整数"),
+                v.minValue(1, "最大输出长度需为正整数"),
             ),
         ),
     ),
@@ -338,7 +338,7 @@ export function registerPreferencesRoutes(
                         if (!await wallpaper.getWallpaper(id, user.id)) {
                             return c.fail(
                                 STATUS_CODE.NotFound,
-                                "壁纸不存在或无权访问",
+                                "壁纸不存在",
                             );
                         }
                     }
@@ -374,7 +374,7 @@ export function registerPreferencesRoutes(
                         if (!source) {
                             return c.fail(
                                 STATUS_CODE.BadRequest,
-                                "壁纸效果 source 格式非法",
+                                "壁纸地址格式无效",
                             );
                         }
                         if (source.type === "uploaded") {
@@ -384,7 +384,7 @@ export function registerPreferencesRoutes(
                             if (!await wallpaper.getWallpaper(id, user.id)) {
                                 return c.fail(
                                     STATUS_CODE.NotFound,
-                                    "壁纸不存在或无权访问",
+                                    "壁纸不存在",
                                 );
                             }
                             if (pres?.composition) {
@@ -419,7 +419,7 @@ export function registerPreferencesRoutes(
                         if (!source) {
                             return c.fail(
                                 STATUS_CODE.BadRequest,
-                                "壁纸构图 source 格式非法",
+                                "壁纸地址格式无效",
                             );
                         }
                         if (source.type === "uploaded") {
@@ -429,7 +429,7 @@ export function registerPreferencesRoutes(
                             if (!await wallpaper.getWallpaper(id, user.id)) {
                                 return c.fail(
                                     STATUS_CODE.NotFound,
-                                    "壁纸不存在或无权访问",
+                                    "壁纸不存在",
                                 );
                             }
                             if (comp) {

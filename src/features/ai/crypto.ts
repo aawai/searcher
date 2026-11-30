@@ -6,9 +6,7 @@ export function resolveEncryptionKey(explicitKey?: string): string {
         Deno.env.get("APP_KEY") ??
         Deno.env.get("APP_SECRET");
     if (!key || key.trim().length === 0) {
-        throw new Error(
-            "AI Provider 加密密钥未配置。请设置 ENCRYPTION_KEY (或 APP_KEY / APP_SECRET) 环境变量。",
-        );
+        throw new Error("服务器未配置加密密钥，请联系管理员处理");
     }
     return key;
 }

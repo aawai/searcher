@@ -20,11 +20,11 @@ export function validateSettingsInput(
     input: UpdateDocumentSettingsInput,
 ): void {
     if (!VALID_PAPER_SIZES[input.paperSize]) {
-        throw new DocumentValidationError("纸张大小仅支持 a4 或 letter");
+        throw new DocumentValidationError("纸张大小仅支持 A4 或 Letter");
     }
     if (!VALID_ORIENTATIONS[input.orientation]) {
         throw new DocumentValidationError(
-            "纸张方向仅支持 portrait 或 landscape",
+            "纸张方向仅支持纵向或横向",
         );
     }
 
@@ -40,7 +40,9 @@ export function validateSettingsInput(
             typeof val !== "number" || !Number.isFinite(val) || val < 5 ||
             val > 50
         ) {
-            throw new DocumentValidationError("页边距必须在 5mm 至 50mm 之间");
+            throw new DocumentValidationError(
+                "页边距必须在 5 mm 至 50 mm 之间",
+            );
         }
     }
 }

@@ -89,9 +89,9 @@ Deno.test("create target: list mode ignores the selection and never pins to home
     });
     assertEquals(
         createTargetTitle(create({ kind: "notebook", id: "w" })),
-        "新建笔记（在「工作」）",
+        "在“工作”中新建笔记",
     );
-    assertEquals(createTargetTitle(create(null)), "新建笔记（根目录）");
+    assertEquals(createTargetTitle(create(null)), "新建笔记（顶层）");
 });
 
 Deno.test("new notebook parent: only a selected root notebook, never a third level", () => {
@@ -246,7 +246,7 @@ Deno.test("root page status and load-more rows appear at root level", () => {
             [entry.text, entry.level, entry.posInSet, entry.setSize]
         ),
         [
-            ["没有笔记", 1, 1, 1],
+            ["暂无笔记", 1, 1, 1],
         ],
     );
     const more = rows(

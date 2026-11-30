@@ -2,7 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 
 export function workspaceDock(page: Page): Locator {
-    return page.getByRole("navigation", { name: "工作区任务栏", exact: true });
+    return page.getByRole("navigation", { name: "任务栏", exact: true });
 }
 
 /** A window entry's name carries its open state, so address it by identity. */

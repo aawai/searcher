@@ -15,7 +15,7 @@ async function waitForImages(root: HTMLElement): Promise<void> {
         if (image.complete) {
             return image.naturalWidth > 0
                 ? Promise.resolve()
-                : Promise.reject(new Error("打印图片加载失败"));
+                : Promise.reject(new Error("图片加载失败，无法打印"));
         }
         return new Promise<void>((resolve, reject) => {
             const cleanup = () => {
@@ -28,7 +28,7 @@ async function waitForImages(root: HTMLElement): Promise<void> {
             };
             const failed = () => {
                 cleanup();
-                reject(new Error("打印图片加载失败"));
+                reject(new Error("图片加载失败，无法打印"));
             };
             image.addEventListener("load", loaded, { once: true });
             image.addEventListener("error", failed, { once: true });
@@ -142,7 +142,7 @@ export async function prepareDocumentPrint(
     return {
         dispose,
         print() {
-            if (disposed) throw new Error("打印会话已关闭");
+            if (disposed) throw new Error("打印已取消");
             activate();
             previousTitle = document.title;
             document.title = title;

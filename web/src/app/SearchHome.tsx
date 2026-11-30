@@ -1894,8 +1894,11 @@ export function DesktopHost(
         : undoableRecords[0]?.error
         ? "重试撤销"
         : undoableRecords.length === 0
-        ? "恢复中…"
+        ? "撤销中…"
         : "撤销";
+    const hasTrashedUndoRecord = currentUndoQueue.some(
+        (record) => record.kind === "app" || record.kind === "paper",
+    );
     const undoActions = (
         <>
             {currentUndoQueue.length > 1 && currentUndoQueue.map((record) => {
@@ -1906,12 +1909,12 @@ export function DesktopHost(
                         variant="ghost"
                         disabled={record.isRestoring}
                         aria-label={record.error
-                            ? `重试恢复 ${name}`
+                            ? `重试撤销 ${name}`
                             : `撤销 ${name}`}
                         onClick={() => void restoreUndoItems([record.id])}
                     >
                         {record.isRestoring
-                            ? `正在恢复 ${name}`
+                            ? `正在撤销 ${name}`
                             : record.error
                             ? `重试 ${name}`
                             : `撤销 ${name}`}
@@ -1935,12 +1938,14 @@ export function DesktopHost(
                     )
                     : null
             )}
-            <Button
-                variant="ghost"
-                render={<Link to={routes.trash} />}
-            >
-                前往回收站
-            </Button>
+            {hasTrashedUndoRecord && (
+                <Button
+                    variant="ghost"
+                    render={<Link to={routes.trash} />}
+                >
+                    前往回收站
+                </Button>
+            )}
         </>
     );
     const undoFeedback = (
@@ -1963,7 +1968,7 @@ export function DesktopHost(
     const taskConflictFeedback = (
         <UndoToast
             open={taskConflictId !== null}
-            message="笔记已在别处修改"
+            message="笔记已在其他位置更新"
             hidden={overlayActive}
             host={null}
             placement="floating"
@@ -2040,10 +2045,10 @@ export function DesktopHost(
                                 </AlertDialogTitle>
                                 <AlertDialogDescription>
                                     {pendingAction?.kind === "appForm"
-                                        ? "关闭后，当前未保存的表单内容将丢失。"
+                                        ? "关闭后将丢失未保存的内容。"
                                         : pendingAction?.kind === "closeNotes"
-                                        ? "关闭笔记窗口后，当前未保存的内容将丢失。"
-                                        : "离开当前页面或工作区后，当前未保存的表单内容将丢失。"}
+                                        ? "关闭窗口后将丢失未保存的内容。"
+                                        : "离开后将丢失未保存的内容。"}
                                 </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>

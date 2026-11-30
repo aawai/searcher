@@ -11,7 +11,7 @@ export function sanitizeFailureReason(reason: unknown): string {
         )
         .replace(/\s+/g, " ")
         .trim();
-    if (!normalized) return "模型生成失败，请重试。";
+    if (!normalized) return "未能获取回答，请稍后重试。";
     const characters = Array.from(normalized);
     return characters.length > MAX_FAILURE_REASON_LENGTH
         ? `${characters.slice(0, MAX_FAILURE_REASON_LENGTH - 1).join("")}…`

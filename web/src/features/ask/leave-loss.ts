@@ -37,7 +37,7 @@ export const LEAVE_TITLES: Record<AskLeave, string> = {
 };
 
 export const LEAVE_ACTIONS: Record<AskLeave, string> = {
-    switch: "继续切换",
+    switch: "仍要切换",
     close: "仍要关闭",
     logout: "仍要退出",
 };
@@ -49,14 +49,20 @@ export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
         items.push(
             loss.temporary
                 ? "正在生成的回答将被终止，且不会保留。"
-                : "正在生成的回答将被中断；已生成的内容保留在历史对话中，标记为已中断。",
+                : "正在生成的回答将中断，已生成的内容会保留在历史对话中。",
         );
     }
     if (loss.temporary) {
-        items.push("临时对话及其消息、附件和未发送的输入将被删除，无法恢复。");
+        items.push("临时对话不会被保存，离开后内容将无法恢复。");
         return items;
     }
-    if (loss.attachments) items.push("未发送的附件将被丢弃。");
-    if (loss.draft && leave !== "switch") items.push("未发送的输入将被丢弃。");
+    const losesDraft = loss.draft && leave !== "switch";
+    if (loss.attachments && losesDraft) {
+        items.push("未发送的内容和附件将被丢弃。");
+    } else if (loss.attachments) {
+        items.push("未发送的附件将被丢弃。");
+    } else if (losesDraft) {
+        items.push("未发送的内容将被丢弃。");
+    }
     return items;
 }

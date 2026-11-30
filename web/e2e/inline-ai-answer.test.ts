@@ -519,7 +519,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     await page.keyboard.press("Escape");
                     // Keyboard only: the dock leads to the AI workspace.
                     const aiButton = page.getByRole("navigation", {
-                        name: "工作区任务栏",
+                        name: "任务栏",
                     }).getByRole("button", { name: "AI 问答", exact: true });
                     await aiButton.focus();
                     await page.keyboard.press("Enter");

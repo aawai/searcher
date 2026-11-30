@@ -10,6 +10,7 @@ import {
     Users,
 } from "lucide-react";
 import type { AuditLogDto, ThemeId } from "@shared/contracts.ts";
+import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { routes } from "./routes.ts";
 import { THEME_LABELS } from "../design-system/theme.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -50,12 +51,9 @@ interface RecentAuditResponse {
 
 const ENGINE_LABELS: Readonly<
     Record<SystemSettingsDto["defaultEngine"], string>
-> = {
-    bing: "Bing (必应)",
-    google: "Google (谷歌)",
-    baidu: "Baidu (百度)",
-    duckduckgo: "DuckDuckGo",
-};
+> = Object.fromEntries(
+    SEARCH_ENGINES.map((engine) => [engine.id, engine.label]),
+) as Record<SystemSettingsDto["defaultEngine"], string>;
 
 function formatRecentTime(timestamp: number): string {
     if (!timestamp) return "—";
@@ -165,7 +163,6 @@ export function AdminOverview() {
             <div className="semantic-section">
                 <AdminPanelHeader
                     title="概览"
-                    description="实例运行规模、关键策略与最近管理动态"
                     actions={refreshButton}
                 />
                 {loading
@@ -202,7 +199,6 @@ export function AdminOverview() {
         <div className="semantic-section">
             <AdminPanelHeader
                 title="概览"
-                description="实例运行规模、关键策略与最近管理动态"
                 actions={refreshButton}
             />
             {error && (
@@ -285,7 +281,6 @@ export function AdminOverview() {
                             <span className="admin-kpi-dual-label">笔记</span>
                         </div>
                     </div>
-                    <div className="admin-kpi-sub">全站累计工作区条目</div>
                 </article>
 
                 <article className="admin-kpi-card">
@@ -352,9 +347,6 @@ export function AdminOverview() {
                             <h3 className="admin-surface-title">
                                 最近关键操作
                             </h3>
-                            <p className="admin-surface-subtitle">
-                                最新 5 条后台审计记录
-                            </p>
                         </div>
                         <DrillLink
                             to={routes.admin("audit")}
@@ -441,9 +433,6 @@ export function AdminOverview() {
                             <h3 className="admin-surface-title">
                                 当前策略快照
                             </h3>
-                            <p className="admin-surface-subtitle">
-                                全站默认体验与访问策略
-                            </p>
                         </div>
                         <DrillLink
                             to={routes.admin("settings")}

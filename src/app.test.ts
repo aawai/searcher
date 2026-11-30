@@ -126,7 +126,7 @@ Deno.test("SPA route boundary: unknown /api or /api/* returns JSON 404", async (
             const data = await res.json();
             assertEquals(data.status, false);
             assertEquals(data.code, 404);
-            assertEquals(data.message, "Not Found");
+            assertEquals(data.message, "请求的接口或资源不存在");
         }
 
         // POST to unknown API route with valid origin

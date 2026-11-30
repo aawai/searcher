@@ -106,7 +106,7 @@ export class DocumentNotebooksService {
 
                     // 404 hiding for foreign owner or nonexistent parent
                     if (!parent || parent.userId !== userId) {
-                        throw new DocumentNotFoundError("父笔记本不存在");
+                        throw new DocumentNotFoundError("上级笔记本不存在");
                     }
 
                     // Root depth 0, child 1, reject depth >= 2
@@ -262,7 +262,7 @@ export class DocumentNotebooksService {
 
                     // 404 hiding for foreign owner or nonexistent parent
                     if (!parent || parent.userId !== userId) {
-                        throw new DocumentNotFoundError("父笔记本不存在");
+                        throw new DocumentNotFoundError("上级笔记本不存在");
                     }
 
                     // Parent must be a root notebook (parent.parentId === null)
@@ -287,7 +287,7 @@ export class DocumentNotebooksService {
 
                     if (children.length > 0) {
                         throw new DocumentValidationError(
-                            "含有子笔记本的根笔记本不能移动为子笔记本",
+                            "包含子笔记本的笔记本不能再移入其他笔记本",
                         );
                     }
                 }
@@ -375,7 +375,7 @@ export class DocumentNotebooksService {
 
                     // 404 hiding for foreign owner or nonexistent parent
                     if (!parent || parent.userId !== userId) {
-                        throw new DocumentNotFoundError("父笔记本不存在");
+                        throw new DocumentNotFoundError("上级笔记本不存在");
                     }
                 }
 

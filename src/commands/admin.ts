@@ -110,7 +110,7 @@ function normalizeUsername(raw: string): string {
     const trimmed = raw.trim().toLowerCase();
     if (!usernamePattern.test(trimmed)) {
         throw new Error(
-            `用户名格式不正确：需为 ${usernameRules.minLength}–${usernameRules.maxLength} 位的字母、数字或下划线`,
+            `用户名格式不正确：须为 ${usernameRules.minLength}–${usernameRules.maxLength} 位字母、数字或下划线`,
         );
     }
     return trimmed;
@@ -146,17 +146,17 @@ async function handleCreateAdmin(
 
         if (existing) {
             console.error(
-                `错误：用户 '${username}' 已存在，不可重复创建或静默晋升`,
+                `错误：用户 '${username}' 已存在，无法重复创建或直接设为管理员`,
             );
             Deno.exit(1);
         }
 
         const pass1 = readHiddenInput(
-            `请输入管理员密码 (${passwordRules.minLength}-${passwordRules.maxLength} 字符): `,
+            `请输入管理员密码（${passwordRules.minLength}–${passwordRules.maxLength} 个字符）：`,
         );
         validatePassword(pass1);
 
-        const pass2 = readHiddenInput("请再次输入管理员密码确认: ");
+        const pass2 = readHiddenInput("请再次输入管理员密码确认：");
         if (pass1 !== pass2) {
             console.error("错误：两次输入的密码不一致");
             Deno.exit(1);
@@ -224,11 +224,11 @@ async function handleResetAdmin(
         }
 
         const pass1 = readHiddenInput(
-            `请输入新密码 (${passwordRules.minLength}-${passwordRules.maxLength} 字符): `,
+            `请输入新密码（${passwordRules.minLength}–${passwordRules.maxLength} 个字符）：`,
         );
         validatePassword(pass1);
 
-        const pass2 = readHiddenInput("请再次输入新密码确认: ");
+        const pass2 = readHiddenInput("请再次输入新密码确认：");
         if (pass1 !== pass2) {
             console.error("错误：两次输入的密码不一致");
             Deno.exit(1);
@@ -248,14 +248,12 @@ async function handleResetAdmin(
                     .all();
 
                 if (!current) {
-                    throw new Error("USER_NOT_FOUND");
+                    throw new Error(`用户 '${username}' 不存在`);
                 }
 
                 // Optimistic concurrency check: verify authVersion has not changed while entering password
                 if (current.authVersion !== target.authVersion) {
-                    throw new Error(
-                        "CONCURRENT_MODIFICATION: 用户凭据已被其他操作更新，请重试",
-                    );
+                    throw new Error("用户凭据已被其他操作更新，请重试");
                 }
 
                 await tx

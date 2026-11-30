@@ -257,7 +257,7 @@ async function extractTarget(
                     throw error;
                 }
                 throw new HTTPException(400, {
-                    message: "Malformed JSON in request body",
+                    message: "请求数据格式错误，无法解析 JSON",
                 });
             }
         }
@@ -280,7 +280,7 @@ async function extractTarget(
                     throw error;
                 }
                 throw new HTTPException(400, {
-                    message: "Malformed FormData request",
+                    message: "无法解析的表单数据",
                 });
             }
         }

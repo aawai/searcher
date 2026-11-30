@@ -50,7 +50,7 @@ export function normalizeBaseUrl(rawUrl: string): string {
     try {
         url = new URL(rawUrl.trim());
     } catch {
-        throw new OpenAIClientError("Base URL 必须是完整的 HTTP(S) 地址");
+        throw new OpenAIClientError("服务地址必须是完整的 HTTP(S) 链接");
     }
     const host = url.hostname.toLowerCase();
     const loopback = host === "localhost" || host === "127.0.0.1" ||
@@ -63,7 +63,7 @@ export function normalizeBaseUrl(rawUrl: string): string {
         (literalIp && !loopback) || /\.(local|internal|localhost)$/.test(host)
     ) {
         throw new OpenAIClientError(
-            "Provider URL 仅允许公开 HTTPS 或本机 loopback HTTP，且不能包含凭据、查询或片段",
+            "服务地址仅支持公网 HTTPS 或本机 HTTP，且不能包含账号密码、查询参数或锚点",
         );
     }
     return url.href.replace(/\/+$/, "");
@@ -258,7 +258,8 @@ export async function* streamOpenAIChat(
                 : "请检查服务商状态和模型配置";
             yield {
                 type: "error",
-                error: `AI 服务商请求失败（HTTP ${error.status}），${guidance}。`,
+                error:
+                    `AI 服务商请求失败（HTTP ${error.status}），${guidance}。`,
             };
             return;
         }

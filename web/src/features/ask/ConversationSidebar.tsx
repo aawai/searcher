@@ -281,7 +281,7 @@ export function ConversationSidebar({
 
     return (
         <>
-            <aside className="ask-sidebar" aria-label="对话历史">
+            <aside className="ask-sidebar" aria-label="历史对话">
                 {renderContent(false)}
             </aside>
 

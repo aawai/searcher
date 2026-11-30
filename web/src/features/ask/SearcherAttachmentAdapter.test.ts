@@ -143,11 +143,11 @@ Deno.test("SearcherAttachmentAdapter: invokes onError callback when validation o
             await adapter.add({ file: imgFile });
         },
         Error,
-        "当前模型不支持视觉输入 (Vision)，请选择支持视觉的模型",
+        "当前模型不支持图片，请切换支持图片的模型",
     );
 
     assertEquals(
         reportedError,
-        "当前模型不支持视觉输入 (Vision)，请选择支持视觉的模型",
+        "当前模型不支持图片，请切换支持图片的模型",
     );
 });

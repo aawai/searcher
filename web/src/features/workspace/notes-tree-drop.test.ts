@@ -184,7 +184,7 @@ Deno.test("notebook edge drops preserve the target parent and sibling anchor", (
     });
     assertEquals(drop(root, otherChild, "before"), {
         valid: false,
-        reason: "含子笔记本的笔记本只能放在根级",
+        reason: "包含子笔记本时只能放在顶层",
     });
     assertEquals(drop(root, otherChild, "after").valid, false);
     assertEquals(drop(root, child, "before").valid, false);
@@ -205,7 +205,7 @@ Deno.test("only childless notebooks can enter a root, at the end", () => {
     });
     assertEquals(drop(root, other, "inside"), {
         valid: false,
-        reason: "含子笔记本的笔记本只能放在根级",
+        reason: "包含子笔记本时只能放在顶层",
     });
     assertEquals(drop(empty, child, "inside"), {
         valid: false,

@@ -31,7 +31,7 @@ const sections: Record<
         icon: Palette,
         to: routes.settings("appearance"),
     },
-    ai: { label: "AI 问答", icon: Sparkles, to: routes.settings("ai") },
+    ai: { label: "AI 设置", icon: Sparkles, to: routes.settings("ai") },
     data: { label: "数据与同步", icon: RefreshCw, to: routes.settings("data") },
     shortcuts: {
         label: "快捷键",

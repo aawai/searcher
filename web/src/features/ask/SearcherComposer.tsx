@@ -283,7 +283,7 @@ export function SearcherComposer({
                             size="icon"
                             onClick={clearAttachmentError}
                             className="ask-composer__attachment-error-close"
-                            aria-label="关闭附件错误"
+                            aria-label="关闭错误提示"
                         >
                             <X
                                 size="1em"
@@ -316,7 +316,9 @@ export function SearcherComposer({
                                             variant="ghost"
                                             size="icon"
                                             className="ask-composer__icon-btn"
-                                            aria-label="添加文件"
+                                            aria-label={supportsVision
+                                                ? "添加图片或文件"
+                                                : "添加文件"}
                                         />
                                     }
                                 >
@@ -329,8 +331,8 @@ export function SearcherComposer({
                             </ComposerPrimitive.AddAttachment>
                             <TooltipContent>
                                 {supportsVision
-                                    ? "添加图片或文件，也可拖拽文件到输入框"
-                                    : "添加文件，也可拖拽文件到输入框"}
+                                    ? "添加图片或文件（支持拖拽）"
+                                    : "添加文件（支持拖拽）"}
                             </TooltipContent>
                         </Tooltip>
 
@@ -374,7 +376,7 @@ export function SearcherComposer({
                                             className="ask-composer__tools-unavailable"
                                             role="status"
                                         >
-                                            当前模型不支持工具调用。切换到支持工具的模型后，可使用搜索笔记、搜索应用和联网搜索。
+                                            当前模型不支持检索工具，切换模型后可用。
                                         </p>
                                     )}
                                     <div className="ask-composer__tool-options">
@@ -387,7 +389,7 @@ export function SearcherComposer({
                                                             .documents ===
                                                         false && (
                                                     <span className="ask-composer__tool-note">
-                                                        服务端未配置
+                                                        未配置
                                                     </span>
                                                 )}
                                             </div>
@@ -433,19 +435,19 @@ export function SearcherComposer({
                                         <div className="ask-composer__tool-option">
                                             <div className="ask-composer__tool-label">
                                                 <label htmlFor="tool-web">
-                                                    联网搜索（SearXNG）
+                                                    联网搜索
                                                 </label>
                                                 {capabilities?.tools
                                                             .webSearch ===
                                                         false && (
                                                     <span className="ask-composer__tool-note">
-                                                        服务端未配置
+                                                        未配置
                                                     </span>
                                                 )}
                                             </div>
                                             <Switch
                                                 id="tool-web"
-                                                aria-label="联网搜索（SearXNG）"
+                                                aria-label="联网搜索"
                                                 size="sm"
                                                 disabled={!supportsTools ||
                                                     capabilities?.tools
@@ -584,7 +586,7 @@ export function SearcherComposer({
                                                 data-empty={isComposerEmpty
                                                     ? "true"
                                                     : undefined}
-                                                aria-label="发送问题（Enter）"
+                                                aria-label="发送（Enter）"
                                             />
                                         }
                                     >
@@ -596,7 +598,7 @@ export function SearcherComposer({
                                     </TooltipTrigger>
                                 </ComposerPrimitive.Send>
                                 <TooltipContent>
-                                    发送问题（Enter）
+                                    发送（Enter）
                                 </TooltipContent>
                             </Tooltip>
                         </ThreadPrimitive.If>

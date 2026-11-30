@@ -330,7 +330,7 @@ export function buildMastheadStamp(
         notesCount,
     } = input;
     const tasksLabel = signedIn && openTaskCount > 0
-        ? `${openTaskCount} 待办`
+        ? `${openTaskCount} 项待办`
         : null;
 
     if (showDate) {
@@ -348,7 +348,7 @@ export function buildMastheadStamp(
             time,
             tasksLabel,
             notesLabel: null,
-            ariaLabel: `展开首页刊头，${spokenParts.join("，")}`,
+            ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
         };
     }
 
@@ -363,7 +363,7 @@ export function buildMastheadStamp(
             time: null,
             tasksLabel,
             notesLabel: null,
-            ariaLabel: `展开首页刊头，${spokenParts.join("，")}`,
+            ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
         };
     }
 
@@ -380,7 +380,7 @@ export function buildMastheadStamp(
         time: null,
         tasksLabel,
         notesLabel,
-        ariaLabel: `展开首页刊头，${spokenParts.join("，")}`,
+        ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
     };
 }
 

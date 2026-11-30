@@ -215,7 +215,7 @@ export function AppForm() {
                             labelFor="app-home-fixed"
                             description={appGroupId
                                 ? "文件夹成员随文件夹显示，固定状态由文件夹决定"
-                                : "只影响首页呈现，应用始终保留在应用窗口"}
+                                : "仅控制首页显示，应用仍保留在应用窗口"}
                         >
                             <Switch
                                 id="app-home-fixed"
@@ -261,17 +261,20 @@ export function AppForm() {
                 <SettingsGroup title="图标" headingLevel={3}>
                     <SettingsRow
                         title="当前图标"
-                        description={
-                            <>
-                                <span>{sourceLabel}</span>
-                                {" · "}
-                                <span title={previewName || previewDomain}>
-                                    {iconPreviewUrl
-                                        ? (previewName || previewDomain)
-                                        : "使用首字母"}
-                                </span>
-                            </>
-                        }
+                        description={iconPreviewUrl ||
+                                appIconSource !== "default"
+                            ? (
+                                <>
+                                    <span>{sourceLabel}</span>
+                                    {" · "}
+                                    <span title={previewName || previewDomain}>
+                                        {iconPreviewUrl
+                                            ? (previewName || previewDomain)
+                                            : "使用首字母"}
+                                    </span>
+                                </>
+                            )
+                            : <span>使用首字母</span>}
                         message={iconError
                             ? <span role="alert">{iconError}</span>
                             : undefined}
@@ -342,10 +345,7 @@ export function AppForm() {
                                 </TabsList>
                             </SettingsRow>
                             <TabsContent value="auto">
-                                <SettingsRow
-                                    title="网站图标"
-                                    description="从网址的网站抓取图标"
-                                >
+                                <SettingsRow title="自动获取">
                                     <Button
                                         type="button"
                                         variant="outline"
@@ -370,7 +370,7 @@ export function AppForm() {
                                             )}
                                         <span>
                                             {urlFetchStatus === "loading"
-                                                ? "正在抓取…"
+                                                ? "获取中…"
                                                 : "重新获取"}
                                         </span>
                                     </Button>
@@ -388,14 +388,14 @@ export function AppForm() {
                                         />
                                         <span className="app-upload-text">
                                             {isUploadingIcon
-                                                ? "正在上传…"
+                                                ? "上传中…"
                                                 : "上传图片"}
                                         </span>
                                         <span className="app-upload-hint">
                                             支持
                                             PNG、JPEG、WebP、AVIF、SVG、ICO，
                                             文件不超过{" "}
-                                            {WEBAPP_ICON_UPLOAD_MAX_MIB} MiB
+                                            {WEBAPP_ICON_UPLOAD_MAX_MIB} MB
                                         </span>
                                         <input
                                             type="file"
@@ -432,7 +432,7 @@ export function AppForm() {
                                                 void handleUseImageUrl()}
                                         >
                                             {isFetchingUrlIcon
-                                                ? "提取中…"
+                                                ? "获取中…"
                                                 : "使用图片"}
                                         </Button>
                                     </div>
@@ -505,9 +505,7 @@ export function AppForm() {
                                         disabled={isSubmitting}
                                         onClick={handleConfirmDuplicate}
                                     >
-                                        {isSubmitting
-                                            ? "正在添加…"
-                                            : "继续添加"}
+                                        {isSubmitting ? "添加中…" : "继续添加"}
                                     </AlertDialogAction>
                                 </AlertDialogFooter>
                             </>
@@ -519,7 +517,7 @@ export function AppForm() {
                                         网址已改变，是否重新获取网站图标？
                                     </AlertDialogTitle>
                                     <AlertDialogDescription>
-                                        确认后将获取新网址的图标并保存；取消则保留当前内容，不会保存。
+                                        将获取新网址的图标并保存修改。
                                     </AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>
@@ -535,7 +533,7 @@ export function AppForm() {
                                         onClick={handleConfirmIconUpdate}
                                     >
                                         {isSubmitting
-                                            ? "正在更新…"
+                                            ? "更新中…"
                                             : "重新获取并保存"}
                                     </AlertDialogAction>
                                 </AlertDialogFooter>

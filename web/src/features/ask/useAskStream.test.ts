@@ -585,7 +585,10 @@ Deno.test("useAskStream: failure reasons remove controls and stay bounded", () =
         sanitizeFailureReason("  provider\u0000 error\ntry again  "),
         "provider error try again",
     );
-    assertEquals(sanitizeFailureReason("\u0000 \n"), "模型生成失败，请重试。");
+    assertEquals(
+        sanitizeFailureReason("\u0000 \n"),
+        "未能获取回答，请稍后重试。",
+    );
     assertEquals(
         Array.from(sanitizeFailureReason("x".repeat(200))).length,
         180,

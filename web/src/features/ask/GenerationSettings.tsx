@@ -145,20 +145,17 @@ export function GenerationSettings({
                                 variant="ghost"
                                 size="sm"
                                 onClick={handleResetCurrent}
-                                title="清除当前采样和长度覆盖，推理强度不变"
+                                title="恢复默认采样与长度设置（不影响推理强度）"
                             >
                                 重置当前参数
                             </Button>
                         )}
                     </div>
 
-                    <p className="ask-generation-settings__note">
-                        重置当前参数会清除当前采样和长度覆盖，依次使用已保存的模型默认、全局默认或服务商默认值；推理强度不变。
-                    </p>
                     {isStrict
                         ? (
                             <p className="ask-generation-settings__note">
-                                严格推理模型不支持调整 Temperature 与 Top P。
+                                当前模型不支持调整 Temperature 与 Top P。
                             </p>
                         )
                         : (
@@ -187,8 +184,8 @@ export function GenerationSettings({
                                         aria-label="Temperature"
                                     />
                                     <div className="ask-generation-settings__scale">
-                                        <span>较低随机性</span>
-                                        <span>较高随机性</span>
+                                        <span>更精确</span>
+                                        <span>更有创意</span>
                                     </div>
                                 </div>
 
@@ -218,7 +215,7 @@ export function GenerationSettings({
 
                     <div className="ask-generation-settings__field">
                         <div className="ask-generation-settings__label">
-                            <span>Max Tokens（最大长度）</span>
+                            <span>Max Tokens（最大输出长度）</span>
                             <span className="ask-generation-settings__value">
                                 {maxTokens}
                             </span>
@@ -245,9 +242,9 @@ export function GenerationSettings({
                                     size="sm"
                                     disabled={resetting}
                                     onClick={handleResetDefaultAction}
-                                    title="清除该模型已保存的默认参数，当前参数将重新继承全局或模型默认值"
+                                    title="恢复该模型的系统默认参数"
                                 >
-                                    {resetting ? "清除中…" : "清除已保存默认参数"}
+                                    {resetting ? "清除中…" : "清除模型默认"}
                                 </Button>
                             )}
                             {onSaveDefault && (
@@ -258,10 +255,9 @@ export function GenerationSettings({
                                     disabled={saving}
                                     onClick={handleSaveAsDefault}
                                     className="ask-generation-settings__save"
-                                    title="保存当前设置为该模型的默认生成参数"
                                 >
                                     {savedNotice
-                                        ? "已保存默认"
+                                        ? "已设为默认"
                                         : saving
                                         ? "保存中…"
                                         : "设为该模型默认"}

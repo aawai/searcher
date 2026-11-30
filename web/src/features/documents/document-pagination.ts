@@ -933,7 +933,11 @@ export function createDocumentPagination(
 
         setPaperSheets(pages, mode);
         layoutPaper = { ...currentPaper };
-        setOwnedAttribute(view.dom, "aria-label", "分页正文");
+        setOwnedAttribute(
+            view.dom,
+            "aria-label",
+            mode === "page" ? "分页正文" : "笔记正文",
+        );
         setOwnedAttribute(view.dom, "role", "textbox");
 
         const durationMs = (window?.performance.now() ?? Date.now()) -

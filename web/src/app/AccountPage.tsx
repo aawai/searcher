@@ -395,7 +395,7 @@ export function AccountContent(
         }
         if (file.size < 1 || file.size > AVATAR_UPLOAD_MAX_BYTES) {
             setAvatarActionError(
-                `头像图片大小不能超过 ${AVATAR_UPLOAD_MAX_MIB} MiB`,
+                `头像图片不能超过 ${AVATAR_UPLOAD_MAX_MIB} MB`,
             );
             return;
         }
@@ -501,7 +501,7 @@ export function AccountContent(
             );
             if (!isCurrent()) return;
             updateProfile(res.user);
-            setProfileSuccess("个人资料更新成功");
+            setProfileSuccess("个人资料已保存");
         } catch (err) {
             if (isCurrent()) setProfileError(errorMessage(err));
         } finally {
@@ -547,7 +547,7 @@ export function AccountContent(
             );
             if (!isCurrent()) return;
             setPasswordSuccess(
-                "密码修改成功，所有设备均已退出登录，请使用新密码重新登录。",
+                "密码已更新，所有设备均已退出，即将跳转至登录页…",
             );
             setCurrentPassword("");
             setNewPassword("");
@@ -638,7 +638,7 @@ export function AccountContent(
         try {
             await api("/api/auth/devices/revoke-others", { method: "POST" });
             if (!isCurrent()) return;
-            setDevicesActionMsg("已退出所有其他设备");
+            setDevicesActionMsg("已退出其他设备");
             setRevokeOthersOpen(false);
             await loadDevices();
         } catch (err) {
@@ -839,7 +839,6 @@ export function AccountContent(
                         <Input
                             id="account-display-name"
                             name="displayName"
-                            placeholder="输入显示名称"
                             type="text"
                             autoComplete="name"
                             required
@@ -902,7 +901,7 @@ export function AccountContent(
                         variant={isForcedReset ? "default" : "outline"}
                         onClick={() => setPasswordDialogOpen(true)}
                     >
-                        {isForcedReset ? "重置密码" : "修改密码"}
+                        {isForcedReset ? "设置新密码" : "修改密码"}
                     </Button>
                 </SettingsRow>
             </SettingsGroup>
@@ -922,15 +921,13 @@ export function AccountContent(
                                     logoutCurrentPending}
                                 onClick={() => setRevokeOthersOpen(true)}
                             >
-                                退出其他所有设备
+                                退出其他设备
                             </Button>
                         )}
                         <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            aria-label="刷新设备列表"
-                            title="刷新设备列表"
                             disabled={devicesLoading}
                             onClick={() => void loadDevices()}
                         >
@@ -962,7 +959,7 @@ export function AccountContent(
                         <EmptyState
                             density="inline"
                             headingLevel={3}
-                            title="暂无活跃设备记录"
+                            title="暂无登录设备"
                             className="account-device-empty"
                         />
                     )
@@ -1062,7 +1059,7 @@ export function AccountContent(
                         >
                             <DialogHeader>
                                 <DialogTitle>
-                                    {isForcedReset ? "重置密码" : "修改密码"}
+                                    {isForcedReset ? "设置新密码" : "修改密码"}
                                 </DialogTitle>
                                 <DialogDescription>
                                     修改后，所有设备都将退出登录。
@@ -1080,7 +1077,6 @@ export function AccountContent(
                                             : "current-closed"}
                                         id="account-current-password"
                                         name="currentPassword"
-                                        placeholder="用于确认是你本人"
                                         required
                                         autoComplete="current-password"
                                         value={currentPassword}
@@ -1106,7 +1102,6 @@ export function AccountContent(
                                         ref={newPasswordRef}
                                         id="account-new-password"
                                         name="newPassword"
-                                        placeholder={`至少 ${passwordRules.minLength} 个字符`}
                                         required
                                         minLength={passwordRules.minLength}
                                         maxLength={passwordRules.maxLength}
@@ -1138,7 +1133,6 @@ export function AccountContent(
                                         ref={confirmPasswordRef}
                                         id="account-confirm-password"
                                         name="confirmPassword"
-                                        placeholder="再次输入新密码"
                                         required
                                         minLength={passwordRules.minLength}
                                         maxLength={passwordRules.maxLength}
@@ -1187,9 +1181,9 @@ export function AccountContent(
                                         !confirmPassword}
                                 >
                                     {passwordSaving
-                                        ? "正在更新…"
+                                        ? "更新中…"
                                         : isForcedReset
-                                        ? "确认重置密码"
+                                        ? "确认设置"
                                         : "更新密码"}
                                 </Button>
                             </DialogFooter>
@@ -1202,8 +1196,8 @@ export function AccountContent(
                 open={host.active && revokeDeviceId !== null}
                 pending={revokeDevicePending}
                 title="退出该设备"
-                description="确定要退出该设备吗？该设备需要重新登录。"
-                pendingLabel="处理中…"
+                description="退出后，该设备需要重新登录。"
+                pendingLabel="退出中…"
                 onCancel={() => setRevokeDeviceId(null)}
                 onConfirm={handleConfirmRevokeDevice}
             />
@@ -1211,7 +1205,7 @@ export function AccountContent(
                 open={host.active && logoutCurrentOpen}
                 pending={logoutCurrentPending}
                 title="退出当前设备"
-                description="确定要退出当前设备吗？退出后需要重新登录。"
+                description="退出后需要重新登录。"
                 pendingLabel="退出中…"
                 onCancel={() => setLogoutCurrentOpen(false)}
                 onConfirm={handleConfirmLogoutCurrent}
@@ -1219,9 +1213,9 @@ export function AccountContent(
             <SessionConfirmDialog
                 open={host.active && revokeOthersOpen}
                 pending={revokeOthersPending}
-                title="退出其他所有设备"
-                description="确定要退出除当前设备外的所有其他设备吗？"
-                pendingLabel="处理中…"
+                title="退出其他设备"
+                description="退出后，其他设备都需要重新登录。"
+                pendingLabel="退出中…"
                 onCancel={() => setRevokeOthersOpen(false)}
                 onConfirm={handleConfirmRevokeOthers}
             />
@@ -1251,7 +1245,7 @@ export function AccountContent(
                     <AlertDialogHeader>
                         <AlertDialogTitle>移除头像</AlertDialogTitle>
                         <AlertDialogDescription>
-                            确定要移除当前头像吗？保留的原始头像图片也会一并删除。
+                            移除后，保留的原图也会一并删除。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

@@ -24,7 +24,7 @@ Deno.test("ShortcutsSettings: renders every catalog shortcut action and quick co
         assertStringIncludes(html, item.action);
         assertStringIncludes(html, item.context);
     }
-    assertStringIncludes(html, "笔记正文中由插入链接优先处理");
+    assertStringIncludes(html, "笔记正文中优先用于插入链接");
 
     for (const cmd of SEARCH_QUICK_COMMANDS) {
         assertStringIncludes(html, cmd.action);
@@ -51,7 +51,7 @@ Deno.test("ShortcutsSettings: deduplicates focus-search bindings and clarifies l
     // Mixed-context global group clarifies that only toggle-dock requires login.
     assertStringIncludes(
         html,
-        "仅「展开并聚焦任务栏」需要登录；其余快捷键访客可用。",
+        "仅“展开并聚焦任务栏”需要登录；其余快捷键访客可用。",
     );
     assertEquals(html.includes("首页非可编辑区域 · 全局，需要登录"), false);
 });

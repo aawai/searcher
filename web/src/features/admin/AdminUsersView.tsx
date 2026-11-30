@@ -253,7 +253,7 @@ function UserRowActions({
                                     aria-hidden="true"
                                 />
                             )}
-                        <span>{user.disabled ? "启用用户" : "禁用用户…"}</span>
+                        <span>{user.disabled ? "启用用户" : "禁用用户"}</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -433,14 +433,12 @@ export function AdminUsersView() {
         <div className="semantic-section">
             <AdminPanelHeader
                 title="用户"
-                description="管理账户访问权限、凭据重置与状态"
                 meta={usersInitialized ? `共 ${userTotal} 位` : undefined}
                 actions={
                     <>
                         <Button
                             type="button"
                             variant="outline"
-                            title="刷新用户列表"
                             disabled={usersLoading}
                             onClick={() =>
                                 void loadUsers(
@@ -470,7 +468,7 @@ export function AdminUsersView() {
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>添加用户</span>
+                            <span>新建用户</span>
                         </Button>
                     </>
                 }
@@ -562,7 +560,7 @@ export function AdminUsersView() {
                         <EmptyState
                             illustration="no-results"
                             title={submittedSearch
-                                ? `没有匹配「${submittedSearch}」的用户`
+                                ? `没有匹配“${submittedSearch}”的用户`
                                 : userFilter !== "all"
                                 ? "当前筛选条件下暂无用户"
                                 : "暂无用户"}
@@ -826,7 +824,7 @@ export function AdminUsersView() {
                 onOpenChange={setCreateModalOpen}
                 finalFocus={modalTriggerRef}
                 onCreated={async (username) => {
-                    setUserSuccess(`用户 @${username} 创建成功`);
+                    setUserSuccess(`已创建用户 @${username}`);
                     await loadUsers(1, submittedSearch, userFilter);
                 }}
             />
@@ -867,7 +865,7 @@ export function AdminUsersView() {
                 finalFocus={modalTriggerRef}
                 onResetSuccess={async (username) => {
                     setUserSuccess(
-                        `已重置 @${username} 的密码，已强制下次登录修改密码，并撤销其全部会话。`,
+                        `已重置 @${username} 的密码，其全部登录设备已退出，下次登录需修改密码`,
                     );
                     await loadUsers();
                 }}
@@ -878,9 +876,7 @@ export function AdminUsersView() {
                 onClose={() => setDeleteModalUser(null)}
                 finalFocus={modalTriggerRef}
                 onDeleteSuccess={async (username) => {
-                    setUserSuccess(
-                        `已删除用户 @${username}，其会话已立即终止。`,
-                    );
+                    setUserSuccess(`已删除用户 @${username}`);
                     modalTriggerRef.current = createTriggerRef.current;
                     setDeleteModalUser(null);
                     await loadUsers();

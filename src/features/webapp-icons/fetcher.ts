@@ -206,7 +206,7 @@ export async function fetchWithSafeLimit(
                 }
                 const location = response.headers.get("location");
                 if (!location) {
-                    throw new Error("重定向响应缺少 Location");
+                    throw new Error("目标地址跳转异常，无法获取图标");
                 }
                 currentUrl = new URL(location, currentUrl).toString();
                 continue;
@@ -215,7 +215,7 @@ export async function fetchWithSafeLimit(
             if (!response.ok) {
                 await response.body?.cancel();
                 throw new Error(
-                    `获取资源失败，HTTP 状态码: ${response.status}`,
+                    `无法获取图标（站点返回 ${response.status}）`,
                 );
             }
             const contentLength = Number(
@@ -223,7 +223,7 @@ export async function fetchWithSafeLimit(
             );
             if (contentLength > maxBytes) {
                 await response.body?.cancel();
-                throw new Error(`图片文件超出允许大小限制 (${maxBytes} 字节)`);
+                throw new Error("图标文件超过大小限制");
             }
             if (!response.body) throw new Error("资源响应缺少内容");
 
@@ -236,9 +236,7 @@ export async function fetchWithSafeLimit(
                     if (done) break;
                     length += value.byteLength;
                     if (length > maxBytes) {
-                        throw new Error(
-                            `图片文件超出允许大小限制 (${maxBytes} 字节)`,
-                        );
+                        throw new Error("图标文件超过大小限制");
                     }
                     chunks.push(value);
                 }

@@ -396,7 +396,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             await page.getByTestId("wallpaper-menu-delete").click();
             assertStringIncludes(
                 await page.getByTestId("wallpaper-delete-dialog").innerText(),
-                "无法撤销",
+                "无法恢复",
             );
             await page.getByTestId("wallpaper-delete-confirm-btn").click();
             await page.getByTestId(`wallpaper-history-item-${rightId}`).waitFor(
@@ -513,7 +513,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                 `${files}/subject-0.2.png`,
             );
             await guest.getByTestId("wallpaper-toast").filter({
-                hasText: "已上传",
+                hasText: "已设为当前壁纸",
             }).waitFor();
             await guest.reload();
             await guest.getByTestId("wallpaper-current-adjust-focal-btn")
@@ -638,8 +638,8 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             const focalHint = page.getByTestId("wallpaper-focal-hint");
             await focalHint.waitFor();
             assert(
-                (await focalHint.textContent())?.includes("38%"),
-                "Focal hint must name the 38% home anchor",
+                (await focalHint.textContent())?.includes("搜索框"),
+                "Focal hint must describe the home search box footprint",
             );
             await page.getByTestId("wallpaper-cover-band").waitFor();
 

@@ -100,7 +100,7 @@ Deno.test("notebooks depth: move rejecting depth >= 2 and moving root with child
                 await service.move(userA, root1.id, root2.id);
             },
             DocumentValidationError,
-            "含有子笔记本的根笔记本不能移动为子笔记本",
+            "包含子笔记本的笔记本不能再移入其他笔记本",
         );
     } finally {
         await store.close();
@@ -141,7 +141,7 @@ Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations
                 });
             },
             DocumentNotFoundError,
-            "父笔记本不存在",
+            "上级笔记本不存在",
         );
 
         // User A cannot rename User B's notebook -> 404
@@ -180,7 +180,7 @@ Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations
                 await service.move(userA, notebookA.id, notebookB.id);
             },
             DocumentNotFoundError,
-            "父笔记本不存在",
+            "上级笔记本不存在",
         );
 
         // User A list only sees User A's notebooks
@@ -194,7 +194,7 @@ Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations
                 await service.reorder(userA, notebookB.id, []);
             },
             DocumentNotFoundError,
-            "父笔记本不存在",
+            "上级笔记本不存在",
         );
 
         // User A cannot include User B's notebook in reorder list -> validation error

@@ -175,7 +175,7 @@ export function applySseEvent(
         });
     } else if (event === "error") {
         acc.streamFailed = true;
-        let msg = "模型返回错误";
+        let msg = "模型返回错误。";
         if (typeof data === "string") {
             msg = data;
         } else if (data && typeof data === "object") {
@@ -534,8 +534,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 if (!parseResult) return;
                 if (!parseResult.ok) {
                     acc.streamFailed = true;
-                    const errorMsg =
-                        "回答数据格式异常，生成未完成。";
+                    const errorMsg = "返回数据异常，生成未完成。";
                     acc.errorMessage = errorMsg;
                     setErrorRef.current(errorMsg);
                     publishStream();
@@ -587,7 +586,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
 
                 if (!response.ok || !response.body) {
                     if (response.status === 401) {
-                        globalThis.dispatchEvent(new Event("searcher:auth-expired"));
+                        globalThis.dispatchEvent(
+                            new Event("searcher:auth-expired"),
+                        );
                     }
                     const payload = await response.json().catch(() => null);
                     throw new Error(
@@ -620,8 +621,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     acc.streamFailed = true;
                     throw new Error(
                         acc.meta
-                            ? "回答连接在生成完成前断开，已生成的内容会保留。"
-                            : "回答未返回对话信息，生成未完成。",
+                            ? "连接提前中断，已生成的内容会保留。"
+                            : "未收到有效响应，生成未完成。",
                     );
                 }
             } catch (e) {

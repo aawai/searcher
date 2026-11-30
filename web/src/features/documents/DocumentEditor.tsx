@@ -902,7 +902,7 @@ export function DocumentEditor({
             throw new Error("仅支持 PNG、JPEG、WebP 格式图片");
         }
         if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
-            throw new Error("图片大小不能超过 10 MiB");
+            throw new Error("图片大小不能超过 10 MB");
         }
         const formData = new FormData();
         // Assets belong to a persisted document.
@@ -1016,9 +1016,7 @@ export function DocumentEditor({
             } catch (err) {
                 if (isMounted) {
                     setInitError(
-                        err instanceof Error
-                            ? err.message
-                            : "编辑器加载失败，请重试",
+                        err instanceof Error ? err.message : "请重试",
                     );
                 }
             }
@@ -1408,7 +1406,7 @@ export function DocumentEditor({
                     <span>
                         {uploadError || snapshot.error}
                         {!uploadError && snapshot.saveStatus === "error" &&
-                            " 当前修改仍在编辑器中，请重试保存。"}
+                            "；当前修改已保留，请重试保存"}
                     </span>
                     <Button
                         type="button"
@@ -1438,7 +1436,7 @@ export function DocumentEditor({
                     tone="error"
                     className="document-editor-alert"
                 >
-                    <span>编辑器初始化失败：{initError}</span>
+                    <span>编辑器加载失败：{initError}</span>
                     <Button
                         type="button"
                         variant="ghost"
@@ -1462,7 +1460,7 @@ export function DocumentEditor({
                         onClick={() =>
                             void loadPaper()}
                     >
-                        重试纸张设置
+                        重试
                     </Button>
                 </StatusBanner>
             )}
@@ -1505,17 +1503,6 @@ export function DocumentEditor({
                     />
                 </div>
                 <div className="document-editor-header-main">
-                    {hasConflict && conflictDismissed && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setConflictDismissed(false)}
-                        >
-                            处理冲突
-                        </Button>
-                    )}
-
                     <div className="document-editor-header-actions">
                         {!showToolbar && (
                             <Tooltip>
@@ -1571,7 +1558,7 @@ export function DocumentEditor({
                                         type="button"
                                         variant="ghost"
                                         size="icon"
-                                        aria-label="历史"
+                                        aria-label="历史版本"
                                         onClick={async () => {
                                             if (
                                                 snapshot.saveStatus === "dirty"
@@ -1585,7 +1572,7 @@ export function DocumentEditor({
                             >
                                 <History size="1em" className="icon-sm" />
                             </TooltipTrigger>
-                            <TooltipContent>历史</TooltipContent>
+                            <TooltipContent>历史版本</TooltipContent>
                         </Tooltip>
                         <DropdownMenu>
                             <Tooltip>
@@ -1597,10 +1584,9 @@ export function DocumentEditor({
                                                     type="button"
                                                     variant="ghost"
                                                     size="icon"
-                                                    aria-label="更多笔记操作"
+                                                    aria-label="更多操作"
                                                 />
                                             }
-                                            aria-label="更多笔记操作"
                                         />
                                     }
                                 >
@@ -1610,7 +1596,7 @@ export function DocumentEditor({
                                         aria-hidden="true"
                                     />
                                 </TooltipTrigger>
-                                <TooltipContent>更多笔记操作</TooltipContent>
+                                <TooltipContent>更多操作</TooltipContent>
                             </Tooltip>
                             <DropdownMenuContent
                                 sideOffset={4}
@@ -1646,7 +1632,7 @@ export function DocumentEditor({
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
-                                    <span>纸张设置</span>
+                                    <span>纸张与打印设置</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     disabled={snapshot.loading}
@@ -1679,7 +1665,7 @@ export function DocumentEditor({
                                                 aria-hidden="true"
                                             />
                                         )}
-                                    <span>复制 Markdown 正文（不含标题）</span>
+                                    <span>复制 Markdown</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     onClick={handleExportMarkdown}
@@ -1688,7 +1674,7 @@ export function DocumentEditor({
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
-                                    <span>导出 Markdown 文件</span>
+                                    <span>导出 Markdown</span>
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -1757,7 +1743,7 @@ export function DocumentEditor({
                     className="document-editor-scroll-area"
                     tabIndex={0}
                     role="region"
-                    aria-label="笔记内容滚动区"
+                    aria-label="笔记内容"
                 >
                     <div
                         ref={paginationViewportRef}
@@ -1765,7 +1751,7 @@ export function DocumentEditor({
                         tabIndex={viewMode === "page" ? 0 : undefined}
                         role={viewMode === "page" ? "region" : undefined}
                         aria-label={viewMode === "page"
-                            ? "正文页面滚动区"
+                            ? "分页预览"
                             : undefined}
                     >
                         {/* Continuous Mode Container */}
@@ -1782,7 +1768,7 @@ export function DocumentEditor({
                                 <Textarea
                                     ref={sourceTextareaRef}
                                     className="document-source-textarea"
-                                    placeholder="在此输入 Markdown 正文…"
+                                    placeholder="输入 Markdown 正文…"
                                     aria-label="Markdown 源码正文"
                                     value={snapshot.body}
                                     onChange={(e) =>
@@ -1957,7 +1943,7 @@ export function DocumentEditor({
                                 取消
                             </Button>
                             <Button type="submit" variant="default">
-                                插入链接
+                                插入
                             </Button>
                         </DialogFooter>
                     </form>
@@ -1995,7 +1981,6 @@ export function DocumentEditor({
                         </label>
                         <Textarea
                             id={mergeTextareaId}
-                            placeholder="编辑合并后的正文"
                             value={mergeBody}
                             onChange={(event) =>
                                 setMergeBody(event.target.value)}

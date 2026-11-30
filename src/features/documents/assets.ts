@@ -55,10 +55,11 @@ export class DocumentAssetsService {
         }
 
         const byteSize = input.bytes.length;
-        if (byteSize < 1 || byteSize > DOCUMENT_ASSET_MAX_BYTES) {
-            throw new DocumentValidationError(
-                `图片大小必须在 1 字节至 10 MiB 之间，当前为 ${byteSize} 字节`,
-            );
+        if (byteSize < 1) {
+            throw new DocumentValidationError("笔记图片不能为空");
+        }
+        if (byteSize > DOCUMENT_ASSET_MAX_BYTES) {
+            throw new DocumentValidationError("笔记图片大小不能超过 10 MB");
         }
 
         if (!ALLOWED_MIME_TYPES[input.mimeType]) {
@@ -70,13 +71,13 @@ export class DocumentAssetsService {
         const raster = validateRasterMagicBytes(input.bytes);
         if (!raster.valid) {
             throw new DocumentValidationError(
-                `图片内容不是合法的栅格图片: ${raster.reason}`,
+                "图片格式无效，仅支持 PNG、JPEG 或 WebP 格式",
             );
         }
 
         if (raster.contentType !== input.mimeType) {
             throw new DocumentValidationError(
-                `图片内容与声明的 MIME 类型不符: 声明为 ${input.mimeType}，实际为 ${raster.contentType}`,
+                "图片文件内容与文件类型不符，请重新选择有效图片",
             );
         }
 
@@ -175,7 +176,7 @@ export class DocumentAssetsService {
                 .limit(1);
 
             if (assetRows.length === 0) {
-                throw new DocumentNotFoundError("资产不存在");
+                throw new DocumentNotFoundError("图片不存在");
             }
 
             const row = assetRows[0];
@@ -233,7 +234,7 @@ export class DocumentAssetsService {
                 const references = documentAssetReferences(doc.currentBody);
                 if (references.has(assetId)) {
                     throw new DocumentValidationError(
-                        "无法删除正在被笔记引用的资产",
+                        "该图片正在被笔记引用，无法删除",
                     );
                 }
 
@@ -250,7 +251,7 @@ export class DocumentAssetsService {
                     .limit(1);
 
                 if (assetRows.length === 0) {
-                    throw new DocumentNotFoundError("资产不存在");
+                    throw new DocumentNotFoundError("图片不存在");
                 }
 
                 await tx

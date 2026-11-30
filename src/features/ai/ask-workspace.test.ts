@@ -136,7 +136,7 @@ Deno.test("AskWorkspace Phase 2: Reasoning effort validation rejects unsupported
                 }
             },
             Error,
-            "推理能力未知且未配置有效强度",
+            "未配置可用的推理强度",
         );
 
         // Verify NO conversation or message was created (zero mutations on 4xx)
@@ -1004,7 +1004,7 @@ Deno.test("AskWorkspace: Non-vision model rejects image attachments with 400 bef
                 }
             },
             Error,
-            "不支持图片多模态分析",
+            "当前模型不支持识别图片",
         );
 
         // Zero mutations: no blobs stored, no conversation created
@@ -1027,7 +1027,7 @@ Deno.test("AskWorkspace: Tool call security rejects unknown tool names", async (
             userId: "u1",
             store,
         });
-        assertEquals(unkRes.error?.includes("不支持或未知的工具调用"), true);
+        assertEquals(unkRes.error?.includes("不支持的工具调用"), true);
     } finally {
         await store.close();
     }
@@ -1042,7 +1042,7 @@ Deno.test("AskWorkspace: web search with an invalid SearXNG URL reports not conf
             searxngUrl: "invalid-url",
             allowedTools: { webSearch: true },
         });
-        assertEquals(res.error?.includes("not configured or disabled"), true);
+        assertEquals(res.error?.includes("未配置或未启用联网搜索服务"), true);
     } finally {
         await store.close();
     }

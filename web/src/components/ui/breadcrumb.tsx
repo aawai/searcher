@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/utils.ts";
 
 function Breadcrumb(props: ComponentProps<"nav">) {
-    return <nav aria-label="breadcrumb" data-slot="breadcrumb" {...props} />;
+    return <nav aria-label="面包屑导航" data-slot="breadcrumb" {...props} />;
 }
 function BreadcrumbList({ className, ...props }: ComponentProps<"ol">) {
     return (

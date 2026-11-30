@@ -132,10 +132,9 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
     if (registrationAvailability === "checking") {
         registrationStatusMessage = "正在检查注册状态…";
     } else if (registrationAvailability === "closed") {
-        registrationStatusMessage = "当前未开放注册，无法创建账户。";
+        registrationStatusMessage = "当前未开放注册";
     } else if (registrationAvailability === "unknown") {
-        registrationStatusMessage =
-            "暂时无法确认注册状态，重试检查前不会提交注册请求。";
+        registrationStatusMessage = "暂时无法确认注册状态，请重新检查";
     }
 
     function firstInvalidField(): HTMLInputElement | null {
@@ -153,11 +152,11 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
     async function submit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
         if (kind === "register" && registrationAvailability !== "open") {
-            let message = "正在检查注册状态，请稍后再提交。";
+            let message = "正在检查注册状态，请稍后再提交";
             if (registrationAvailability === "closed") {
-                message = "当前未开放注册，无法提交注册申请。";
+                message = "当前未开放注册";
             } else if (registrationAvailability === "unknown") {
-                message = "暂时无法确认注册状态，请重新检查后再提交。";
+                message = "暂时无法确认注册状态，请重新检查";
             }
             setError(message);
             return;
@@ -201,9 +200,9 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
 
     const offerRegistration = registrationAvailability === "open";
     const usernameRule =
-        `用户名需为 ${usernameRules.minLength}–${usernameRules.maxLength} 个字符，只能使用英文字母、数字或下划线。`;
+        `用户名须为 ${usernameRules.minLength}–${usernameRules.maxLength} 个字符，只能使用英文字母、数字或下划线`;
     const passwordRule =
-        `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符。`;
+        `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
     let usernameMessage: React.ReactNode;
     let passwordMessage: React.ReactNode;
     if (kind === "register") {
@@ -228,11 +227,11 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                 <div className="auth-panel">
                     <header className="auth-header">
                         <h1 className="auth-title">{pageTitles[kind]}</h1>
-                        <p className="auth-subtitle">
-                            {kind === "login"
-                                ? "使用你的账户同步应用、笔记与 AI 对话"
-                                : "创建账户以保存个人工作台"}
-                        </p>
+                        {kind === "login" && (
+                            <p className="auth-subtitle">
+                                登录后可同步应用、笔记与 AI 问答
+                            </p>
+                        )}
                     </header>
                     <div className="auth-body">
                         {kind === "register" &&
@@ -284,9 +283,6 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         ref={usernameRef}
                                         id="auth-username"
                                         name="username"
-                                        placeholder={kind === "login"
-                                            ? "请输入用户名或邮箱"
-                                            : "设置用户名"}
                                         autoComplete="username"
                                         autoCorrect="off"
                                         autoCapitalize="none"
@@ -331,7 +327,6 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                             id="auth-display-name"
                                             name="displayName"
                                             autoComplete="name"
-                                            placeholder="设置显示名称"
                                             required
                                             maxLength={40}
                                             aria-describedby={displayNameMissing
@@ -361,9 +356,6 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         ref={passwordRef}
                                         id="auth-password"
                                         name="password"
-                                        placeholder={kind === "register"
-                                            ? `至少 ${passwordRules.minLength} 个字符`
-                                            : "请输入密码"}
                                         autoComplete={kind === "login"
                                             ? "current-password"
                                             : "new-password"}
@@ -399,7 +391,9 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                     (kind === "register" &&
                                         registrationAvailability !== "open")}
                             >
-                                {busy ? "处理中…" : pageTitles[kind]}
+                                {busy
+                                    ? (kind === "login" ? "登录中…" : "创建中…")
+                                    : pageTitles[kind]}
                             </Button>
                         </form>
                         {kind === "register"

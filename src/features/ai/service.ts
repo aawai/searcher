@@ -257,14 +257,14 @@ export class AiService {
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             throw new AiServiceError(
-                `未能从服务商获取可用模型：${msg}`,
+                `未能获取可用模型：${msg}`,
                 400,
             );
         }
 
         if (discovered.length === 0) {
             throw new AiServiceError(
-                "未能从服务商获取可用模型，服务商不可用",
+                "服务商未返回可用模型，请检查配置",
                 400,
             );
         }
@@ -391,13 +391,13 @@ export class AiService {
             } catch (err: unknown) {
                 const msg = err instanceof Error ? err.message : String(err);
                 throw new AiServiceError(
-                    `更新后未能获取到可用模型: ${msg}`,
+                    `未能获取可用模型：${msg}`,
                     400,
                 );
             }
             if (discovered.length === 0) {
                 throw new AiServiceError(
-                    "更新后未能获取到可用模型，服务商不可用",
+                    "服务商未返回可用模型，请检查配置",
                     400,
                 );
             }
@@ -1290,7 +1290,7 @@ export class AiService {
                 isNull(aiConversations.deletedAt),
             ),
         ).limit(1).all();
-        if (!conversation) throw new AiServiceError("临时会话不存在", 404);
+        if (!conversation) throw new AiServiceError("临时对话不存在", 404);
         return conversation;
     }
 
@@ -1300,7 +1300,7 @@ export class AiService {
                 where id = ? and user_id = ? and history_enabled = 0 and deleted_at is null limit 1`)
                 .all(conversationId, userId);
             if (!conversation.length) {
-                throw new AiServiceError("临时会话不存在", 404);
+                throw new AiServiceError("临时对话不存在", 404);
             }
             const lease = {
                 id: crypto.randomUUID(),
@@ -1336,7 +1336,10 @@ export class AiService {
                 eq(aiTemporaryLeases.released, false),
             )).limit(1).all();
             if (!lease || lease.expiresAt <= this.#now()) {
-                throw new AiServiceError("租约不存在或已过期", 404);
+                throw new AiServiceError(
+                    "临时对话状态已过期，请刷新或新建对话",
+                    404,
+                );
             }
             const expiresAt = this.#now() + 30 * 60 * 1000;
             await db.update(aiTemporaryLeases).set({ claimed: true, expiresAt })
@@ -1355,14 +1358,19 @@ export class AiService {
                 where id = ? and user_id = ? and history_enabled = 0 limit 1`)
                 .all(conversationId, userId);
             if (!conv.length) {
-                if (leaseId) throw new AiServiceError("临时会话不存在", 404);
+                if (leaseId) throw new AiServiceError("临时对话不存在", 404);
                 return;
             }
             if (leaseId) {
                 const lease = db.prepare(`select id from ai_temporary_leases
                     where id = ? and conversation_id = ? and user_id = ? limit 1`)
                     .all(leaseId, conversationId, userId);
-                if (!lease.length) throw new AiServiceError("租约不存在", 404);
+                if (!lease.length) {
+                    throw new AiServiceError(
+                        "临时对话状态已过期，请刷新或新建对话",
+                        404,
+                    );
+                }
                 db.prepare(
                     "update ai_temporary_leases set released = 1 where id = ?",
                 ).run(leaseId);
@@ -1788,7 +1796,7 @@ export class AiService {
                 a.mimeType.toLowerCase().startsWith("image/")
             );
         if (hasImages && !model.supportsVision) {
-            throw new AiServiceError("当前模型不支持图片多模态分析", 400);
+            throw new AiServiceError("当前模型不支持识别图片", 400);
         }
 
         // Load user defaults from preferences (graceful fallback if preferences table not present in partial test schema)
@@ -1915,7 +1923,7 @@ export class AiService {
                     const targetMsg = msgMap.get(request.regenerateMessageId);
                     if (!targetMsg || targetMsg.role !== "assistant") {
                         throw new AiServiceError(
-                            "要重新生成的助手回复不存在",
+                            "原回答不存在，无法重新生成",
                             404,
                         );
                     }
@@ -1925,14 +1933,14 @@ export class AiService {
                 } else if (request.editMessageId) {
                     const editedMsg = msgMap.get(request.editMessageId);
                     if (!editedMsg || editedMsg.role !== "user") {
-                        throw new AiServiceError("要编辑的用户消息不存在", 404);
+                        throw new AiServiceError("原消息不存在，无法编辑", 404);
                     }
                     userMsgParentId = editedMsg.parentMessageId;
                     branchStartParentId = editedMsg.parentMessageId;
                 } else if (request.parentMessageId) {
                     const parentMsg = msgMap.get(request.parentMessageId);
                     if (!parentMsg) {
-                        throw new AiServiceError("指定的父消息不存在", 404);
+                        throw new AiServiceError("关联的消息不存在", 404);
                     }
                     userMsgParentId = request.parentMessageId;
                     branchStartParentId = request.parentMessageId;
@@ -1952,19 +1960,13 @@ export class AiService {
                 }
             } else {
                 if (request.regenerateMessageId) {
-                    throw new AiServiceError(
-                        "无法在未指定对话时重新生成回复",
-                        400,
-                    );
+                    throw new AiServiceError("请先指定所属对话", 400);
                 }
                 if (request.editMessageId) {
-                    throw new AiServiceError("无法在未指定对话时编辑消息", 400);
+                    throw new AiServiceError("请先指定所属对话", 400);
                 }
                 if (request.parentMessageId) {
-                    throw new AiServiceError(
-                        "无法在未指定对话时指定父消息",
-                        400,
-                    );
+                    throw new AiServiceError("请先指定所属对话", 400);
                 }
                 const newConvId = crypto.randomUUID();
                 convId = newConvId;
@@ -2460,7 +2462,7 @@ export class AiService {
                     hadToolCalls && !fullContent && finalStatus === "complete"
                 ) {
                     finalStatus = "failed";
-                    fullContent = "已达到工具调用轮数上限，未能生成最终回答";
+                    fullContent = "工具调用次数过多，未能生成完整回答，请重试";
                 }
             } catch {
                 finalStatus = signal?.aborted ? "interrupted" : "failed";

@@ -382,9 +382,9 @@ Deno.test("buildMastheadStamp: formats date/time/tasks combinations and never yi
             primaryKind: "day",
             dateMeta: "十一月 星期三",
             time: "11:14",
-            tasksLabel: "2 待办",
+            tasksLabel: "2 项待办",
             notesLabel: null,
-            ariaLabel: "展开首页刊头，25 十一月 星期三，11:14，2 待办",
+            ariaLabel: "展开今日概览，25 十一月 星期三，11:14，2 项待办",
         },
     );
 
@@ -405,7 +405,7 @@ Deno.test("buildMastheadStamp: formats date/time/tasks combinations and never yi
             time: null,
             tasksLabel: null,
             notesLabel: null,
-            ariaLabel: "展开首页刊头，25 十一月 星期三",
+            ariaLabel: "展开今日概览，25 十一月 星期三",
         },
     );
 
@@ -424,9 +424,9 @@ Deno.test("buildMastheadStamp: formats date/time/tasks combinations and never yi
             primaryKind: "time",
             dateMeta: null,
             time: null,
-            tasksLabel: "1 待办",
+            tasksLabel: "1 项待办",
             notesLabel: null,
-            ariaLabel: "展开首页刊头，11:14，1 待办",
+            ariaLabel: "展开今日概览，11:14，1 项待办",
         },
     );
 
@@ -445,9 +445,9 @@ Deno.test("buildMastheadStamp: formats date/time/tasks combinations and never yi
             primaryKind: "fallback",
             dateMeta: null,
             time: null,
-            tasksLabel: "2 待办",
+            tasksLabel: "2 项待办",
             notesLabel: "3 篇笔记",
-            ariaLabel: "展开首页刊头，今日，2 待办，3 篇笔记",
+            ariaLabel: "展开今日概览，今日，2 项待办，3 篇笔记",
         },
     );
 
@@ -468,7 +468,7 @@ Deno.test("buildMastheadStamp: formats date/time/tasks combinations and never yi
             time: null,
             tasksLabel: null,
             notesLabel: null,
-            ariaLabel: "展开首页刊头，今日",
+            ariaLabel: "展开今日概览，今日",
         },
     );
 });
@@ -542,7 +542,7 @@ Deno.test("summarizeMastheadEntry: distinguishes code fence, standalone inline c
     });
     assertEquals(tasksOnly, {
         kind: "tasks-only",
-        text: "3 项任务 · 1 已完成",
+        text: "3 项待办 · 已完成 1 项",
         total: 3,
         done: 1,
     });

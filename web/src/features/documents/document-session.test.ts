@@ -2439,7 +2439,7 @@ Deno.test("load() rolls back atomically and reports a task conflict when handed-
     // Atomic rollback: neither task 0 nor task 1 is partially applied
     assertEquals(snap.body, "- [ ] a\n- [ ] renamed on server");
     assertEquals(snap.saveStatus, "saved");
-    assertEquals(snap.error, "笔记已在别处修改");
+    assertEquals(snap.error, "笔记已在其他位置更新");
     assertEquals(conflicts, [serverDoc]);
     assertEquals(drafts.hasKey("text:document:draft:user-1:doc-1"), false);
 });

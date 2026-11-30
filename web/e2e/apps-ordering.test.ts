@@ -108,7 +108,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
                 error: "Controlled ordering failure",
             }),
         });
-        await page.getByRole("alert").filter({ hasText: "排列保存失败" })
+        await page.getByRole("alert").filter({ hasText: "布局保存失败" })
             .waitFor();
         const server = await page.request.get(app.origin + "/api/webapps");
         const envelope = await server.json();

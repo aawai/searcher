@@ -99,7 +99,7 @@ function decodeCursor<T>(cursor: string): T {
         const json = new TextDecoder().decode(bytes);
         return JSON.parse(json) as T;
     } catch {
-        throw new DocumentValidationError("无效的游标");
+        throw new DocumentValidationError("分页参数无效，请刷新页面重试");
     }
 }
 
@@ -187,7 +187,7 @@ export class DocumentsService {
             limit > DOCUMENT_PAGE_MAX_LIMIT
         ) {
             throw new DocumentValidationError(
-                `limit 必须为 1 到 ${DOCUMENT_PAGE_MAX_LIMIT} 之间的整数`,
+                `每页条数需为 1–${DOCUMENT_PAGE_MAX_LIMIT} 之间的整数`,
             );
         }
         return limit;
@@ -334,9 +334,7 @@ export class DocumentsService {
                             ),
                         ).limit(1);
                     if (!notebooks.length) {
-                        throw new DocumentNotFoundError(
-                            "笔记本不存在或无权访问",
-                        );
+                        throw new DocumentNotFoundError("笔记本不存在");
                     }
                     notebookName = notebooks[0].name;
                 }
@@ -359,7 +357,7 @@ export class DocumentsService {
                         anchor === id
                     ) {
                         throw new DocumentValidationError(
-                            "目标笔记不在目标目录",
+                            "目标笔记不在目标笔记本中",
                         );
                     }
                 }
@@ -452,9 +450,7 @@ export class DocumentsService {
                         )
                         .limit(1);
                     if (nbRows.length === 0) {
-                        throw new DocumentNotFoundError(
-                            "笔记本不存在或无权访问",
-                        );
+                        throw new DocumentNotFoundError("笔记本不存在");
                     }
                     notebookName = nbRows[0].name;
                 }
@@ -1258,26 +1254,34 @@ export class DocumentsService {
                 typeof cursorPayload.v.upd !== "number" ||
                 typeof cursorPayload.v.id !== "string"
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
             if (
                 scope.type === "all" &&
                 typeof cursorPayload.v.fav !== "number"
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
             if (
                 scope.type === "home" &&
                 (typeof cursorPayload.v.home !== "number" ||
                     typeof cursorPayload.v.created !== "number")
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
             if (
                 (scope.type === "notebook" || scope.type === "uncategorized") &&
                 typeof cursorPayload.v.sort !== "number"
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
         }
 
@@ -1462,7 +1466,9 @@ export class DocumentsService {
                 typeof cursorPayload.v.upd !== "number" ||
                 typeof cursorPayload.v.id !== "string"
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
         }
 
@@ -1561,7 +1567,9 @@ export class DocumentsService {
                 typeof cursorPayload.v.rank !== "number" ||
                 typeof cursorPayload.v.id !== "string"
             ) {
-                throw new DocumentValidationError("无效的游标");
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
             }
         }
 

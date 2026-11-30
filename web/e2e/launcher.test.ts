@@ -700,7 +700,7 @@ Deno.test("production launcher contracts - Issue #47 / #244", async (t) => {
                 );
             }
             await menu.getByRole("menuitem", {
-                name: "显示为大文件夹",
+                name: "切换为大文件夹",
                 exact: true,
             }).click();
             await menu.waitFor({ state: "detached" });
@@ -847,7 +847,7 @@ Deno.test("production launcher contracts - Issue #47 / #244", async (t) => {
             await page.mouse.up();
 
             const banner = page.getByRole("alert").filter({
-                hasText: "排列保存失败",
+                hasText: "布局保存失败",
             });
             await banner.waitFor();
             assertStringIncludes(
@@ -1255,7 +1255,7 @@ Deno.test("production launcher contracts - Issue #47 / #244", async (t) => {
                         [".launcher-app", "编辑"],
                         [
                             ".launcher-folder-item--small, .launcher-folder-item--large",
-                            "打开文件夹",
+                            "打开",
                         ],
                     ] as const
                 ) {

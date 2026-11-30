@@ -605,7 +605,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             }).click();
             await create.hover();
             await page.getByRole("tooltip", {
-                name: "新建笔记（在「创建目标笔记本」）",
+                name: "在“创建目标笔记本”中新建笔记",
             }).waitFor({ state: "visible" });
             const inNotebook = await saveNew("笔记本目标");
             assertEquals(inNotebook.notebookId, notebook.id);
@@ -614,7 +614,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await showRecentList();
             await create.hover();
             await page.getByRole("tooltip", {
-                name: "新建笔记（根目录）",
+                name: "新建笔记（顶层）",
             }).waitFor({ state: "visible" });
             const recent = await saveNew("最近目标");
             assertEquals(recent.notebookId, null);
@@ -703,8 +703,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 body: "Body that is pinned to Home",
             });
             await openEditor(doc.id);
-            const more = page.getByRole("button", {
-                name: "更多笔记操作",
+            const more = editor().getByRole("button", {
+                name: "更多操作",
                 exact: true,
             });
 
@@ -835,7 +835,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await remoteUpdate("Server update version three");
             await conflict.waitFor({ state: "visible" });
             await conflict.getByRole("button", {
-                name: "用我的版本",
+                name: "用本地修改",
                 exact: true,
             }).click();
             await page.getByRole("alertdialog").getByRole("button", {
@@ -870,7 +870,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             });
             const openHistory = () =>
                 editor().locator(".document-editor-header-actions")
-                    .getByRole("button", { name: "历史", exact: true })
+                    .getByRole("button", { name: "历史版本", exact: true })
                     .click();
 
             // 1. A failed history request surfaces an error

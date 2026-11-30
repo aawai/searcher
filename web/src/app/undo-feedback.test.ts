@@ -40,6 +40,6 @@ Deno.test("failed undo names the item and the cause", () => {
             { kind: "app", name: "Figma", error: "网络错误" },
             { kind: "capture", name: "灵感", error: "已不存在" },
         ]),
-        "恢复“Figma”失败：网络错误，可以重试。 撤销记录“灵感”失败：已不存在，可以重试。",
+        "恢复“Figma”失败：网络错误 撤销记录“灵感”失败：已不存在",
     );
 });

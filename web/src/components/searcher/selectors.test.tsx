@@ -111,7 +111,7 @@ Deno.test("ConflictDialog: deduplicates copy-draft action and keeps 4 footer act
         assertEquals(footerButtons, [
             "暂不处理",
             "用云端版本",
-            "用我的版本",
+            "用本地修改",
             "另存副本",
         ]);
         assertEquals(
@@ -119,7 +119,7 @@ Deno.test("ConflictDialog: deduplicates copy-draft action and keeps 4 footer act
             false,
         );
         assertEquals(
-            dom.document.body.textContent?.includes("编辑合并内容后保存"),
+            dom.document.body.textContent?.includes("保存合并内容"),
             true,
         );
 

@@ -22,7 +22,10 @@ import {
 } from "../../components/ui/dialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group.tsx";
+import {
+    RadioGroup,
+    RadioGroupItem,
+} from "../../components/ui/radio-group.tsx";
 import { api, json } from "../../lib/api.ts";
 import {
     SettingsGroup,
@@ -251,7 +254,7 @@ function DocumentPaperSettingsForm({
                             disabled={submitting}
                             onClick={() => applyPreset(MARGIN_PRESETS.standard)}
                         >
-                            标准 20mm
+                            标准 20 mm
                         </Button>
                         <Button
                             type="button"
@@ -261,7 +264,7 @@ function DocumentPaperSettingsForm({
                             disabled={submitting}
                             onClick={() => applyPreset(MARGIN_PRESETS.narrow)}
                         >
-                            窄边距 12.7mm
+                            窄 12.7 mm
                         </Button>
                         <Button
                             type="button"
@@ -271,7 +274,7 @@ function DocumentPaperSettingsForm({
                             disabled={submitting}
                             onClick={() => applyPreset(MARGIN_PRESETS.wide)}
                         >
-                            宽边距 25.4mm
+                            宽 25.4 mm
                         </Button>
                     </SettingsRow>
                     {MARGIN_FIELDS.map(({ side, label }) => {
@@ -300,7 +303,6 @@ function DocumentPaperSettingsForm({
                                         }
                                     }}
                                     id={id}
-                                    placeholder="5–50"
                                     type="number"
                                     min={5}
                                     max={50}
@@ -334,7 +336,7 @@ function DocumentPaperSettingsForm({
                         variant="default"
                         disabled={submitting}
                     >
-                        {submitting ? "保存中…" : "保存设置"}
+                        {submitting ? "保存中…" : "保存"}
                     </Button>
                 </DialogFooter>
             </form>

@@ -376,8 +376,8 @@ export function useAppSession(options: AppSessionOptions) {
             setUrlFetchStatus("error");
             setUrlFetchMessage(
                 editingApp
-                    ? "未能自动获取应用名称和图标，已保留原名称和图标，可继续保存。"
-                    : "未能自动获取应用名称和图标，可手动填写名称后继续添加。",
+                    ? "自动获取失败，已保留原信息，可直接保存"
+                    : "自动获取失败，可手动填写名称后添加",
             );
         } finally {
             if (urlPending.current === pending) urlPending.current = null;
@@ -446,7 +446,7 @@ export function useAppSession(options: AppSessionOptions) {
         if (!file) return;
         if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
             setIconError(
-                `图标文件大小不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MiB`,
+                `图标文件不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`,
             );
             e.target.value = "";
             return;
@@ -477,10 +477,7 @@ export function useAppSession(options: AppSessionOptions) {
             setImageLoadError(false);
         } catch (err) {
             if (!isCurrentIcon(operation)) return;
-            setIconError(
-                "上传图标失败：" +
-                    (err instanceof Error ? err.message : String(err)),
-            );
+            setIconError("上传图标失败：" + errorMessage(err));
         } finally {
             if (uploadPending.current === operation) {
                 uploadPending.current = null;
@@ -518,7 +515,7 @@ export function useAppSession(options: AppSessionOptions) {
             setImageLoadError(false);
         } catch (err) {
             if (!isCurrentIcon(operation)) return;
-            setIconError("获取图片失败: " + errorMessage(err));
+            setIconError(`获取图片失败：${errorMessage(err)}`);
         } finally {
             if (imagePending.current === operation) {
                 imagePending.current = null;
@@ -695,12 +692,14 @@ export function useAppSession(options: AppSessionOptions) {
         let parsed: URL;
         try {
             parsed = new URL(normalizedUrl);
-            if (!["http:", "https:"].includes(parsed.protocol)) {
-                throw new Error("只支持 HTTP 或 HTTPS 地址");
-            }
-        } catch (err) {
+        } catch {
             if (!isCurrent(operationKey)) return;
-            setUrlValidationError(`网址无效：${errorMessage(err)}`);
+            setUrlValidationError("请输入有效的网址");
+            return;
+        }
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+            if (!isCurrent(operationKey)) return;
+            setUrlValidationError("只支持 HTTP 或 HTTPS 网址");
             return;
         }
 

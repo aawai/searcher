@@ -422,7 +422,7 @@ function AuditEventInspectorDialog({
 
                         <div className="admin-audit-inspector-section">
                             <h3 className="admin-audit-inspector-subtitle">
-                                结构化明细
+                                操作明细
                             </h3>
                             {details.length > 0
                                 ? (
@@ -442,13 +442,13 @@ function AuditEventInspectorDialog({
                                 )
                                 : (
                                     <p className="admin-ua-muted admin-audit-empty-meta">
-                                        此事件没有附加明细字段。
+                                        暂无明细
                                     </p>
                                 )}
                         </div>
 
                         <details className="admin-raw-json">
-                            <summary>查看原始 JSON 元数据</summary>
+                            <summary>查看原始 JSON</summary>
                             <pre className="admin-raw-json-pre">
                                 <code>
                                     {JSON.stringify(
@@ -600,7 +600,7 @@ function AuditEventCard({
                     className="admin-ua-detail-btn"
                     onClick={(event) => onInspect(log, event.currentTarget)}
                 >
-                    查看详情
+                    详情
                 </Button>
             </div>
         </article>
@@ -736,13 +736,11 @@ export function AdminAuditView() {
         <div className="semantic-section">
             <AdminPanelHeader
                 title="审计"
-                description="追踪用户变更、系统配置调整、AI 服务与备份恢复操作"
                 meta={auditInitialized ? `共 ${auditTotal} 条` : undefined}
                 actions={
                     <Button
                         type="button"
                         variant="outline"
-                        title="刷新审计日志"
                         disabled={auditLoading}
                         onClick={() =>
                             void loadAuditLogs(
@@ -898,7 +896,7 @@ export function AdminAuditView() {
                                         variant="outline"
                                         onClick={resetAllFilters}
                                     >
-                                        清除筛选
+                                        重置筛选
                                     </Button>
                                 )
                                 : undefined}
@@ -926,7 +924,7 @@ export function AdminAuditView() {
                                         <TableHead scope="col">操作</TableHead>
                                         <TableHead scope="col">对象</TableHead>
                                         <TableHead scope="col">
-                                            摘要与详情
+                                            详情
                                         </TableHead>
                                     </TableRow>
                                 </TableHeader>

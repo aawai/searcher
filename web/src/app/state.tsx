@@ -698,7 +698,7 @@ export function AppState({ children }: { children: ReactNode }) {
             } catch {
                 if (!session.isCurrent()) return true;
                 throw new Error(
-                    "未能检查本地笔记草稿，尚未退出登录；请重试退出。",
+                    "无法检查本地笔记草稿，尚未退出登录，请重试",
                 );
             }
         }

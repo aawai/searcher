@@ -703,11 +703,11 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         },
     ) {
         await win.getByRole("button", {
-            name: "更多笔记操作",
+            name: "更多操作",
             exact: true,
         }).click();
         await page.getByRole("menuitem", {
-            name: "纸张设置",
+            name: "纸张与打印设置",
             exact: true,
         }).click();
         const dialog = page.getByRole("dialog");
@@ -725,7 +725,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
             name: orientation === "portrait" ? "纵向" : "横向",
             exact: true,
         }).click();
-        await dialog.getByRole("button", { name: "保存设置", exact: true })
+        await dialog.getByRole("button", { name: "保存", exact: true })
             .click();
         await dialog.waitFor({ state: "hidden" });
         await stableLayout(page);
@@ -1240,7 +1240,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
             `${fixture.name} retains its canonical editor breaks`,
         );
         await win.getByRole("button", {
-            name: "更多笔记操作",
+            name: "更多操作",
             exact: true,
         }).click();
         await page.getByRole("menuitem", {

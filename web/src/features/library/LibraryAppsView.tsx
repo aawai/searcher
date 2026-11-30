@@ -286,7 +286,7 @@ export function LibraryAppsView({
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                aria-label="应用更多操作"
+                                aria-label="更多应用操作"
                             >
                                 <MoreHorizontal
                                     size="1em"
@@ -295,7 +295,7 @@ export function LibraryAppsView({
                             </Button>
                         }
                     />
-                    <DropdownMenuContent aria-label="应用管理操作">
+                    <DropdownMenuContent aria-label="更多应用操作">
                         <DropdownMenuItem
                             disabled={managing}
                             onClick={() => setCreating(true)}
@@ -364,7 +364,7 @@ export function LibraryAppsView({
                                             />
                                         )}
                                     <span>
-                                        显示为{activeFolder.group.folderSize ===
+                                        切换为{activeFolder.group.folderSize ===
                                                 "large"
                                             ? "小"
                                             : "大"}文件夹
@@ -395,7 +395,7 @@ export function LibraryAppsView({
                             className="library-apps-scroll"
                             data-library-apps-scroll
                             tabIndex={0}
-                            aria-label="应用窗口空白区域"
+                            aria-label="应用库空白区域"
                         />
                     }
                 >
@@ -405,7 +405,7 @@ export function LibraryAppsView({
                                 ref={back}
                                 variant="ghost"
                                 size="icon"
-                                aria-label="返回应用列表"
+                                aria-label="返回全部应用"
                                 onClick={closeFolder}
                             >
                                 <ArrowLeft size="1em" className="icon-md" />
@@ -481,7 +481,7 @@ export function LibraryAppsView({
                                                 const folderName =
                                                     groups.find((group) =>
                                                         group.id === app.groupId
-                                                    )?.name ?? "未放入文件夹";
+                                                    )?.name ?? "未分组";
                                                 return (
                                                     <div
                                                         className="library-apps-result"
@@ -553,7 +553,7 @@ export function LibraryAppsView({
                                         illustrationSize="md"
                                         headingLevel={3}
                                         density="compact"
-                                        title="未找到匹配内容"
+                                        title="没有匹配的应用"
                                         action={
                                             <Button
                                                 variant="outline"
@@ -654,7 +654,7 @@ export function LibraryAppsView({
                             />
                         )}
                 </ContextMenuTrigger>
-                <ContextMenuContent aria-label="应用窗口空白区域操作">
+                <ContextMenuContent aria-label="应用库空白区域操作">
                     <ContextMenuItem
                         disabled={managing}
                         onClick={() => setCreating(true)}

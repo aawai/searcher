@@ -44,20 +44,19 @@ export function SystemInstructionDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>对话系统指令（System Instruction）</DialogTitle>
+                    <DialogTitle>系统指令</DialogTitle>
                     <DialogDescription>
-                        定义 AI 在本对话中的身份与回答方式。
+                        定义 AI 在当前对话中的身份与回答方式。
                     </DialogDescription>
                 </DialogHeader>
 
                 <Textarea
                     rows={6}
-                    placeholder="描述 AI 的角色和回答方式"
+                    placeholder="例如：用简洁的中文回答，优先给出代码示例"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     className="ask-system-dialog__textarea"
                 />
-                <p className="ask-system-dialog__note">仅对当前对话生效。</p>
 
                 <DialogFooter>
                     <Button
@@ -84,7 +83,7 @@ export function SystemInstructionDialog({
                         onClick={() => void handleSave()}
                         disabled={saving}
                     >
-                        {saving ? "保存中…" : "保存指令"}
+                        {saving ? "保存中…" : "保存"}
                     </Button>
                 </DialogFooter>
             </DialogContent>

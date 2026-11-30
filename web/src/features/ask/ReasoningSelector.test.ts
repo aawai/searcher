@@ -71,8 +71,8 @@ Deno.test("ReasoningSelector: falls back to undefined if all fallbacks fail", ()
 
 Deno.test("ReasoningSelector: distinct deepest levels retain their values", () => {
     const model = makeModel(true, ["xhigh", "max"]);
-    assertEquals(REASONING_EFFORT_LABELS.xhigh, "极深");
-    assertEquals(REASONING_EFFORT_LABELS.max, "最大");
+    assertEquals(REASONING_EFFORT_LABELS.xhigh, "极高");
+    assertEquals(REASONING_EFFORT_LABELS.max, "最高");
     assertEquals(resolveEffectiveReasoningLevel(model, "xhigh"), "xhigh");
     assertEquals(resolveEffectiveReasoningLevel(model, "max"), "max");
 });

@@ -356,7 +356,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
         await page.getByRole("menuitemradio", { name: /无工具模型/ }).click();
         await page.getByRole("button", { name: "更多设置" }).click();
         await page.getByText(
-            "当前模型不支持工具调用。切换到支持工具的模型后，可使用搜索笔记、搜索应用和联网搜索。",
+            "当前模型不支持检索工具，切换模型后可用。",
             { exact: true },
         ).waitFor({ state: "visible" });
         assertEquals(
@@ -398,7 +398,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
 
         await composer.click();
         await composer.fill("解释数据可视化");
-        await page.getByRole("button", { name: /发送问题/ }).click();
+        await page.getByRole("button", { name: /发送（Enter）/ }).click();
         const liveStatus = page.locator(".ask-thread__live-status");
         await page.waitForFunction(() => {
             const status = document.querySelector(
@@ -521,7 +521,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
         );
         await page.keyboard.press("Escape");
         await composer.fill("停下来后继续");
-        await page.getByRole("button", { name: /发送问题/ }).click();
+        await page.getByRole("button", { name: /发送（Enter）/ }).click();
         await page.getByText("中断前的内容", { exact: true }).waitFor();
         await page.getByRole("button", { name: "停止生成" }).click();
         const interruptedMessage = page.locator(

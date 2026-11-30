@@ -153,7 +153,7 @@ export function AdminSystemSettings() {
         const auditRetentionDays = parseRetentionDays(retentionInput);
         if (auditRetentionDays === null) {
             setRetentionError(
-                `保留期限须为 ${RETENTION_MIN}–${RETENTION_MAX} 之间的整数天`,
+                `保留期限须为 ${RETENTION_MIN}–${RETENTION_MAX} 之间的整数`,
             );
             retentionRef.current?.focus();
             return;
@@ -179,10 +179,7 @@ export function AdminSystemSettings() {
     if (!initialized) {
         return (
             <div className="admin-ops-section">
-                <AdminPanelHeader
-                    title="设置"
-                    description="配置全局注册策略、审计日志保留期与新用户默认体验"
-                />
+                <AdminPanelHeader title="设置" />
                 {loading
                     ? <LoadingState>正在加载系统设置…</LoadingState>
                     : (
@@ -219,7 +216,6 @@ export function AdminSystemSettings() {
         >
             <AdminPanelHeader
                 title="设置"
-                description="配置全局注册策略、审计日志保留期与新用户默认体验"
                 actions={isDirty
                     ? (
                         <span
@@ -234,15 +230,7 @@ export function AdminSystemSettings() {
                             <span>有未保存更改</span>
                         </span>
                     )
-                    : (
-                        <span className="admin-pill" data-tone="neutral">
-                            <span
-                                className="admin-pill-dot"
-                                aria-hidden="true"
-                            />
-                            <span>配置已同步</span>
-                        </span>
-                    )}
+                    : undefined}
             />
 
             {error && (
@@ -281,9 +269,6 @@ export function AdminSystemSettings() {
                                     >
                                         访问与安全策略
                                     </h3>
-                                    <p className="admin-ops-card-desc">
-                                        控制新用户注册入口与审计日志清理周期
-                                    </p>
                                 </div>
                             </div>
                         </header>
@@ -433,9 +418,6 @@ export function AdminSystemSettings() {
                                     >
                                         新账户与访客默认值
                                     </h3>
-                                    <p className="admin-ops-card-desc">
-                                        设定首次访问与新注册账户的初始搜索及外观偏好
-                                    </p>
                                 </div>
                             </div>
                         </header>
@@ -445,9 +427,6 @@ export function AdminSystemSettings() {
                                 <div className="admin-ops-row-label">
                                     <span className="admin-ops-row-title">
                                         默认搜索引擎
-                                    </span>
-                                    <span className="admin-ops-row-desc">
-                                        主页搜索框的初始引擎选项
                                     </span>
                                 </div>
                                 <div className="admin-ops-row-control">
@@ -492,9 +471,6 @@ export function AdminSystemSettings() {
                                     <span className="admin-ops-row-title">
                                         默认界面主题
                                     </span>
-                                    <span className="admin-ops-row-desc">
-                                        支持浅色、深色、跟随系统与高对比主题
-                                    </span>
                                 </div>
                                 <div className="admin-ops-row-control">
                                     <ThemeChoices
@@ -514,16 +490,13 @@ export function AdminSystemSettings() {
                             <div className="admin-ops-row">
                                 <div className="admin-ops-row-label">
                                     <span className="admin-ops-row-title">
-                                        搜索结果打开方式
-                                    </span>
-                                    <span className="admin-ops-row-desc">
-                                        提交搜索后在当前页跳转或新开标签页
+                                        搜索打开方式
                                     </span>
                                 </div>
                                 <div className="admin-ops-row-control">
                                     <RadioGroup
                                         variant="segmented"
-                                        aria-label="搜索结果打开方式"
+                                        aria-label="搜索打开方式"
                                         disabled={saving}
                                         value={settings.defaultSearchTarget}
                                         onValueChange={(next) =>
@@ -579,7 +552,7 @@ export function AdminSystemSettings() {
                                     disabled={saving || loading}
                                 >
                                     <span>
-                                        {saving ? "正在保存…" : "保存设置"}
+                                        {saving ? "保存中…" : "保存设置"}
                                     </span>
                                 </Button>
                             </div>
@@ -599,11 +572,6 @@ export function AdminSystemSettings() {
                             >
                                 策略生效摘要
                             </h3>
-                            <p className="admin-ops-card-desc">
-                                {isDirty
-                                    ? `已修改 ${changedCount} 项，保存后生效`
-                                    : "当前实例生效配置"}
-                            </p>
                         </div>
                         <span
                             className="admin-pill"
@@ -680,7 +648,7 @@ export function AdminSystemSettings() {
                                         aria-hidden="true"
                                     />
                                 )}
-                                <span>默认搜索</span>
+                                <span>默认搜索引擎</span>
                             </dt>
                             <dd>
                                 {DEFAULT_ENGINE_ITEMS[settings.defaultEngine]}
@@ -714,7 +682,7 @@ export function AdminSystemSettings() {
                                         aria-hidden="true"
                                     />
                                 )}
-                                <span>打开方式</span>
+                                <span>搜索打开方式</span>
                             </dt>
                             <dd>
                                 {settings.defaultSearchTarget === "new"
@@ -723,12 +691,6 @@ export function AdminSystemSettings() {
                             </dd>
                         </div>
                     </dl>
-
-                    <footer className="admin-ops-card-foot">
-                        {isDirty
-                            ? `已修改 ${changedCount} 项配置，保存后立即写入系统设置。`
-                            : "所有策略已与服务端配置保持一致。"}
-                    </footer>
                 </aside>
             </div>
 

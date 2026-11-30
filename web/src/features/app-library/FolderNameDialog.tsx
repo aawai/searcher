@@ -173,7 +173,7 @@ export function FolderDeleteDialog({
                     <AlertDialogTitle>删除文件夹</AlertDialogTitle>
                     <AlertDialogDescription>
                         删除“{group
-                            ?.name}”后，其中的应用将移至全部应用，不会删除。
+                            ?.name}”后，其中的应用将移出文件夹并保留，不会被删除。
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 

@@ -170,7 +170,7 @@ export function AiIconPromptSettings({
                         ? null
                         : textTrimmed || null,
             },
-            "已保存应用图标生成默认设置",
+            "已保存图标生成设置",
         );
     }
 
@@ -243,7 +243,6 @@ export function AiIconPromptSettings({
                 <SettingsRow
                     title="默认风格"
                     labelFor="ai-icon-default-style"
-                    description="新建或美化应用图标时默认选中的风格套件"
                 >
                     <Select
                         items={styleItems}
@@ -275,7 +274,7 @@ export function AiIconPromptSettings({
                 </SettingsRow>
                 <SettingsRow
                     title="默认生成数量"
-                    description="单次请求默认生成的图标张数（建议 1 张，更省费且更稳定）"
+                    description="建议 1 张，更省费用且更稳定"
                 >
                     <RadioGroup
                         variant="segmented"
@@ -327,7 +326,6 @@ export function AiIconPromptSettings({
                         <Textarea
                             id="ai-icon-ref-template"
                             className="ai-icon-template-textarea"
-                            placeholder="输入基于参考图的重绘提示词模板"
                             rows={6}
                             maxLength={ICON_PROMPT_MAX_LENGTH}
                             value={referenceTemplate}
@@ -362,7 +360,6 @@ export function AiIconPromptSettings({
                         <Textarea
                             id="ai-icon-text-template"
                             className="ai-icon-template-textarea"
-                            placeholder="输入无参考图时的文生图提示词模板"
                             rows={6}
                             maxLength={ICON_PROMPT_MAX_LENGTH}
                             value={textTemplate}
@@ -386,7 +383,7 @@ export function AiIconPromptSettings({
                         </div>
                     </div>
                 </SettingsRow>
-                <SettingsRow title="保存默认配置">
+                <SettingsRow title="">
                     <Button
                         type="button"
                         variant="default"
@@ -400,14 +397,14 @@ export function AiIconPromptSettings({
             </SettingsGroup>
 
             <SettingsGroup
-                title="自定义图标风格预设"
+                title="自定义图标风格"
                 footer={`最多可创建 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个自定义风格，用于替换模板中的 {{stylePrompt}}。`}
             >
                 <SettingsRow
-                    title="我的风格套件"
+                    title="自定义风格"
                     description={customStyles.length > 0
                         ? `已创建 ${customStyles.length} 个自定义风格`
-                        : "创建属于你自己的统一桌面视觉风格"}
+                        : undefined}
                 >
                     <Button
                         type="button"
@@ -418,7 +415,7 @@ export function AiIconPromptSettings({
                         onClick={openAddStyle}
                     >
                         <Plus size="1em" className="icon-sm" />
-                        <span>新建风格预设</span>
+                        <span>新建风格</span>
                     </Button>
                 </SettingsRow>
                 {customStyles.map((item) => (

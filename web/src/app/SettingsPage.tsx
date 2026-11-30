@@ -413,7 +413,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
 
     async function handleWallpaperUpload(file: File) {
         if (file.size > 5 * 1024 * 1024) {
-            showToast("壁纸文件大小不能超过 5 MiB", "error");
+            showToast("壁纸文件不能超过 5 MB", "error");
             return;
         }
         setUploadingWallpaper(true);
@@ -478,7 +478,10 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     ),
                 ].slice(0, 5)
             );
-            showToast("壁纸已上传并设为当前背景", "success");
+            showToast(
+                user ? "壁纸已上传并设为当前壁纸" : "已设为当前壁纸",
+                "success",
+            );
         } catch (error) {
             showToast(toastErrorMessage(error, "上传壁纸失败"), "error");
         } finally {
@@ -493,9 +496,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         }
         const parsed = parseWallpaperSource(trimmed);
         if (!parsed || parsed.type !== "remote") {
-            setDraftError(
-                "请输入有效的图片链接（https，不含账号密码）",
-            );
+            setDraftError("请输入有效的 HTTPS 图片链接");
             return;
         }
         setDraftError(null);
@@ -535,7 +536,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         if (species === appearance.botanicalScene) return;
         try {
             await setAppearance({ botanicalScene: species });
-            showToast("已应用内置插画", "success");
+            showToast("已切换插画枝型", "success");
         } catch (error) {
             showToast(
                 toastErrorMessage(error, "设置内置插画失败，请重试"),
@@ -845,7 +846,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         <Choices
                             title="玻璃效果"
                             description={reducedTransparency
-                                ? "系统已开启「减少透明度」，玻璃效果暂以实色显示"
+                                ? "系统已开启“减少透明度”，玻璃效果暂以实色显示"
                                 : highContrast
                                 ? "高对比主题下玻璃效果以实色显示，切换回其他主题即恢复"
                                 : appearance.glassIntensity === "clear"
@@ -853,10 +854,10 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     <>
                                         通透会明显透出壁纸，首页文字可读性随壁纸变化
                                         <br />
-                                        主要影响首页搜索框、应用底板与任务栏；输入聚焦时及菜单等浮层优先保证可读性。
+                                        作用于首页搜索框、应用底板与任务栏；聚焦和浮层自动保持可读性
                                     </>
                                 )
-                                : "主要影响首页搜索框、应用底板与任务栏；输入聚焦时及菜单等浮层优先保证可读性。"}
+                                : "作用于首页搜索框、应用底板与任务栏；聚焦和浮层自动保持可读性"}
                             control="segmented"
                             value={appearance.glassIntensity}
                             values={GLASS_CHOICES}
@@ -930,25 +931,25 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             </SettingsRow>
                         )}
                         <SettingsRow
-                            title="窄屏默认收起刊头"
+                            title="窄屏默认收起今日概览"
                             description="手机和窄窗口上默认只显示一行日期，下滑展开"
                         >
                             <Switch
                                 checked={appearance.homeMastheadCollapsed}
                                 onCheckedChange={(checked) =>
                                     set("homeMastheadCollapsed", checked)}
-                                aria-label="窄屏默认收起刊头"
+                                aria-label="窄屏默认收起今日概览"
                             />
                         </SettingsRow>
                     </SettingsGroup>
                     <SettingsGroup
                         title="壁纸"
                         footer={user
-                            ? "单张壁纸不超过 5 MiB。"
+                            ? "单张壁纸不超过 5 MB。"
                             : (
                                 <span data-testid="wallpaper-guest-notice">
                                     设置仅保存在此设备；登录后新上传的壁纸会同步到云端。单张壁纸不超过
-                                    5 MiB。
+                                    5 MB。
                                 </span>
                             )}
                     >
@@ -956,12 +957,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             title="深色模式壁纸"
                             description={appearance.darkWallpaperMode ===
                                     "follow"
-                                ? "深色模式下跟随浅色壁纸并原样展示，首页前景按壁纸明暗自适应"
+                                ? "直接使用浅色壁纸，文字颜色随壁纸明暗自适应"
                                 : appearance.darkWallpaperMode === "ambient"
-                                ? "将壁纸柔化为双色深邃流光氛围"
+                                ? "将壁纸柔化为深色流光背景"
                                 : appearance.darkWallpaperMode === "canvas"
-                                ? "深色模式下隐藏图片壁纸，仅展示纯黑画布与内置插画"
-                                : "为浅色与深色模式分别配置壁纸与构图，首页前景按壁纸明暗自适应"}
+                                ? "隐藏图片壁纸，仅显示深色纯底"
+                                : "为浅色和深色模式分别设置壁纸与构图"}
                         >
                             <RadioGroup
                                 variant="segmented"
@@ -1048,8 +1049,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         fileInputRef.current
                                             ?.click()}
                                     disabled={uploadingWallpaper}
-                                    title="上传本地图片"
-                                    aria-label="上传本地图片"
+                                    title={user
+                                        ? "上传本地图片"
+                                        : "选择本地图片"}
+                                    aria-label={user
+                                        ? "上传本地图片"
+                                        : "选择本地图片"}
                                     data-testid="wallpaper-upload-btn"
                                 >
                                     <Upload
@@ -1067,7 +1072,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         : undefined}
                                     placeholder={currentSourceHidden
                                         ? "替换为图片链接"
-                                        : "图片链接（https）"}
+                                        : "图片链接（HTTPS）"}
                                     value={wallpaperDraft}
                                     onChange={(e) => {
                                         setWallpaperDraft(
@@ -1115,7 +1120,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         </SettingsRow>
                         <SettingsRow
                             title="内置插画"
-                            description="每日一枝植物墨线，可与壁纸叠加使用；高对比主题与系统强制颜色下自动隐藏，减少动效下静态呈现。"
+                            description="每日一枝植物墨线，可与壁纸叠加显示；高对比度模式下自动隐藏"
                         >
                             <Switch
                                 checked={hasBotanicalScene}
@@ -1263,10 +1268,10 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 : isLight;
                                             const badgeText = isCustomDarkMode
                                                 ? (isLight && isDark
-                                                    ? "双主题使用"
+                                                    ? "浅色与深色"
                                                     : isLight
-                                                    ? "浅色当前"
-                                                    : "深色当前")
+                                                    ? "浅色使用中"
+                                                    : "深色使用中")
                                                 : "当前壁纸";
                                             return (
                                                 <div
@@ -1410,7 +1415,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                                                 aria-hidden="true"
                                                                             />
                                                                             <span>
-                                                                                当前正在使用
+                                                                                正在使用
                                                                             </span>
                                                                         </DropdownMenuItem>
                                                                     )
@@ -1482,7 +1487,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 <>
                     {user && (
                         <SettingsGroup>
-                            <SettingsRow title="对话页面">
+                            <SettingsRow title="AI 问答">
                                 <Button
                                     variant="ghost"
                                     aria-label="打开 AI 问答"
@@ -1545,10 +1550,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         </SettingsGroup>
                     )}
                     {isAdmin && (
-                        <SettingsGroup
-                            title="管理员工具"
-                            footer="仅管理员可见，用于系统配置备份与界面组件调试。"
-                        >
+                        <SettingsGroup title="管理员工具">
                             <SettingsRow
                                 title="管理后台"
                                 description="系统设置、用户管理与数据备份还原"
@@ -1668,7 +1670,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         appearance.darkWallpaper ===
                                             deleteTarget.url)
                                 ? "该图片正在使用。删除后将恢复默认背景，图片也会从最近上传中永久删除。"
-                                : "该图片将从最近上传中永久删除。此操作无法撤销。"}
+                                : "删除后将从最近上传中永久移除，无法恢复。"}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

@@ -11,7 +11,7 @@ import {
     Sparkles,
     Trash2,
 } from "lucide-react";
-import type { EngineId } from "@shared/engines.ts";
+import { type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import { EngineIcon } from "../../components/searcher/EngineSelector.tsx";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
 import { THEME_ICONS } from "../../components/searcher/theme-icons.ts";
@@ -108,7 +108,7 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
         case "ai":
             return formatShortcut(SHORTCUTS.searchAskAi.binding);
         case "document":
-            return item.document.isHomeFixed ? "首页" : "笔记";
+            return item.document.isHomeFixed ? "已固定" : null;
         case "folder":
             return "文件夹";
         case "app":
@@ -120,7 +120,10 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
         case "history":
             return "历史";
         case "online":
-            return item.engine && item.engine !== engine ? item.engine : null;
+            return item.engine && item.engine !== engine
+                ? (SEARCH_ENGINES.find((entry) => entry.id === item.engine)
+                    ?.label ?? item.engine)
+                : null;
         case "command":
             switch (item.command.target.type) {
                 case "engine":
@@ -131,9 +134,8 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
                     return "主题";
                 case "library":
                 case "apps":
-                    return "窗口";
                 case "route":
-                    return "页面";
+                    return "前往";
             }
     }
 }

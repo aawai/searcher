@@ -29,10 +29,7 @@ export function registerWebAppIconsRoutes(
 ): void {
     // 1. GET /api/webapp-icons/:id (Public static icon serving)
     routes.public.get("/api/webapp-icons/:id", async (c) => {
-        const id = c.req.param("id");
-        if (!id) {
-            return failResponse(c, 404, "图标不存在");
-        }
+        const id = c.req.param("id") ?? "";
         const result = await service.getIcon(id);
         if (!result) {
             return failResponse(c, 404, "图标不存在");
@@ -52,9 +49,6 @@ export function registerWebAppIconsRoutes(
     // 2. POST /api/webapp-icons/upload (Protected)
     routes.post("/api/webapp-icons/upload", async (c) => {
         const user = c.get("user");
-        if (!user) {
-            return failResponse(c, 401, "请先登录");
-        }
 
         let formData: FormData;
         try {
@@ -65,14 +59,14 @@ export function registerWebAppIconsRoutes(
 
         const file = formData.get("icon");
         if (!file || !(file instanceof File)) {
-            return failResponse(c, 400, "请提供有效的 icon 文件");
+            return failResponse(c, 400, "请选择有效的图标文件");
         }
 
         if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
             return failResponse(
                 c,
                 413,
-                `图标文件大小不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MiB`,
+                `图标文件大小不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`,
             );
         }
 
@@ -102,9 +96,6 @@ export function registerWebAppIconsRoutes(
         }),
         async (c, data) => {
             const user = c.get("user");
-            if (!user) {
-                return failResponse(c, 401, "请先登录");
-            }
 
             try {
                 const saved = await service.fetchAndSaveFromWebsite(
@@ -130,9 +121,6 @@ export function registerWebAppIconsRoutes(
         }),
         async (c, data) => {
             const user = c.get("user");
-            if (!user) {
-                return failResponse(c, 401, "请先登录");
-            }
 
             try {
                 const saved = await service.fetchAndSaveFromUrl(

@@ -111,8 +111,10 @@ function useIconBackfill(
             if (state.mounted) {
                 setBusy(false);
                 setProgress(
-                    completed || failed
-                        ? `图标补全完成：${completed} 个已处理，${failed} 个失败`
+                    failed > 0
+                        ? `图标补全完成：成功 ${completed} 个，失败 ${failed} 个`
+                        : completed > 0
+                        ? `图标补全完成：已更新 ${completed} 个`
                         : "",
                 );
                 if (

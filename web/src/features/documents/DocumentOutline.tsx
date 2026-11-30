@@ -36,7 +36,7 @@ export function DocumentOutline({
             {outline.length === 0
                 ? (
                     <p className="document-outline-empty">
-                        暂无标题大纲
+                        暂无标题
                     </p>
                 )
                 : (

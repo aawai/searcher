@@ -194,7 +194,7 @@ Deno.test("Apps pin and unpin from home and the library #285 Y8", async (t) => {
                 response.request().method() === "PATCH" &&
                 new URL(response.url()).pathname === `/api/webapps/${pinned.id}`
             );
-            await chooseMenu(page, homeTile(page, pinned.id), "取消固定");
+            await chooseMenu(page, homeTile(page, pinned.id), "取消首页固定");
             assertEquals((await patched).status(), 200);
             await homeTile(page, pinned.id).waitFor({ state: "detached" });
             // The emptied home shows the "+" in place of its last tile.
@@ -477,7 +477,10 @@ Deno.test("Keyboard and touch can pin and unpin #285 Y8", async () => {
     const button = homeTile(page, keyboardApp.id).locator(".webapp-icon");
     await button.focus();
     await button.press("Shift+F10");
-    const unpin = page.getByRole("menuitem", { name: "取消固定", exact: true });
+    const unpin = page.getByRole("menuitem", {
+        name: "取消首页固定",
+        exact: true,
+    });
     await unpin.waitFor();
     const patched = page.waitForResponse((response) =>
         response.request().method() === "PATCH" &&

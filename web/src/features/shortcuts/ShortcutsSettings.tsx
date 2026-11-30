@@ -156,11 +156,11 @@ export function ShortcutsSettings(
                     r.context.includes("需要登录")
                 );
                 const footer = !mixedContext
-                    ? contexts[0]
+                    ? `适用范围：${contexts[0]}`
                     : loginRequiredRows.length > 0
-                    ? `仅「${
-                        loginRequiredRows.map((r) => r.action).join("」「")
-                    }」需要登录；其余快捷键访客可用。`
+                    ? `仅“${
+                        loginRequiredRows.map((r) => r.action).join("”“")
+                    }”需要登录；其余快捷键访客可用。`
                     : undefined;
                 return (
                     <SettingsGroup
@@ -180,7 +180,7 @@ export function ShortcutsSettings(
                 );
             })}
 
-            <SettingsGroup title="快捷命令" footer="主搜索框">
+            <SettingsGroup title="快捷命令" footer="在主搜索框中输入 / 触发。">
                 {SEARCH_QUICK_COMMANDS.map((cmd: SearchQuickCommand) => (
                     <CommandRow key={cmd.id} cmd={cmd} />
                 ))}

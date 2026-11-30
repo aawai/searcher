@@ -18,7 +18,7 @@ import {
     Trash2,
     UserRound,
 } from "lucide-react";
-import { AppState, useAppState } from "./app/state.tsx";
+import { AppState, errorMessage, useAppState } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
@@ -299,7 +299,7 @@ function Layout() {
             } catch {
                 if (session.isCurrent()) {
                     setError(
-                        "未能检查本地笔记草稿，尚未退出登录；请重试退出。",
+                        "无法检查本地笔记草稿，尚未退出登录，请重试",
                     );
                     setLogoutBusy(false);
                 }
@@ -312,7 +312,7 @@ function Layout() {
             if (!session.isCurrent()) return;
             setLogoutBusy(true);
             void logout({ force: true }).catch((error) => {
-                if (session.isCurrent()) setError(String(error));
+                if (session.isCurrent()) setError(errorMessage(error));
             }).finally(() => {
                 if (session.isCurrent()) setLogoutBusy(false);
             });
@@ -544,7 +544,6 @@ function Layout() {
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             variant="destructive"
-                                            aria-label="退出登录"
                                             disabled={logoutBusy}
                                             onClick={() => void requestLogout()}
                                         >
@@ -564,7 +563,6 @@ function Layout() {
                                     to={authPath("login", location)}
                                     viewTransition
                                     className="user-link"
-                                    aria-label="登录"
                                 >
                                     <LogIn
                                         size="1em"
@@ -639,7 +637,7 @@ function Layout() {
                                 disabled={logoutBusy}
                                 onClick={() => setLogoutSession(null)}
                             >
-                                先去同步
+                                暂不退出
                             </AlertDialogCancel>
                             <AlertDialogAction
                                 type="button"

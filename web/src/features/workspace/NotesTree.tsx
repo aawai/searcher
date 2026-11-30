@@ -229,7 +229,7 @@ export function NotesTree({
             accessibility={{
                 screenReaderInstructions: {
                     draggable:
-                        "使用指针拖动，按 Escape 取消。也可以通过操作菜单移动项目。",
+                        "拖动以移动或排序，按 Esc 取消，也可以通过操作菜单移动。",
                 },
                 announcements: {
                     onDragStart: () => "开始拖动。",

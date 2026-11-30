@@ -506,7 +506,7 @@ export const HomeAppLibrary = forwardRef<
         <>
             {library.layoutError && (
                 <StatusBanner tone="error" density="compact">
-                    <span>排列保存失败：{library.layoutError}</span>
+                    <span>布局保存失败：{library.layoutError}</span>
                     <ActionGroup>
                         <Button
                             variant="ghost"

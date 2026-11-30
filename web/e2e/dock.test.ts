@@ -8,7 +8,7 @@ import { loginAndVisit, startProductionApp } from "./helpers/production-app.ts";
 
 function dockNav(page: Page): Locator {
     return page.locator(
-        "nav[aria-label='工作区任务栏']:not([data-ending-style]), nav.dock-bar:not([data-ending-style])",
+        "nav[aria-label='任务栏']:not([data-ending-style]), nav.dock-bar:not([data-ending-style])",
     );
 }
 
@@ -55,7 +55,7 @@ async function collapseDockViaMenu(page: Page): Promise<void> {
     const menuBtn = dockOptionsMenu(page);
     await menuBtn.waitFor({ state: "visible" });
     await menuBtn.click();
-    const collapseItem = page.getByRole("menuitem", { name: "收起任务栏" });
+    const collapseItem = page.getByRole("menuitem", { name: "收起为悬浮球" });
     await collapseItem.waitFor({ state: "visible" });
     await collapseItem.click();
 }
@@ -836,7 +836,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appB.name).click({
                         button: "right",
                     });
-                    await page.getByRole("menuitem", { name: "取消任务栏固定" })
+                    await page.getByRole("menuitem", { name: "取消固定" })
                         .click();
                     await dockAppButton(page, appB.name).waitFor({
                         state: "detached",
@@ -1553,7 +1553,7 @@ Deno.test("workspace dock contracts", async (t) => {
             // Focus is placed within the dock (after the post-expand animation frame)
             await page.waitForFunction(() => {
                 const nav = document.querySelector(
-                    "nav[aria-label='工作区任务栏'], nav.dock-bar",
+                    "nav[aria-label='任务栏'], nav.dock-bar",
                 );
                 return Boolean(nav && nav.contains(document.activeElement));
             });
@@ -1998,7 +1998,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 ).join(",") === `${first},${second}`, [app1.id, app2.id]);
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "取消任务栏固定" }).tap();
+            await page.getByRole("menuitem", { name: "取消固定" }).tap();
             await btn2.waitFor({ state: "detached" });
             await page.waitForFunction(async (id) => {
                 const response = await fetch("/api/preferences");
@@ -2019,7 +2019,7 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await longPress(dockSystemButton(page, "笔记"));
             assertEquals(
-                await page.getByRole("menuitem", { name: "取消任务栏固定" })
+                await page.getByRole("menuitem", { name: "取消固定" })
                     .count(),
                 0,
             );
@@ -2065,7 +2065,7 @@ Deno.test("workspace dock contracts", async (t) => {
             );
             await dockOptionsMenu(page).tap();
             await page.getByRole("menuitem", { name: "Overflow 2" }).tap();
-            await page.getByRole("menuitem", { name: "取消任务栏固定" }).tap();
+            await page.getByRole("menuitem", { name: "取消固定" }).tap();
             await page.waitForFunction(async (id) => {
                 const response = await fetch("/api/preferences");
                 return !(await response.json()).data.dock.appIds.includes(id);

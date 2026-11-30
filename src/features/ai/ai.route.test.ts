@@ -1009,7 +1009,7 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
     assertEquals(blobRes.headers.get("content-type"), "image/png");
     assertEquals(blobRes.headers.get("cache-control"), "no-store");
 
-    // Other user gets 403
+    // Other user gets 404 (ownership isolation)
     const otherUser: UserDto = {
         id: "user-2",
         username: "testuser2",
@@ -1018,7 +1018,7 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
     };
     const { app: otherApp } = setupTestApp(otherUser, mockFetch, store);
     const otherBlobRes = await otherApp.request(`/api/ai/blobs/${realBlobId}`);
-    assertEquals(otherBlobRes.status, 403);
+    assertEquals(otherBlobRes.status, 404);
 
     // Unauthenticated gets 401
     const { app: unauthApp } = setupTestApp(null, mockFetch, store);

@@ -140,7 +140,7 @@ export function MastheadSections({
             {tasksModel.total > 0 && (
                 <section
                     className="home-masthead__section"
-                    aria-label="待办区域"
+                    aria-label="待办"
                 >
                     <div className="home-masthead__section-head">
                         <span className="home-masthead__section-title">
@@ -197,7 +197,7 @@ export function MastheadSections({
             {notes.length > 0 && (
                 <section
                     className="home-masthead__section"
-                    aria-label="固定笔记区域"
+                    aria-label="固定笔记"
                     {...focusContainer}
                 >
                     <div className="home-masthead__section-head">
@@ -511,7 +511,7 @@ function SortableMastheadEntry({
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>复制命令</span>
+                                <span>复制代码</span>
                             </Button>
                         )}
                     </div>

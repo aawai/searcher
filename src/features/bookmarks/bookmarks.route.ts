@@ -14,12 +14,12 @@ import {
 const TitleSchema = v.pipe(
     v.string("名称必须为字符串"),
     v.trim(),
-    v.minLength(1, "名称长度至少1个字符"),
-    v.maxLength(80, "名称长度最多80个字符"),
+    v.minLength(1, "名称长度至少 1 个字符"),
+    v.maxLength(80, "名称长度最多 80 个字符"),
 );
 
 const UrlSchema = v.pipe(
-    v.string("URL必须为字符串"),
+    v.string("URL 必须为字符串"),
     v.trim(),
     v.check((val) => {
         try {
@@ -28,13 +28,13 @@ const UrlSchema = v.pipe(
         } catch {
             return false;
         }
-    }, "无效的URL格式或协议不受支持"),
+    }, "无效的 URL 格式或协议不受支持"),
 );
 
 const IdParamSchema = v.pipe(
-    v.string("ID必须为字符串"),
+    v.string("ID 必须为字符串"),
     v.trim(),
-    v.minLength(1, "ID不能为空"),
+    v.minLength(1, "ID 不能为空"),
 );
 
 const IntegerSchema = v.pipe(
@@ -48,9 +48,12 @@ const IconSourceSchema = v.picklist([
     "url",
     "ai",
     "default",
-]);
-const OpenModeSchema = v.picklist(["global", "current", "new_tab"]);
-const FolderSizeSchema = v.picklist(["small", "large"]);
+], "不支持的图标来源");
+const OpenModeSchema = v.picklist(
+    ["global", "current", "new_tab"],
+    "不支持的打开方式",
+);
+const FolderSizeSchema = v.picklist(["small", "large"], "不支持的文件夹尺寸");
 
 export function registerBookmarksRoutes(
     routes: Routes<AppEnv>,
@@ -142,7 +145,7 @@ export function registerBookmarksRoutes(
             const user = c.get("user");
             try {
                 await service.deleteGroup(user.id, data.id);
-                return c.success(undefined, "文件夹已删除");
+                return c.success(undefined);
             } catch (error) {
                 if (error instanceof WebAppGroupNotFoundError) {
                     return c.fail(STATUS_CODE.NotFound, error.message);
@@ -240,7 +243,7 @@ export function registerBookmarksRoutes(
             const user = c.get("user");
             try {
                 await service.reorderWebApps(user.id, data.items, data.groups);
-                return c.success(undefined, "重新排序成功");
+                return c.success(undefined);
             } catch (error) {
                 if (
                     error instanceof WebAppNotFoundError ||
@@ -358,7 +361,7 @@ export function registerBookmarksRoutes(
             const user = c.get("user");
             try {
                 await service.softDeleteWebApp(user.id, data.id);
-                return c.success(undefined, "应用已移入回收站");
+                return c.success(undefined);
             } catch (error) {
                 if (error instanceof WebAppNotFoundError) {
                     return c.fail(STATUS_CODE.NotFound, error.message);
@@ -378,7 +381,7 @@ export function registerBookmarksRoutes(
             const user = c.get("user");
             try {
                 const app = await service.restoreWebApp(user.id, data.id);
-                return c.success(app, "应用已恢复");
+                return c.success(app);
             } catch (error) {
                 if (error instanceof WebAppNotFoundError) {
                     return c.fail(STATUS_CODE.NotFound, error.message);
@@ -398,7 +401,7 @@ export function registerBookmarksRoutes(
             const user = c.get("user");
             try {
                 await service.permanentDeleteWebApp(user.id, data.id);
-                return c.success(undefined, "应用已彻底删除");
+                return c.success(undefined);
             } catch (error) {
                 if (error instanceof WebAppNotFoundError) {
                     return c.fail(STATUS_CODE.NotFound, error.message);

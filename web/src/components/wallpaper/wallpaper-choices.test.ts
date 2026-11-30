@@ -93,7 +93,7 @@ Deno.test("DARK_WALLPAPER_MODE_CHOICES: exposes 4 orthogonal modes led by follow
     assertEquals(DARK_WALLPAPER_MODE_CHOICES, [
         ["follow", "跟随浅色", "跟随"],
         ["ambient", "氛围流光", "流光"],
-        ["canvas", "深黑画布", "纯黑"],
+        ["canvas", "深黑画布", "深黑"],
         ["custom", "独立壁纸", "独立"],
     ]);
 });

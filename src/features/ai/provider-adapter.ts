@@ -264,7 +264,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
         } catch (error: unknown) {
             if (error instanceof TypeError && /redirect/i.test(error.message)) {
                 throw new OpenAIClientError(
-                    "Provider 请求遭遇重定向，已拒绝重定向以防止 API Key 泄露",
+                    "服务商地址发生重定向，已拒绝重定向以防止 API Key 泄露",
                 );
             }
             if (
@@ -274,7 +274,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
             }
             throw new OpenAIClientError(
                 redactSensitiveData(
-                    `网络连接失败无法访问 /models: ${
+                    `无法连接服务商，请检查地址与网络：${
                         error instanceof Error ? error.message : String(error)
                     }`,
                     apiKey,
@@ -284,7 +284,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
 
         if (res.status >= 300 && res.status < 400) {
             throw new OpenAIClientError(
-                "Provider 返回重定向状态码，已拒绝重定向以防止 API Key 泄露",
+                "服务商返回重定向状态码，已拒绝重定向以防止 API Key 泄露",
             );
         }
 
@@ -293,8 +293,8 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
             const sanitizedBody = redactSensitiveData(body, apiKey);
             throw new OpenAIClientError(
                 redactSensitiveData(
-                    `获取模型列表失败: HTTP ${res.status} ${res.statusText}${
-                        sanitizedBody ? ` - ${sanitizedBody}` : ""
+                    `获取模型列表失败（HTTP ${res.status}）${
+                        sanitizedBody ? `：${sanitizedBody}` : ""
                     }`,
                     apiKey,
                 ),
@@ -312,9 +312,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
 
         const models = normalizeRawModels(json);
         if (models.length === 0) {
-            throw new OpenAIClientError(
-                "未从 /models 发现可用模型列表（data 为空或不是数组）",
-            );
+            throw new OpenAIClientError("服务商未返回可用的模型列表");
         }
 
         return models;

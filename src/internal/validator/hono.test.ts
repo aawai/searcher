@@ -34,7 +34,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function assertIssuePath(body: Record<string, unknown>, key: string): void {
-    assertEquals(body.message, "Validation failed");
+    assertEquals(body.message, "请求参数校验失败");
     const data = body.data as { issues: unknown[] } | undefined;
     assert(
         Array.isArray(data?.issues),
@@ -144,7 +144,7 @@ Deno.test("validator malformed JSON 返回固定 400 envelope", async () => {
     assertEquals(response.status, 400);
     assertEquals(await response.json(), {
         code: 400,
-        message: "Malformed JSON in request body",
+        message: "请求数据格式错误，无法解析 JSON",
         status: false,
     });
 });
@@ -348,7 +348,7 @@ Deno.test("validator 解析 FormData 失败时返回固定错误消息且不泄�
     const body = asRecord(await response.json());
     assertEquals(body, {
         code: 400,
-        message: "Malformed FormData request",
+        message: "无法解析的表单数据",
         status: false,
     });
 });

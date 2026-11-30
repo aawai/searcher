@@ -107,13 +107,13 @@ export function validateRasterMagicBytes(
     ) {
         return {
             valid: false,
-            reason: "不支持矢量 SVG 格式，仅允许栅格图片 (PNG/JPEG/WebP/AVIF)",
+            reason: "不支持 SVG 格式，请上传 PNG、JPEG、WebP 或 AVIF 图片",
         };
     }
 
     return {
         valid: false,
-        reason: "无效的图片格式，仅允许栅格图片 (PNG/JPEG/WebP/AVIF)",
+        reason: "不支持的图片格式，请上传 PNG、JPEG、WebP 或 AVIF 图片",
     };
 }
 
@@ -379,7 +379,7 @@ export class WallpaperService {
         }
 
         if (bytes.length > 5 * 1024 * 1024) {
-            throw new Error("壁纸文件大小不能超过 5 MiB");
+            throw new Error("壁纸文件大小不能超过 5 MB");
         }
         const focalX = typeof focal?.focalX === "number" &&
                 Number.isFinite(focal.focalX)

@@ -54,8 +54,8 @@ export function resolveCreateTarget(input: {
 
 export function createTargetTitle(target: CreateTarget): string {
     return target.notebookName === null
-        ? "新建笔记（根目录）"
-        : `新建笔记（在「${target.notebookName}」）`;
+        ? "新建笔记（顶层）"
+        : `在“${target.notebookName}”中新建笔记`;
 }
 
 /** 「新建笔记本」: a child of the selected root notebook, otherwise a root; never a third level. */
@@ -166,7 +166,7 @@ export function buildTreeEntries(
                 level,
                 kind: "status",
                 nodeKey,
-                text: "没有笔记",
+                text: "暂无笔记",
                 retry: false,
             });
             return;

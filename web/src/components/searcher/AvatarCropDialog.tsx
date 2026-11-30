@@ -264,7 +264,7 @@ export function AvatarCropDialog({
                             {mode === "recrop" ? "调整头像裁剪" : "裁剪头像"}
                         </DialogTitle>
                         <DialogDescription>
-                            拖动图片或缩放，选择要展示在头像中的区域；原始图片会保留以供后续重新调整。
+                            拖动或缩放以调整显示区域，原图将保留以便日后重新裁剪。
                         </DialogDescription>
                     </DialogHeader>
 
@@ -342,7 +342,6 @@ export function AvatarCropDialog({
                                 </div>
                                 <div className="avatar-crop-preview-text">
                                     <span>头像预览</span>
-                                    <span>生成 256×256 清晰头像</span>
                                 </div>
                             </div>
 

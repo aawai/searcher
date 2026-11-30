@@ -36,9 +36,10 @@ export interface ConflictDialogProps {
 
 type ConflictChoice = "server" | "local" | "new";
 
-const DESTRUCTIVE_CONFIRM: Record<"server" | "local", string> = {
+const DESTRUCTIVE_CONFIRM: Record<"server" | "local" | "merge", string> = {
     server: "将丢弃你的本地修改，改用云端版本。此操作无法撤销。",
-    local: "将用你的本地修改覆盖云端版本，其他位置的更新会被替换。",
+    local: "将用你的本地修改覆盖云端版本，其他设备或窗口的更新会被替换。",
+    merge: "将用合并后的内容覆盖云端版本，此操作无法撤销。",
 };
 
 export function ConflictDialog({
@@ -147,7 +148,7 @@ export function ConflictDialog({
                                         disabled={busy}
                                         onClick={() => setConfirming("merge")}
                                     >
-                                        编辑合并内容后保存
+                                        保存合并内容
                                     </Button>
                                 </div>
                             )}
@@ -186,7 +187,7 @@ export function ConflictDialog({
                         disabled={busy}
                         onClick={() => setConfirming("local")}
                     >
-                        用我的版本
+                        用本地修改
                     </Button>
                     <Button
                         type="button"
@@ -237,7 +238,9 @@ export function ConflictDialog({
                             覆盖云端版本？
                         </AlertDialogTitle>
                         <AlertDialogDescription>
-                            {DESTRUCTIVE_CONFIRM.local}
+                            {confirming === "merge"
+                                ? DESTRUCTIVE_CONFIRM.merge
+                                : DESTRUCTIVE_CONFIRM.local}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
