@@ -114,12 +114,11 @@ export function triggerBotanicalResonance(
     drifters: Drifter[],
     windCalm: number,
     frameSeq: number,
-    options?: { isDark?: boolean; forceVisitor?: boolean },
+    options?: { isDark?: boolean },
 ): void {
     const canScareVisitor = Boolean(
         scene?.visitorAnchor &&
-            scene.visitorAnchor.kind !== "dew-or-firefly" &&
-            (options?.forceVisitor || scene.visitorPresent || runtime.awakened),
+            scene.visitorAnchor.kind !== "dew-or-firefly",
     );
     const canDropDew = Boolean(
         scene?.visitorAnchor?.kind === "dew-or-firefly" && !options?.isDark,

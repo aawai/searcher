@@ -760,7 +760,6 @@ Deno.test("renderBotanicalFrame: supports left-mirrored layout, snow cushions, a
         module: modules.plum,
         side: "right",
         archetype: 0,
-        visitorPresent: false,
         branches: [],
         ornaments: [],
         rocks: [],
@@ -1538,7 +1537,7 @@ Deno.test("phase 1+2 contract: all 5 species clear wide search zone, local band 
     );
 });
 
-Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, serendipity visitor, and AI resonance", async () => {
+Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, always-present visitor, and AI resonance", async () => {
     const modules = await loadAllSpeciesModules();
     const leftPlum = generateBotanicalScene(
         modules.plum,
@@ -1590,7 +1589,6 @@ Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, se
         lastDriftSpawn: 0,
         frameSeq: 1,
         sceneSide: "left",
-        forceVisitor: true,
     });
     checkLeft();
     assertEquals(
@@ -1753,7 +1751,6 @@ Deno.test("audit regression: resonance settles to idle across all species/themes
     const leftRt = createBotanicalRuntimeState();
     triggerBotanicalResonance(leftRt, "search-submit", 10, leftPlum, [], 1, 1, {
         isDark: false,
-        forceVisitor: true,
     });
     assertEquals(leftRt.visitorMode, "departing");
     assert(
@@ -2130,4 +2127,127 @@ Deno.test("motion naturalness & performance: asymmetric gust, wind spring, retur
         surfacesCreated > bakedAfterFrame1,
         "Palette change must invalidate and re-bake offscreen cache",
     );
+});
+
+Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across all dates on non-embedded scenes", async () => {
+    const modules = await loadAllSpeciesModules();
+    const pal = buildBotanicalPalette(false, "#be123c", "#1d1d1f");
+    const pointer = {
+        x: -9999,
+        y: -9999,
+        vx: 0,
+        vy: 0,
+        lastT: 0,
+        lastRustleSpawn: 0,
+    };
+
+    for (const dateKey of ["2026-11-29", "2026-11-30", "2026-12-01"]) {
+        for (const species of ["plum", "maple", "ginkgo"] as const) {
+            const scene = generateBotanicalScene(
+                modules[species],
+                1440,
+                900,
+                dateKey,
+                false,
+            );
+            assert(
+                scene.visitorAnchor !== null,
+                `${species} (${dateKey}) must have visitorAnchor`,
+            );
+            assertEquals(
+                scene.visitorAnchor.kind,
+                species === "ginkgo" ? "ladybug" : "sparrow",
+            );
+
+            // Resonance startles the visitor without forceVisitor or awakened
+            const resRt = createBotanicalRuntimeState();
+            assertEquals(resRt.awakened, false);
+            triggerBotanicalResonance(
+                resRt,
+                "search-submit",
+                10,
+                scene,
+                [],
+                1,
+                1,
+                { isDark: false },
+            );
+            assertEquals(
+                resRt.visitorMode,
+                "departing",
+                `${species} (${dateKey}) visitor must startle on search-submit without awakened/forceVisitor`,
+            );
+
+            // Render at rawProgress=1 must draw the visitor on every date
+            const renderRt = createBotanicalRuntimeState();
+            const { ctx } = createMockCanvasContext();
+            let ellipseCalls = 0;
+            const origEllipse = ctx.ellipse.bind(ctx);
+            ctx.ellipse = (...args: Parameters<typeof ctx.ellipse>) => {
+                ellipseCalls++;
+                return origEllipse(...args);
+            };
+            renderBotanicalFrame({
+                ctx,
+                scene,
+                width: 1440,
+                height: 900,
+                timeSec: 12,
+                dt: 0.016,
+                rawProgress: 0.5,
+                reducedMotion: true,
+                windCalm: 1,
+                searchFocused: false,
+                embedded: false,
+                palette: pal,
+                pointer,
+                drifters: [],
+                lastDriftSpawn: 0,
+                frameSeq: 1,
+                runtime: renderRt,
+            });
+            const ellipsesBeforeVisitor = ellipseCalls;
+            ellipseCalls = 0;
+            renderBotanicalFrame({
+                ctx,
+                scene,
+                width: 1440,
+                height: 900,
+                timeSec: 12,
+                dt: 0.016,
+                rawProgress: 1,
+                reducedMotion: true,
+                windCalm: 1,
+                searchFocused: false,
+                embedded: false,
+                palette: pal,
+                pointer,
+                drifters: [],
+                lastDriftSpawn: 0,
+                frameSeq: 2,
+                runtime: renderRt,
+            });
+            if (species === "ginkgo") {
+                assert(
+                    ellipseCalls > ellipsesBeforeVisitor,
+                    `ginkgo (${dateKey}) must render ladybug at rawProgress=1`,
+                );
+            } else {
+                assert(
+                    renderRt.visitorX !== 0 || renderRt.visitorY !== 0,
+                    `${species} (${dateKey}) must render perched sparrow at rawProgress=1`,
+                );
+            }
+
+            // Embedded preview scenes still omit visitors
+            const embeddedScene = generateBotanicalScene(
+                modules[species],
+                320,
+                200,
+                dateKey,
+                true,
+            );
+            assertEquals(embeddedScene.visitorAnchor, null);
+        }
+    }
 });

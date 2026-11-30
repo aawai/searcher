@@ -333,7 +333,6 @@ export interface BotanicalScene {
     readonly module: BotanicalSpeciesModule;
     side: "left" | "right";
     archetype: BotanicalArchetype;
-    visitorPresent: boolean;
     branches: BranchData[];
     ornaments: BotanicalOrnament[];
     rocks: RockStroke[];
@@ -364,7 +363,6 @@ export interface BotanicalRenderParams {
     frameSeq: number;
     runtime?: BotanicalRuntimeState;
     sceneSide?: "left" | "right";
-    forceVisitor?: boolean;
     cache?: BotanicalRenderCache;
     dpr?: number;
 }

@@ -173,7 +173,6 @@ export function generateBotanicalScene(
             module: speciesModule,
             side: "right",
             archetype,
-            visitorPresent: false,
             branches,
             ornaments,
             rocks,
@@ -252,14 +251,11 @@ export function generateBotanicalScene(
         }
         : undefined;
 
-    const visitorPresent =
-        (hashString(`${dateKey}:${species}:serendipity`) % 100) < 45;
     const builtScene: BotanicalScene = {
         species,
         module: speciesModule,
         side: "right",
         archetype,
-        visitorPresent,
         branches,
         ornaments,
         rocks,
@@ -755,14 +751,11 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         );
     }
 
-    // Layer 6: Micro-ecology visitors (serendipity ~45% or awakened) & tasks-cleared reward blooms
+    // Layer 6: Micro-ecology visitors & tasks-cleared reward blooms
     if (!embedded && runtime) {
-        const showVisitorNow = params.forceVisitor ??
-            (scene.visitorPresent || Boolean(runtime.awakened));
         if (
             !scene.visitorAnchor ||
-            scene.visitorAnchor.kind === "dew-or-firefly" ||
-            !showVisitorNow
+            scene.visitorAnchor.kind === "dew-or-firefly"
         ) {
             if (runtime.visitorMode !== "perched") {
                 runtime.visitorMode = "perched";
@@ -780,8 +773,6 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
     }
     if (!embedded && runtime && rawProgress > 0.78) {
         const visFade = easeOutCubic(clamp((rawProgress - 0.78) / 0.22, 0, 1));
-        const showVisitor = params.forceVisitor ??
-            (scene.visitorPresent || Boolean(runtime.awakened));
         const facingRight = scene.side === "left" && !legacyMirrorLeft;
         const flyDir = facingRight ? 1 : -1;
         if (scene.visitorAnchor) {
@@ -797,7 +788,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                 runtime,
             )[va.idx];
 
-            if (va.kind === "sparrow" && showVisitor) {
+            if (va.kind === "sparrow") {
                 if (runtime.visitorMode === "perched") {
                     if (
                         !reducedMotion &&
@@ -884,7 +875,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                         );
                     }
                 }
-            } else if (va.kind === "ladybug" && showVisitor) {
+            } else if (va.kind === "ladybug") {
                 const lx = anchorPt.x +
                     Math.cos(anchorPt.angle + va.angleOffset) * va.leafSize *
                         0.72;
