@@ -281,7 +281,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
             await searchDialog.waitFor({ state: "visible" });
 
             // Verify search input is rendered and focused inside the dialog
-            await searchDialog.getByRole("textbox").waitFor({
+            await searchDialog.getByRole("searchbox").waitFor({
                 state: "visible",
             });
 

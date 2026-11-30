@@ -847,7 +847,7 @@ Deno.test("production launcher contracts - Issue #47 / #244", async (t) => {
             await page.mouse.up();
 
             const banner = page.getByRole("alert").filter({
-                hasText: "排列保存失败",
+                hasText: "布局保存失败",
             });
             await banner.waitFor();
             assertStringIncludes(

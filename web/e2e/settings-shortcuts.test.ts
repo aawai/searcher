@@ -181,7 +181,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
             });
             assertStringIncludes(
                 await globalSection.innerText(),
-                "首页非可编辑区域",
+                "首页 · 输入文字时不触发",
             );
             assertStringIncludes(
                 await globalSection.innerText(),

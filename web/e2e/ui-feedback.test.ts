@@ -353,7 +353,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
 
             // 2. All other devices logout
             const revokeOthersBtn = page.getByRole("button", {
-                name: "退出其他所有设备",
+                name: "退出其他设备",
             });
             await revokeOthersBtn.waitFor({ state: "visible" });
 
@@ -372,7 +372,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             // Escape closes dialog with 0 mutations
             await revokeOthersBtn.click();
             const revokeOthersDialog = page.locator(
-                '[role="alertdialog"]:has-text("退出其他所有设备")',
+                '[role="alertdialog"]:has-text("退出其他设备")',
             );
             await revokeOthersDialog.waitFor({ state: "visible" });
             await page.keyboard.press("Escape");
@@ -408,7 +408,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             // Release deterministic gate and await completion
             revokeGate.resolve();
             const successBanner = page.locator(
-                ".status-banner:has-text('已退出所有其他设备')",
+                ".status-banner:has-text('已退出其他设备')",
             );
             await successBanner.waitFor({ state: "visible" });
 
