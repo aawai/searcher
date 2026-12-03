@@ -1,15 +1,16 @@
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
-import type { UserDto } from "@shared/contracts.ts";
+import { avatarDisplayUrl, type UserDto } from "@shared/contracts.ts";
 import { eq } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
-import { sessions, users } from "../../db/schema.ts";
+import { sessions, userAvatars, users } from "../../db/schema.ts";
 
 export const SESSION_COOKIE_NAME = "searcher_session";
 export const SECURE_SESSION_COOKIE_NAME = "__Host-searcher_session";
 export const SESSION_NORMAL_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days
 export const SESSION_REMEMBER_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const SESSION_MAX_AGE_SECONDS = SESSION_NORMAL_MAX_AGE_SECONDS;
+export const SESSION_ACTIVITY_THROTTLE_MS = 60_000;
 export interface AuthServiceOptions {
     store: DatabaseStore;
     origin: string;
@@ -129,9 +130,11 @@ export class AuthService {
                 .select({
                     user: users,
                     session: sessions,
+                    avatarId: userAvatars.avatarId,
                 })
                 .from(sessions)
                 .innerJoin(users, eq(sessions.userId, users.id))
+                .leftJoin(userAvatars, eq(users.id, userAvatars.userId))
                 .where(eq(sessions.tokenHash, tokenHash))
                 .limit(1)
                 .all();
@@ -140,7 +143,7 @@ export class AuthService {
                 return null;
             }
 
-            const { user, session } = rows[0];
+            const { user, session, avatarId } = rows[0];
 
             if (session.expiresAt <= currentTime) {
                 // Expired session: clean up
@@ -162,7 +165,12 @@ export class AuthService {
                 return null;
             }
 
-            if (options.updateActivity) {
+            if (
+                options.updateActivity &&
+                (!session.lastActiveAt ||
+                    currentTime - session.lastActiveAt >=
+                        SESSION_ACTIVITY_THROTTLE_MS)
+            ) {
                 await db.update(sessions).set({
                     lastActiveAt: currentTime,
                 }).where(eq(sessions.tokenHash, tokenHash));
@@ -171,8 +179,11 @@ export class AuthService {
             return {
                 id: user.id,
                 username: user.username,
+                email: user.email ?? undefined,
                 displayName: user.displayName,
                 role: user.role,
+                avatarUrl: avatarId ? avatarDisplayUrl(avatarId) : null,
+                mustChangePassword: Boolean(user.mustChangePassword),
             };
         });
     }

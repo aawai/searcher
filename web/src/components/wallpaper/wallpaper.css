@@ -3,6 +3,7 @@
    ========================================================================== */
 
 .wallpaper-surface {
+    --wallpaper-previous-image: none;
     container-type: size;
     position: fixed;
     inset: 0;
@@ -27,18 +28,41 @@
     background-position: var(--wallpaper-position);
     background-size: cover;
     background-repeat: no-repeat;
+    opacity: 1;
+    transition: opacity var(--motion-panel) var(--ease-standard);
+}
+
+.wallpaper-surface__image--previous {
+    background-image: var(--wallpaper-previous-image);
+    transition: none;
+}
+
+@starting-style {
+    .wallpaper-surface__image:not(.wallpaper-surface__image--previous) {
+        opacity: 0;
+    }
+}
+
+.wallpaper-surface__image[data-ending-style] {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wallpaper-surface__image {
+        transition: opacity var(--motion-fast) var(--ease-standard);
+    }
 }
 
 .wallpaper-surface[data-wallpaper-mode="ambient"] .wallpaper-surface__image {
     inset: calc(-1 * var(--space-10));
-    transform: scale(1.16);
+    transform: scale(1.16) translateZ(0);
     opacity: 0.18;
     filter: blur(84px) saturate(1.5) contrast(1.12) brightness(0.34);
 }
 
 .wallpaper-surface--embedded[data-wallpaper-mode="ambient"] .wallpaper-surface__image {
     inset: calc(-1 * var(--space-6));
-    transform: scale(1.16);
+    transform: scale(1.16) translateZ(0);
     opacity: 0.24;
     filter: blur(28px) saturate(1.5) contrast(1.12) brightness(0.34);
 }

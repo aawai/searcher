@@ -253,6 +253,7 @@ export function DesktopHost(
         wallpaperTopBand,
         authSession,
         setAppearance,
+        loadWebApps,
     } = useAppState();
     const aiAvailable = aiModels.length > 0;
     const inlineAnswer = useInlineAnswer({ user, models: aiModels, active });
@@ -989,7 +990,7 @@ export function DesktopHost(
         setAppsStatus("loading");
         setAppsError("");
         Promise.all([
-            api<ExtendedWebApp[]>("/api/webapps"),
+            loadWebApps({ force: reloadApps > 0 }),
             api<WebAppGroup[]>("/api/webapp-groups"),
         ]).then(([nextApps, nextGroups]) => {
             if (!active) return;
@@ -1038,7 +1039,7 @@ export function DesktopHost(
         return () => {
             active = false;
         };
-    }, [user?.id, reloadApps]);
+    }, [user?.id, reloadApps, loadWebApps]);
 
     useEffect(() => {
         if (!user) return;
@@ -1092,7 +1093,10 @@ export function DesktopHost(
         }
     }, [user?.id, ownsCurrentUserData, homeNotes, notesLoading, notesError]);
     useEffect(() => {
-        if (!user) return;
+        if (
+            !user || !ownsCurrentUserData || notesLoading ||
+            appsStatus === "loading"
+        ) return;
         const userId = user.id;
         return authSession.documentEvents.subscribeAll((event) => {
             const current = notesRef.current.find((paper) =>
@@ -1107,7 +1111,7 @@ export function DesktopHost(
                 );
             }).catch(() => {});
         });
-    }, [authSession, user?.id]);
+    }, [authSession, user?.id, ownsCurrentUserData, notesLoading, appsStatus]);
     const showContinue = Boolean(user) && appearance.showHomeContinue;
     const continueCandidates = useHomeContinue({
         userId: user?.id ?? null,

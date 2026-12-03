@@ -23,6 +23,7 @@ import {
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
 import { api, json } from "../lib/api.ts";
+import { notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
 import { errorMessage, useAppState } from "./state.tsx";
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
 import { authPath } from "./routes.ts";
@@ -147,7 +148,10 @@ export function AiSettings({ host }: { host: PageHost }) {
                 "/api/ai/models/" + encodeURIComponent(id),
                 json("PATCH", patch),
             );
-            if (reload) await load();
+            if (reload) {
+                await load();
+                notifyAiModelsChanged();
+            }
             return { ok: true };
         } catch (e) {
             const message = errorMessage(e);
@@ -234,6 +238,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 ),
             );
             await load();
+            notifyAiModelsChanged();
             setEditing(null);
             setIsModalOpen(false);
             setStatus(
@@ -261,6 +266,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 json("PUT", { enabled: nextEnabled }),
             );
             await load();
+            notifyAiModelsChanged();
             setStatus(
                 nextEnabled
                     ? `已启用服务商“${provider.name}”`
@@ -335,6 +341,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 }
             }
             await load();
+            if (changed > 0) notifyAiModelsChanged();
             if (firstError) {
                 setError(firstError);
             } else if (changed > 0) {
@@ -359,6 +366,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 { method: "POST" },
             );
             await load();
+            notifyAiModelsChanged();
             setStatus("模型列表已刷新");
         } catch (e) {
             setError(errorMessage(e));
@@ -403,6 +411,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             );
             setDeleteTarget(null);
             await load();
+            notifyAiModelsChanged();
             setStatus("服务商已删除");
             requestAnimationFrame(() => {
                 (addButtonRef.current ?? headerHeadingRef.current)?.focus();

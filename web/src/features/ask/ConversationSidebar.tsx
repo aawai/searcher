@@ -34,6 +34,7 @@ import { splitHighlightSegments } from "./ask-ui-helpers.ts";
 
 interface ConversationSidebarProps {
     history: AiConversationDto[];
+    historyLoaded?: boolean;
     activeId: string | null;
     drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
@@ -65,6 +66,7 @@ function bucket(time: number) {
 
 export function ConversationSidebar({
     history,
+    historyLoaded = true,
     activeId,
     drawerOpen,
     onDrawerOpenChange,
@@ -270,7 +272,8 @@ export function ConversationSidebar({
                     },
                 )}
 
-                {filtered.length === 0 && (
+                {filtered.length === 0 &&
+                    (historyLoaded || filter.trim() !== "") && (
                     <div className="ask-sidebar__empty">
                         {filter ? "无匹配的历史对话" : "暂无历史对话"}
                     </div>

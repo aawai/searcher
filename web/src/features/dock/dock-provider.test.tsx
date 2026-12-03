@@ -652,3 +652,104 @@ Deno.test("DockProvider: migrates legacy fixed/collapsible layouts and isolates 
         dom.restore();
     }
 });
+
+Deno.test("DockProvider: window.focus respects 30s cooldown while manual refreshApps bypasses it", async () => {
+    const NativeEvent = globalThis.Event;
+    const dom = setupDom();
+    const originalFetch = globalThis.fetch;
+    const originalDateNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+
+    let prefsRequests = 0;
+    let webappsRequests = 0;
+    globalThis.fetch = (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/webapps")) {
+            webappsRequests++;
+            return Promise.resolve(
+                new Response(JSON.stringify({ status: true, data: [] }), {
+                    headers: { "content-type": "application/json" },
+                    status: 200,
+                }),
+            );
+        }
+        prefsRequests++;
+        return Promise.resolve(
+            new Response(
+                JSON.stringify({
+                    status: true,
+                    data: { dock: { ...DEFAULT_DOCK_PREFERENCES } },
+                }),
+                {
+                    headers: { "content-type": "application/json" },
+                    status: 200,
+                },
+            ),
+        );
+    };
+
+    const container = dom.document.createElement("div");
+    const root = createRoot(container as unknown as Element);
+    let latestDock: DockContextValue | null = null;
+
+    try {
+        await act(async () => {
+            root.render(
+                <DockProviderSession userId="user-cooldown">
+                    <Harness
+                        onDock={(dock) => {
+                            latestDock = dock;
+                        }}
+                    />
+                </DockProviderSession>,
+            );
+            await Promise.resolve();
+        });
+
+        assertEquals(prefsRequests, 1);
+        assertEquals(webappsRequests, 1);
+
+        // Focus within 30s cooldown should NOT re-fetch
+        now += 15_000;
+        await act(async () => {
+            globalThis.dispatchEvent(new NativeEvent("focus"));
+            await Promise.resolve();
+        });
+        assertEquals(prefsRequests, 1);
+        assertEquals(webappsRequests, 1);
+
+        // Manual refreshApps bypasses cooldown
+        await act(async () => {
+            await latestDock?.refreshApps();
+        });
+        assertEquals(prefsRequests, 2);
+        assertEquals(webappsRequests, 2);
+
+        // Focus 10s after manual refresh is still within cooldown
+        now += 10_000;
+        await act(async () => {
+            globalThis.dispatchEvent(new NativeEvent("focus"));
+            await Promise.resolve();
+        });
+        assertEquals(prefsRequests, 2);
+        assertEquals(webappsRequests, 2);
+
+        // Focus after 30s cooldown triggers refresh
+        now += 25_000;
+        await act(async () => {
+            globalThis.dispatchEvent(new NativeEvent("focus"));
+            await Promise.resolve();
+        });
+        assertEquals(prefsRequests, 3);
+        assertEquals(webappsRequests, 3);
+    } finally {
+        await act(async () => {
+            root.unmount();
+            await Promise.resolve();
+        });
+        Date.now = originalDateNow;
+        globalThis.fetch = originalFetch;
+        dom.restore();
+    }
+});

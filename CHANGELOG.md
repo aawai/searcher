@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-03
+
+- 性能与体验综合打磨：
+  - **首页笔记与数据加载优化**：`GET /api/documents` 支持 `includeBody=1` 避免首页置顶笔记 N+1 查询，合并离线快照回退策略与增量缓存刷新；优化数据库与认证、壁纸、应用图标等服务端路径。
+  - **AI 窗口与模型状态联动**：在服务商/模型变更后实时通知 `useAiModels` 刷新，支持 AI 窗口预加载（`preloadAskWindow`）与更流畅的对话工作区/线程体验。
+  - **桌面窗口、任务栏与壁纸交互打磨**：优化窗口框架（`WindowFrame` / `DesktopCoordinator`）、任务栏（`DockProvider` / `WorkspaceDock`）、笔记实时事件订阅与首页壁纸/静息渲染细节。
+
 ## [0.30.0] - 2026-12-03
 
 - 推出 Searcher 2.x 知识工作台与 AI 闭环升级：

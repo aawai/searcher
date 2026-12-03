@@ -176,6 +176,14 @@ export function registerDocumentsRoutes(
             ),
             notebookId: query(v.optional(Id)),
             tag: query(v.optional(v.pipe(v.string(), v.trim()))),
+            includeBody: query(
+                v.optional(
+                    v.pipe(
+                        v.picklist(["1", "true", "0", "false"]),
+                        v.transform((val) => val === "1" || val === "true"),
+                    ),
+                ),
+            ),
         }),
         (c, data) =>
             documentResponse(c, async () => {
@@ -198,6 +206,7 @@ export function registerDocumentsRoutes(
                         scope,
                         limit: data.limit,
                         cursor: data.cursor,
+                        includeBody: data.includeBody,
                     }),
                 );
             }),

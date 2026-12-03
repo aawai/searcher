@@ -188,7 +188,8 @@ a {
     letter-spacing: -.04em;
     color: var(--foreground);
     text-decoration: none;
-    transition: background var(--motion-fast) var(--ease-standard);
+    transition: background var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
 }
 .wordmark-small:lang(zh) {
     letter-spacing: normal;
@@ -241,7 +242,8 @@ a {
     border-radius: var(--control-radius);
     color: var(--foreground);
     background: transparent;
-    transition: background var(--motion-fast) var(--ease-standard);
+    transition: background var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
 }
 @media (hover: hover) {
     .top-actions a:hover,
@@ -484,11 +486,33 @@ a {
         opacity: 0;
     }
 }
+@keyframes delayed-loading-reveal {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+.loading-state[data-delayed-reveal="true"],
+.route-loading-fallback {
+    opacity: 0;
+    animation: delayed-loading-reveal var(--motion-base) var(--ease-standard) 150ms both;
+}
 @media (prefers-reduced-motion: reduce) {
     .wordmark-small,
     .top-actions a,
     .top-actions button {
         transition: none;
+    }
+
+    .animate-spin {
+        animation: none;
+    }
+
+    .loading-state[data-delayed-reveal="true"],
+    .route-loading-fallback {
+        animation: delayed-loading-reveal 1ms linear 150ms both;
     }
 
     ::view-transition-old(root),

@@ -14,7 +14,7 @@
     pointer-events: auto;
     -webkit-tap-highlight-color: transparent;
     overflow: visible;
-    transition: opacity 160ms ease-out;
+    transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
 .system-illustration[data-size="sm"] {
@@ -39,14 +39,14 @@
 
 /* --- Risograph overprint layer --- */
 .system-illustration .ill-overprint {
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 /* --- empty-documents: nib dip, page curl, ink ripple, literati seal --- */
 .system-illustration[data-illustration="empty-documents"] .ill-nib-group,
 .system-illustration[data-illustration="empty-documents"] .ill-page-curl {
     transform-origin: 0px 0px;
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 .system-illustration[data-illustration="empty-documents"]:hover .ill-nib-group {
@@ -64,7 +64,7 @@
 }
 
 .system-illustration[data-pulse="active"] .ill-ink-ripple {
-    animation: ill-ink-ripple 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: ill-ink-ripple 620ms var(--ease-out-expo) forwards;
 }
 
 .system-illustration .ill-literati-seal {
@@ -72,8 +72,8 @@
     opacity: 0;
     transform: scale(1.4) rotate(-8deg);
     transition:
-        opacity 220ms ease-out,
-        transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+        opacity var(--motion-base) var(--ease-standard),
+        transform var(--motion-panel) var(--ease-out-expo);
 }
 
 .system-illustration[data-sealed="true"] .ill-literati-seal {
@@ -84,7 +84,7 @@
 /* --- empty-apps: sprout sway --- */
 .system-illustration[data-illustration="empty-apps"] .ill-sprout-group {
     transform-origin: 0px 0px;
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-panel) var(--ease-out-expo);
 }
 
 .system-illustration[data-illustration="empty-apps"]:hover .ill-sprout-group {
@@ -92,13 +92,13 @@
 }
 
 .system-illustration[data-illustration="empty-apps"][data-pulse="active"] .ill-sprout-group {
-    animation: ill-sprout-sway 640ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: ill-sprout-sway 640ms var(--ease-out-expo);
 }
 
 /* --- empty-ask: astrolabe ring rotation & refracted glow --- */
 .system-illustration[data-illustration="empty-ask"] .ill-astrolabe-ring {
     transform-origin: 0px 0px;
-    transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-panel) var(--ease-out-expo);
 }
 
 .system-illustration[data-illustration="empty-ask"]:hover .ill-astrolabe-ring {
@@ -110,7 +110,7 @@
 }
 
 .system-illustration[data-illustration="empty-ask"] .ill-prism-ray {
-    transition: opacity 240ms ease-out;
+    transition: opacity var(--motion-base) var(--ease-standard);
 }
 
 .system-illustration[data-illustration="empty-ask"]:hover .ill-prism-ray,
@@ -121,7 +121,7 @@
 /* --- empty-trash: ceramic bowl tumbler wobble & clean sparkle --- */
 .system-illustration[data-illustration="empty-trash"] .ill-bowl-group {
     transform-origin: 0px 0px;
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 .system-illustration[data-illustration="empty-trash"]:hover .ill-bowl-group {
@@ -129,7 +129,7 @@
 }
 
 .system-illustration[data-illustration="empty-trash"][data-pulse="active"] .ill-bowl-group {
-    animation: ill-bowl-wobble 680ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: ill-bowl-wobble 680ms var(--ease-out-expo);
 }
 
 .system-illustration .ill-sparkle {
@@ -139,7 +139,7 @@
 }
 
 .system-illustration[data-illustration="empty-trash"][data-pulse="active"] .ill-sparkle {
-    animation: ill-sparkle-pop 640ms ease-out forwards;
+    animation: ill-sparkle-pop 640ms var(--ease-standard) forwards;
 }
 
 /* --- no-results: parallax loupe & peeking critter --- */
@@ -148,8 +148,7 @@
         var(--illustration-lens-x),
         var(--illustration-lens-y)
     );
-    transition: transform 120ms ease-out;
-    will-change: transform;
+    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .system-illustration[data-illustration="no-results"] .ill-critter-group {
@@ -157,22 +156,20 @@
         var(--illustration-critter-x),
         var(--illustration-critter-y)
     );
-    transition: transform 160ms ease-out;
-    will-change: transform;
+    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 /* --- not-found: real-time homing compass needle --- */
 .system-illustration[data-illustration="not-found"] .ill-compass-needle {
     transform-origin: 0px 0px;
     transform: rotate(var(--illustration-compass-deg));
-    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
+    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 /* --- auth-required: swinging brass key --- */
 .system-illustration[data-illustration="auth-required"] .ill-key-pendulum {
     transform-origin: 0px 0px;
-    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-panel) var(--ease-out-expo);
 }
 
 .system-illustration[data-illustration="auth-required"]:hover .ill-key-pendulum {
@@ -180,13 +177,13 @@
 }
 
 .system-illustration[data-illustration="auth-required"][data-pulse="active"] .ill-key-pendulum {
-    animation: ill-key-swing 720ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: ill-key-swing 720ms var(--ease-out-expo);
 }
 
 /* --- load-error / auth-or-error: kintsugi shimmer & sprout --- */
 .system-illustration .ill-kintsugi-sprout {
     transform-origin: 0px 0px;
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 .system-illustration:hover .ill-kintsugi-sprout {
@@ -194,7 +191,7 @@
 }
 
 .system-illustration[data-pulse="active"] .ill-kintsugi-sprout {
-    animation: ill-sprout-sway 620ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: ill-sprout-sway 620ms var(--ease-out-expo);
 }
 
 @keyframes ill-ink-ripple {

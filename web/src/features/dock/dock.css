@@ -116,7 +116,7 @@
     -webkit-user-select: none;
     touch-action: pan-x pan-y;
     transition: opacity var(--motion-base) var(--ease-out-expo),
-        translate 220ms var(--ease-out-expo),
+        translate var(--motion-base) var(--ease-out-expo),
         background var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
@@ -440,7 +440,7 @@
 
 .dock-item > svg,
 .dock-item > .dock-glyph {
-    transition: transform 160ms var(--ease-out-expo);
+    transition: transform var(--motion-fast) var(--ease-out-expo);
 }
 
 .dock-item:focus-visible {
@@ -611,15 +611,15 @@
    4px minimized. */
 .dock-item[data-window-status],
 .dock-item[data-active="true"] {
-    --dock-mark-length: var(--space-2);
+    --dock-mark-scale: 0.5714;
 }
 
 .dock-item[data-window-status="minimized"]:not([data-active="true"]) {
-    --dock-mark-length: var(--space-1);
+    --dock-mark-scale: 0.2857;
 }
 
 .dock-item[data-active="true"] {
-    --dock-mark-length: 14px;
+    --dock-mark-scale: 1;
 }
 
 .dock-item[data-window-status]::after,
@@ -627,12 +627,15 @@
     content: "";
     position: absolute;
     bottom: 1px;
-    width: var(--dock-mark-length);
+    left: 50%;
+    width: 14px;
     height: 2.5px;
     border-radius: var(--radius-pill);
     background: currentColor;
-    transition: width var(--motion-fast) var(--ease-standard),
-        height var(--motion-fast) var(--ease-standard);
+    translate: -50% 0;
+    transform: scaleX(var(--dock-mark-scale));
+    transform-origin: center;
+    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .dock-container[data-edge="top"] .dock-item:is([data-window-status], [data-active="true"])::after {
@@ -642,9 +645,12 @@
 
 .dock-container:is([data-edge="left"], [data-edge="right"]) .dock-item:is([data-window-status], [data-active="true"])::after {
     bottom: auto;
-    top: calc(50% - var(--dock-mark-length) / 2);
+    left: auto;
+    top: 50%;
     width: 2.5px;
-    height: var(--dock-mark-length);
+    height: 14px;
+    translate: 0 -50%;
+    transform: scaleY(var(--dock-mark-scale));
 }
 
 .dock-container[data-edge="left"] .dock-item:is([data-window-status], [data-active="true"])::after {
@@ -927,8 +933,8 @@
 
 .dock-options-menu,
 .dock-context-menu {
-    transition: opacity 150ms var(--ease-out-expo),
-        transform 180ms var(--ease-out-expo);
+    transition: opacity var(--motion-fast) var(--ease-out-expo),
+        transform var(--motion-base) var(--ease-out-expo);
 }
 
 :root:not([data-theme="dark"]):not([data-contrast="more"]) :is(.dock-options-menu, .dock-context-menu) {

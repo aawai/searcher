@@ -741,12 +741,16 @@ export function registerAiRoutes(
             const body: ChatStreamRequest = data;
 
             // 检查是否有可用模型并校验推理与附件参数 (零数据库副作用拒绝非法请求)
+            let resolvedTarget: Awaited<
+                ReturnType<AiService["resolveTargetModel"]>
+            >;
             try {
-                const { model } = await service.resolveTargetModel(
+                resolvedTarget = await service.resolveTargetModel(
                     user.id,
                     body.providerId,
                     body.modelId,
                 );
+                const { model } = resolvedTarget;
                 if (body.attachments && body.attachments.length > 0) {
                     validateAttachments(body.attachments);
                     const hasImages = body.attachments.some(
@@ -829,6 +833,7 @@ export function registerAiRoutes(
                 user.id,
                 body,
                 abortController.signal,
+                resolvedTarget,
             );
 
             const textEncoder = new TextEncoder();

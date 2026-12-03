@@ -22,21 +22,11 @@
 
 /* Phones: the search box rests at the centre of the free area and rises to
    --home-hero-inset-engaged while it is in use (focused, or showing an inline
-   answer), so suggestions and the answer clear the soft keyboard. */
+   answer), so suggestions and the answer clear the soft keyboard. Kept without
+   padding-block-start interpolation to avoid per-frame layout reflow. */
 @media (max-width: 767px) {
-    .hero {
-        transition: padding-block-start var(--motion-panel)
-            var(--ease-out-expo);
-    }
-
     .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
         padding-block-start: var(--home-hero-inset-engaged);
-    }
-}
-
-@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
-    .hero {
-        transition: none;
     }
 }
 

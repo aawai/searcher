@@ -359,83 +359,14 @@ export function registerAuthRoutes(
         if (!sessionUser) {
             return c.success({ user: null });
         }
-        const userRecord = await store.run(async (db) => {
-            const rows = await db
-                .select({
-                    id: users.id,
-                    username: users.username,
-                    email: users.email,
-                    displayName: users.displayName,
-                    role: users.role,
-                    mustChangePassword: users.mustChangePassword,
-                    avatarId: userAvatars.avatarId,
-                })
-                .from(users)
-                .leftJoin(userAvatars, eq(users.id, userAvatars.userId))
-                .where(eq(users.id, sessionUser.id))
-                .limit(1)
-                .all();
-            return rows[0] ?? null;
-        });
 
-        if (!userRecord) {
-            return c.success({ user: null });
-        }
-
-        return c.success({
-            user: {
-                id: userRecord.id,
-                username: userRecord.username,
-                email: userRecord.email ?? undefined,
-                displayName: userRecord.displayName,
-                role: userRecord.role,
-                avatarUrl: userRecord.avatarId
-                    ? avatarDisplayUrl(userRecord.avatarId)
-                    : null,
-                mustChangePassword: Boolean(userRecord.mustChangePassword),
-            },
-        });
+        return c.success({ user: sessionUser });
     });
 
     // 4. PROTECTED GET /api/auth/me
-    routes.get("/api/auth/me", async (c) => {
+    routes.get("/api/auth/me", (c) => {
         const sessionUser = c.get("user");
-        const userRecord = await store.run(async (db) => {
-            const rows = await db
-                .select({
-                    id: users.id,
-                    username: users.username,
-                    email: users.email,
-                    displayName: users.displayName,
-                    role: users.role,
-                    mustChangePassword: users.mustChangePassword,
-                    avatarId: userAvatars.avatarId,
-                })
-                .from(users)
-                .leftJoin(userAvatars, eq(users.id, userAvatars.userId))
-                .where(eq(users.id, sessionUser.id))
-                .limit(1)
-                .all();
-            return rows[0] ?? null;
-        });
-
-        if (!userRecord) {
-            return failResponse(c, 401, "未登录或登录已失效");
-        }
-
-        return c.success({
-            user: {
-                id: userRecord.id,
-                username: userRecord.username,
-                email: userRecord.email ?? undefined,
-                displayName: userRecord.displayName,
-                role: userRecord.role,
-                avatarUrl: userRecord.avatarId
-                    ? avatarDisplayUrl(userRecord.avatarId)
-                    : null,
-                mustChangePassword: Boolean(userRecord.mustChangePassword),
-            },
-        });
+        return c.success({ user: sessionUser });
     });
 
     // 4. PROTECTED POST /api/auth/logout

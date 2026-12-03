@@ -5,6 +5,11 @@ import * as schema from "./schema.ts";
 
 export type SearchDatabase = ReturnType<typeof createDrizzle>;
 type SQLiteValue = string | number | bigint | null | Uint8Array;
+type PreparedStatement = ReturnType<DatabaseSync["prepare"]>;
+
+const STATEMENT_CACHE_LIMIT = 256;
+const WAL_INIT_PRAGMAS =
+    "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
 
 function isSQLiteValue(value: unknown): value is SQLiteValue {
     return value === null || typeof value === "string" ||
@@ -12,7 +17,10 @@ function isSQLiteValue(value: unknown): value is SQLiteValue {
         typeof value === "bigint" || value instanceof Uint8Array;
 }
 
-function createDrizzle(native: DatabaseSync) {
+function createDrizzle(
+    native: DatabaseSync,
+    statementCache: Map<string, PreparedStatement>,
+) {
     return drizzle((sql, params, method) => {
         if (method === "get") {
             throw new Error("Use all() or limit(1), not get()");
@@ -20,7 +28,20 @@ function createDrizzle(native: DatabaseSync) {
         if (!params.every(isSQLiteValue)) {
             throw new TypeError("Unsupported SQLite parameter");
         }
-        const statement = native.prepare(sql);
+        let statement = statementCache.get(sql);
+        if (statement) {
+            statementCache.delete(sql);
+            statementCache.set(sql, statement);
+        } else {
+            statement = native.prepare(sql);
+            if (statementCache.size >= STATEMENT_CACHE_LIMIT) {
+                const oldest = statementCache.keys().next().value;
+                if (oldest !== undefined) {
+                    statementCache.delete(oldest);
+                }
+            }
+            statementCache.set(sql, statement);
+        }
         if (method === "run") {
             statement.run(...params);
             return Promise.resolve({ rows: [] });
@@ -40,13 +61,14 @@ function createDrizzle(native: DatabaseSync) {
 export class DatabaseStore {
     #tail: Promise<void> = Promise.resolve();
     #closed = false;
+    #statementCache = new Map<string, PreparedStatement>();
     #db: SearchDatabase;
 
     constructor(
         private native: DatabaseSync,
         private readonly path = ":memory:",
     ) {
-        this.#db = createDrizzle(native);
+        this.#db = createDrizzle(native, this.#statementCache);
     }
 
     get storagePath(): string {
@@ -91,13 +113,16 @@ export class DatabaseStore {
 
     async #replace(bytes: Uint8Array): Promise<void> {
         if (this.path === ":memory:") {
+            this.#statementCache.clear();
             this.native.deserialize(bytes);
             this.native.exec("PRAGMA foreign_keys=ON");
+            this.#db = createDrizzle(this.native, this.#statementCache);
             return;
         }
         const staged = `${this.path}.restore-${crypto.randomUUID()}`;
         const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
         await Deno.writeFile(staged, bytes, { createNew: true });
+        this.#statementCache.clear();
         this.native.close();
         let moved = false;
         let reopened = false;
@@ -113,12 +138,14 @@ export class DatabaseStore {
             await Deno.rename(staged, this.path);
             this.native = new DatabaseSync(this.path);
             reopened = true;
-            this.native.exec(
-                "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
-            );
-            this.#db = createDrizzle(this.native);
+            this.native.exec(WAL_INIT_PRAGMAS);
+            this.#statementCache.clear();
+            this.#db = createDrizzle(this.native, this.#statementCache);
         } catch (error) {
-            if (reopened) this.native.close();
+            if (reopened) {
+                this.#statementCache.clear();
+                this.native.close();
+            }
             for (const suffix of ["-wal", "-shm"]) {
                 await Deno.remove(this.path + suffix).catch((cause) => {
                     if (!(cause instanceof Deno.errors.NotFound)) throw cause;
@@ -126,10 +153,9 @@ export class DatabaseStore {
             }
             if (moved) await Deno.rename(previous, this.path);
             this.native = new DatabaseSync(this.path);
-            this.native.exec(
-                "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
-            );
-            this.#db = createDrizzle(this.native);
+            this.native.exec(WAL_INIT_PRAGMAS);
+            this.#statementCache.clear();
+            this.#db = createDrizzle(this.native, this.#statementCache);
             throw error;
         } finally {
             await Deno.remove(staged).catch((error) => {
@@ -147,6 +173,7 @@ export class DatabaseStore {
     migrate(statements: readonly string[]): void {
         // SQLite ignores foreign_keys changes inside a transaction. Table rebuilds
         // must disable it before BEGIN, then validate every reference before COMMIT.
+        this.#statementCache.clear();
         this.native.exec("PRAGMA foreign_keys=OFF");
         try {
             this.native.exec("BEGIN IMMEDIATE");
@@ -167,11 +194,13 @@ export class DatabaseStore {
             }
         } finally {
             this.native.exec("PRAGMA foreign_keys=ON");
+            this.#statementCache.clear();
         }
     }
     async close(): Promise<void> {
         this.#closed = true;
         await this.#tail;
+        this.#statementCache.clear();
         this.native.close();
     }
 }
@@ -180,9 +209,7 @@ export function openDatabase(path: string): DatabaseStore {
     if (path !== ":memory:") Deno.mkdirSync(dirname(path), { recursive: true });
     const native = new DatabaseSync(path);
     try {
-        native.exec(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
-        );
+        native.exec(WAL_INIT_PRAGMAS);
         return new DatabaseStore(native, path);
     } catch (error) {
         native.close();

@@ -70,10 +70,15 @@ export interface DocumentPageDto {
     items: DocumentSummaryDto[];
     nextCursor: string | null;
 }
+export interface DocumentWithBodyPageDto {
+    items: DocumentDto[];
+    nextCursor: string | null;
+}
 export interface DocumentListInput {
     scope?: DocumentScope;
     limit?: number;
     cursor?: string;
+    includeBody?: boolean;
 }
 export interface CreateDocumentInput {
     title?: string | null;

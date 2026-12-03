@@ -1138,3 +1138,49 @@ Deno.test("Documents HTTP: notebook move orders siblings and validates anchors",
         await env.store.close();
     }
 });
+
+Deno.test("Documents HTTP: includeBody=1|true returns body and version while default omits them", async () => {
+    const env = await setup();
+    try {
+        const note = await createHomeNote(
+            env,
+            "# Home Note\n\nFull markdown content for home card",
+        );
+        const updated = await data<DocumentDto>(
+            await env.request(`/api/documents/${note.id}`, "PATCH", {
+                version: note.version,
+                body: "# Home Note\n\nUpdated full markdown content",
+            }),
+        );
+
+        const defaultPage = await data<DocumentPageDto>(
+            await env.request("/api/documents?scope=home"),
+        );
+        assertEquals(defaultPage.items.length, 1);
+        assertEquals("body" in defaultPage.items[0], false);
+        assertEquals("version" in defaultPage.items[0], false);
+
+        for (
+            const queryStr of [
+                "/api/documents?scope=home&includeBody=1",
+                "/api/documents?scope=home&includeBody=true",
+            ]
+        ) {
+            const withBody = await data<
+                { items: DocumentDto[]; nextCursor: string | null }
+            >(await env.request(queryStr));
+            assertEquals(withBody.items.length, 1);
+            assertEquals(withBody.items[0].id, updated.id);
+            assertEquals(withBody.items[0].body, updated.body);
+            assertEquals(withBody.items[0].version, updated.version);
+        }
+
+        const falsePage = await data<DocumentPageDto>(
+            await env.request("/api/documents?scope=home&includeBody=0"),
+        );
+        assertEquals("body" in falsePage.items[0], false);
+        assertEquals("version" in falsePage.items[0], false);
+    } finally {
+        await env.store.close();
+    }
+});

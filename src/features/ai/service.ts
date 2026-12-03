@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import {
     aiBlobs,
@@ -648,10 +648,9 @@ export class AiService {
                 return this.#filterModels(rows, providerMap, userId, isAdmin);
             }
 
-            const allRows = await query.all();
-            const validRows = allRows.filter((r) =>
-                providerMap.has(r.providerId)
-            );
+            const validRows = await query
+                .where(inArray(aiModels.providerId, providerIds))
+                .all();
             return this.#filterModels(validRows, providerMap, userId, isAdmin);
         });
     }
@@ -1445,9 +1444,24 @@ export class AiService {
         return await this.#store.run(async (db: SearchDatabase) => {
             if (requestedModelId) {
                 if (requestedProviderId) {
-                    const [provider] = await db
-                        .select()
+                    const rows = await db
+                        .select({
+                            provider: aiProviders,
+                            model: aiModels,
+                        })
                         .from(aiProviders)
+                        .leftJoin(
+                            aiModels,
+                            and(
+                                eq(aiModels.providerId, aiProviders.id),
+                                or(
+                                    eq(aiModels.modelId, requestedModelId),
+                                    eq(aiModels.id, requestedModelId),
+                                ),
+                                eq(aiModels.enabled, true),
+                                eq(aiModels.visibleToUsers, true),
+                            ),
+                        )
                         .where(
                             and(
                                 eq(aiProviders.id, requestedProviderId),
@@ -1461,44 +1475,35 @@ export class AiService {
                         .limit(1)
                         .all();
 
-                    if (!provider) {
+                    if (rows.length === 0) {
                         throw new AiServiceError(
                             "指定的 AI 服务商不存在或已被禁用",
                             404,
                         );
                     }
 
-                    const [model] = await db
-                        .select()
-                        .from(aiModels)
-                        .where(
-                            and(
-                                eq(aiModels.providerId, requestedProviderId),
-                                or(
-                                    eq(aiModels.modelId, requestedModelId),
-                                    eq(aiModels.id, requestedModelId),
-                                ),
-                                eq(aiModels.enabled, true),
-                                eq(aiModels.visibleToUsers, true),
-                            ),
-                        )
-                        .limit(1)
-                        .all();
-
-                    if (!model) {
+                    const matchedModel = rows[0].model;
+                    if (!matchedModel) {
                         throw new AiServiceError(
                             `模型 ${requestedModelId} 不可用或未对用户开放`,
                             404,
                         );
                     }
 
-                    return { provider, model };
+                    return { provider: rows[0].provider, model: matchedModel };
                 }
 
-                // When requestedProviderId is omitted, find matching model across accessible providers
-                const accessibleProviders = await db
-                    .select()
-                    .from(aiProviders)
+                // When requestedProviderId is omitted, find matching model across accessible providers in one join
+                const candidates = await db
+                    .select({
+                        provider: aiProviders,
+                        model: aiModels,
+                    })
+                    .from(aiModels)
+                    .innerJoin(
+                        aiProviders,
+                        eq(aiModels.providerId, aiProviders.id),
+                    )
                     .where(
                         and(
                             eq(aiProviders.enabled, true),
@@ -1506,123 +1511,74 @@ export class AiService {
                                 eq(aiProviders.ownerUserId, userId),
                                 eq(aiProviders.scope, "system"),
                             ),
+                            or(
+                                eq(aiModels.modelId, requestedModelId),
+                                eq(aiModels.id, requestedModelId),
+                            ),
+                            eq(aiModels.enabled, true),
+                            eq(aiModels.visibleToUsers, true),
                         ),
                     )
                     .all();
 
-                // Search user providers first, then system providers
-                accessibleProviders.sort((a, b) => {
-                    if (a.scope === "user" && b.scope !== "user") return -1;
-                    if (a.scope !== "user" && b.scope === "user") return 1;
-                    return 0;
-                });
-
-                for (const p of accessibleProviders) {
-                    const [model] = await db
-                        .select()
-                        .from(aiModels)
-                        .where(
-                            and(
-                                eq(aiModels.providerId, p.id),
-                                or(
-                                    eq(aiModels.modelId, requestedModelId),
-                                    eq(aiModels.id, requestedModelId),
-                                ),
-                                eq(aiModels.enabled, true),
-                                eq(aiModels.visibleToUsers, true),
-                            ),
-                        )
-                        .limit(1)
-                        .all();
-
-                    if (model) {
-                        return { provider: p, model };
-                    }
+                if (candidates.length === 0) {
+                    throw new AiServiceError(
+                        `模型 ${requestedModelId} 不可用或未对用户开放`,
+                        404,
+                    );
                 }
 
-                throw new AiServiceError(
-                    `模型 ${requestedModelId} 不可用或未对用户开放`,
-                    404,
+                // Prefer user-owned providers over system providers
+                const userMatch = candidates.find((c) =>
+                    c.provider.scope === "user"
                 );
+                return userMatch ?? candidates[0];
             }
 
-            // 自动解析默认模型：
+            // 自动解析默认模型（单次 JOIN 查询消除 N+1）：
             // 1. 用户 Provider 的 default model
             // 2. 系统 Provider 的 default model
-            // 3. 第一个可用模型
-            const userProviders = await db
-                .select()
-                .from(aiProviders)
+            // 3. 用户 Provider 的第一个可用模型
+            // 4. 系统 Provider 的第一个可用模型
+            const candidates = await db
+                .select({
+                    provider: aiProviders,
+                    model: aiModels,
+                })
+                .from(aiModels)
+                .innerJoin(aiProviders, eq(aiModels.providerId, aiProviders.id))
                 .where(
                     and(
-                        eq(aiProviders.ownerUserId, userId),
                         eq(aiProviders.enabled, true),
+                        or(
+                            eq(aiProviders.ownerUserId, userId),
+                            eq(aiProviders.scope, "system"),
+                        ),
+                        eq(aiModels.enabled, true),
+                        eq(aiModels.visibleToUsers, true),
                     ),
                 )
                 .all();
 
-            for (const p of userProviders) {
-                const [defModel] = await db
-                    .select()
-                    .from(aiModels)
-                    .where(
-                        and(
-                            eq(aiModels.providerId, p.id),
-                            eq(aiModels.enabled, true),
-                            eq(aiModels.visibleToUsers, true),
-                            eq(aiModels.isDefault, true),
-                        ),
-                    )
-                    .limit(1)
-                    .all();
-                if (defModel) return { provider: p, model: defModel };
-            }
+            const userDefault = candidates.find(
+                (c) => c.provider.ownerUserId === userId && c.model.isDefault,
+            );
+            if (userDefault) return userDefault;
 
-            const sysProviders = await db
-                .select()
-                .from(aiProviders)
-                .where(
-                    and(
-                        eq(aiProviders.scope, "system"),
-                        eq(aiProviders.enabled, true),
-                    ),
-                )
-                .all();
+            const sysDefault = candidates.find(
+                (c) => c.provider.scope === "system" && c.model.isDefault,
+            );
+            if (sysDefault) return sysDefault;
 
-            for (const p of sysProviders) {
-                const [defModel] = await db
-                    .select()
-                    .from(aiModels)
-                    .where(
-                        and(
-                            eq(aiModels.providerId, p.id),
-                            eq(aiModels.enabled, true),
-                            eq(aiModels.visibleToUsers, true),
-                            eq(aiModels.isDefault, true),
-                        ),
-                    )
-                    .limit(1)
-                    .all();
-                if (defModel) return { provider: p, model: defModel };
-            }
+            const userAny = candidates.find(
+                (c) => c.provider.ownerUserId === userId,
+            );
+            if (userAny) return userAny;
 
-            // 第一个可用模型
-            const allProviders = [...userProviders, ...sysProviders];
-            for (const p of allProviders) {
-                const [anyModel] = await db
-                    .select()
-                    .from(aiModels)
-                    .where(
-                        and(
-                            eq(aiModels.providerId, p.id),
-                            eq(aiModels.enabled, true),
-                            eq(aiModels.visibleToUsers, true),
-                        ),
-                    )
-                    .limit(1)
-                    .all();
-                if (anyModel) return { provider: p, model: anyModel };
-            }
+            const sysAny = candidates.find(
+                (c) => c.provider.scope === "system",
+            );
+            if (sysAny) return sysAny;
 
             throw new AiServiceError("未配置可用模型", 400);
         });
@@ -1758,6 +1714,10 @@ export class AiService {
         userId: string,
         request: ChatStreamRequest,
         signal?: AbortSignal,
+        resolvedTarget?: {
+            provider: typeof aiProviders.$inferSelect;
+            model: typeof aiModels.$inferSelect;
+        },
     ): AsyncGenerator<
         {
             event:
@@ -1786,12 +1746,13 @@ export class AiService {
             validateAttachments(request.attachments);
         }
 
-        // 1. Resolve Target Provider & Model
-        const { provider, model } = await this.resolveTargetModel(
-            userId,
-            request.providerId,
-            request.modelId,
-        );
+        // 1. Resolve Target Provider & Model (reuse pre-validated result when provided)
+        const { provider, model } = resolvedTarget ??
+            await this.resolveTargetModel(
+                userId,
+                request.providerId,
+                request.modelId,
+            );
 
         // Check image capability: non-vision models reject images before mutations
         const hasImages = request.attachments &&
