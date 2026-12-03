@@ -38,7 +38,6 @@
     "npm:@assistant-ui/core@0.3.21": "0.3.21_@assistant-ui+store@0.3.15_@assistant-ui+tap@0.9.19_@types+react@19.3.0_assistant-cloud@0.2.3_react@19.1.1",
     "npm:@assistant-ui/react@*": "0.15.2_@types+react@19.3.0_@types+react-dom@19.3.0_react@19.1.1_react-dom@19.1.1",
     "npm:@assistant-ui/react@0.15.2": "0.15.2_@types+react@19.3.0_@types+react-dom@19.3.0_react@19.1.1_react-dom@19.1.1",
-    "npm:@base-ui/react@1.0.0": "1.0.0_@types+react@19.3.0_react@19.1.1_react-dom@19.1.1",
     "npm:@deno/vite-plugin@2.0.4": "2.0.4_vite@8.3.5_@types+node@26.6.2",
     "npm:@dnd-kit/core@6.3.1": "6.3.1_react@19.1.1_react-dom@19.1.1",
     "npm:@dnd-kit/sortable@10.0.0": "10.0.0_@dnd-kit+core@6.3.1_react@19.1.1_react-dom@19.1.1",
@@ -56,6 +55,8 @@
     "npm:@types/node@26.6.2": "26.6.2",
     "npm:@types/react-dom@19.3.0": "19.3.0_@types+react@19.3.0",
     "npm:@types/react@19.3.0": "19.3.0",
+    "npm:@ui-sdk/core@0.1.0-beta.23": "0.1.0-beta.23",
+    "npm:@ui-sdk/react@0.1.0-beta.23": "0.1.0-beta.23_@types+react@19.3.0_@ui-sdk+core@0.1.0-beta.23_react@19.1.1_react-dom@19.1.1",
     "npm:@vitejs/plugin-react@6.2.1": "6.2.1_vite@8.3.5_@types+node@26.6.2",
     "npm:assistant-cloud@0.2.3": "0.2.3",
     "npm:class-variance-authority@0.7.1": "0.7.1",
@@ -94,6 +95,7 @@
     "npm:typescript@5": "5.9.3",
     "npm:typescript@5.9.3": "5.9.3",
     "npm:unified@11.0.5": "11.0.5",
+    "npm:vite@*": "8.3.5_@types+node@26.6.2",
     "npm:vite@8.3.5": "8.3.5_@types+node@26.6.2"
   },
   "jsr": {
@@ -490,39 +492,6 @@
       "dependencies": [
         "@babel/helper-string-parser",
         "@babel/helper-validator-identifier"
-      ]
-    },
-    "@base-ui/react@1.0.0_@types+react@19.3.0_react@19.1.1_react-dom@19.1.1": {
-      "integrity": "sha512-4USBWz++DUSLTuIYpbYkSgy1F9ZmNG9S/lXvlUN6qMK0P0RlW+6eQmDUB4DgZ7HVvtXl4pvi4z5J2fv6Z3+9hg==",
-      "dependencies": [
-        "@babel/runtime",
-        "@base-ui/utils",
-        "@floating-ui/react-dom",
-        "@floating-ui/utils",
-        "@types/react",
-        "react",
-        "react-dom",
-        "reselect",
-        "tabbable",
-        "use-sync-external-store"
-      ],
-      "optionalPeers": [
-        "@types/react"
-      ]
-    },
-    "@base-ui/utils@0.2.3_@types+react@19.3.0_react@19.1.1_react-dom@19.1.1": {
-      "integrity": "sha512-/CguQ2PDaOzeVOkllQR8nocJ0FFIDqsWIcURsVmm53QGo8NhFNpePjNlyPIB41luxfOqnG7PU0xicMEw3ls7XQ==",
-      "dependencies": [
-        "@babel/runtime",
-        "@floating-ui/utils",
-        "@types/react",
-        "react",
-        "react-dom",
-        "reselect",
-        "use-sync-external-store"
-      ],
-      "optionalPeers": [
-        "@types/react"
       ]
     },
     "@borewit/text-codec@0.2.2": {
@@ -2561,6 +2530,21 @@
     },
     "@types/validate-npm-package-name@4.0.2": {
       "integrity": "sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw=="
+    },
+    "@ui-sdk/core@0.1.0-beta.23": {
+      "integrity": "sha512-lf+hlu/5gijnjXsPL/VtTPTSzzoL18lSt4WJ9jfUg7xdU3QN4WH/AjXs/z6Vdp6+Ctg2gqpliAqidlJkYg8omg=="
+    },
+    "@ui-sdk/react@0.1.0-beta.23_@types+react@19.3.0_@ui-sdk+core@0.1.0-beta.23_react@19.1.1_react-dom@19.1.1": {
+      "integrity": "sha512-3ahRPFjaN5TgVV/lucbZ8mZ8G/vqmaEVPFS2EGAY0u5SsvvhW9BMTr5Mx5iiRcOvF5e/qd1WNmnj7wQs2o1ekQ==",
+      "dependencies": [
+        "@types/react",
+        "@ui-sdk/core",
+        "react",
+        "react-dom"
+      ],
+      "optionalPeers": [
+        "@types/react"
+      ]
     },
     "@ungap/structured-clone@1.4.0": {
       "integrity": "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ=="
@@ -5028,9 +5012,6 @@
     "require-from-string@2.0.2": {
       "integrity": "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="
     },
-    "reselect@5.3.0": {
-      "integrity": "sha512-XGoLeRAVzUTcJ1qkxPQhDJyIZ5d6zzZD9nT7AEZOaaU9UbWclhycElmhO+VD5bFeLuzhPBaOV2oXC8uG35ZSpg=="
-    },
     "resolve-from@4.0.0": {
       "integrity": "sha512-pb/MYmXstAkysRFx8piNI1tGFNQIFA3vkE3Gq4EuA1dF6gHp/+vgZqsCGJapvy8N3Q+4o7FwvquPJcnZ7RYy4g=="
     },
@@ -5406,9 +5387,6 @@
       "os": ["darwin", "linux", "win32", "freebsd", "openbsd", "netbsd", "sunos", "android"],
       "bin": true
     },
-    "tabbable@6.5.0": {
-      "integrity": "sha512-wieBHXygIm7OyQOu5hQlkk62/WyCFYGlWg7L6/ZCUZwx0o398Zkn4pVmMyfYhfMG8kGrj/Krt8eIk6UKC6VzwA=="
-    },
     "tailwind-merge@3.3.1": {
       "integrity": "sha512-gBXpgUm/3rp1lMZZrM/w7D8GKqshif0zAymAhbCyIt8KMe+0v9DQ7cdYLR4FHH/cKpdTXb+A/tKKU3eolfsI+g=="
     },
@@ -5620,12 +5598,6 @@
         "@types/react"
       ]
     },
-    "use-sync-external-store@1.7.0_react@19.1.1": {
-      "integrity": "sha512-6L+EeigHMQhdaIPNIFUKwfWJSwWFQ8gJbJ2DLOs5sDIegTwR9fRxvnM3uciHKjIZhFz+KAv2emhWMRvDmMcY8A==",
-      "dependencies": [
-        "react"
-      ]
-    },
     "util-deprecate@1.0.2": {
       "integrity": "sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw=="
     },
@@ -5765,7 +5737,6 @@
       "jsr:@valibot/valibot@1.4.2",
       "npm:@assistant-ui/core@0.3.21",
       "npm:@assistant-ui/react@0.15.2",
-      "npm:@base-ui/react@1.0.0",
       "npm:@deno/vite-plugin@2.0.4",
       "npm:@dnd-kit/core@6.3.1",
       "npm:@dnd-kit/sortable@10.0.0",
@@ -5782,6 +5753,8 @@
       "npm:@types/node@26.6.2",
       "npm:@types/react-dom@19.3.0",
       "npm:@types/react@19.3.0",
+      "npm:@ui-sdk/core@0.1.0-beta.23",
+      "npm:@ui-sdk/react@0.1.0-beta.23",
       "npm:@vitejs/plugin-react@6.2.1",
       "npm:assistant-cloud@0.2.3",
       "npm:class-variance-authority@0.7.1",

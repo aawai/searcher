@@ -389,15 +389,13 @@ function CreateNotebookDialog(
                             labelFor="create-notebook-parent"
                         >
                             <Select
-                                items={{
-                                    "": "无（顶层）",
-                                    ...Object.fromEntries(
-                                        roots.map((root) => [
-                                            root.id,
-                                            root.name,
-                                        ]),
-                                    ),
-                                }}
+                                items={[
+                                    { value: "", label: "无（顶层）" },
+                                    ...roots.map((root) => ({
+                                        value: root.id,
+                                        label: root.name,
+                                    })),
+                                ]}
                                 value={parentId}
                                 onValueChange={(next) => {
                                     if (next !== null) onParent(next);
@@ -568,15 +566,13 @@ function MoveNotebookDialog(
                     >
                         {!hasChildren && (
                             <Select
-                                items={{
-                                    "": "无（顶层）",
-                                    ...Object.fromEntries(
-                                        parents.map((root) => [
-                                            root.id,
-                                            root.name,
-                                        ]),
-                                    ),
-                                }}
+                                items={[
+                                    { value: "", label: "无（顶层）" },
+                                    ...parents.map((root) => ({
+                                        value: root.id,
+                                        label: root.name,
+                                    })),
+                                ]}
                                 value={parentId}
                                 onValueChange={(next) => {
                                     if (next !== null) onParent(next);
@@ -677,6 +673,7 @@ function DeleteNotebookDialog(
                     <AlertDialogAction
                         variant="destructive"
                         disabled={pending}
+                        data-agent-confirm="删除该笔记本并将其中笔记移入回收站"
                         onClick={(e) => {
                             e.preventDefault();
                             void onConfirm();

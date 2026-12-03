@@ -21,6 +21,6 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
 以下内容记录项目当前的默认视觉语言，供保持风格一致时参考；做创意改造时可直接覆盖或重构：
 
 - **默认材质与画布**：壁纸作为画布，首页搜索框、应用底板与任务栏默认使用半透明毛玻璃（Material / Floating），应用/笔记/AI/设置窗口默认使用实色 Overlay；Token 定义位于 `web/src/design-system/tokens.css`。
-- **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（Base UI primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
+- **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（ui-sdk primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
 - **响应式断点**：`web/src/design-system/breakpoints.ts` 提供默认的窄/小/中/宽四档断点常量（`640` / `768` / `1024`）及指针能力媒体查询。
 - **代码卫生门禁**：`deno task check:ui` 仅保留防 bug 卫生检查（未定义 CSS 变量 `undefined-css-token`、禁用原生 `confirm`、禁用裸原生 `<input type="checkbox|radio|range">`）。

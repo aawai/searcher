@@ -1,14 +1,36 @@
-import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
+import {
+    Drawer,
+    DrawerBackdrop,
+    DrawerClose,
+    DrawerContent,
+    DrawerDescription,
+    DrawerTitle,
+    DrawerTrigger,
+} from "@ui-sdk/react/drawer";
 import { useEscapeLayerForOpenState } from "./escape-layer-stack.tsx";
+import {
+    adaptFinalFocus,
+    adaptInitialFocus,
+    type CompatFinalFocus,
+    type CompatInitialFocus,
+} from "./focus-target.ts";
+import { defaultPortalContainer } from "./portal-container.ts";
 import { cn } from "../../lib/utils.ts";
+
+type SheetProps = ComponentProps<typeof Drawer> & {
+    escapeLayer?: boolean;
+};
 
 function Sheet({
     open,
     defaultOpen,
     onOpenChange,
     escapeLayer = true,
+    side = "bottom",
+    container,
     ...props
-}: SheetPrimitive.Root.Props & { escapeLayer?: boolean }) {
+}: SheetProps) {
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
@@ -17,9 +39,10 @@ function Sheet({
         escapeLayer,
     );
     return (
-        <SheetPrimitive.Root
-            data-slot="sheet"
+        <Drawer
+            side={side}
             {...props}
+            container={container ?? defaultPortalContainer()}
             open={open}
             defaultOpen={defaultOpen}
             onOpenChange={handleOpenChange}
@@ -27,65 +50,58 @@ function Sheet({
     );
 }
 
-function SheetTrigger(props: SheetPrimitive.Trigger.Props) {
-    return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
+function SheetPortal({ children }: { children?: ReactNode }) {
+    return <>{children}</>;
 }
 
-function SheetPortal(props: SheetPrimitive.Portal.Props) {
-    return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
-}
+type SheetBackdropProps =
+    & Omit<ComponentProps<typeof DrawerBackdrop>, "className">
+    & { className?: string };
 
-function SheetBackdrop({
-    className,
-    ...props
-}: SheetPrimitive.Backdrop.Props) {
+function SheetBackdrop({ className, ...props }: SheetBackdropProps) {
     return (
-        <SheetPrimitive.Backdrop
-            data-slot="sheet-backdrop"
+        <DrawerBackdrop
             className={cn("sheet-backdrop", className)}
             {...props}
         />
     );
 }
 
-function SheetPopup({ className, ...props }: SheetPrimitive.Popup.Props) {
+type SheetPopupProps =
+    & Omit<
+        ComponentProps<typeof DrawerContent>,
+        "className" | "initialFocus" | "finalFocus"
+    >
+    & {
+        className?: string;
+        initialFocus?: CompatInitialFocus;
+        finalFocus?: CompatFinalFocus;
+    };
+
+function SheetPopup({
+    className,
+    initialFocus,
+    finalFocus,
+    ...props
+}: SheetPopupProps) {
     return (
-        <SheetPrimitive.Popup
-            data-slot="sheet-content"
+        <DrawerContent
+            initialFocus={adaptInitialFocus(initialFocus)}
+            finalFocus={adaptFinalFocus(finalFocus)}
             className={cn("sheet", className)}
             {...props}
         />
     );
 }
 
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+type SheetTitleProps =
+    & Omit<ComponentProps<typeof DrawerTitle>, "className">
+    & { className?: string };
+
+function SheetTitle({ className, ...props }: SheetTitleProps) {
     return (
-        <SheetPrimitive.Title
-            data-slot="sheet-title"
+        <DrawerTitle
             className={cn("sheet-title", className)}
-            {...props}
-        />
-    );
-}
-
-function SheetDescription({
-    className,
-    ...props
-}: SheetPrimitive.Description.Props) {
-    return (
-        <SheetPrimitive.Description
-            data-slot="sheet-description"
-            className={className}
-            {...props}
-        />
-    );
-}
-
-function SheetClose({ className, ...props }: SheetPrimitive.Close.Props) {
-    return (
-        <SheetPrimitive.Close
-            data-slot="sheet-close"
-            className={className}
             {...props}
         />
     );
@@ -94,7 +110,7 @@ function SheetClose({ className, ...props }: SheetPrimitive.Close.Props) {
 function SheetHeader({
     className,
     ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: HTMLAttributes<HTMLDivElement>) {
     return (
         <div
             data-slot="sheet-header"
@@ -108,26 +124,26 @@ function SheetContent({
     className,
     children,
     ...props
-}: SheetPrimitive.Popup.Props) {
+}: SheetPopupProps) {
     return (
-        <SheetPortal>
+        <>
             <SheetBackdrop />
             <SheetPopup className={className} {...props}>
                 {children}
             </SheetPopup>
-        </SheetPortal>
+        </>
     );
 }
 
 export {
+    DrawerClose as SheetClose,
+    DrawerDescription as SheetDescription,
+    DrawerTrigger as SheetTrigger,
     Sheet,
     SheetBackdrop,
-    SheetClose,
     SheetContent,
-    SheetDescription,
     SheetHeader,
     SheetPopup,
     SheetPortal,
     SheetTitle,
-    SheetTrigger,
 };

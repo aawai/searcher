@@ -11,11 +11,11 @@ import {
     resolveEffectiveCapability,
 } from "../../../../src/features/ai/model-capabilities.ts";
 
-export const DISCOVERY_MODE_ITEMS: Record<DiscoveryMode, string> = {
-    auto: "自动",
-    "openai-compatible": "OpenAI 兼容",
-    cliproxyapi: "CLIProxyAPIHome",
-};
+export const DISCOVERY_MODE_ITEMS: { value: DiscoveryMode; label: string }[] = [
+    { value: "auto", label: "自动" },
+    { value: "openai-compatible", label: "OpenAI 兼容" },
+    { value: "cliproxyapi", label: "CLIProxyAPIHome" },
+];
 
 export const MODEL_FILTER_THRESHOLD = 5;
 

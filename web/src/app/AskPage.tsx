@@ -945,7 +945,10 @@ function AskWorkspaceContent(
                         <AlertDialogCancel onClick={cancelLeave}>
                             取消
                         </AlertDialogCancel>
-                        <AlertDialogAction onClick={confirmLeave}>
+                        <AlertDialogAction
+                            data-agent-confirm="离开当前 AI 对话并放弃未保存的内容"
+                            onClick={confirmLeave}
+                        >
                             {leave ? LEAVE_ACTIONS[leave] : ""}
                         </AlertDialogAction>
                     </AlertDialogFooter>

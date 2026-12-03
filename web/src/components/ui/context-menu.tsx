@@ -1,41 +1,128 @@
-import type { ComponentProps } from "react";
+import {
+    type ComponentProps,
+    createContext,
+    type MouseEvent,
+    type ReactNode,
+    type RefObject,
+    useContext,
+    useRef,
+} from "react";
 import { Check } from "lucide-react";
-import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
+import {
+    Menu as MenuPrimitive,
+    MenuContent as MenuContentPrimitive,
+    MenuContextTrigger as MenuContextTriggerPrimitive,
+    MenuItem as MenuItemPrimitive,
+    MenuItemIndicator,
+    MenuRadioGroup as MenuRadioGroupPrimitive,
+    MenuRadioItem as MenuRadioItemPrimitive,
+    MenuSeparator as MenuSeparatorPrimitive,
+} from "@ui-sdk/react/menu";
 import { useEscapeLayerForOpenState } from "./escape-layer-stack.tsx";
+import { adaptFinalFocus, type CompatFinalFocus } from "./focus-target.ts";
+import { defaultPortalContainer } from "./portal-container.ts";
 import { cn } from "../../lib/utils.ts";
+
+const ContextMenuGuardContext = createContext<RefObject<boolean> | null>(null);
+
+function isInnerContextTrigger(
+    target: EventTarget | null,
+    currentTarget: EventTarget | null,
+): boolean {
+    const el = target instanceof Element
+        ? target
+        : target instanceof Node
+        ? target.parentElement
+        : null;
+    if (!el || !(currentTarget instanceof Element)) return false;
+    return el.closest('[data-slot="menu-context-trigger"]') !== currentTarget;
+}
+
+type ContextMenuProps = ComponentProps<typeof MenuPrimitive>;
 
 function ContextMenu({
     open,
     defaultOpen,
     onOpenChange,
+    container,
     ...props
-}: ContextMenuPrimitive.Root.Props) {
+}: ContextMenuProps) {
+    const suppressOpenRef = useRef(false);
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
         onOpenChange,
     );
     return (
-        <ContextMenuPrimitive.Root
-            data-slot="context-menu"
-            {...props}
-            open={open}
-            defaultOpen={defaultOpen}
-            onOpenChange={handleOpenChange}
-        />
+        <ContextMenuGuardContext.Provider value={suppressOpenRef}>
+            <MenuPrimitive
+                {...props}
+                container={container ?? defaultPortalContainer()}
+                open={open}
+                defaultOpen={defaultOpen}
+                onOpenChange={(nextOpen, details) => {
+                    if (nextOpen && suppressOpenRef.current) {
+                        details.cancel();
+                        return;
+                    }
+                    handleOpenChange(nextOpen, details);
+                }}
+            />
+        </ContextMenuGuardContext.Provider>
     );
 }
 
-function ContextMenuTrigger(
-    { onTouchEnd, ...props }: ContextMenuPrimitive.Trigger.Props,
-) {
+type ContextMenuTriggerProps = ComponentProps<
+    typeof MenuContextTriggerPrimitive
+>;
+
+function ContextMenuTrigger({
+    onContextMenuCapture,
+    onPointerDownCapture,
+    onTouchStartCapture,
+    onKeyDownCapture,
+    onTouchEnd,
+    ...props
+}: ContextMenuTriggerProps) {
+    const suppressOpenRef = useContext(ContextMenuGuardContext);
+    const updateSuppress = (
+        target: EventTarget | null,
+        currentTarget: EventTarget | null,
+    ) => {
+        if (suppressOpenRef) {
+            suppressOpenRef.current = isInnerContextTrigger(
+                target,
+                currentTarget,
+            );
+        }
+    };
     return (
-        <ContextMenuPrimitive.Trigger
-            data-slot="context-menu-trigger"
+        <MenuContextTriggerPrimitive
             {...props}
+            onContextMenuCapture={(event) => {
+                updateSuppress(event.target, event.currentTarget);
+                onContextMenuCapture?.(event);
+            }}
+            onPointerDownCapture={(event) => {
+                updateSuppress(event.target, event.currentTarget);
+                onPointerDownCapture?.(event);
+            }}
+            onTouchStartCapture={(event) => {
+                updateSuppress(event.target, event.currentTarget);
+                onTouchStartCapture?.(event);
+            }}
+            onKeyDownCapture={(event) => {
+                if (
+                    event.key === "ContextMenu" ||
+                    (event.shiftKey && event.key === "F10")
+                ) {
+                    updateSuppress(event.target, event.currentTarget);
+                }
+                onKeyDownCapture?.(event);
+            }}
             onTouchEnd={(event) => {
                 // Releasing a long press must not activate the underlying tile.
-                if (event.currentTarget.hasAttribute("data-popup-open")) {
+                if (event.currentTarget.hasAttribute("data-open")) {
                     event.preventDefault();
                 }
                 onTouchEnd?.(event);
@@ -44,62 +131,98 @@ function ContextMenuTrigger(
     );
 }
 
+type ContextMenuContentProps =
+    & Omit<
+        ComponentProps<typeof MenuContentPrimitive>,
+        "className" | "finalFocus" | "render"
+    >
+    & {
+        className?: string;
+        finalFocus?: CompatFinalFocus;
+    };
+
 function ContextMenuContent({
     className,
     children,
     sideOffset = 4,
+    finalFocus,
     ...props
-}: ContextMenuPrimitive.Popup.Props & { sideOffset?: number }) {
+}: ContextMenuContentProps) {
     return (
-        <ContextMenuPrimitive.Portal>
-            <ContextMenuPrimitive.Positioner
-                className="context-menu-positioner"
-                sideOffset={sideOffset}
-            >
-                <ContextMenuPrimitive.Popup
-                    data-slot="context-menu-content"
-                    className={cn("menu-popup", className)}
-                    {...props}
-                >
-                    {children}
-                </ContextMenuPrimitive.Popup>
-            </ContextMenuPrimitive.Positioner>
-        </ContextMenuPrimitive.Portal>
+        <MenuContentPrimitive
+            sideOffset={sideOffset}
+            finalFocus={adaptFinalFocus(finalFocus)}
+            className={cn("menu-popup", className)}
+            render={(contentProps) => (
+                <div {...contentProps} data-slot="context-menu-content" />
+            )}
+            {...props}
+        >
+            {children}
+        </MenuContentPrimitive>
     );
 }
+
+type ContextMenuItemProps =
+    & Omit<ComponentProps<typeof MenuItemPrimitive>, "className">
+    & {
+        className?: string;
+        variant?: "default" | "destructive";
+        closeOnClick?: boolean;
+    };
 
 function ContextMenuItem({
     className,
     variant = "default",
+    closeOnClick,
+    closeOnSelect,
+    onClick,
+    onSelect,
     ...props
-}: ContextMenuPrimitive.Item.Props & {
-    variant?: "default" | "destructive";
-}) {
+}: ContextMenuItemProps) {
     return (
-        <ContextMenuPrimitive.Item
-            data-slot="context-menu-item"
+        <MenuItemPrimitive
             data-variant={variant}
+            destructive={variant === "destructive" || undefined}
+            closeOnSelect={closeOnSelect ?? closeOnClick}
             className={cn("menu-item", className)}
+            onClick={onClick}
+            onSelect={(event) => {
+                onSelect?.(event);
+                // ui-sdk MenuItem fires onSelect (not onClick) on keyboard Enter/Space.
+                if (onClick && event.type !== "click") {
+                    const synthetic = {
+                        nativeEvent: event,
+                        preventDefault: () => event.preventDefault(),
+                        stopPropagation: () => event.stopPropagation(),
+                        currentTarget: event.currentTarget,
+                        target: event.target,
+                    } as unknown as MouseEvent<HTMLDivElement>;
+                    onClick(synthetic);
+                }
+            }}
             {...props}
         />
     );
 }
 
-function ContextMenuSeparator(
-    { className, ...props }: ContextMenuPrimitive.Separator.Props,
-) {
+type ContextMenuSeparatorProps =
+    & Omit<ComponentProps<typeof MenuSeparatorPrimitive>, "className">
+    & { className?: string };
+
+function ContextMenuSeparator({
+    className,
+    ...props
+}: ContextMenuSeparatorProps) {
     return (
-        <ContextMenuPrimitive.Separator
-            data-slot="context-menu-separator"
+        <MenuSeparatorPrimitive
             className={cn("menu-separator", className)}
             {...props}
         />
     );
 }
 
-function ContextMenuLabel(
-    { className, ...props }: ComponentProps<"div">,
-) {
+function ContextMenuLabel({ className, ...props }: ComponentProps<"div">) {
     return (
         <div
             data-slot="context-menu-label"
@@ -109,28 +232,49 @@ function ContextMenuLabel(
     );
 }
 
-function ContextMenuRadioGroup(props: ContextMenuPrimitive.RadioGroup.Props) {
-    return <ContextMenuPrimitive.RadioGroup {...props} />;
+type ContextMenuRadioGroupProps<T extends string = string> = ComponentProps<
+    typeof MenuRadioGroupPrimitive<T>
+>;
+
+function ContextMenuRadioGroup<T extends string = string>(
+    props: ContextMenuRadioGroupProps<T>,
+) {
+    return <MenuRadioGroupPrimitive {...props} />;
 }
 
-function ContextMenuRadioItem(
-    { className, children, ...props }: ContextMenuPrimitive.RadioItem.Props,
-) {
+type ContextMenuRadioItemProps =
+    & Omit<
+        ComponentProps<typeof MenuRadioItemPrimitive>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        children?: ReactNode;
+        closeOnClick?: boolean;
+    };
+
+function ContextMenuRadioItem({
+    className,
+    children,
+    closeOnClick,
+    closeOnSelect,
+    ...props
+}: ContextMenuRadioItemProps) {
     return (
-        <ContextMenuPrimitive.RadioItem
-            data-slot="context-menu-item"
+        <MenuRadioItemPrimitive
+            closeOnSelect={closeOnSelect ?? closeOnClick}
             className={cn("menu-item", className)}
             {...props}
         >
             {children}
-            <ContextMenuPrimitive.RadioItemIndicator
+            <MenuItemIndicator
                 keepMounted
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
                 <Check size="1em" className="icon-md" />
-            </ContextMenuPrimitive.RadioItemIndicator>
-        </ContextMenuPrimitive.RadioItem>
+            </MenuItemIndicator>
+        </MenuRadioItemPrimitive>
     );
 }
 

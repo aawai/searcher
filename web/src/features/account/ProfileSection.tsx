@@ -470,6 +470,7 @@ export function ProfileSection({
                         <AlertDialogAction
                             variant="destructive"
                             disabled={removeAvatarPending}
+                            data-agent-confirm="移除当前头像并删除保留的原图"
                             onClick={handleConfirmRemoveAvatar}
                         >
                             {removeAvatarPending ? "移除中…" : "确认移除"}

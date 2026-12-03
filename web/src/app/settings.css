@@ -414,12 +414,12 @@
     }
     .wallpaper-card:hover .wallpaper-card__menu-trigger,
     .wallpaper-card__menu-trigger:focus-visible,
-    .wallpaper-card__menu-trigger[data-popup-open] {
+    .wallpaper-card__menu-trigger[data-open] {
         opacity: 1;
     }
     /* Escape hides the button over the thumbnail until the pointer leaves
        (1.4.13); keyboard focus and an open menu keep it. */
-    .wallpaper-card[data-hover-dismissed] .wallpaper-card__menu-trigger:not(:focus-visible, [data-popup-open]) {
+    .wallpaper-card[data-hover-dismissed] .wallpaper-card__menu-trigger:not(:focus-visible, [data-open]) {
         opacity: 0;
     }
 }

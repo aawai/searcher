@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-03
+
+- 前端底层 UI 原语由 shadcn/ui（`@base-ui/react`）全面迁移至 `ui-sdk`（`@ui-sdk/react` / `@ui-sdk/core`）原生 Top Layer 架构，并同步提升体验与 Agent-Ready 能力：
+  - **全量原语迁移与去依赖清理**：完成全部 19 个基础/表单/浮层原语（含 `Textarea`、`Sheet/Drawer`、`Select`、`DropdownMenu`、`ContextMenu` 等）与 `DocumentModeSwitch` 迁移，彻底移除 `@base-ui/react` 与 `web/components.json`，生产构建浏览器基线提升至 `chrome114` / `edge114` / `firefox125` / `safari17`。
+  - **Top Layer 与交互细节加固**：为全部 Top Layer 弹层原语默认挂载至 `document.body` 避免祖先容器样式泄漏，适配 `EscapeLayerStack` 与 `DesktopCoordinator` 边界，并消除笔记窗口热打开时的空状态闪烁。
+  - **Agent-Ready 能力补齐**：为敏感输入（`SecretInput`）标注 `data-agent-secret`，为全站破坏性确认操作补齐 `data-agent-confirm`，并新增 `@ui-sdk/react/agent`（`createAgent`）集成测试。
+
 ## [0.30.1] - 2026-12-03
 
 - 性能与体验综合打磨：

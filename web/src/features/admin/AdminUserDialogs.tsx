@@ -617,6 +617,7 @@ export function DisableUserAlertDialog({
                     <AlertDialogAction
                         type="button"
                         disabled={busy}
+                        data-agent-confirm="禁用该用户并使其所有登录设备立即退出"
                         onClick={() => {
                             if (user) void onConfirm(user);
                         }}

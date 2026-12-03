@@ -1,45 +1,77 @@
-import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
+import type { ComponentProps, ReactNode } from "react";
+import {
+    Radio as RadioPrimitive,
+    RadioGroup as RadioGroupPrimitive,
+    RadioIndicator,
+} from "@ui-sdk/react/radio";
 import { cn } from "../../lib/utils.ts";
+
 export type RadioGroupVariant =
     | "default"
     | "rows"
     | "swatch"
     | "segmented";
 
-export interface RadioGroupProps extends RadioGroupPrimitive.Props {
-    variant?: RadioGroupVariant;
-}
+type RadioGroupChangeDetails = Parameters<
+    NonNullable<ComponentProps<typeof RadioGroupPrimitive>["onValueChange"]>
+>[1];
 
-function RadioGroup(
-    { className, variant = "default", ...props }: RadioGroupProps,
-) {
+export type RadioGroupProps<T extends string = string> =
+    & Omit<
+        ComponentProps<typeof RadioGroupPrimitive<T>>,
+        "className" | "onValueChange"
+    >
+    & {
+        variant?: RadioGroupVariant;
+        className?: string;
+        onValueChange?: (
+            value: T,
+            details: RadioGroupChangeDetails,
+        ) => void;
+    };
+
+function RadioGroup<T extends string = string>({
+    className,
+    variant = "default",
+    onValueChange,
+    ...props
+}: RadioGroupProps<T>) {
     return (
         <RadioGroupPrimitive
-            data-slot="radio-group"
             data-variant={variant}
             className={cn("radio-group", className)}
+            onValueChange={onValueChange
+                ? (next, details) => {
+                    if (next !== null) onValueChange(next, details);
+                }
+                : undefined}
             {...props}
         />
     );
 }
-function RadioGroupItem(
-    { className, children, ...props }: RadioPrimitive.Root.Props,
-) {
+
+type RadioGroupItemProps =
+    & Omit<ComponentProps<typeof RadioPrimitive>, "className" | "children">
+    & {
+        className?: string;
+        children?: ReactNode;
+    };
+
+function RadioGroupItem({
+    className,
+    children,
+    ...props
+}: RadioGroupItemProps) {
     return (
-        <RadioPrimitive.Root
-            data-slot="radio-group-item"
+        <RadioPrimitive
             className={cn("radio-item", className)}
             {...props}
         >
             <span className="radio-circle" aria-hidden="true">
-                <RadioPrimitive.Indicator
-                    data-slot="radio-group-indicator"
-                    className="radio-indicator"
-                />
+                <RadioIndicator className="radio-indicator" />
             </span>
             {children}
-        </RadioPrimitive.Root>
+        </RadioPrimitive>
     );
 }
 

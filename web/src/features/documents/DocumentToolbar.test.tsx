@@ -1,56 +1,14 @@
 import { assertEquals } from "@std/assert";
-import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { setupUiSdkDom } from "../../components/ui/test-dom.ts";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
 
 function setupDom() {
-    const win = new Window();
-    const props = [
-        "window",
-        "document",
-        "HTMLElement",
-        "HTMLDivElement",
-        "HTMLButtonElement",
-        "Element",
-        "Node",
-        "Event",
-        "CustomEvent",
-        "ResizeObserver",
-    ] as const;
-    const originals = new Map<string, PropertyDescriptor | undefined>();
-    for (const key of props) {
-        originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-        Object.defineProperty(globalThis, key, {
-            value: (win as unknown as Record<string, unknown>)[
-                key === "window" ? "self" : key
-            ],
-            configurable: true,
-            writable: true,
-        });
-    }
-    const originalAct =
-        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const env = setupUiSdkDom();
     return {
-        document: win.document,
-        restore() {
-            for (const [key, desc] of originals) {
-                if (desc) {
-                    Object.defineProperty(globalThis, key, desc);
-                } else {
-                    delete (globalThis as Record<string, unknown>)[key];
-                }
-            }
-            if (originalAct !== undefined) {
-                (globalThis as Record<string, unknown>)
-                    .IS_REACT_ACT_ENVIRONMENT = originalAct;
-            } else {
-                delete (globalThis as Record<string, unknown>)
-                    .IS_REACT_ACT_ENVIRONMENT;
-            }
-            void win.close();
-        },
+        document: env.win.document,
+        restore: env.restore,
     };
 }
 

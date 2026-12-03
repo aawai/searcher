@@ -90,8 +90,8 @@ export function SettingsPresetSlider<T extends string = string>({
         [disabled, onChange, onCommit],
     );
 
-    const getAriaValueText = useCallback(
-        (_fmt: string, val: number) => {
+    const formatValueText = useCallback(
+        (val: number) => {
             const stage = stages[val];
             if (!stage) return "";
             return stage.detail
@@ -115,9 +115,9 @@ export function SettingsPresetSlider<T extends string = string>({
                 disabled={disabled}
                 aria-label={ariaLabel}
                 aria-labelledby={ariaLabelledby}
-                getAriaValueText={getAriaValueText}
+                format={formatValueText}
                 onValueChange={handleValueChange}
-                onValueCommitted={handleValueCommitted}
+                onValueCommit={handleValueCommitted}
                 className="settings-preset-slider__slider w-full"
             />
             <div

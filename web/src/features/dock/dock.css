@@ -725,7 +725,7 @@
     flex-shrink: 0;
 }
 
-.dock-item--action:is([aria-expanded="true"], [data-popup-open]) {
+.dock-item--action:is([aria-expanded="true"], [data-open]) {
     background: var(--surface-highlight);
     color: var(--foreground);
 }

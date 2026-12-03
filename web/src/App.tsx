@@ -648,6 +648,7 @@ function Layout() {
                                 type="button"
                                 variant="destructive"
                                 disabled={logoutBusy}
+                                data-agent-confirm="退出当前账号登录"
                                 onClick={() => void requestLogout(true)}
                             >
                                 仍要退出

@@ -193,6 +193,7 @@ export function FolderDeleteDialog({
                     <AlertDialogAction
                         variant="destructive"
                         disabled={isDeleting}
+                        data-agent-confirm="删除该应用文件夹"
                         onClick={(e) => {
                             e.preventDefault();
                             void handleConfirm();

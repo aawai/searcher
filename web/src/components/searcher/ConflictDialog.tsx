@@ -219,6 +219,7 @@ export function ConflictDialog({
                         <AlertDialogAction
                             type="button"
                             disabled={busy}
+                            data-agent-confirm="使用云端版本并覆盖当前本地修改"
                             onClick={() => void handleChoice("server")}
                         >
                             确认用云端版本
@@ -248,6 +249,7 @@ export function ConflictDialog({
                         <AlertDialogAction
                             type="button"
                             disabled={busy}
+                            data-agent-confirm="覆盖云端版本"
                             onClick={() =>
                                 void handleChoice(
                                     confirming === "merge" ? "merge" : "local",

@@ -161,7 +161,7 @@ function Choices<T extends string>(
 ) {
     let input: ReactNode;
     if (control === "select") {
-        const items = Object.fromEntries(values) as Record<T, string>;
+        const items = values.map(([id, label]) => ({ value: id, label }));
         input = (
             <div className="settings-choice-select">
                 <Select
@@ -1690,6 +1690,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         <AlertDialogAction
                             variant="destructive"
                             disabled={isDeleting}
+                            data-agent-confirm="永久删除这张壁纸图片，无法恢复"
                             onClick={handleConfirmDelete}
                             data-testid="wallpaper-delete-confirm-btn"
                         >

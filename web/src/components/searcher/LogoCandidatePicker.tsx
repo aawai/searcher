@@ -106,18 +106,17 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
         );
     }
 
-    const modelItems = Object.fromEntries(
-        models.map((item) => [
-            item.id,
-            `${item.displayName} · ${
-                providers.find((provider) => provider.id === item.providerId)
-                    ?.name ?? "未知"
-            } · ${item.modelId}`,
-        ]),
-    );
-    const styleItems = Object.fromEntries(
-        styleOptions.map((item) => [item.id, item.label]),
-    );
+    const modelItems = models.map((item) => ({
+        value: item.id,
+        label: `${item.displayName} · ${
+            providers.find((provider) => provider.id === item.providerId)
+                ?.name ?? "未知"
+        } · ${item.modelId}`,
+    }));
+    const styleItems = styleOptions.map((item) => ({
+        value: item.id,
+        label: item.label,
+    }));
 
     return (
         <>

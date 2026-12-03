@@ -75,14 +75,12 @@ interface AuditLogResponse {
     total: number;
 }
 
-const AUDIT_ACTION_ITEMS: Record<string, string> = {
-    "": "全部操作",
-    ...Object.fromEntries(
-        AUDIT_ACTION_GROUPS.flatMap(({ actions }) =>
-            actions.map(({ value, label }) => [value, label])
-        ),
+const AUDIT_ACTION_ITEMS = [
+    { value: "", label: "全部操作" },
+    ...AUDIT_ACTION_GROUPS.flatMap(({ actions }) =>
+        actions.map(({ value, label }) => ({ value, label }))
     ),
-};
+];
 
 const CATEGORY_TO_GROUP: Readonly<Record<Exclude<AuditCategory, "">, string>> =
     {

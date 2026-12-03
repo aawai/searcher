@@ -362,20 +362,30 @@ export function DesktopHost(
             setDrawerOpen(open);
         }
     }
+    const routeState: unknown = location.state;
+    const pendingDocumentNavigation = Boolean(
+        routeState &&
+            typeof routeState === "object" &&
+            (("openDocumentId" in routeState &&
+                typeof routeState.openDocumentId === "string" &&
+                Boolean(routeState.openDocumentId)) ||
+                ("sharedNote" in routeState &&
+                    isSharedNote(routeState.sharedNote))),
+    );
+    const notesRestoreSettled = restoreSettledFor?.userId === user?.id &&
+        restoreSettledFor?.session === authSession &&
+        !pendingDocumentNavigation;
     useEffect(() => {
         if (!notesWindow) setDrawerOpen(false);
         else if (
-            restoreSettledFor?.userId === user?.id &&
-            restoreSettledFor?.session === authSession && !persistentSidebar &&
+            notesRestoreSettled && !persistentSidebar &&
             libraryState.documents.route.view === "documents/root"
         ) setDrawerOpen(true);
     }, [
         Boolean(notesWindow),
         persistentSidebar,
         libraryState.documents.route.view,
-        restoreSettledFor,
-        user?.id,
-        authSession,
+        notesRestoreSettled,
     ]);
     const notesActive = Boolean(notesWindow?.active);
     useEffect(() => {
@@ -1781,6 +1791,7 @@ export function DesktopHost(
                                         onSidebarOpenChange: changeSidebar,
                                         sidebarTriggerRef,
                                         fullScreen: noteFullScreen,
+                                        restoring: !notesRestoreSettled,
                                         narrow: slot.narrow,
                                         onOpenTrash: () =>
                                             navigate(routes.trash),
@@ -2067,6 +2078,7 @@ export function DesktopHost(
                                     继续编辑
                                 </AlertDialogCancel>
                                 <AlertDialogAction
+                                    data-agent-confirm="放弃当前未保存的修改"
                                     onClick={confirmPendingAction}
                                 >
                                     放弃修改

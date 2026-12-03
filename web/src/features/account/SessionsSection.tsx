@@ -61,6 +61,7 @@ function SessionConfirmDialog(
                     <AlertDialogAction
                         variant="destructive"
                         disabled={pending}
+                        data-agent-confirm="退出所选设备的登录会话"
                         onClick={onConfirm}
                     >
                         {pending ? pendingLabel : "确认退出"}

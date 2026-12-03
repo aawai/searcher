@@ -573,6 +573,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                         <AlertDialogAction
                             variant="destructive"
                             disabled={isDeleting}
+                            data-agent-confirm="永久删除该 AI 服务商及其模型配置"
                             onClick={() => void handleConfirmDelete()}
                         >
                             {isDeleting ? "删除中…" : "删除"}

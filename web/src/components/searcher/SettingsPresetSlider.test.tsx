@@ -31,7 +31,7 @@ Deno.test("SettingsPresetSlider: renders range input with semantic snap points a
     assertEquals(input.includes('min="0"'), true);
     assertEquals(input.includes('max="4"'), true);
     assertEquals(input.includes('step="1"'), true);
-    assertEquals(input.includes('aria-valuenow="2"'), true);
+    assertEquals(input.includes('value="2"'), true);
     assertEquals(input.includes('aria-valuetext="均衡 · 24%"'), true);
     assertEquals(html.includes('data-stage-count="5"'), true);
     assertEquals(
@@ -55,7 +55,7 @@ Deno.test("SettingsPresetSlider: stages without detail format aria-valuetext wit
     );
     const inputs = extractRangeInputs(html);
     assertEquals(inputs.length, 1);
-    assertEquals(inputs[0].includes('aria-valuenow="2"'), true);
+    assertEquals(inputs[0].includes('value="2"'), true);
     assertEquals(inputs[0].includes('aria-valuetext="标准"'), true);
 });
 

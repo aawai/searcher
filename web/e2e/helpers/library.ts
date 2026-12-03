@@ -25,8 +25,10 @@ export async function switchDocumentMode(
     const label = await trigger.getAttribute("aria-label");
     if (label?.endsWith(`当前：${short}`)) return;
     const page = "page" in scope ? scope.page() : scope;
-    const menu = page.getByRole("menu", { name: "视图模式" });
-    if (!await menu.isVisible()) {
+    const menu = page.locator(
+        '[role="menu"][aria-label="视图模式"]:not([data-ending-style])',
+    );
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") {
         await trigger.click();
         await menu.waitFor({ state: "visible" });
     }

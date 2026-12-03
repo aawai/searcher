@@ -181,7 +181,7 @@
     justify-content: center;
 }
 
-[data-slot="radio-group-item"].app-ai-candidate-card {
+[data-slot="radio"].app-ai-candidate-card {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -195,23 +195,23 @@
     transition: background var(--motion-fast) var(--ease-standard);
 }
 
-[data-slot="radio-group-item"].app-ai-candidate-card > .radio-circle {
+[data-slot="radio"].app-ai-candidate-card > .radio-circle {
     display: none;
 }
 
 @media (hover: hover) {
-    [data-slot="radio-group-item"].app-ai-candidate-card:hover {
+    [data-slot="radio"].app-ai-candidate-card:hover {
         background: color-mix(in srgb, var(--surface-soft) 92%,
             var(--foreground));
     }
 }
 
-[data-slot="radio-group-item"].app-ai-candidate-card.is-selected,
-[data-slot="radio-group-item"].app-ai-candidate-card[data-checked] {
+[data-slot="radio"].app-ai-candidate-card.is-selected,
+[data-slot="radio"].app-ai-candidate-card[data-checked] {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
-[data-slot="radio-group-item"].app-ai-candidate-card:focus-visible {
+[data-slot="radio"].app-ai-candidate-card:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
@@ -261,18 +261,18 @@
 }
 
 @media (forced-colors: active) {
-    [data-slot="radio-group-item"].app-ai-candidate-card.is-selected,
-    [data-slot="radio-group-item"].app-ai-candidate-card[data-checked] {
+    [data-slot="radio"].app-ai-candidate-card.is-selected,
+    [data-slot="radio"].app-ai-candidate-card[data-checked] {
         outline: 2px solid Highlight;
     }
     .app-ai-candidate-card.is-selected .app-ai-candidate-radio-dot,
-    [data-slot="radio-group-item"].app-ai-candidate-card[data-checked] .app-ai-candidate-radio-dot {
+    [data-slot="radio"].app-ai-candidate-card[data-checked] .app-ai-candidate-radio-dot {
         forced-color-adjust: none;
         border-color: Highlight;
         background: Highlight;
         color: HighlightText;
     }
-    [data-slot="radio-group-item"].app-ai-candidate-card[data-checked]:focus-visible {
+    [data-slot="radio"].app-ai-candidate-card[data-checked]:focus-visible {
         outline-color: CanvasText;
     }
 }

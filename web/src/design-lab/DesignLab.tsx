@@ -338,7 +338,10 @@ export function DesignLab() {
                         onChange={(e) => setDraft(e.target.value)}
                     />
                     <Select
-                        items={{ bing: "必应", google: "谷歌" }}
+                        items={[
+                            { value: "bing", label: "必应" },
+                            { value: "google", label: "谷歌" },
+                        ]}
                         value={engine}
                         onValueChange={(next) => {
                             if (next !== null) setEngine(next);
@@ -551,7 +554,10 @@ export function DesignLab() {
                     </SettingsRow>
                     <SettingsRow title="默认引擎">
                         <Select
-                            items={{ bing: "必应", google: "谷歌" }}
+                            items={[
+                                { value: "bing", label: "必应" },
+                                { value: "google", label: "谷歌" },
+                            ]}
                             value={engine}
                             onValueChange={(next) => {
                                 if (next !== null) setEngine(next);

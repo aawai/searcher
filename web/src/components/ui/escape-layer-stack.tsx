@@ -120,13 +120,15 @@ export function EscapeLayerProvider({ children }: { children: ReactNode }) {
     const stack = stackRef.current;
 
     useEffect(() => {
+        const target = globalThis.window ?? globalThis;
         const capture = (event: KeyboardEvent) => stack.capture(event);
         const dispatch = (event: KeyboardEvent) => stack.dispatch(event);
-        globalThis.addEventListener("keydown", capture, true);
-        globalThis.document.addEventListener("keydown", dispatch);
+        // Dispatch on window bubble so document-level primitive Escape handlers run first.
+        target.addEventListener("keydown", capture, true);
+        target.addEventListener("keydown", dispatch);
         return () => {
-            globalThis.removeEventListener("keydown", capture, true);
-            globalThis.document.removeEventListener("keydown", dispatch);
+            target.removeEventListener("keydown", capture, true);
+            target.removeEventListener("keydown", dispatch);
         };
     }, [stack]);
 
@@ -160,7 +162,7 @@ export function useEscapeLayer(
     }, [active, kind, stack]);
 }
 
-/** Mirrors primitive state; Base UI owns Escape dismissal. */
+/** Mirrors primitive state; the overlay primitive owns Escape dismissal. */
 
 export function useEscapeLayerForOpenState<Details>(
     open: boolean | undefined,
@@ -178,8 +180,10 @@ export function useEscapeLayerForOpenState<Details>(
     useEscapeLayer(enabled && (open ?? uncontrolledOpen), undefined, kind);
 
     return (nextOpen, details) => {
-        if (open === undefined) setUncontrolledOpen(nextOpen);
         onOpenChange?.(nextOpen, details);
+        const canceled = typeof details === "object" && details !== null &&
+            "canceled" in details && details.canceled === true;
+        if (open === undefined && !canceled) setUncontrolledOpen(nextOpen);
     };
 }
 

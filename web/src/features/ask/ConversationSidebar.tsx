@@ -248,6 +248,7 @@ export function ConversationSidebar({
                                                         <DropdownMenuSeparator />
                                                         <DropdownMenuItem
                                                             variant="destructive"
+                                                            data-agent-confirm="删除该 AI 历史对话"
                                                             onClick={() =>
                                                                 void onDeleteConversation(
                                                                     item.id,
