@@ -142,8 +142,15 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 });
                 await palette.waitFor({ state: "visible" });
                 await page.keyboard.press("Escape");
-                await palette.waitFor({ state: "hidden" });
+                await palette.waitFor({ state: "detached" });
             }
+            // Let focus-recovery's two-frame MutationObserver callback settle
+            // after the palette input detaches before blurring search.
+            await page.evaluate(() =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve))
+                )
+            );
             await search.evaluate((element) => (element as HTMLElement).blur());
             await page.keyboard.press("Control+Shift+k");
             assert(
