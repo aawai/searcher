@@ -65,6 +65,11 @@ export const AVATAR_UPLOAD_POLICY: BodyPolicy = {
     limitMessage: "头像图片超过 10 MB 上限",
     bodyType: "multipart",
 };
+export const BOOKMARKS_IMPORT_POLICY: BodyPolicy = {
+    maxSize: 5 * 1024 * 1024 + JSON_DEFAULT_MAX_SIZE,
+    limitMessage: "书签文件大小不能超过 5 MB",
+    bodyType: "multipart",
+};
 
 /**
  * Resolve the body policy for a given HTTP request.
@@ -95,6 +100,12 @@ export function resolveBodyPolicy(method: string, path: string): BodyPolicy {
         }
         if (cleanPath === "/api/account/avatar") {
             return AVATAR_UPLOAD_POLICY;
+        }
+        if (
+            cleanPath === "/api/portability/bookmarks/preview" ||
+            cleanPath === "/api/portability/bookmarks/import"
+        ) {
+            return BOOKMARKS_IMPORT_POLICY;
         }
         if (
             cleanPath === "/api/wallpaper" ||

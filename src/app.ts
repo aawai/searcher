@@ -19,6 +19,7 @@ import { registerAiRoutes } from "./features/ai/ai.route.ts";
 import { registerAuditRoutes } from "./features/audit/audit.route.ts";
 import { registerSearchRoutes } from "./features/search/search.route.ts";
 import { registerWebAppIconsRoutes } from "./features/webapp-icons/webapp-icons.route.ts";
+import { registerPortabilityRoutes } from "./features/portability/portability.route.ts";
 import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
 import { SystemSettingsStore } from "./features/system/settings-store.ts";
@@ -173,6 +174,7 @@ export function createApp(
     registerAuditRoutes(routes, deps);
     registerSearchRoutes(routes, sharedDeps);
     registerWebAppIconsRoutes(routes, sharedDeps);
+    registerPortabilityRoutes(routes, sharedDeps);
     registerSystemRoutes(routes, sharedDeps, systemService);
     routes.mount(app, [createSessionMiddleware(deps.auth)]);
     app.on(
