@@ -1,48 +1,56 @@
-import { Tooltip as Primitive } from "@base-ui/react/tooltip";
+import type { ComponentProps, ReactNode } from "react";
+import {
+    Tooltip as TooltipPrimitive,
+    TooltipContent as TooltipContentPrimitive,
+    TooltipTrigger,
+} from "@ui-sdk/react/tooltip";
 import {
     useEscapeLayerForOpenState,
     useOptionalEscapeLayerStack,
 } from "./escape-layer-stack.tsx";
+import { defaultPortalContainer } from "./portal-container.ts";
 import { cn } from "../../lib/utils.ts";
 
-export function TooltipProvider({
-    delay = 400,
-    closeDelay = 0,
-    timeout = 400,
-    ...props
-}: Primitive.Provider.Props) {
-    return (
-        <Primitive.Provider
-            delay={delay}
-            closeDelay={closeDelay}
-            timeout={timeout}
-            {...props}
-        />
-    );
+export interface TooltipProviderProps {
+    children?: ReactNode;
+    delay?: number;
+    closeDelay?: number;
+    timeout?: number;
 }
+
+export function TooltipProvider({ children }: TooltipProviderProps) {
+    return <>{children}</>;
+}
+
+type TooltipProps = ComponentProps<typeof TooltipPrimitive>;
 
 export function Tooltip({
     open,
     defaultOpen,
     onOpenChange,
+    delay = 400,
+    disabled,
+    container,
     ...props
-}: Primitive.Root.Props) {
+}: TooltipProps) {
     const stack = useOptionalEscapeLayerStack();
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
         onOpenChange,
         "tooltip",
-        !props.disabled,
+        !disabled,
     );
     return (
-        <Primitive.Root
-            data-slot="tooltip"
+        <TooltipPrimitive
             {...props}
-            open={props.disabled ? false : open}
+            container={container ?? defaultPortalContainer()}
+            delay={delay}
+            disabled={disabled}
+            open={disabled ? false : open}
             defaultOpen={defaultOpen}
             onOpenChange={(nextOpen, details) => {
-                // Focus restored by an Escape-dismissed menu/drawer must not
+                // Focus restored by an Escape-dismissed overlay must not
                 // immediately pop up a tooltip and intercept the next Escape.
                 if (
                     nextOpen &&
@@ -59,45 +67,33 @@ export function Tooltip({
     );
 }
 
-export const TooltipTrigger = Primitive.Trigger;
+export { TooltipTrigger };
 
-export interface TooltipContentProps extends Primitive.Popup.Props {
-    side?: "top" | "bottom" | "left" | "right";
-    sideOffset?: number;
-    align?: "start" | "center" | "end";
-    alignOffset?: number;
-}
+export type TooltipContentProps =
+    & Omit<ComponentProps<typeof TooltipContentPrimitive>, "className">
+    & {
+        className?: string;
+    };
 
-export function TooltipContent(
-    {
-        className,
-        children,
-        side,
-        sideOffset = 4,
-        align,
-        alignOffset,
-        ...props
-    }: TooltipContentProps,
-) {
+export function TooltipContent({
+    className,
+    children,
+    side,
+    sideOffset = 4,
+    align,
+    alignOffset,
+    ...props
+}: TooltipContentProps) {
     return (
-        <Primitive.Portal>
-            <Primitive.Positioner
-                data-slot="tooltip-positioner"
-                className="tooltip-positioner"
-                side={side}
-                sideOffset={sideOffset}
-                align={align}
-                alignOffset={alignOffset}
-            >
-                <Primitive.Popup
-                    role="tooltip"
-                    {...props}
-                    data-slot="tooltip-content"
-                    className={cn("tooltip-content", className)}
-                >
-                    {children}
-                </Primitive.Popup>
-            </Primitive.Positioner>
-        </Primitive.Portal>
+        <TooltipContentPrimitive
+            side={side}
+            sideOffset={sideOffset}
+            align={align}
+            alignOffset={alignOffset}
+            className={cn("tooltip-content", className)}
+            {...props}
+        >
+            {children}
+        </TooltipContentPrimitive>
     );
 }

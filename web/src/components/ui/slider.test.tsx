@@ -20,7 +20,7 @@ Deno.test("Slider: scalar value renders exactly 1 thumb with accessible label", 
     const inputs = extractRangeInputs(html);
     assertEquals(inputs.length, 1);
     assertEquals(inputs[0].includes('aria-label="搜索框透明度"'), true);
-    assertEquals(inputs[0].includes('aria-valuenow="0.5"'), true);
+    assertEquals(inputs[0].includes('value="0.5"'), true);
 });
 
 Deno.test("Slider: scalar defaultValue renders exactly 1 thumb", () => {

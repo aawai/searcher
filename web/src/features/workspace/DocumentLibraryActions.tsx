@@ -348,12 +348,13 @@ export function useDocumentActions({
                             labelFor={moveNotebookId}
                         >
                             <Select
-                                items={{
-                                    "": "顶层",
-                                    ...Object.fromEntries(
-                                        notebooks.map((nb) => [nb.id, nb.name]),
-                                    ),
-                                }}
+                                items={[
+                                    { value: "", label: "顶层" },
+                                    ...notebooks.map((nb) => ({
+                                        value: nb.id,
+                                        label: nb.name,
+                                    })),
+                                ]}
                                 value={targetNotebookId ?? ""}
                                 onValueChange={(next) => {
                                     if (next !== null) {
@@ -431,6 +432,7 @@ export function useDocumentActions({
                         <AlertDialogAction
                             variant="destructive"
                             disabled={isTrashing}
+                            data-agent-confirm="将该笔记移入回收站"
                             onClick={(e) => {
                                 e.preventDefault();
                                 void handleTrashConfirm();

@@ -5,7 +5,7 @@ Searcher 是单进程、同源部署的个人搜索主页与工作台（Deno 2.9
 ## 工程、协作与安全底线
 
 - **Correctness first**：优先满足业务契约与不变量，识别完整所需 scope；修根因不堆叠 Hack，优先复用已有能力；普通可逆工程决策自行判断，仅在规范、架构或契约存在真正冲突时升级询问。
-- **UI 边界**：底线与自检见 [VISUAL_LANGUAGE.md](docs/design/VISUAL_LANGUAGE.md) 与 [UI_CHECKLIST.md](docs/design/UI_CHECKLIST.md)。常规控件优先复用 `web/src/components/searcher/` 与 `web/src/components/ui/`（shadcn/ui `base-nova` / Base UI，`web/components.json`）；拖拽用 `@dnd-kit`，Markdown 渲染用 `react-markdown` + `rehype-sanitize`，编辑器用 Milkdown（`docs/editor/`）。`docs/*.md` 核心业务与 API 为硬契约，视觉、动效与布局可自由演进。
+- **UI 边界**：底线与自检见 [VISUAL_LANGUAGE.md](docs/design/VISUAL_LANGUAGE.md) 与 [UI_CHECKLIST.md](docs/design/UI_CHECKLIST.md)。常规控件优先复用 `web/src/components/searcher/` 与 `web/src/components/ui/`（基于 `@ui-sdk/react` / `@ui-sdk/core` 封装）；拖拽用 `@dnd-kit`，Markdown 渲染用 `react-markdown` + `rehype-sanitize`，编辑器用 Milkdown（`docs/editor/`）。`docs/*.md` 核心业务与 API 为硬契约，视觉、动效与布局可自由演进。
 - **协作表达**：默认使用简体中文（通用技术术语保留英文），结论与可验证依据优先，不套固定模板；严格区分事实、推断与未验证项，交付时说明实际改动、验证结果与影响判断的未验证项。
 - **安全**：未经明确要求，不执行破坏性、不可逆或发布操作，不覆盖已有未提交修改。
 

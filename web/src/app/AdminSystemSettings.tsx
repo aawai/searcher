@@ -40,10 +40,14 @@ import {
 } from "./navigation-guards.tsx";
 import "../features/admin/admin-ops.css";
 
-const DEFAULT_ENGINE_ITEMS: Record<SystemSettingsDto["defaultEngine"], string> =
-    Object.fromEntries(
-        SEARCH_ENGINES.map((engine) => [engine.id, engine.label]),
-    ) as Record<SystemSettingsDto["defaultEngine"], string>;
+const DEFAULT_ENGINE_ITEMS = SEARCH_ENGINES.map((engine) => ({
+    value: engine.id,
+    label: engine.label,
+}));
+
+const DEFAULT_ENGINE_LABELS = Object.fromEntries(
+    SEARCH_ENGINES.map((engine) => [engine.id, engine.label]),
+) as Record<SystemSettingsDto["defaultEngine"], string>;
 
 const RETENTION_MIN = 1;
 const RETENTION_MAX = 3650;
@@ -651,7 +655,7 @@ export function AdminSystemSettings() {
                                 <span>默认搜索引擎</span>
                             </dt>
                             <dd>
-                                {DEFAULT_ENGINE_ITEMS[settings.defaultEngine]}
+                                {DEFAULT_ENGINE_LABELS[settings.defaultEngine]}
                             </dd>
                         </div>
 
@@ -715,6 +719,7 @@ export function AdminSystemSettings() {
                         <AlertDialogAction
                             type="button"
                             variant="destructive"
+                            data-agent-confirm="放弃未保存的系统设置修改并离开"
                             onClick={() => blocked?.proceed()}
                         >
                             放弃并离开

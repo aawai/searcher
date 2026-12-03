@@ -1,8 +1,8 @@
-import { useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { AlignLeft, FileCode2, FileText } from "lucide-react";
-import type { DropdownMenu as DropdownMenuRoot } from "@base-ui/react/menu";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    createDropdownMenuController,
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuRadioGroup,
@@ -23,11 +23,9 @@ const MODES = [
     },
 ] as const;
 
-/**
- * Compact ghost mode trigger in the bottom-left status bar. Hovering, clicking,
- * or pressing with keyboard/touch opens a radio menu for continuous, paginated,
- * and Markdown source views while preserving rich-text focus/selection.
- */
+const HOVER_OPEN_DELAY_MS = 60;
+const HOVER_CLOSE_DELAY_MS = 140;
+
 export function DocumentModeSwitch({
     mode,
     pageDisabled,
@@ -45,23 +43,83 @@ export function DocumentModeSwitch({
 }) {
     const active = MODES.find((item) => item.mode === mode) ?? MODES[0];
     const ActiveIcon = active.Icon;
+    const controller = useMemo(() => createDropdownMenuController(), []);
+    const openedByHoverRef = useRef(false);
     const hadRichFocusRef = useRef(false);
     const switchedToSourceRef = useRef(false);
+    const closedByKeyboardRef = useRef(false);
+    const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const handleOpenChange: DropdownMenuRoot.Props["onOpenChange"] = (open) => {
-        if (open) {
-            hadRichFocusRef.current = mode !== "source" && hasRichEditorFocus();
-            switchedToSourceRef.current = false;
+    const clearHoverTimers = useCallback(() => {
+        if (openTimerRef.current !== null) {
+            clearTimeout(openTimerRef.current);
+            openTimerRef.current = null;
         }
+        if (closeTimerRef.current !== null) {
+            clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => clearHoverTimers, [clearHoverTimers]);
+
+    const scheduleHoverOpen = (pointerType: string) => {
+        if (pointerType !== "mouse") return;
+        clearHoverTimers();
+        if (controller.isOpen()) return;
+        openTimerRef.current = setTimeout(() => {
+            openTimerRef.current = null;
+            openedByHoverRef.current = true;
+            void controller.open({ focus: "none", reason: "trigger-hover" });
+        }, HOVER_OPEN_DELAY_MS);
+    };
+
+    const scheduleHoverClose = (pointerType: string) => {
+        if (pointerType !== "mouse" || !openedByHoverRef.current) return;
+        clearHoverTimers();
+        closeTimerRef.current = setTimeout(() => {
+            closeTimerRef.current = null;
+            controller.close({ reason: "trigger-hover" });
+        }, HOVER_CLOSE_DELAY_MS);
     };
 
     return (
         <div className="document-mode-switch">
-            <DropdownMenu modal={false} onOpenChange={handleOpenChange}>
+            <DropdownMenu
+                controller={controller}
+                modal={false}
+                onOpenChange={(nextOpen, details) => {
+                    clearHoverTimers();
+                    if (nextOpen) {
+                        openedByHoverRef.current =
+                            details.reason === "trigger-hover";
+                        hadRichFocusRef.current = mode !== "source" &&
+                            hasRichEditorFocus();
+                        switchedToSourceRef.current = false;
+                        closedByKeyboardRef.current = false;
+                    } else {
+                        // Clicking a hover-opened trigger promotes it instead of snapping shut.
+                        if (
+                            openedByHoverRef.current &&
+                            details.reason === "trigger-press"
+                        ) {
+                            openedByHoverRef.current = false;
+                            details.cancel();
+                            return;
+                        }
+                        openedByHoverRef.current = false;
+                        closedByKeyboardRef.current =
+                            details.source === "keyboard" ||
+                            details.reason === "escape-key";
+                    }
+                }}
+            >
                 <DropdownMenuTrigger
-                    openOnHover
-                    delay={60}
-                    closeDelay={140}
+                    onPointerEnter={(event) =>
+                        scheduleHoverOpen(event.pointerType)}
+                    onPointerLeave={(event) =>
+                        scheduleHoverClose(event.pointerType)}
                     render={
                         <Button
                             type="button"
@@ -82,15 +140,20 @@ export function DocumentModeSwitch({
                     aria-label="视图模式"
                     className="document-view-switch"
                     data-document-editor-owner={editorOwner}
-                    finalFocus={(closeType) => {
+                    onPointerEnter={(event) => {
+                        if (event.pointerType === "mouse") clearHoverTimers();
+                    }}
+                    onPointerLeave={(event) =>
+                        scheduleHoverClose(event.pointerType)}
+                    finalFocus={() => {
                         if (
                             hadRichFocusRef.current &&
                             !switchedToSourceRef.current &&
-                            closeType !== "keyboard"
+                            !closedByKeyboardRef.current
                         ) {
-                            return getRichEditorElement() ?? false;
+                            return getRichEditorElement() ?? undefined;
                         }
-                        return true;
+                        return undefined;
                     }}
                 >
                     <DropdownMenuRadioGroup
@@ -111,7 +174,7 @@ export function DocumentModeSwitch({
                                 key={option}
                                 value={option}
                                 disabled={option === "page" && pageDisabled}
-                                closeOnClick
+                                closeOnSelect
                             >
                                 <Icon className="icon-sm" aria-hidden="true" />
                                 <span>{label}</span>

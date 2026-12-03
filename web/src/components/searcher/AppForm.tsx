@@ -131,10 +131,10 @@ export function AppForm() {
         : appIconSource === "ai"
         ? "AI 生成"
         : "首字母";
-    const groupItems: Record<string, string> = {
-        "": "未放入文件夹",
-        ...Object.fromEntries(groups.map((g) => [g.id, g.name])),
-    };
+    const groupItems = [
+        { value: "", label: "未放入文件夹" },
+        ...groups.map((g) => ({ value: g.id, label: g.name })),
+    ];
     const formJsx = (
         <form onSubmit={handleSubmit} className="app-dialog-form">
             <div className="app-dialog-body">
@@ -316,6 +316,7 @@ export function AppForm() {
                     {iconExpanded && (
                         <Tabs
                             value={iconTab}
+                            activation="automatic"
                             onValueChange={(val) =>
                                 setIconTab(
                                     val as "auto" | "upload" | "url" | "ai",
@@ -327,7 +328,6 @@ export function AppForm() {
                             >
                                 <TabsList
                                     variant="line"
-                                    activateOnFocus
                                     aria-label="图标来源"
                                 >
                                     <TabsTrigger value="auto">

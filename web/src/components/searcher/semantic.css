@@ -663,7 +663,7 @@
         background: var(--surface-soft);
     }
 }
-.appearance-picker-trigger[data-popup-open] {
+.appearance-picker-trigger[data-open] {
     background: var(--surface-soft);
 }
 @media (any-pointer: coarse), (hover: none) {

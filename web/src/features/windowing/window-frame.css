@@ -177,7 +177,7 @@
         background: CanvasText;
     }
 }
-:is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button,
+:is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button,
 .window-frame__toolbar .button--icon {
     width: var(--window-title-button-size);
     min-width: var(--window-title-button-size);
@@ -187,27 +187,27 @@
 /* One colour grammar for every icon button in the title bar, the window's own
    and those a view portals into the toolbar: muted at rest, foreground while
    hovered, pressed or holding an open menu, accent when toggled on. */
-:is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button,
+:is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button,
 .window-frame__toolbar .button--icon {
     color: var(--muted);
 }
 @media (hover: hover) {
-    :is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button:hover,
+    :is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button:hover,
     .window-frame__toolbar .button--icon:hover {
         background: var(--surface-soft);
         color: var(--foreground);
     }
 }
-:is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button:is(:active, [data-popup-open]),
-.window-frame__toolbar .button--icon:is(:active, [data-popup-open]) {
+:is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button:is(:active, [data-open]),
+.window-frame__toolbar .button--icon:is(:active, [data-open]) {
     color: var(--foreground);
 }
-:is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button[aria-pressed="true"],
+:is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button[aria-pressed="true"],
 .window-frame__toolbar .button--icon[aria-pressed="true"] {
     background: var(--accent-soft);
     color: var(--accent);
 }
-:is([data-slot="button"], [data-slot="dropdown-menu-trigger"]).window-frame__button:focus-visible {
+:is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button:focus-visible {
     outline: var(--space-half) solid var(--ring);
     outline-offset: calc(-1 * var(--space-half));
 }

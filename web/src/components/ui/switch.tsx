@@ -1,25 +1,23 @@
-import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
+import type { ComponentProps } from "react";
+import { Switch as SwitchPrimitive, SwitchThumb } from "@ui-sdk/react/switch";
 import { cn } from "../../lib/utils.ts";
 
-function Switch(
-    { className, size = "default", ...props }:
-        & SwitchPrimitive.Root.Props
-        & { size?: "sm" | "default" },
-) {
+type SwitchProps =
+    & Omit<ComponentProps<typeof SwitchPrimitive>, "className">
+    & {
+        size?: "sm" | "default";
+        className?: string;
+    };
+
+function Switch({ className, size = "default", ...props }: SwitchProps) {
     return (
-        <SwitchPrimitive.Root
-            data-slot="switch"
+        <SwitchPrimitive
             data-size={size}
-            nativeButton
-            render={<button type="button" />}
             className={cn("switch", className)}
             {...props}
         >
-            <SwitchPrimitive.Thumb
-                data-slot="switch-thumb"
-                className="switch-thumb"
-            />
-        </SwitchPrimitive.Root>
+            <SwitchThumb className="switch-thumb" />
+        </SwitchPrimitive>
     );
 }
 

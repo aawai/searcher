@@ -554,6 +554,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                         <AlertDialogAction
                             variant="destructive"
                             disabled={deleting}
+                            data-agent-confirm="永久删除该回收站项目，删除后无法恢复"
                             onClick={handleConfirmDelete}
                         >
                             {deleting ? "删除中…" : "彻底删除"}

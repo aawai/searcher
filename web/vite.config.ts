@@ -115,7 +115,7 @@ export default defineConfig({
         outDir: "dist",
         emptyOutDir: true,
         manifest: "manifest.json",
-        target: ["chrome110", "edge110", "firefox115", "safari16"],
+        target: ["chrome114", "edge114", "firefox125", "safari17"],
         rolldownOptions: {
             output: {
                 strictExecutionOrder: true,
@@ -201,13 +201,15 @@ export default defineConfig({
                                 return "markdown-vendor";
                             }
                             if (
-                                pkg === "@base-ui/react" &&
-                                id.includes("/select/")
+                                (pkg === "@ui-sdk/react" ||
+                                    pkg === "@ui-sdk/core") &&
+                                id.includes("/select")
                             ) {
                                 return "ui-select-vendor";
                             }
                             if (
-                                pkg === "@base-ui/react" ||
+                                pkg === "@ui-sdk/react" ||
+                                pkg === "@ui-sdk/core" ||
                                 pkg.startsWith("@dnd-kit/") ||
                                 pkg === "lucide-react"
                             ) {

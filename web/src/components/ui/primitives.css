@@ -374,12 +374,11 @@
     height: var(--space-1);
     border-radius: var(--radius-pill);
     background: var(--surface-soft);
-    overflow: hidden;
 }
 
 .slider-range {
     position: absolute;
-    inset: 0 auto 0 0;
+    border-radius: inherit;
     background: var(--accent);
 }
 
@@ -392,7 +391,8 @@
     box-shadow: var(--shadow-control-thumb);
 }
 
-.slider-thumb:focus-visible {
+.slider-thumb:focus-visible,
+.slider-thumb:has(:focus-visible) {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
@@ -689,13 +689,8 @@
 }
 
 /* --------------------------------------------------------------------------
-   Menus (dropdown + context): floating layer
+   Menus (dropdown + context) & Select: Top Layer popover
    -------------------------------------------------------------------------- */
-[data-slot="dropdown-menu-positioner"],
-[data-slot="select-positioner"] {
-    z-index: var(--elevation-menu);
-}
-
 .select-popup {
     min-width: max(200px, var(--anchor-width, 200px));
 }
@@ -714,11 +709,11 @@
     white-space: nowrap;
 }
 
-.context-menu-positioner {
-    z-index: var(--elevation-menu);
-}
-
 .menu-popup {
+    inset: auto;
+    margin: 0;
+    border: 0;
+    z-index: var(--elevation-menu);
     min-width: 200px;
     max-width: min(320px, calc(100vw - var(--space-6)));
     padding: var(--space-1);
@@ -739,6 +734,10 @@
 .menu-popup[data-ending-style] {
     opacity: 0;
     transform: scale(.98);
+}
+
+.menu-popup[data-ending-style] {
+    pointer-events: none;
 }
 
 /* Forced colours drop the floating shadow that edges the popup (A7). */
@@ -829,26 +828,29 @@
 }
 
 /* --------------------------------------------------------------------------
-   Sheet (mobile bottom sheet)
+   Sheet (mobile bottom sheet, backed by Drawer)
    -------------------------------------------------------------------------- */
 .sheet-backdrop {
     position: fixed;
     inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
     background: var(--surface-scrim);
     z-index: var(--elevation-sheet-backdrop);
-    transition: opacity var(--motion-panel) var(--ease-out-expo);
 }
 
-.sheet-backdrop[data-starting-style],
 .sheet-backdrop[data-ending-style] {
-    opacity: 0;
+    pointer-events: none;
 }
 
 .sheet {
-    position: fixed;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
+    margin-inline: auto;
     width: min(100%, var(--sheet-width));
     height: min(70dvh, 780px);
     background: var(--surface-l3);
@@ -859,18 +861,10 @@
     outline: none;
     display: flex;
     flex-direction: column;
-    transition: transform var(--motion-panel) var(--ease-out-expo);
 }
 
-.sheet[data-starting-style],
 .sheet[data-ending-style] {
-    transform: translate(-50%, 100%);
-}
-
-.sheet[data-ending-style],
-.sheet-backdrop[data-ending-style] {
-    transition-duration: var(--motion-base);
-    transition-timing-function: var(--ease-standard);
+    pointer-events: none;
 }
 
 .sheet-head {
@@ -1123,7 +1117,7 @@
     background: transparent;
 }
 
-[data-slot="tabs-trigger"] {
+[data-slot="tabs-tab"] {
     display: inline-flex;
     flex: 1;
     align-items: center;
@@ -1141,28 +1135,28 @@
         color var(--motion-fast) var(--ease-standard);
 }
 
-[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"] {
+[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-tab"] {
     border-radius: var(--shape-segment-inner-radius);
 }
 
 @media (hover: hover) {
-    [data-slot="tabs-trigger"]:hover {
+    [data-slot="tabs-tab"]:hover {
         color: var(--foreground);
     }
 }
 
-[data-slot="tabs-trigger"]:focus-visible {
+[data-slot="tabs-tab"]:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
 
-[data-slot="tabs-trigger"][data-active] {
+[data-slot="tabs-tab"][data-selected] {
     background: var(--surface-control-thumb);
     color: var(--foreground);
     box-shadow: var(--shadow-control-thumb);
 }
 
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"][data-active] {
+[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
     background: var(--surface-soft);
     box-shadow: none;
 }
@@ -1170,13 +1164,13 @@
 /* Forced colours erase the active tab's thumb fill and shadow (A7); see the
    radio group for why the Highlight fill opts out of adjustment. */
 @media (forced-colors: active) {
-    [data-slot="tabs-trigger"][data-active],
-    [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"][data-active] {
+    [data-slot="tabs-tab"][data-selected],
+    [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
         forced-color-adjust: none;
         background: Highlight;
         color: HighlightText;
     }
-    [data-slot="tabs-trigger"][data-active]:focus-visible {
+    [data-slot="tabs-tab"][data-selected]:focus-visible {
         outline-color: CanvasText;
     }
 }
@@ -1184,19 +1178,20 @@
 /* High contrast theme (not under a system palette): the active tab is a
    highlight fill, like the chosen segment. */
 @media (forced-colors: none) {
-    [data-contrast="more"] [data-slot="tabs-trigger"][data-active],
-    [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"][data-active] {
+    [data-contrast="more"] [data-slot="tabs-tab"][data-selected],
+    [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
         background: var(--accent);
         color: var(--accent-foreground);
         box-shadow: none;
     }
-    [data-contrast="more"] [data-slot="tabs-trigger"][data-active]:focus-visible {
+    [data-contrast="more"] [data-slot="tabs-tab"][data-selected]:focus-visible {
         outline-color: var(--foreground);
     }
 }
 
-[data-slot="tabs-trigger"]:disabled,
-[data-slot="tabs-trigger"][aria-disabled="true"] {
+[data-slot="tabs-tab"]:disabled,
+[data-slot="tabs-tab"][data-disabled],
+[data-slot="tabs-tab"][aria-disabled="true"] {
     opacity: var(--opacity-disabled);
     pointer-events: none;
 }
@@ -1206,7 +1201,7 @@
     align-items: stretch;
 }
 
-[data-orientation="vertical"] > [data-slot="tabs-list"] [data-slot="tabs-trigger"] {
+[data-orientation="vertical"] > [data-slot="tabs-list"] [data-slot="tabs-tab"] {
     justify-content: flex-start;
 }
 
@@ -1319,9 +1314,17 @@
    Dialog / AlertDialog: overlay layer
    -------------------------------------------------------------------------- */
 .dialog-backdrop,
-[data-slot="alert-dialog-overlay"] {
+[data-slot="alert-dialog-backdrop"] {
     position: fixed;
     inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
     z-index: var(--elevation-modal-backdrop);
     background: var(--surface-scrim);
     transition: opacity var(--motion-panel) var(--ease-out-expo);
@@ -1329,16 +1332,24 @@
 
 .dialog-backdrop[data-starting-style],
 .dialog-backdrop[data-ending-style],
-[data-slot="alert-dialog-overlay"][data-starting-style],
-[data-slot="alert-dialog-overlay"][data-ending-style] {
+[data-slot="alert-dialog-backdrop"][data-starting-style],
+[data-slot="alert-dialog-backdrop"][data-ending-style] {
     opacity: 0;
+}
+
+.dialog-backdrop[data-ending-style],
+[data-slot="alert-dialog-backdrop"][data-ending-style] {
+    pointer-events: none;
 }
 
 .dialog-panel,
 [data-slot="alert-dialog-content"] {
     position: fixed;
+    inset: auto;
     top: 50%;
     left: 50%;
+    margin: 0;
+    border: 0;
     transform: translate(-50%, -50%);
     z-index: var(--elevation-modal);
     width: min(calc(100vw - var(--space-6)), var(--dialog-width-md));
@@ -1427,8 +1438,9 @@
 
 .dialog-backdrop[data-ending-style],
 .dialog-panel[data-ending-style],
-[data-slot="alert-dialog-overlay"][data-ending-style],
+[data-slot="alert-dialog-backdrop"][data-ending-style],
 [data-slot="alert-dialog-content"][data-ending-style] {
+    pointer-events: none;
     transition-duration: var(--motion-base);
     transition-timing-function: var(--ease-standard);
 }
@@ -1444,7 +1456,7 @@
 
 [data-slot="dialog-description"],
 [data-slot="alert-dialog-description"],
-[data-slot="sheet-description"] {
+[data-slot="drawer-description"] {
     margin: 0;
     color: var(--muted);
     font-size: var(--font-body-size);
@@ -1489,13 +1501,14 @@
 }
 
 /* --------------------------------------------------------------------------
-   Popover / Tooltip: floating layer
+   Popover / Tooltip: floating layer (Top Layer popover)
    -------------------------------------------------------------------------- */
-[data-slot="popover-positioner"] {
-    z-index: var(--elevation-popover);
-}
-
 [data-slot="popover-content"] {
+    inset: auto;
+    margin: 0;
+    border: 0;
+    overflow: visible;
+    z-index: var(--elevation-popover);
     width: 288px;
     max-width: calc(100vw - var(--space-6));
     padding: var(--space-3);
@@ -1508,11 +1521,13 @@
     outline: none;
 }
 
-.tooltip-positioner {
-    z-index: var(--elevation-tooltip);
-}
-
 .tooltip-content {
+    inset: auto;
+    margin: 0;
+    border: 0;
+    overflow: visible;
+    z-index: var(--elevation-tooltip);
+    pointer-events: none;
     max-width: min(var(--workspace-width), calc(100vw - var(--space-8)));
     padding: var(--space-1) var(--space-2);
     border-radius: calc(var(--control-radius) - 2px);
@@ -1547,6 +1562,10 @@
     transform: scale(.98);
 }
 
+[data-slot="popover-content"][data-ending-style] {
+    pointer-events: none;
+}
+
 /* Reduced motion keeps the opacity timeline while dropping travel and scale. */
 @media (prefers-reduced-motion: reduce) {
     .switch-thumb {
@@ -1566,14 +1585,9 @@
         transform: none;
     }
 
-    .sheet {
-        transition-property: opacity;
-    }
-
     .sheet[data-starting-style],
     .sheet[data-ending-style] {
         opacity: 0;
-        transform: translateX(-50%);
     }
 
     .dialog-panel[data-starting-style],
@@ -1595,7 +1609,7 @@
 }
 
 @media (any-pointer: coarse), (hover: none) {
-    [data-slot="tabs-trigger"] {
+    [data-slot="tabs-tab"] {
         min-width: var(--control-touch-target);
         min-height: var(--control-touch-target);
     }

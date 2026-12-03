@@ -536,7 +536,8 @@ export function DocumentsSidebar({
         : scope.type === "tag"
         ? `tag:${scope.tag}`
         : scope.type;
-    const loadedListKey = useRef<string | null>(null);
+    const activeListKey = `${userId}/${listKey}`;
+    const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
     const [items, setItems] = useState<DocumentSummaryDto[]>([]);
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -547,13 +548,13 @@ export function DocumentsSidebar({
     useEffect(() => {
         if (treeMode) {
             activeRequestRef.current?.abort();
-            loadedListKey.current = null;
+            setLoadedListKey(null);
             return;
         }
         let cancelled = false;
         const controller = new AbortController();
         activeRequestRef.current = controller;
-        const changedList = loadedListKey.current !== `${userId}/${listKey}`;
+        const changedList = loadedListKey !== activeListKey;
         setLoading(changedList);
         setLoadingMore(false);
         setError(null);
@@ -576,7 +577,7 @@ export function DocumentsSidebar({
         api<DocumentPageDto>(url, { signal: controller.signal })
             .then((data) => {
                 if (cancelled || controller.signal.aborted) return;
-                loadedListKey.current = `${userId}/${listKey}`;
+                setLoadedListKey(activeListKey);
                 setItems(data.items ?? []);
                 setNextCursor(data.nextCursor ?? null);
                 setLoading(false);
@@ -595,6 +596,8 @@ export function DocumentsSidebar({
             controller.abort();
         };
     }, [userId, treeMode, listKey, retryCount]);
+    const listLoading = loading ||
+        (!treeMode && !error && loadedListKey !== activeListKey);
 
     const handleLoadMore = async () => {
         const controller = activeRequestRef.current;
@@ -1266,7 +1269,7 @@ export function DocumentsSidebar({
                                 <h3 id={listHeadingId} className="sr-only">
                                     {listLabel}
                                 </h3>
-                                {loading && (
+                                {listLoading && (
                                     <LoadingState density="compact">
                                         正在加载笔记…
                                     </LoadingState>
@@ -1288,37 +1291,41 @@ export function DocumentsSidebar({
                                         </div>
                                     </StatusBanner>
                                 )}
-                                {!loading && !error && items.length === 0 && (
-                                    isSearching
-                                        ? (
-                                            <EmptyState
-                                                headingLevel={3}
-                                                density="inline"
-                                                title="没有匹配的笔记"
-                                                action={
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        onClick={() =>
-                                                            onQueryChange("")}
-                                                    >
-                                                        清空搜索
-                                                    </Button>
-                                                }
-                                            />
-                                        )
-                                        : (
-                                            <EmptyState
-                                                headingLevel={3}
-                                                density="inline"
-                                                title={scope.type === "recent"
-                                                    ? "暂无最近笔记"
-                                                    : scope.type === "tag"
-                                                    ? "该标签下暂无笔记"
-                                                    : "暂无收藏笔记"}
-                                            />
-                                        )
-                                )}
+                                {!listLoading && !error && items.length === 0 &&
+                                    (
+                                        isSearching
+                                            ? (
+                                                <EmptyState
+                                                    headingLevel={3}
+                                                    density="inline"
+                                                    title="没有匹配的笔记"
+                                                    action={
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() =>
+                                                                onQueryChange(
+                                                                    "",
+                                                                )}
+                                                        >
+                                                            清空搜索
+                                                        </Button>
+                                                    }
+                                                />
+                                            )
+                                            : (
+                                                <EmptyState
+                                                    headingLevel={3}
+                                                    density="inline"
+                                                    title={scope.type ===
+                                                            "recent"
+                                                        ? "暂无最近笔记"
+                                                        : scope.type === "tag"
+                                                        ? "该标签下暂无笔记"
+                                                        : "暂无收藏笔记"}
+                                                />
+                                            )
+                                    )}
                                 {items.length > 0 && (
                                     <div className="documents-workspace-list">
                                         {items.map((item) => (

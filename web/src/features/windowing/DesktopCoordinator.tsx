@@ -489,11 +489,18 @@ function ActiveDesktopStage(
                 {...backgroundLayer(currentId !== null)}
                 hidden={!visible}
                 onPointerDownCapture={(event) => {
-                    // Portaled window content and dialogs bubble through React
-                    // to here; only a press on the desktop itself returns to it.
+                    // Portaled window content and Top Layer overlays bubble
+                    // through React here; only a press on the desktop itself
+                    // returns to it.
+                    const targetElement = event.target instanceof Element
+                        ? event.target
+                        : event.target instanceof Node
+                        ? event.target.parentElement
+                        : null;
                     if (
                         currentId &&
-                        event.currentTarget.contains(event.target as Node)
+                        event.currentTarget.contains(event.target as Node) &&
+                        !targetElement?.closest("[popover]")
                     ) manager.showDesktop();
                 }}
             >

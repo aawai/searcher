@@ -16,7 +16,7 @@
     width: 100%;
 }
 
-.ask-save-note-dialog__tabs-list > [data-slot="tabs-trigger"] {
+.ask-save-note-dialog__tabs-list > [data-slot="tabs-tab"] {
     flex: 1;
 }
 

@@ -1,23 +1,39 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Check, ChevronDownIcon } from "lucide-react";
-import { Select as SelectPrimitive } from "@base-ui/react/select";
+import {
+    Select as SelectPrimitive,
+    SelectContent as SelectContentPrimitive,
+    SelectGroup,
+    SelectGroupLabel as SelectGroupLabelPrimitive,
+    SelectItem as SelectItemPrimitive,
+    SelectItemIndicator,
+    SelectItemText,
+    SelectSeparator as SelectSeparatorPrimitive,
+    SelectTrigger as SelectTriggerPrimitive,
+    SelectValue,
+} from "@ui-sdk/react/select";
 import { useEscapeLayerForOpenState } from "./escape-layer-stack.tsx";
+import { defaultPortalContainer } from "./portal-container.ts";
 import { cn } from "../../lib/utils.ts";
 
-function Select<Value = string>({
+type SelectProps<T = string> = ComponentProps<typeof SelectPrimitive<T, false>>;
+
+function Select<T = string>({
     open,
     defaultOpen,
     onOpenChange,
+    container,
     ...props
-}: SelectPrimitive.Root.Props<Value>) {
+}: SelectProps<T>) {
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
         onOpenChange,
     );
     return (
-        <SelectPrimitive.Root
+        <SelectPrimitive
             {...props}
+            container={container ?? defaultPortalContainer()}
             open={open}
             defaultOpen={defaultOpen}
             onOpenChange={handleOpenChange}
@@ -25,166 +41,135 @@ function Select<Value = string>({
     );
 }
 
+type SelectTriggerProps =
+    & Omit<
+        ComponentProps<typeof SelectTriggerPrimitive>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        size?: "default" | "sm";
+        children?: ReactNode;
+    };
+
 function SelectTrigger({
     className,
     size = "default",
     children,
     ...props
-}: SelectPrimitive.Trigger.Props & { size?: "default" | "sm" }) {
+}: SelectTriggerProps) {
     return (
-        <SelectPrimitive.Trigger
-            data-slot="select-trigger"
+        <SelectTriggerPrimitive
             data-size={size}
             className={cn("select-trigger", className)}
             {...props}
         >
             <span className="select-trigger-value">{children}</span>
-            <SelectPrimitive.Icon
+            <span
                 data-slot="select-icon"
                 className="select-trigger-indicator"
                 aria-hidden="true"
             >
                 <ChevronDownIcon size="1em" className="icon-md" />
-            </SelectPrimitive.Icon>
-        </SelectPrimitive.Trigger>
+            </span>
+        </SelectTriggerPrimitive>
     );
 }
 
-function SelectValue(props: SelectPrimitive.Value.Props) {
-    return <SelectPrimitive.Value data-slot="select-value" {...props} />;
-}
-
-function SelectPortal(props: SelectPrimitive.Portal.Props) {
-    return <SelectPrimitive.Portal data-slot="select-portal" {...props} />;
-}
-
-function SelectPositioner(props: SelectPrimitive.Positioner.Props) {
-    return (
-        <SelectPrimitive.Positioner
-            data-slot="select-positioner"
-            {...props}
-        />
-    );
-}
-
-const SELECT_POPUP_WIDTH_STYLE = {
+const SELECT_POPUP_WIDTH_STYLE: CSSProperties = {
     minWidth: "max(200px, var(--anchor-width, 200px))",
     maxWidth:
         "min(calc(100vw - var(--space-6)), max(320px, var(--anchor-width, 320px)))",
-} as const;
+};
 
-function SelectPopup({
-    className,
-    style,
-    ...props
-}: SelectPrimitive.Popup.Props) {
-    return (
-        <SelectPrimitive.Popup
-            data-slot="select-popup"
-            className={cn("menu-popup select-popup", className)}
-            style={typeof style === "function"
-                ? (state) => ({
-                    ...SELECT_POPUP_WIDTH_STYLE,
-                    ...style(state),
-                })
-                : {
-                    ...SELECT_POPUP_WIDTH_STYLE,
-                    ...style,
-                }}
-            {...props}
-        />
-    );
-}
-
-function SelectList({
-    className,
-    ...props
-}: SelectPrimitive.List.Props) {
-    return (
-        <SelectPrimitive.List
-            data-slot="select-list"
-            className={cn("select-list", className)}
-            {...props}
-        />
-    );
-}
+type SelectContentProps =
+    & Omit<
+        ComponentProps<typeof SelectContentPrimitive>,
+        "className" | "style" | "children"
+    >
+    & {
+        className?: string;
+        style?: CSSProperties;
+        children?: ReactNode;
+    };
 
 function SelectContent({
     children,
     className,
+    style,
     sideOffset = 6,
     align = "start",
     alignItemWithTrigger = false,
     ...props
-}: SelectPrimitive.Popup.Props & {
-    sideOffset?: number;
-    align?: SelectPrimitive.Positioner.Props["align"];
-    alignItemWithTrigger?: boolean;
-}) {
+}: SelectContentProps) {
     return (
-        <SelectPortal>
-            <SelectPositioner
-                sideOffset={sideOffset}
-                align={align}
-                alignItemWithTrigger={alignItemWithTrigger}
-            >
-                <SelectPopup className={className} {...props}>
-                    <SelectList>{children}</SelectList>
-                </SelectPopup>
-            </SelectPositioner>
-        </SelectPortal>
+        <SelectContentPrimitive
+            sideOffset={sideOffset}
+            align={align}
+            alignItemWithTrigger={alignItemWithTrigger}
+            className={cn("menu-popup select-popup select-list", className)}
+            style={{ ...SELECT_POPUP_WIDTH_STYLE, ...style }}
+            {...props}
+        >
+            {children}
+        </SelectContentPrimitive>
     );
 }
 
-function SelectItem({
+type SelectItemProps<T = string> =
+    & Omit<
+        ComponentProps<typeof SelectItemPrimitive<T>>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        children?: ReactNode;
+    };
+
+function SelectItem<T = string>({
     className,
     children,
     ...props
-}: SelectPrimitive.Item.Props) {
+}: SelectItemProps<T>) {
     return (
-        <SelectPrimitive.Item
-            data-slot="select-item"
+        <SelectItemPrimitive
             className={cn("menu-item", className)}
             {...props}
         >
-            <SelectPrimitive.ItemText className="select-item-text">
+            <SelectItemText className="select-item-text">
                 {children}
-            </SelectPrimitive.ItemText>
-            <SelectPrimitive.ItemIndicator
+            </SelectItemText>
+            <SelectItemIndicator
                 keepMounted
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
                 <Check size="1em" className="icon-md" />
-            </SelectPrimitive.ItemIndicator>
-        </SelectPrimitive.Item>
+            </SelectItemIndicator>
+        </SelectItemPrimitive>
     );
 }
 
-function SelectGroup(props: SelectPrimitive.Group.Props) {
-    return <SelectPrimitive.Group data-slot="select-group" {...props} />;
-}
+type SelectGroupLabelProps =
+    & Omit<ComponentProps<typeof SelectGroupLabelPrimitive>, "className">
+    & { className?: string };
 
-function SelectGroupLabel({
-    className,
-    ...props
-}: SelectPrimitive.GroupLabel.Props) {
+function SelectGroupLabel({ className, ...props }: SelectGroupLabelProps) {
     return (
-        <SelectPrimitive.GroupLabel
-            data-slot="select-group-label"
+        <SelectGroupLabelPrimitive
             className={cn("menu-label", className)}
             {...props}
         />
     );
 }
 
-function SelectSeparator({
-    className,
-    ...props
-}: ComponentProps<typeof SelectPrimitive.Separator>) {
+type SelectSeparatorProps =
+    & Omit<ComponentProps<typeof SelectSeparatorPrimitive>, "className">
+    & { className?: string };
+
+function SelectSeparator({ className, ...props }: SelectSeparatorProps) {
     return (
-        <SelectPrimitive.Separator
-            data-slot="select-separator"
+        <SelectSeparatorPrimitive
             className={cn("menu-separator", className)}
             {...props}
         />
@@ -197,10 +182,6 @@ export {
     SelectGroup,
     SelectGroupLabel,
     SelectItem,
-    SelectList,
-    SelectPopup,
-    SelectPortal,
-    SelectPositioner,
     SelectSeparator,
     SelectTrigger,
     SelectValue,

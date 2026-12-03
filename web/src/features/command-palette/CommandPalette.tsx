@@ -190,7 +190,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 
     const inputRef = useRef<HTMLInputElement | null>(null);
     const previousFocusRef = useRef<HTMLElement | null>(null);
-    const restoreFocusOnCloseRef = useRef(true);
+    const [restoreFocusOnClose, setRestoreFocusOnClose] = useState(true);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const listboxId = useId();
     const optionIdPrefix = useId();
@@ -204,7 +204,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 
     const closePalette = useCallback((restoreFocus = true) => {
         clearCopiedTimer();
-        restoreFocusOnCloseRef.current = restoreFocus;
+        setRestoreFocusOnClose(restoreFocus);
         setOpen(false);
     }, [clearCopiedTimer]);
 
@@ -213,7 +213,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         previousFocusRef.current = document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
-        restoreFocusOnCloseRef.current = true;
+        setRestoreFocusOnClose(true);
         setQuery("");
         setPersonal(null);
         setCopiedValue(null);
@@ -543,10 +543,9 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 scrollable
                 className="command-palette-panel"
                 initialFocus={inputRef}
-                finalFocus={() =>
-                    restoreFocusOnCloseRef.current
-                        ? resolveUsableFocusTarget(previousFocusRef.current)
-                        : false}
+                finalFocus={restoreFocusOnClose
+                    ? () => resolveUsableFocusTarget(previousFocusRef.current)
+                    : false}
                 aria-label="全局快速启动器"
             >
                 <DialogTitle className="sr-only">全局快速启动器</DialogTitle>

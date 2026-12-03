@@ -1,19 +1,49 @@
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import type { ComponentProps } from "react";
+import {
+    Checkbox as CheckboxPrimitive,
+    CheckboxIndicator,
+} from "@ui-sdk/react/checkbox";
 import { Check } from "lucide-react";
 
-function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
+type CheckboxChangeDetails = Parameters<
+    NonNullable<ComponentProps<typeof CheckboxPrimitive>["onCheckedChange"]>
+>[1];
+
+type CheckboxProps =
+    & Omit<
+        ComponentProps<typeof CheckboxPrimitive>,
+        "className" | "onCheckedChange"
+    >
+    & {
+        className?: string;
+        indeterminate?: boolean;
+        onCheckedChange?: (
+            checked: boolean,
+            details: CheckboxChangeDetails,
+        ) => void;
+    };
+
+function Checkbox({
+    className,
+    checked,
+    indeterminate,
+    onCheckedChange,
+    ...props
+}: CheckboxProps) {
     return (
-        <CheckboxPrimitive.Root
-            data-slot="checkbox"
-            nativeButton
-            render={<button type="button" />}
+        <CheckboxPrimitive
+            checked={indeterminate ? "indeterminate" : checked}
+            onCheckedChange={onCheckedChange
+                ? (next, details) => onCheckedChange(next === true, details)
+                : undefined}
             className={className}
             {...props}
         >
-            <CheckboxPrimitive.Indicator data-slot="checkbox-indicator">
+            <CheckboxIndicator>
                 <Check size="1em" className="icon-sm" />
-            </CheckboxPrimitive.Indicator>
-        </CheckboxPrimitive.Root>
+            </CheckboxIndicator>
+        </CheckboxPrimitive>
     );
 }
+
 export { Checkbox };

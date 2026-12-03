@@ -1,5 +1,5 @@
 {
-    "version": "0.30.1",
+    "version": "0.40.0",
     "nodeModulesDir": "auto",
     "tasks": {
         "dev": "deno run -A npm:vite@8.3.5 --config web/vite.config.ts",
@@ -51,7 +51,8 @@
         "@vitejs/plugin-react": "npm:@vitejs/plugin-react@6.2.1",
         "@tailwindcss/vite": "npm:@tailwindcss/vite@4.3.4",
         "tailwindcss": "npm:tailwindcss@4.3.4",
-        "@base-ui/react": "npm:@base-ui/react@1.0.0",
+        "@ui-sdk/core": "npm:@ui-sdk/core@0.1.0-beta.23",
+        "@ui-sdk/react": "npm:@ui-sdk/react@0.1.0-beta.23",
         "@assistant-ui/react": "npm:@assistant-ui/react@0.15.2",
         "@assistant-ui/core/internal": "npm:@assistant-ui/core@0.3.21/internal",
         "assistant-cloud": "npm:assistant-cloud@0.2.3",

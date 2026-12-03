@@ -229,10 +229,16 @@ export function AiIconPromptSettings({
         );
     }
 
-    const styleItems = Object.fromEntries([
-        ...BUILTIN_ICON_STYLES.map((item) => [item.id, item.label]),
-        ...customStyles.map((item) => [item.id, `${item.name}（自定义）`]),
-    ]);
+    const styleItems = [
+        ...BUILTIN_ICON_STYLES.map((item) => ({
+            value: item.id,
+            label: item.label,
+        })),
+        ...customStyles.map((item) => ({
+            value: item.id,
+            label: `${item.name}（自定义）`,
+        })),
+    ];
 
     return (
         <>
@@ -536,6 +542,7 @@ export function AiIconPromptSettings({
                         <AlertDialogCancel>取消</AlertDialogCancel>
                         <AlertDialogAction
                             variant="destructive"
+                            data-agent-confirm="永久删除该自定义图标风格"
                             onClick={() => {
                                 if (deleteStyleTarget) {
                                     void handleDeleteStyle(deleteStyleTarget);

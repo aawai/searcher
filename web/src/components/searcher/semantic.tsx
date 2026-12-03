@@ -773,6 +773,7 @@ export function SecretInput({
         >
             <Input
                 type={visible ? "text" : "password"}
+                data-agent-secret=""
                 className={cn("secret-field-input", className)}
                 disabled={disabled}
                 {...props}

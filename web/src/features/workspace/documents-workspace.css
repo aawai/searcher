@@ -330,7 +330,7 @@
     width: 100%;
     padding-inline: var(--space-3);
 }
-.documents-sidebar :is([data-slot="button"], [data-slot="dropdown-menu-trigger"]):focus-visible {
+.documents-sidebar :is([data-slot="button"], [data-slot="menu-trigger"]):focus-visible {
     outline-offset: calc(-1 * var(--space-half));
 }
 [data-slot="button"].documents-entry[aria-pressed="true"] {
@@ -468,7 +468,7 @@
 .documents-tree-row:is(:hover, :focus-within) [data-slot="button"].documents-tree-action,
 [data-slot="button"].documents-tree-action[aria-expanded="true"],
 [data-slot="button"].documents-tree-action:focus-visible,
-.documents-tree-row[data-popup-open] [data-slot="button"].documents-tree-action {
+.documents-tree-row[data-open] [data-slot="button"].documents-tree-action {
     opacity: 1;
 }
 
@@ -625,12 +625,12 @@
 }
 
 /* Row actions stay out of sight until the row is hovered or focused. */
-[data-slot="dropdown-menu-trigger"].documents-row-action {
+[data-slot="menu-trigger"].documents-row-action {
     opacity: 0;
 }
-.documents-summary-row:is(:hover, :focus-within) [data-slot="dropdown-menu-trigger"].documents-row-action,
-[data-slot="dropdown-menu-trigger"].documents-row-action[aria-expanded="true"],
-[data-slot="dropdown-menu-trigger"].documents-row-action:focus-visible {
+.documents-summary-row:is(:hover, :focus-within) [data-slot="menu-trigger"].documents-row-action,
+[data-slot="menu-trigger"].documents-row-action[aria-expanded="true"],
+[data-slot="menu-trigger"].documents-row-action:focus-visible {
     opacity: 1;
 }
 
@@ -639,7 +639,7 @@
    with a touch screen keeps the compact sizes below, except stacked entries
    (after it). */
 @media (any-pointer: coarse), (hover: none) {
-    [data-slot="dropdown-menu-trigger"].documents-row-action,
+    [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
         opacity: 1;
     }
@@ -656,13 +656,13 @@
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
     [data-slot="button"].documents-summary-open,
-    [data-slot="dropdown-menu-trigger"].documents-row-action,
+    [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action,
     [data-slot="button"].documents-entry,
     .documents-tree-row {
         min-height: var(--control-compact-height);
     }
-    [data-slot="dropdown-menu-trigger"].documents-row-action,
+    [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
         position: relative;
         width: var(--control-compact-height);

@@ -5,8 +5,8 @@ UI 视觉规则以 [Visual Language](design/VISUAL_LANGUAGE.md) 为准，实页�
 
 ## 组件
 
-- 基础交互组件位于 `web/src/components/ui/`，来自 shadcn/ui 的 Base UI
-  版本并按品牌 Token 调整；`web/components.json` 记录 registry 配置。
+- 基础交互组件位于 `web/src/components/ui/`，基于 `@ui-sdk/react` / `@ui-sdk/core`
+  子入口原语封装并按品牌 Token 调整。
 - 业务组合组件位于 `web/src/components/searcher/`；页面复用
   `PageShell`、`PageHeader` 和 Searcher semantic components。
 - `/design-lab`

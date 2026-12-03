@@ -966,6 +966,7 @@ export function AdminBackupRestore() {
                             type="button"
                             variant="default"
                             disabled={configBusy}
+                            data-agent-confirm="导入所选配置文件并覆盖对应系统设置"
                             onClick={handleConfirmImport}
                         >
                             {configBusy ? "导入中…" : "导入"}
@@ -995,6 +996,7 @@ export function AdminBackupRestore() {
                         <AlertDialogAction
                             type="button"
                             disabled={restoring}
+                            data-agent-confirm="用所选备份覆盖当前数据库、系统设置、图标和壁纸"
                             onClick={handleExecuteRestore}
                         >
                             {restoring ? "还原中…" : "还原备份"}

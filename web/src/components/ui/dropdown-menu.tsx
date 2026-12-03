@@ -1,24 +1,55 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, MouseEvent, ReactNode, RefObject } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import {
+    createMenuController,
+    Menu as MenuPrimitive,
+    MenuContent as MenuContentPrimitive,
+    MenuGroup,
+    MenuItem as MenuItemPrimitive,
+    MenuItemIndicator,
+    MenuRadioGroup as MenuRadioGroupPrimitive,
+    MenuRadioItem as MenuRadioItemPrimitive,
+    MenuSeparator as MenuSeparatorPrimitive,
+    MenuSub,
+    MenuSubContent as MenuSubContentPrimitive,
+    MenuSubTrigger as MenuSubTriggerPrimitive,
+    MenuTrigger,
+} from "@ui-sdk/react/menu";
 import { useEscapeLayerForOpenState } from "./escape-layer-stack.tsx";
+import { adaptFinalFocus, type CompatFinalFocus } from "./focus-target.ts";
+import { defaultPortalContainer } from "./portal-container.ts";
 import { cn } from "../../lib/utils.ts";
+
+type MenuAnchor = ComponentProps<typeof MenuContentPrimitive>["anchor"];
+
+function resolveAnchor(
+    anchor?: MenuAnchor | RefObject<HTMLElement | null> | null,
+): MenuAnchor {
+    if (!anchor) return undefined;
+    if (typeof anchor === "object" && "current" in anchor) {
+        return anchor.current ?? undefined;
+    }
+    return anchor;
+}
+
+type DropdownMenuProps = ComponentProps<typeof MenuPrimitive>;
 
 function DropdownMenu({
     open,
     defaultOpen,
     onOpenChange,
+    container,
     ...props
-}: MenuPrimitive.Root.Props) {
+}: DropdownMenuProps) {
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
         onOpenChange,
     );
     return (
-        <MenuPrimitive.Root
-            data-slot="dropdown-menu"
+        <MenuPrimitive
             {...props}
+            container={container ?? defaultPortalContainer()}
             open={open}
             defaultOpen={defaultOpen}
             onOpenChange={handleOpenChange}
@@ -26,67 +57,16 @@ function DropdownMenu({
     );
 }
 
-function DropdownMenuTrigger(props: MenuPrimitive.Trigger.Props) {
-    return (
-        <MenuPrimitive.Trigger
-            data-slot="dropdown-menu-trigger"
-            {...props}
-        />
-    );
-}
-
-function DropdownMenuPortal(props: MenuPrimitive.Portal.Props) {
-    return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
-}
-
-function DropdownMenuPositioner(props: MenuPrimitive.Positioner.Props) {
-    return (
-        <MenuPrimitive.Positioner
-            data-slot="dropdown-menu-positioner"
-            {...props}
-        />
-    );
-}
-
-function DropdownMenuPopup({
-    className,
-    ...props
-}: MenuPrimitive.Popup.Props) {
-    return (
-        <MenuPrimitive.Popup
-            data-slot="dropdown-menu-content"
-            className={cn("menu-popup", className)}
-            {...props}
-        />
-    );
-}
-
-function DropdownMenuItem({
-    className,
-    variant = "default",
-    ...props
-}: MenuPrimitive.Item.Props & { variant?: "default" | "destructive" }) {
-    return (
-        <MenuPrimitive.Item
-            data-slot="dropdown-menu-item"
-            data-variant={variant}
-            className={cn("menu-item", className)}
-            {...props}
-        />
-    );
-}
-
-function DropdownMenuSeparator(
-    { className, ...props }: MenuPrimitive.Separator.Props,
-) {
-    return (
-        <MenuPrimitive.Separator
-            data-slot="dropdown-menu-separator"
-            className={cn("menu-separator", className)}
-            {...props}
-        />
-    );
-}
+type DropdownMenuContentProps =
+    & Omit<
+        ComponentProps<typeof MenuContentPrimitive>,
+        "className" | "finalFocus" | "anchor"
+    >
+    & {
+        className?: string;
+        finalFocus?: CompatFinalFocus;
+        anchor?: MenuAnchor | RefObject<HTMLElement | null> | null;
+    };
 
 function DropdownMenuContent({
     children,
@@ -94,34 +74,89 @@ function DropdownMenuContent({
     side,
     align,
     sideOffset = 8,
+    alignOffset,
+    collisionPadding,
+    anchor,
+    finalFocus,
     ...props
-}: MenuPrimitive.Popup.Props & {
-    side?: MenuPrimitive.Positioner.Props["side"];
-    align?: MenuPrimitive.Positioner.Props["align"];
-    sideOffset?: number;
-}) {
+}: DropdownMenuContentProps) {
     return (
-        <DropdownMenuPortal>
-            <DropdownMenuPositioner
-                side={side}
-                align={align}
-                sideOffset={sideOffset}
-            >
-                <DropdownMenuPopup className={className} {...props}>
-                    {children}
-                </DropdownMenuPopup>
-            </DropdownMenuPositioner>
-        </DropdownMenuPortal>
+        <MenuContentPrimitive
+            side={side}
+            align={align}
+            sideOffset={sideOffset}
+            alignOffset={alignOffset}
+            collisionPadding={collisionPadding}
+            anchor={resolveAnchor(anchor)}
+            finalFocus={adaptFinalFocus(finalFocus)}
+            className={cn("menu-popup", className)}
+            {...props}
+        >
+            {children}
+        </MenuContentPrimitive>
     );
 }
 
-function DropdownMenuGroup(props: MenuPrimitive.Group.Props) {
-    return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
+type DropdownMenuItemProps =
+    & Omit<ComponentProps<typeof MenuItemPrimitive>, "className">
+    & {
+        className?: string;
+        variant?: "default" | "destructive";
+        closeOnClick?: boolean;
+    };
+
+function DropdownMenuItem({
+    className,
+    variant = "default",
+    closeOnClick,
+    closeOnSelect,
+    onClick,
+    onSelect,
+    ...props
+}: DropdownMenuItemProps) {
+    return (
+        <MenuItemPrimitive
+            data-variant={variant}
+            destructive={variant === "destructive" || undefined}
+            closeOnSelect={closeOnSelect ?? closeOnClick}
+            className={cn("menu-item", className)}
+            onClick={onClick}
+            onSelect={(event) => {
+                onSelect?.(event);
+                // ui-sdk MenuItem fires onSelect (not onClick) on keyboard Enter/Space.
+                if (onClick && event.type !== "click") {
+                    const synthetic = {
+                        nativeEvent: event,
+                        preventDefault: () => event.preventDefault(),
+                        stopPropagation: () => event.stopPropagation(),
+                        currentTarget: event.currentTarget,
+                        target: event.target,
+                    } as unknown as MouseEvent<HTMLDivElement>;
+                    onClick(synthetic);
+                }
+            }}
+            {...props}
+        />
+    );
 }
 
-function DropdownMenuLabel(
-    { className, ...props }: ComponentProps<"div">,
-) {
+type DropdownMenuSeparatorProps =
+    & Omit<ComponentProps<typeof MenuSeparatorPrimitive>, "className">
+    & { className?: string };
+
+function DropdownMenuSeparator({
+    className,
+    ...props
+}: DropdownMenuSeparatorProps) {
+    return (
+        <MenuSeparatorPrimitive
+            className={cn("menu-separator", className)}
+            {...props}
+        />
+    );
+}
+
+function DropdownMenuLabel({ className, ...props }: ComponentProps<"div">) {
     return (
         <div
             data-slot="dropdown-menu-label"
@@ -131,45 +166,69 @@ function DropdownMenuLabel(
     );
 }
 
-function DropdownMenuRadioGroup(props: MenuPrimitive.RadioGroup.Props) {
-    return <MenuPrimitive.RadioGroup {...props} />;
+type DropdownMenuRadioGroupProps<T extends string = string> = ComponentProps<
+    typeof MenuRadioGroupPrimitive<T>
+>;
+
+function DropdownMenuRadioGroup<T extends string = string>(
+    props: DropdownMenuRadioGroupProps<T>,
+) {
+    return <MenuRadioGroupPrimitive {...props} />;
 }
 
-function DropdownMenuRadioItem(
-    { className, children, ...props }: MenuPrimitive.RadioItem.Props,
-) {
+type DropdownMenuRadioItemProps =
+    & Omit<
+        ComponentProps<typeof MenuRadioItemPrimitive>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        children?: ReactNode;
+        closeOnClick?: boolean;
+    };
+
+function DropdownMenuRadioItem({
+    className,
+    children,
+    closeOnClick,
+    closeOnSelect,
+    ...props
+}: DropdownMenuRadioItemProps) {
     return (
-        <MenuPrimitive.RadioItem
-            data-slot="dropdown-menu-item"
+        <MenuRadioItemPrimitive
+            closeOnSelect={closeOnSelect ?? closeOnClick}
             className={cn("menu-item", className)}
             {...props}
         >
             {children}
-            <MenuPrimitive.RadioItemIndicator
+            <MenuItemIndicator
                 keepMounted
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
                 <Check size="1em" className="icon-md" />
-            </MenuPrimitive.RadioItemIndicator>
-        </MenuPrimitive.RadioItem>
+            </MenuItemIndicator>
+        </MenuRadioItemPrimitive>
     );
 }
 
-function DropdownMenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
-    return (
-        <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />
-    );
-}
+type DropdownMenuSubTriggerProps =
+    & Omit<
+        ComponentProps<typeof MenuSubTriggerPrimitive>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        children?: ReactNode;
+    };
 
 function DropdownMenuSubTrigger({
     className,
     children,
     ...props
-}: MenuPrimitive.SubmenuTrigger.Props) {
+}: DropdownMenuSubTriggerProps) {
     return (
-        <MenuPrimitive.SubmenuTrigger
-            data-slot="dropdown-menu-sub-trigger"
+        <MenuSubTriggerPrimitive
             className={cn("menu-item", className)}
             {...props}
         >
@@ -179,41 +238,43 @@ function DropdownMenuSubTrigger({
                 className="menu-item-indicator icon-sm"
                 aria-hidden="true"
             />
-        </MenuPrimitive.SubmenuTrigger>
+        </MenuSubTriggerPrimitive>
     );
 }
+
+type DropdownMenuSubContentProps =
+    & Omit<ComponentProps<typeof MenuSubContentPrimitive>, "className">
+    & { className?: string };
 
 function DropdownMenuSubContent({
     children,
     className,
     sideOffset = 4,
     ...props
-}: MenuPrimitive.Popup.Props & { sideOffset?: number }) {
+}: DropdownMenuSubContentProps) {
     return (
-        <DropdownMenuPortal>
-            <DropdownMenuPositioner sideOffset={sideOffset}>
-                <DropdownMenuPopup className={className} {...props}>
-                    {children}
-                </DropdownMenuPopup>
-            </DropdownMenuPositioner>
-        </DropdownMenuPortal>
+        <MenuSubContentPrimitive
+            sideOffset={sideOffset}
+            className={cn("menu-popup", className)}
+            {...props}
+        >
+            {children}
+        </MenuSubContentPrimitive>
     );
 }
 
 export {
+    createMenuController as createDropdownMenuController,
     DropdownMenu,
     DropdownMenuContent,
-    DropdownMenuGroup,
     DropdownMenuItem,
     DropdownMenuLabel,
-    DropdownMenuPopup,
-    DropdownMenuPortal,
-    DropdownMenuPositioner,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
     DropdownMenuSeparator,
-    DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
-    DropdownMenuTrigger,
+    MenuGroup as DropdownMenuGroup,
+    MenuSub as DropdownMenuSub,
+    MenuTrigger as DropdownMenuTrigger,
 };

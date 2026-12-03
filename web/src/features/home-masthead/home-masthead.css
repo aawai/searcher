@@ -1249,7 +1249,7 @@
 }
 
 .home-masthead__entry:focus-within .home-masthead__entry-actions,
-.home-masthead__entry-actions:has([data-popup-open], [aria-expanded="true"]) {
+.home-masthead__entry-actions:has([data-open], [aria-expanded="true"]) {
     opacity: 1;
 }
 

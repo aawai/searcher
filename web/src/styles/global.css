@@ -251,7 +251,7 @@ a {
         background: var(--surface-soft);
     }
 }
-.top-actions [data-popup-open],
+.top-actions [data-open],
 .top-actions .topbar-link--active {
     background: var(--surface-soft);
 }
@@ -343,7 +343,7 @@ a {
         box-shadow: var(--topbar-adaptive-hover-shadow);
     }
 }
-.app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):is(:focus-visible, [data-popup-open]),
+.app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):is(:focus-visible, [data-open]),
 .app-shell[data-home][data-wallpaper-image="true"] .top-actions .topbar-link--active,
 .app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge {
     background: var(--topbar-adaptive-hover-bg);

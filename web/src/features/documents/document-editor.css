@@ -231,7 +231,7 @@
     }
 }
 
-.document-mode-trigger.button[data-popup-open] {
+.document-mode-trigger.button[data-open] {
     color: var(--foreground);
     background: var(--surface-soft);
 }

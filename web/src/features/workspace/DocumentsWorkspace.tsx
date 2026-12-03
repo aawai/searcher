@@ -82,6 +82,8 @@ export interface DocumentsWorkspaceProps {
     sidebarTriggerRef: RefObject<HTMLButtonElement | null>;
     /** Full screen hides the navigation and every control that opens it. */
     fullScreen?: boolean;
+    /** True while the notes window is still resolving its initial note (e.g. last-opened). */
+    restoring?: boolean;
     onOpenTrash: () => void;
     narrow: boolean;
     onDirtyChange?: (dirty: boolean) => void;
@@ -406,13 +408,21 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     {sidebarToggle}
                                 </div>
                             )}
-                            <EmptyState
-                                illustration="empty-documents"
-                                illustrationSize="md"
-                                title="选择或新建笔记"
-                                headingLevel={3}
-                                density="compact"
-                            />
+                            {props.restoring
+                                ? (
+                                    <LoadingState density="compact">
+                                        正在加载笔记…
+                                    </LoadingState>
+                                )
+                                : (
+                                    <EmptyState
+                                        illustration="empty-documents"
+                                        illustrationSize="md"
+                                        title="选择或新建笔记"
+                                        headingLevel={3}
+                                        density="compact"
+                                    />
+                                )}
                         </div>
                     )
                     : (

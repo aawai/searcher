@@ -194,12 +194,10 @@ export function ReasoningConfigDialog({
                                     labelFor="ai-reasoning-default-level"
                                 >
                                     <Select
-                                        items={Object.fromEntries(
-                                            selectedLevels.map((lvl) => [
-                                                lvl,
-                                                getReasoningEffortLabel(lvl),
-                                            ]),
-                                        )}
+                                        items={selectedLevels.map((lvl) => ({
+                                            value: lvl,
+                                            label: getReasoningEffortLabel(lvl),
+                                        }))}
                                         value={selectedLevels.length > 0
                                             ? defaultLevel
                                             : null}

@@ -66,11 +66,11 @@ export const RUNTIME_CSS_VARIABLE_REGISTRY: Record<string, string> = {
     "--page-pitch":
         "DocumentPagination layout owner: physical paper height plus measured semantic gap",
     "--transform-origin":
-        "Base UI popup runtime owner: anchor-relative transform origin for menu open/close transitions",
+        "ui-sdk popup runtime owner: anchor-relative transform origin for menu open/close transitions",
     "--available-height":
-        "Base UI popover positioner runtime owner: viewport space available to the anchored popup",
+        "ui-sdk floating runtime owner: viewport space available to the anchored popup",
     "--anchor-width":
-        "Base UI select/popover positioner runtime owner: trigger width matched by the anchored popup",
+        "ui-sdk select/popover runtime owner: trigger width matched by the anchored popup",
 };
 
 function stripCssComments(cssText: string): string {
