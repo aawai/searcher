@@ -49,7 +49,11 @@ import {
     processAndStoreAttachments,
     validateAttachments,
 } from "./attachments.ts";
-import { buildToolDefinitions, executeToolCall } from "./tools.ts";
+import {
+    buildToolDefinitions,
+    executeToolCall,
+    resolveCanonicalToolName,
+} from "./tools.ts";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -2285,13 +2289,8 @@ export class AiService {
                                     | "documents"
                                     | "apps"
                                     | "webSearch" =
-                                        tc.name === "lookup_documents" ||
-                                            tc.name === "documents"
-                                            ? "documents"
-                                            : tc.name === "lookup_apps" ||
-                                                    tc.name === "apps"
-                                            ? "apps"
-                                            : "webSearch";
+                                        resolveCanonicalToolName(tc.name) ??
+                                            "webSearch";
 
                                 yield {
                                     event: "tool-call",
