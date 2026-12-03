@@ -34,10 +34,11 @@
     --scrollbar-size: 10px;
     --scrollbar-thumb: rgb(0 0 0 / 0.48);
     --scrollbar-thumb-hover: rgb(0 0 0 / 0.62);
-    --danger: #ae3e47;
-    /* Status text holds 4.5:1 on its own tint (StatusBanner), not only on --surface. */
-    --success: #1f7352;
-    --warning: #8c5d00;
+    /* Status text holds 4.5:1 on its own tint (StatusBanner), --surface-soft,
+       and floating --material-thick over dark backdrops, not only on --surface. */
+    --danger: #a83942;
+    --success: #1c6e4e;
+    --warning: #855800;
     --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
     --ring: var(--accent);
     --accent-soft-mix: 9%;
@@ -417,6 +418,10 @@
     --border-control: #86868B;
     --field-border: rgb(0 0 0 / 0.13);
     --field-border-hover: rgb(0 0 0 / 0.24);
+    --danger: #a83942;
+    --success: #1c6e4e;
+    --warning: #855800;
+    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
     --material-solid: var(--surface-solid);
     --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
 }
@@ -1422,6 +1427,10 @@
     --border-control: #86868B;
     --field-border: rgb(0 0 0 / 0.13);
     --field-border-hover: rgb(0 0 0 / 0.24);
+    --danger: #a83942;
+    --success: #1c6e4e;
+    --warning: #855800;
+    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
     --material-solid: var(--surface-solid);
     --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
 }
