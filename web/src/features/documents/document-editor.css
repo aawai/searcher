@@ -324,20 +324,20 @@
     visibility: hidden;
 }
 
-.document-editor-toolbar [data-slot="button"][aria-pressed="true"] {
+.document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"] {
     background-color: var(--accent-soft);
     color: var(--accent);
 }
 
 @media (hover: hover) {
-    .document-editor-toolbar [data-slot="button"][aria-pressed="true"]:hover {
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"]:hover {
         background-color: var(--accent-soft);
         color: var(--accent);
     }
 }
 
 @media (forced-colors: active) {
-    .document-editor-toolbar [data-slot="button"][aria-pressed="true"] {
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"] {
         background-color: Highlight;
         color: HighlightText;
         forced-color-adjust: none;
@@ -349,7 +349,7 @@
     .document-editor-toolbar-group {
         gap: var(--space-half);
     }
-    .document-editor-toolbar [data-slot="button"],
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"]),
     .document-toolbar-collapse {
         width: var(--control-compact-height);
         min-width: var(--control-compact-height);

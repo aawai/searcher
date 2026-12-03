@@ -1,4 +1,17 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+    Popover,
+    PopoverContent,
+    PopoverTitle,
+} from "@ui-sdk/react/popover";
+import {
+    type FormEvent,
+    type RefObject,
+    useCallback,
+    useEffect,
+    useId,
+    useRef,
+    useState,
+} from "react";
 import {
     AlertCircle,
     Check,
@@ -136,6 +149,7 @@ function releaseTemporaryConversation(
 }
 
 export interface EditorAiAssistTriggerProps {
+    buttonRef?: RefObject<HTMLButtonElement | null>;
     signedIn: boolean;
     open: boolean;
     onOpen: () => void;
@@ -146,6 +160,7 @@ export interface EditorAiAssistTriggerProps {
  * Lightweight header button shown only when at least one usable AI model exists.
  */
 export function EditorAiAssistTrigger({
+    buttonRef,
     signedIn,
     open,
     onOpen,
@@ -163,6 +178,7 @@ export function EditorAiAssistTrigger({
             <TooltipTrigger
                 render={
                     <Button
+                        ref={buttonRef}
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -182,6 +198,7 @@ export function EditorAiAssistTrigger({
 
 export interface EditorAiAssistPanelProps {
     open: boolean;
+    anchorRef?: RefObject<HTMLElement | null>;
     onClose: () => void;
     context: EditorAiContext;
     editorOwner?: string;
@@ -198,6 +215,7 @@ export interface EditorAiAssistPanelProps {
  */
 export function EditorAiAssistPanel({
     open,
+    anchorRef,
     onClose,
     context,
     editorOwner,
@@ -438,40 +456,63 @@ export function EditorAiAssistPanel({
         handleClose();
     };
 
-    if (!open || !activeModel) return null;
+    if (!activeModel) return null;
 
     return (
-        <div
-            className="editor-ai-assist__panel"
-            role="dialog"
-            aria-modal="false"
-            aria-label="AI 写作辅助"
-            data-document-editor-owner={editorOwner}
+        <Popover
+            open={open}
+            modal={false}
+            onOpenChange={(nextOpen, details) => {
+                if (!nextOpen) {
+                    if (
+                        details.reason === "outside-press" ||
+                        details.reason === "focus-out"
+                    ) {
+                        details.cancel();
+                        return;
+                    }
+                    handleClose();
+                }
+            }}
         >
-            <div className="editor-ai-assist__header">
-                <div className="editor-ai-assist__title-group">
-                    <Sparkles
-                        size="1em"
-                        className="icon-sm editor-ai-assist__title-icon"
-                        aria-hidden="true"
-                    />
-                    <h2 className="editor-ai-assist__title">AI 辅助</h2>
-                    <span className="editor-ai-assist__scope">
-                        {hasSelection
-                            ? `选区（${context.selectedText.trim().length} 字）`
-                            : "当前笔记"}
-                    </span>
+            <PopoverContent
+                anchor={anchorRef?.current ?? undefined}
+                side="bottom"
+                align="end"
+                sideOffset={8}
+                collisionPadding={12}
+                className="editor-ai-assist__panel"
+                initialFocus="none"
+                finalFocus="none"
+                aria-label="AI 写作辅助"
+                data-document-editor-owner={editorOwner}
+            >
+                <div className="editor-ai-assist__header">
+                    <div className="editor-ai-assist__title-group">
+                        <Sparkles
+                            size="1em"
+                            className="icon-sm editor-ai-assist__title-icon"
+                            aria-hidden="true"
+                        />
+                        <PopoverTitle className="editor-ai-assist__title">
+                            AI 辅助
+                        </PopoverTitle>
+                        <span className="editor-ai-assist__scope">
+                            {hasSelection
+                                ? `选区（${context.selectedText.trim().length} 字）`
+                                : "当前笔记"}
+                        </span>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="关闭 AI 辅助"
+                        onClick={handleClose}
+                    >
+                        <X size="1em" className="icon-sm" aria-hidden="true" />
+                    </Button>
                 </div>
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="关闭 AI 辅助"
-                    onClick={handleClose}
-                >
-                    <X size="1em" className="icon-sm" aria-hidden="true" />
-                </Button>
-            </div>
 
             <div
                 className="editor-ai-assist__presets"
@@ -629,6 +670,7 @@ export function EditorAiAssistPanel({
                     )}
                 </div>
             )}
-        </div>
+            </PopoverContent>
+        </Popover>
     );
 }

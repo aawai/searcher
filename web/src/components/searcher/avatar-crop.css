@@ -24,7 +24,7 @@
     outline: none;
 }
 
-.avatar-crop-stage[data-dragging="true"] {
+.avatar-crop-stage[data-dragging] {
     cursor: grabbing;
 }
 
@@ -32,10 +32,8 @@
     box-shadow: 0 0 0 2px var(--ring);
 }
 
-.avatar-crop-image {
+.avatar-crop-preview-image {
     position: absolute;
-    left: 50%;
-    top: 50%;
     max-width: none;
     max-height: none;
     pointer-events: none;
@@ -103,6 +101,22 @@
 .avatar-crop-zoom-row .slider {
     flex: 1;
     min-width: 0;
+}
+
+.user-avatar-root {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.user-avatar-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
 }
 
 .user-avatar-img {

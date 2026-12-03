@@ -1,5 +1,11 @@
-import type { FocusEvent, KeyboardEvent, PointerEvent } from "react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import type { PointerEvent } from "react";
+import { Fragment, useEffect, useRef } from "react";
+import {
+    Toolbar,
+    ToolbarButton,
+    ToolbarGroup,
+    ToolbarSeparator,
+} from "@ui-sdk/react/toolbar";
 import {
     Bold,
     Code,
@@ -63,7 +69,6 @@ export function DocumentToolbar({
     activeCommands,
     disabled = false,
 }: DocumentToolbarProps) {
-    const [rovingIndex, setRovingIndex] = useState(0);
     const toolbarRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -188,97 +193,49 @@ export function DocumentToolbar({
             ],
         },
     ];
-    const buttons = groups.flatMap((group) => group.buttons);
-    const firstEnabledIndex = buttons.findIndex((button) => !button.disabled);
-    const tabStopIndex = buttons[rovingIndex]?.disabled
-        ? firstEnabledIndex
-        : rovingIndex;
-
-    const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
-        const button = event.target instanceof HTMLButtonElement
-            ? event.target
-            : null;
-        const index = button?.dataset.toolbarIndex;
-        if (index !== undefined) setRovingIndex(Number(index));
-    };
-
-    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (
-            event.key !== "ArrowLeft" && event.key !== "ArrowRight" &&
-            event.key !== "Home" && event.key !== "End"
-        ) return;
-        const current = event.target instanceof HTMLButtonElement
-            ? event.target
-            : null;
-        if (!current) return;
-        const enabled = Array.from(
-            event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                'button:not(:disabled):not([aria-disabled="true"])',
-            ),
-        );
-        const currentIndex = enabled.indexOf(current);
-        if (currentIndex < 0 || enabled.length === 0) return;
-        const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
-        const forward = event.key === "ArrowRight" ? !rtl : rtl;
-        const nextIndex = event.key === "Home"
-            ? 0
-            : event.key === "End"
-            ? enabled.length - 1
-            : (currentIndex + (forward ? 1 : -1) + enabled.length) %
-                enabled.length;
-        event.preventDefault();
-        enabled[nextIndex].focus();
-    };
-
-    let buttonIndex = 0;
-
     return (
-        <div
+        <Toolbar
             ref={toolbarRef}
             className="document-editor-toolbar"
-            role="toolbar"
             aria-label="格式工具栏"
-            aria-orientation="horizontal"
-            tabIndex={tabStopIndex < 0 ? 0 : -1}
-            onFocusCapture={handleFocusCapture}
-            onKeyDown={handleKeyDown}
+            orientation="horizontal"
+            disabled={disabled}
         >
             {groups.map((group, groupIndex) => (
                 <Fragment key={group.label}>
                     {groupIndex > 0 && (
-                        <div
-                            className="document-editor-toolbar-divider"
-                            aria-hidden="true"
-                        />
+                        <ToolbarSeparator className="document-editor-toolbar-divider" />
                     )}
-                    <div
+                    <ToolbarGroup
                         className="document-editor-toolbar-group"
-                        role="group"
                         aria-label={group.label}
                     >
                         {group.buttons.map((button) => {
-                            const index = buttonIndex++;
                             const Icon = button.Icon;
                             return (
                                 <Tooltip key={button.label}>
                                     <TooltipTrigger
                                         render={
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label={button.label}
-                                                aria-pressed={button.pressed}
+                                            <ToolbarButton
                                                 disabled={button.disabled}
-                                                tabIndex={index === tabStopIndex
-                                                    ? 0
-                                                    : -1}
-                                                data-toolbar-index={index}
-                                                onPointerDown={handlePointerDown}
-                                                onClick={(event) => {
-                                                    event.preventDefault();
-                                                    button.onAction();
-                                                }}
+                                                focusableWhenDisabled={false}
+                                                render={
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        aria-label={button
+                                                            .label}
+                                                        aria-pressed={button
+                                                            .pressed}
+                                                        onPointerDown={handlePointerDown}
+                                                        onClick={(event) => {
+                                                            event
+                                                                .preventDefault();
+                                                            button.onAction();
+                                                        }}
+                                                    />
+                                                }
                                             />
                                         }
                                     >
@@ -294,9 +251,9 @@ export function DocumentToolbar({
                                 </Tooltip>
                             );
                         })}
-                    </div>
+                    </ToolbarGroup>
                 </Fragment>
             ))}
-        </div>
+        </Toolbar>
     );
 }

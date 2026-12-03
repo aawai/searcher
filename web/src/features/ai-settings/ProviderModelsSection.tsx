@@ -1,4 +1,9 @@
 import {
+    Collapsible,
+    CollapsiblePanel,
+    CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import {
     ChevronDown,
     ChevronRight,
     MoreHorizontal,
@@ -218,18 +223,18 @@ export function ProviderModelsSection({
     };
 
     return (
-        <section
-            className="ai-provider-section"
-            data-disabled={!provider.enabled || undefined}
+        <Collapsible
+            open={!collapsed}
+            onOpenChange={() => onToggleCollapse(provider.id)}
+            render={
+                <section
+                    className="ai-provider-section"
+                    data-disabled={!provider.enabled || undefined}
+                />
+            }
         >
             <header className="ai-provider-header">
-                <button
-                    type="button"
-                    className="ai-provider-collapse-btn"
-                    aria-expanded={!collapsed}
-                    aria-controls={panelId}
-                    onClick={() => onToggleCollapse(provider.id)}
-                >
+                <CollapsibleTrigger className="ai-provider-collapse-btn">
                     {collapsed
                         ? (
                             <ChevronRight
@@ -257,7 +262,7 @@ export function ProviderModelsSection({
                     <span className="ai-provider-count">
                         {`${usableCount} / ${providerModels.length} 可用`}
                     </span>
-                </button>
+                </CollapsibleTrigger>
 
                 {manageable && (
                     <DropdownMenu>
@@ -339,8 +344,9 @@ export function ProviderModelsSection({
                 )}
             </header>
 
-            {!collapsed && (
-                <SettingsCard id={panelId} className="ai-provider-card">
+            <CollapsiblePanel
+                render={<SettingsCard id={panelId} className="ai-provider-card" />}
+            >
                     {!provider.enabled && (
                         <div className="ai-provider-disabled-banner">
                             <span>该服务商已禁用，其模型暂不可用</span>
@@ -470,14 +476,13 @@ export function ProviderModelsSection({
                                 {filteredModels.map(renderModelRow)}
                             </div>
                         )}
-                </SettingsCard>
-            )}
+            </CollapsiblePanel>
 
             <p className="settings-group-footer">
                 <span className="ai-provider-meta">
                     {`${provider.baseUrl} · Key ${provider.apiKeyMasked}`}
                 </span>
             </p>
-        </section>
+        </Collapsible>
     );
 }

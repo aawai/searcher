@@ -6,6 +6,18 @@ import {
     useRef,
     useState,
 } from "react";
+import {
+    Pagination as UiSdkPagination,
+    PaginationItem as UiSdkPaginationItem,
+    PaginationList as UiSdkPaginationList,
+    PaginationNext as UiSdkPaginationNext,
+    PaginationPrevious as UiSdkPaginationPrevious,
+} from "@ui-sdk/react/pagination";
+import {
+    PasswordInput,
+    PasswordInputControl,
+    PasswordInputToggle,
+} from "@ui-sdk/react/password-input";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { Card } from "../ui/card.tsx";
@@ -636,38 +648,55 @@ export function Pagination(
     },
 ) {
     const paged = pageCount > 1;
+    const safePageCount = Math.max(1, pageCount);
     return (
-        <nav
+        <UiSdkPagination
             className={cn("pagination", className)}
             aria-label={label}
+            page={Math.min(Math.max(1, page), safePageCount)}
+            pageCount={safePageCount}
+            disabled={busy}
+            onPageChange={(nextPage) => onPageChange(nextPage)}
             {...props}
         >
             <span>
                 {paged ? `${total} · 第 ${page} / ${pageCount} 页` : total}
             </span>
             {paged && (
-                <ActionGroup>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || page <= 1}
-                        onClick={() => onPageChange(page - 1)}
-                    >
-                        上一页
-                    </Button>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || page >= pageCount}
-                        onClick={() => onPageChange(page + 1)}
-                    >
-                        下一页
-                    </Button>
-                </ActionGroup>
+                <UiSdkPaginationList className="action-group pagination-list">
+                    <UiSdkPaginationItem>
+                        <UiSdkPaginationPrevious
+                            render={(stepProps, state) => (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    {...stepProps}
+                                    disabled={busy || state.disabled}
+                                />
+                            )}
+                        >
+                            上一页
+                        </UiSdkPaginationPrevious>
+                    </UiSdkPaginationItem>
+                    <UiSdkPaginationItem>
+                        <UiSdkPaginationNext
+                            render={(stepProps, state) => (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    {...stepProps}
+                                    disabled={busy || state.disabled}
+                                />
+                            )}
+                        >
+                            下一页
+                        </UiSdkPaginationNext>
+                    </UiSdkPaginationItem>
+                </UiSdkPaginationList>
             )}
-        </nav>
+        </UiSdkPagination>
     );
 }
 export type SearchFieldProps =
@@ -763,48 +792,68 @@ export function SecretInput({
     toggleClassName,
     className,
     disabled,
+    readOnly,
+    required,
+    name,
+    form,
+    autoComplete,
+    value,
+    defaultValue,
     ...props
 }: SecretInputProps) {
     const [visible, setVisible] = useState(defaultVisible);
+    const stringValue = typeof value === "string" ? value : undefined;
+    const stringDefaultValue = typeof defaultValue === "string"
+        ? defaultValue
+        : undefined;
     return (
-        <div
+        <PasswordInput
             className={cn("secret-field", wrapperClassName)}
-            data-slot="secret-field"
+            visible={visible}
+            onVisibleChange={(next) => setVisible(next)}
+            disabled={disabled}
+            readOnly={readOnly}
+            required={required}
+            name={name}
+            form={form}
+            autoComplete={autoComplete}
+            value={stringValue}
+            defaultValue={stringDefaultValue}
         >
-            <Input
-                type={visible ? "text" : "password"}
+            <PasswordInputControl
                 data-agent-secret=""
-                className={cn("secret-field-input", className)}
-                disabled={disabled}
+                className={cn("cn-input secret-field-input", className)}
                 {...props}
             />
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn("secret-field-toggle", toggleClassName)}
-                aria-pressed={visible}
+            <PasswordInputToggle
                 aria-label={visible ? hideLabel : showLabel}
-                disabled={disabled}
-                onClick={() => setVisible((prev) => !prev)}
+                render={
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className={cn("secret-field-toggle", toggleClassName)}
+                    />
+                }
             >
-                {visible
-                    ? (
-                        <EyeOff
-                            size="1em"
-                            className="icon-md"
-                            aria-hidden="true"
-                        />
-                    )
-                    : (
-                        <Eye
-                            size="1em"
-                            className="icon-md"
-                            aria-hidden="true"
-                        />
-                    )}
-            </Button>
-        </div>
+                {(state) =>
+                    state.visible
+                        ? (
+                            <EyeOff
+                                size="1em"
+                                className="icon-md"
+                                aria-hidden="true"
+                            />
+                        )
+                        : (
+                            <Eye
+                                size="1em"
+                                className="icon-md"
+                                aria-hidden="true"
+                            />
+                        )}
+            </PasswordInputToggle>
+        </PasswordInput>
     );
 }
 

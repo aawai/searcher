@@ -157,17 +157,23 @@
 }
 
 @media (hover: hover) {
-    .note-mention-popover__item:hover:not(:disabled) {
+    .note-mention-popover__item:hover:not(:disabled):not([data-disabled]) {
         background: var(--surface-hover);
     }
 }
 
-.note-mention-popover__item.is-selected {
+.note-mention-popover__item[data-highlighted] {
+    background: var(--surface-hover);
+}
+
+.note-mention-popover__item.is-selected,
+.note-mention-popover__item[data-selected] {
     background: var(--accent-soft);
     color: var(--accent);
 }
 
-.note-mention-popover__item:disabled {
+.note-mention-popover__item:disabled,
+.note-mention-popover__item[data-disabled] {
     opacity: 0.5;
     cursor: not-allowed;
 }

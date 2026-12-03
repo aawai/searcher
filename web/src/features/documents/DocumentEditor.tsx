@@ -620,6 +620,7 @@ export function DocumentEditor({
     };
     const [historyOpen, setHistoryOpen] = useState(false);
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
+    const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
     const [aiAssistContext, setAiAssistContext] = useState<EditorAiContext>({
         selectedText: "",
         noteTitle: "",
@@ -1617,6 +1618,7 @@ export function DocumentEditor({
                             </Tooltip>
                         )}
                         <EditorAiAssistTrigger
+                            buttonRef={aiAssistButtonRef}
                             signedIn={Boolean(userId)}
                             open={aiAssistOpen}
                             onOpen={handleOpenAiAssist}
@@ -2002,6 +2004,7 @@ export function DocumentEditor({
             />
             <EditorAiAssistPanel
                 open={aiAssistOpen}
+                anchorRef={aiAssistButtonRef}
                 onClose={() => setAiAssistOpen(false)}
                 context={aiAssistContext}
                 editorOwner={documentEditorOwner}
