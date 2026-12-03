@@ -43,7 +43,9 @@ import {
 import {
     createDocumentEventSubscriptions,
     type DocumentEventSubscriptions,
+    scheduleIdleConnect,
 } from "../features/documents/document-event-subscriptions.ts";
+import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import {
     applyWallpaperAccent,
     useWallpaperAccent,
@@ -273,6 +275,14 @@ type State = {
     updateProfile: (user: UserDto) => void;
     /** 登出：有未同步草稿时返回 false 并由调用方弹确认（V-003）。 */
     logout: (options?: { force?: boolean }) => Promise<boolean>;
+    /** Session-scoped deduplicated /api/preferences loader. */
+    loadPreferences: (
+        options?: { force?: boolean },
+    ) => Promise<PreferencesDto | null>;
+    updatePreferencesCache: (prefs: PreferencesDto) => void;
+    /** Session-scoped deduplicated /api/webapps loader. */
+    loadWebApps: (options?: { force?: boolean }) => Promise<ExtendedWebApp[]>;
+    updateWebAppsCache: (apps: ExtendedWebApp[]) => void;
 };
 const Context = createContext<State | null>(null);
 
@@ -337,10 +347,121 @@ export function AppState({ children }: { children: ReactNode }) {
         const session: AuthSession = {
             userId: null,
             isCurrent: () => sessionRef.current === session,
-            documentEvents: createDocumentEventSubscriptions(),
+            documentEvents: createDocumentEventSubscriptions(undefined, {
+                scheduleConnect: scheduleIdleConnect,
+            }),
         };
         sessionRef.current = session;
     }
+    const preferencesCacheRef = useRef<{
+        ownerId: string | null;
+        data: PreferencesDto | null;
+        inFlight: Promise<PreferencesDto> | null;
+    }>({ ownerId: null, data: null, inFlight: null });
+    const webAppsCacheRef = useRef<{
+        ownerId: string | null;
+        data: ExtendedWebApp[] | null;
+        inFlight: Promise<ExtendedWebApp[]> | null;
+    }>({ ownerId: null, data: null, inFlight: null });
+
+    const loadPreferences = useCallback(
+        (options?: { force?: boolean }): Promise<PreferencesDto | null> => {
+            const ownerId = userRef.current?.id ?? null;
+            if (!ownerId) return Promise.resolve(null);
+            const cache = preferencesCacheRef.current;
+            if (cache.ownerId !== ownerId) {
+                cache.ownerId = ownerId;
+                cache.data = null;
+                cache.inFlight = null;
+            }
+            if (!options?.force) {
+                if (cache.data !== null) return Promise.resolve(cache.data);
+                if (cache.inFlight !== null) return cache.inFlight;
+            }
+            const req = api<PreferencesDto>("/api/preferences").then(
+                (prefs) => {
+                    if (
+                        preferencesCacheRef.current.ownerId === ownerId &&
+                        preferencesCacheRef.current.inFlight === req
+                    ) {
+                        preferencesCacheRef.current.data = prefs;
+                        preferencesCacheRef.current.inFlight = null;
+                    }
+                    return prefs;
+                },
+                (err) => {
+                    if (
+                        preferencesCacheRef.current.ownerId === ownerId &&
+                        preferencesCacheRef.current.inFlight === req
+                    ) {
+                        preferencesCacheRef.current.inFlight = null;
+                    }
+                    throw err;
+                },
+            );
+            cache.inFlight = req;
+            return req;
+        },
+        [],
+    );
+
+    const updatePreferencesCache = useCallback((prefs: PreferencesDto) => {
+        const ownerId = userRef.current?.id ?? null;
+        if (!ownerId) return;
+        const cache = preferencesCacheRef.current;
+        cache.ownerId = ownerId;
+        cache.data = prefs;
+    }, []);
+
+    const loadWebApps = useCallback(
+        (options?: { force?: boolean }): Promise<ExtendedWebApp[]> => {
+            const ownerId = userRef.current?.id ?? null;
+            if (!ownerId) return Promise.resolve([]);
+            const cache = webAppsCacheRef.current;
+            if (cache.ownerId !== ownerId) {
+                cache.ownerId = ownerId;
+                cache.data = null;
+                cache.inFlight = null;
+            }
+            if (!options?.force) {
+                if (cache.data !== null) return Promise.resolve(cache.data);
+                if (cache.inFlight !== null) return cache.inFlight;
+            }
+            const req = api<ExtendedWebApp[]>("/api/webapps").then(
+                (apps) => {
+                    if (
+                        webAppsCacheRef.current.ownerId === ownerId &&
+                        webAppsCacheRef.current.inFlight === req
+                    ) {
+                        webAppsCacheRef.current.data = apps;
+                        webAppsCacheRef.current.inFlight = null;
+                    }
+                    return apps;
+                },
+                (err) => {
+                    if (
+                        webAppsCacheRef.current.ownerId === ownerId &&
+                        webAppsCacheRef.current.inFlight === req
+                    ) {
+                        webAppsCacheRef.current.inFlight = null;
+                    }
+                    throw err;
+                },
+            );
+            cache.inFlight = req;
+            return req;
+        },
+        [],
+    );
+
+    const updateWebAppsCache = useCallback((apps: ExtendedWebApp[]) => {
+        const ownerId = userRef.current?.id ?? null;
+        if (!ownerId) return;
+        const cache = webAppsCacheRef.current;
+        cache.ownerId = ownerId;
+        cache.data = apps;
+    }, []);
+
     // Object identity is the auth epoch, renewed even when the same account logs in again.
     const updateUser = useCallback(
         (next: UserDto | null, renew = false, preserveSearch = false) => {
@@ -354,11 +475,24 @@ export function AppState({ children }: { children: ReactNode }) {
             }
             if (renew || previousUserId !== nextUserId) {
                 if (!preserveSearch) searchContinuation.current = null;
+                preferencesCacheRef.current = {
+                    ownerId: next?.id ?? null,
+                    data: null,
+                    inFlight: null,
+                };
+                webAppsCacheRef.current = {
+                    ownerId: next?.id ?? null,
+                    data: null,
+                    inFlight: null,
+                };
                 sessionRef.current!.documentEvents.dispose();
                 const session: AuthSession = {
                     userId: next?.id ?? null,
                     isCurrent: () => sessionRef.current === session,
-                    documentEvents: createDocumentEventSubscriptions(),
+                    documentEvents: createDocumentEventSubscriptions(
+                        undefined,
+                        { scheduleConnect: scheduleIdleConnect },
+                    ),
                 };
                 sessionRef.current = session;
             }
@@ -397,7 +531,15 @@ export function AppState({ children }: { children: ReactNode }) {
         queue,
         owner,
         () => sync.current === queue && userRef.current?.id === owner,
-        (patch) => api("/api/preferences", json("PATCH", patch)),
+        async (patch) => {
+            const updated = await api<PreferencesDto>(
+                "/api/preferences",
+                json("PATCH", patch),
+            );
+            if (userRef.current?.id === owner) {
+                updatePreferencesCache(updated);
+            }
+        },
         () => {
             setSyncFailed(false);
         },
@@ -406,7 +548,7 @@ export function AppState({ children }: { children: ReactNode }) {
                 setSyncFailed(true);
             }
         },
-    ), []);
+    ), [updatePreferencesCache]);
 
     const checkAuth = useCallback(async () => {
         const session = sessionRef.current!;
@@ -493,10 +635,10 @@ export function AppState({ children }: { children: ReactNode }) {
             reconciled: {},
         };
         setSyncFailed(false);
-        async function loadCloudAppearance() {
+        async function loadCloudAppearance(force = false) {
             if (!userId) return;
-            const prefs = await api<PreferencesDto>("/api/preferences");
-            if (!active()) return;
+            const prefs = await loadPreferences({ force });
+            if (!prefs || !active()) return;
             if (Object.keys(sync.current.pending).length === 0) {
                 setSyncFailed(false);
             }
@@ -529,11 +671,12 @@ export function AppState({ children }: { children: ReactNode }) {
                 initialRevision,
             );
         }
-        retryAppearanceLoad.current = loadCloudAppearance;
+        const retryLoad = () => loadCloudAppearance(true);
+        retryAppearanceLoad.current = retryLoad;
         async function loadAppearance() {
             const hydrated = await store.hydrate();
             if (!hydrated || !active()) return;
-            await loadCloudAppearance();
+            await loadCloudAppearance(false);
         }
         void loadAppearance().catch((err) => {
             if (active() && !(err instanceof ApiError && err.code === 401)) {
@@ -542,11 +685,11 @@ export function AppState({ children }: { children: ReactNode }) {
         });
         return () => {
             store.dispose();
-            if (retryAppearanceLoad.current === loadCloudAppearance) {
+            if (retryAppearanceLoad.current === retryLoad) {
                 retryAppearanceLoad.current = () => Promise.resolve();
             }
         };
-    }, [authReady, user?.id, getOrCreateStore]);
+    }, [authReady, user?.id, getOrCreateStore, loadPreferences]);
 
     useEffect(() => {
         const expired = () => {
@@ -753,6 +896,10 @@ export function AppState({ children }: { children: ReactNode }) {
                     if (userRef.current?.id === next.id) updateUser(next);
                 },
                 logout,
+                loadPreferences,
+                updatePreferencesCache,
+                loadWebApps,
+                updateWebAppsCache,
             }}
         >
             {children}

@@ -9,7 +9,8 @@
 
 .window-frame {
     position: fixed;
-    z-index: var(--elevation-workspace);
+    --window-stack-index: 0;
+    z-index: calc(var(--elevation-workspace) + var(--window-stack-index));
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -20,6 +21,53 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-l3);
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition:
+        opacity var(--motion-panel) var(--ease-out-expo),
+        transform var(--motion-panel) var(--ease-out-expo),
+        box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+@starting-style {
+    .window-frame {
+        opacity: 0;
+        transform: scale(0.98) translateY(6px);
+    }
+}
+
+.window-frame[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.98) translateY(6px);
+    pointer-events: none;
+    transition:
+        opacity var(--motion-base) var(--ease-standard),
+        transform var(--motion-base) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .window-frame {
+        transform: none;
+        transition:
+            opacity var(--motion-panel) var(--ease-out-expo),
+            box-shadow var(--motion-fast) var(--ease-standard);
+    }
+
+    @starting-style {
+        .window-frame {
+            opacity: 0;
+            transform: none;
+        }
+    }
+
+    .window-frame[data-ending-style] {
+        opacity: 0;
+        transform: none;
+        transition:
+            opacity var(--motion-base) var(--ease-standard),
+            box-shadow var(--motion-fast) var(--ease-standard);
+    }
 }
 
 .window-frame[data-active="false"] {
@@ -184,6 +232,11 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
+}
+.window-frame[data-window-id="ai"] .window-frame__content {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 /* Grouped lists and management tables need a canvas that differs from their own
    --surface cards; apply it to the whole frame so the title bar forms no band. */

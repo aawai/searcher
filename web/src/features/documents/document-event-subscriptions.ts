@@ -17,16 +17,51 @@ export interface DocumentEventSubscriptions {
     ): () => void;
     dispose(): void;
 }
+export interface DocumentEventSubscriptionOptions {
+    /**
+     * Defers opening the EventSource (e.g. until idle or after initial critical
+     * page requests settle). Returns a cancel function.
+     */
+    scheduleConnect?: (connect: () => void) => () => void;
+}
+
+type IdleCallbackGlobal = typeof globalThis & {
+    requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout?: number },
+    ) => number;
+    cancelIdleCallback?: (handle: number) => void;
+};
+
+/** Schedules EventSource connection on an idle slice so initial HTTP/1.1 slots stay free. */
+export function scheduleIdleConnect(connect: () => void): () => void {
+    const host = globalThis as IdleCallbackGlobal;
+    if (
+        typeof host.requestIdleCallback === "function" &&
+        typeof host.cancelIdleCallback === "function"
+    ) {
+        const handle = host.requestIdleCallback(connect, { timeout: 1000 });
+        return () => host.cancelIdleCallback?.(handle);
+    }
+    const timer = globalThis.setTimeout(connect, 100);
+    return () => globalThis.clearTimeout(timer);
+}
+
 export function createDocumentEventSubscriptions(
     createEventSource: (url: string) => DocumentEventSource = (url) =>
         new EventSource(url),
+    options?: DocumentEventSubscriptionOptions,
 ): DocumentEventSubscriptions {
     const subscribers = new Map<string, Set<(version: number) => void>>();
     const allSubscribers = new Set<
         (event: DocumentUpdatedNotification) => void
     >();
     let source: DocumentEventSource | null = null;
+    let cancelScheduledConnect: (() => void) | null = null;
     let disposed = false;
+    function hasSubscribers(): boolean {
+        return subscribers.size > 0 || allSubscribers.size > 0;
+    }
     function receive(event: Event): void {
         if (disposed || !("data" in event) || typeof event.data !== "string") {
             return;
@@ -56,12 +91,17 @@ export function createDocumentEventSubscriptions(
         }
         for (const handler of allSubscribers) handler(notification);
     }
+    function cancelPendingConnect(): void {
+        cancelScheduledConnect?.();
+        cancelScheduledConnect = null;
+    }
     function close(): void {
+        cancelPendingConnect();
         source?.close();
         source = null;
     }
     function connect(): void {
-        if (source) return;
+        if (disposed || source || !hasSubscribers()) return;
         const next = createEventSource("/api/documents/events");
         try {
             next.addEventListener("document.updated", receive);
@@ -71,18 +111,29 @@ export function createDocumentEventSubscriptions(
         }
         source = next;
     }
+    function ensureConnected(): void {
+        if (disposed || source || cancelScheduledConnect) return;
+        if (options?.scheduleConnect) {
+            cancelScheduledConnect = options.scheduleConnect(() => {
+                cancelScheduledConnect = null;
+                connect();
+            });
+            return;
+        }
+        connect();
+    }
     function closeWhenUnused(): void {
-        if (subscribers.size === 0 && allSubscribers.size === 0) close();
+        if (!hasSubscribers()) close();
     }
     return {
         subscribe(documentId, handler) {
             if (disposed) return () => {};
-            connect();
             const matching = subscribers.get(documentId) ?? new Set();
             // Each registration has its own identity, even for the same callback.
             const subscription = (version: number) => handler(version);
             matching.add(subscription);
             subscribers.set(documentId, matching);
+            ensureConnected();
             return () => {
                 matching.delete(subscription);
                 if (matching.size === 0) subscribers.delete(documentId);
@@ -91,10 +142,10 @@ export function createDocumentEventSubscriptions(
         },
         subscribeAll(handler) {
             if (disposed) return () => {};
-            connect();
             const subscription = (event: DocumentUpdatedNotification) =>
                 handler(event);
             allSubscribers.add(subscription);
+            ensureConnected();
             return () => {
                 allSubscribers.delete(subscription);
                 closeWhenUnused();

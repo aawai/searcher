@@ -114,12 +114,11 @@ export function registerWallpaperRoutes(
         const id = c.req.param("id") ?? "";
 
         try {
-            const result = await service.getWallpaper(id, user.id);
-            if (!result) {
+            const record = await service.getWallpaperMeta(id, user.id);
+            if (!record) {
                 return failResponse(c, 404, "壁纸不存在");
             }
-            const etag =
-                `"${result.record.id}-${result.record.size}-${result.record.createdAt}"`;
+            const etag = `"${record.id}-${record.size}-${record.createdAt}"`;
             c.header("ETag", etag);
             c.header("Cache-Control", "private, no-cache");
             c.header("X-Content-Type-Options", "nosniff");
@@ -135,10 +134,15 @@ export function registerWallpaperRoutes(
                 });
             }
 
-            c.header("Content-Type", result.record.contentType);
-            c.header("Content-Length", String(result.bytes.length));
+            const bytes = await service.readWallpaperBytes(record.id);
+            if (!bytes) {
+                return failResponse(c, 404, "壁纸不存在");
+            }
 
-            return new Response(result.bytes as unknown as BodyInit, {
+            c.header("Content-Type", record.contentType);
+            c.header("Content-Length", String(bytes.length));
+
+            return new Response(bytes as unknown as BodyInit, {
                 status: 200,
                 headers: c.res.headers,
             });

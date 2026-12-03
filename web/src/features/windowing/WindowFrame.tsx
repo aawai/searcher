@@ -43,6 +43,7 @@ import {
     useEscapeLayer,
     useEscapeLayerStack,
 } from "../../components/ui/escape-layer-stack.tsx";
+import { usePresence } from "../../components/ui/presence.ts";
 import { BREAKPOINTS } from "../../design-system/breakpoints.ts";
 import { isEditableShortcutTarget } from "../shortcuts/shortcut-catalog.ts";
 import type { WindowId } from "./window-context.tsx";
@@ -93,6 +94,8 @@ export interface WindowFrameProps {
     open: boolean;
     minimized: boolean;
     active: boolean;
+    /** Stacking index among open windows (0-based); keeps z-order without reordering DOM nodes. */
+    stackOrder?: number;
     /** Dock item the window first opens beside; a moved window keeps its place. */
     anchorTo?: string;
     onActivate: () => void;
@@ -113,6 +116,7 @@ export function WindowFrame(
         open,
         minimized,
         active,
+        stackOrder,
         anchorTo,
         onActivate,
         onMinimize,
@@ -291,16 +295,40 @@ export function WindowFrame(
         measureRef.current = measure;
         measure();
         globalThis.addEventListener("resize", measure);
+        const CHROME_SELECTOR =
+            ".topbar, .dock-container, .dock-ball, .connection-banner";
         const resizeObserver = new ResizeObserver(measure);
+        const ballStyleObserver = new MutationObserver(measure);
         const observeDock = () => {
             resizeObserver.disconnect();
-            document.querySelectorAll(
-                ".topbar, .dock-container, .dock-ball, .connection-banner",
-            ).forEach((node) => resizeObserver.observe(node));
+            ballStyleObserver.disconnect();
+            document.querySelectorAll(CHROME_SELECTOR).forEach((node) => {
+                resizeObserver.observe(node);
+                if (node.classList.contains("dock-ball")) {
+                    ballStyleObserver.observe(node, {
+                        attributes: true,
+                        attributeFilter: ["style"],
+                    });
+                }
+            });
             measure();
         };
         observeDock();
-        const observer = new MutationObserver(observeDock);
+        const isChromeNode = (node: Node): boolean =>
+            node instanceof Element &&
+            (node.matches(CHROME_SELECTOR) ||
+                Boolean(node.closest(CHROME_SELECTOR)) ||
+                Boolean(node.querySelector(CHROME_SELECTOR)));
+        const observer = new MutationObserver((records) => {
+            const affectsChrome = records.some((record) => {
+                if (record.type === "attributes") {
+                    return isChromeNode(record.target);
+                }
+                return Array.from(record.addedNodes).some(isChromeNode) ||
+                    Array.from(record.removedNodes).some(isChromeNode);
+            });
+            if (affectsChrome) observeDock();
+        });
         observer.observe(document.body, {
             childList: true,
             subtree: true,
@@ -310,12 +338,12 @@ export function WindowFrame(
                 "data-auto-hide",
                 "data-ball-side",
                 "inert",
-                "style",
             ],
         });
         return () => {
             globalThis.removeEventListener("resize", measure);
             resizeObserver.disconnect();
+            ballStyleObserver.disconnect();
             observer.disconnect();
         };
     }, [id]);
@@ -466,15 +494,23 @@ export function WindowFrame(
     }, [operation, geometry, active, open, minimized, stack]);
 
     useEffect(() => {
-        const move = (event: globalThis.PointerEvent) => {
+        let pendingFrame = 0;
+        let pendingPoint:
+            | { pointerId: number; clientX: number; clientY: number }
+            | null = null;
+        const flushMove = () => {
+            pendingFrame = 0;
+            const next = pendingPoint;
+            pendingPoint = null;
             const current = drag.current;
             if (
-                !current || current.pointerId !== event.pointerId || !geometry
+                !next || !current || current.pointerId !== next.pointerId ||
+                !geometry
             ) {
                 return;
             }
-            const dx = event.clientX - current.x,
-                dy = event.clientY - current.y;
+            const dx = next.clientX - current.x;
+            const dy = next.clientY - current.y;
             if (!dx && !dy) return;
             setBounds(
                 current.direction === "move"
@@ -492,8 +528,28 @@ export function WindowFrame(
                     ),
             );
         };
+        const move = (event: globalThis.PointerEvent) => {
+            const current = drag.current;
+            if (
+                !current || current.pointerId !== event.pointerId || !geometry
+            ) {
+                return;
+            }
+            pendingPoint = {
+                pointerId: event.pointerId,
+                clientX: event.clientX,
+                clientY: event.clientY,
+            };
+            if (!pendingFrame) {
+                pendingFrame = requestAnimationFrame(flushMove);
+            }
+        };
         const end = (event: globalThis.PointerEvent) => {
             if (drag.current?.pointerId !== event.pointerId) return;
+            if (pendingFrame) {
+                cancelAnimationFrame(pendingFrame);
+                flushMove();
+            }
             drag.current = null;
             if (event.pointerType !== "touch" || !operation) return;
             const canceled = event.type === "pointercancel";
@@ -505,6 +561,7 @@ export function WindowFrame(
         globalThis.addEventListener("pointerup", end);
         globalThis.addEventListener("pointercancel", end);
         return () => {
+            if (pendingFrame) cancelAnimationFrame(pendingFrame);
             globalThis.removeEventListener("pointermove", move);
             globalThis.removeEventListener("pointerup", end);
             globalThis.removeEventListener("pointercancel", end);
@@ -576,9 +633,27 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    const style: CSSProperties | undefined = rect
-        ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
-        : undefined;
+    const visible = open && !minimized && Boolean(rect) &&
+        (Boolean(geometry?.wide) || active);
+    const presence = usePresence<HTMLElement>(visible);
+    const lastStackOrder = useRef(0);
+    if (stackOrder !== undefined) lastStackOrder.current = stackOrder;
+    const effectiveStackOrder = stackOrder ?? lastStackOrder.current;
+    const setFrameRef = (node: HTMLElement | null) => {
+        frame.current = node;
+        presence.ref.current = node;
+    };
+    const style:
+        | (CSSProperties & { "--window-stack-index"?: number })
+        | undefined = rect
+            ? {
+                left: rect.x,
+                top: rect.y,
+                width: rect.width,
+                height: rect.height,
+                "--window-stack-index": effectiveStackOrder,
+            }
+            : undefined;
     return (
         <>
             <div
@@ -587,17 +662,18 @@ export function WindowFrame(
                 aria-hidden="true"
             />
             <section
-                ref={frame}
+                ref={setFrameRef}
                 tabIndex={-1}
                 className="window-frame"
                 data-window-id={id}
                 data-active={active ? "true" : "false"}
+                data-ending-style={presence.ending ? "" : undefined}
+                inert={presence.ending || undefined}
                 {...backgroundLayer(inBackground)}
                 data-library={open ? libraryView : undefined}
-                hidden={!open || minimized || !rect ||
-                    (!geometry?.wide && !active)}
+                hidden={!presence.mounted}
                 style={style}
-                aria-hidden={active ? undefined : true}
+                aria-hidden={active && !presence.ending ? undefined : true}
                 aria-label={title}
                 onPointerDownCapture={(event) => {
                     if (active) return;
@@ -886,7 +962,7 @@ export function WindowFrame(
                     </div>
                 )}
                 <div ref={host} className="window-frame__content">
-                    {open ? children : null}
+                    {open || presence.ending ? children : null}
                 </div>
                 {geometry?.wide && !maximized &&
                     ([

@@ -189,3 +189,55 @@ Deno.test("documents/document-event-subscriptions: logout disposal and account s
     assertEquals(nextVersions, [8]);
     nextSession.dispose();
 });
+
+Deno.test("documents/document-event-subscriptions: scheduleConnect defers EventSource and cancels on early unsubscribe or dispose", () => {
+    const sources: FakeEventSource[] = [];
+    let pendingConnect: (() => void) | null = null;
+    let cancelCount = 0;
+    const subscriptions = createDocumentEventSubscriptions(
+        sourceFactory(sources),
+        {
+            scheduleConnect(connect) {
+                pendingConnect = connect;
+                return () => {
+                    cancelCount++;
+                    pendingConnect = null;
+                };
+            },
+        },
+    );
+
+    const received: number[] = [];
+    const unsub1 = subscriptions.subscribe("doc-1", (v) => received.push(v));
+    const unsub2 = subscriptions.subscribeAll(() => {});
+    // Deferred: not yet connected, scheduled only once.
+    assertEquals(sources.length, 0);
+    assertEquals(pendingConnect !== null, true);
+
+    // Unsubscribing all before connect fires cancels the scheduled connect.
+    unsub1();
+    assertEquals(cancelCount, 0);
+    unsub2();
+    assertEquals(cancelCount, 1);
+    assertEquals(sources.length, 0);
+
+    // Re-subscribing schedules again, and firing it opens the EventSource.
+    const unsub3 = subscriptions.subscribe("doc-1", (v) => received.push(v));
+    assertEquals(sources.length, 0);
+    pendingConnect!();
+    assertEquals(sources.length, 1);
+    sources[0].emit(
+        JSON.stringify({ documentId: "doc-1", version: 4, updatedAt: 1 }),
+    );
+    assertEquals(received, [4]);
+
+    unsub3();
+    assertEquals(sources[0].closed, true);
+
+    // Disposing while a connect is scheduled cancels it.
+    subscriptions.subscribe("doc-2", () => {});
+    assertEquals(pendingConnect !== null, true);
+    subscriptions.dispose();
+    assertEquals(cancelCount, 2);
+    assertEquals(sources.length, 1);
+});

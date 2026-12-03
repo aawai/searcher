@@ -280,12 +280,12 @@ export class PreferencesService {
     }
 
     async get(userId: string): Promise<PreferencesDto> {
-        const fallback = await this.getDefaults();
-        return await this.store.run(async (db) => {
+        const row = await this.store.run(async (db) => {
             const rows = await db.select().from(preferences)
                 .where(eq(preferences.userId, userId)).limit(1).all();
-            return rows[0] ? toDto(rows[0]) : fallback;
+            return rows[0] ?? null;
         });
+        return row ? toDto(row) : await this.getDefaults();
     }
 
     async update(

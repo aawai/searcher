@@ -370,16 +370,19 @@ export function LoadingState(
         density = "default",
         className,
         announce = true,
+        delay = true,
         ...props
     }: ComponentProps<"div"> & {
         density?: "default" | "compact";
         announce?: boolean;
+        delay?: boolean;
     },
 ) {
     return (
         <div
             className={cn("loading-state", className)}
             data-density={density}
+            data-delayed-reveal={delay ? "true" : undefined}
             role={announce ? "status" : "presentation"}
             aria-live={announce ? "polite" : "off"}
             {...props}

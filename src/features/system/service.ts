@@ -826,6 +826,8 @@ export class SystemService {
                         "数据还原失败，已自动回滚至还原前状态（备份快照已保留在服务器数据目录）",
                     );
                 } finally {
+                    this.#wallpaperService?.invalidateCache();
+                    this.#iconService?.invalidateCache();
                     for (const item of staged) {
                         await Deno.remove(item.stage, { recursive: true })
                             .catch(() => {});

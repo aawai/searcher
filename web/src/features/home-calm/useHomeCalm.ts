@@ -29,12 +29,14 @@ export function useCalmClock(unit: "minute" | "day"): Date {
 }
 
 const REFRESH_DEBOUNCE_MS = 1000;
+const VISIBILITY_REFRESH_COOLDOWN_MS = 30_000;
 
 /**
  * 继续 candidates for the signed-in owner. Re-read after note changes, when
- * the tab returns and when `refreshKey` changes (e.g. the workspace closed);
- * the previous candidates stay shown while a refresh is in flight. Failures
- * keep the line as it was: it is a convenience, not a status surface.
+ * the tab returns (with a 30s cooldown) and when `refreshKey` changes (e.g.
+ * the workspace closed); the previous candidates stay shown while a refresh is
+ * in flight. Failures keep the line as it was: it is a convenience, not a
+ * status surface.
  */
 export function useHomeContinue(
     { userId, enabled, events, refreshKey }: {
@@ -49,13 +51,17 @@ export function useHomeContinue(
     >(null);
     useEffect(() => {
         if (!userId || !enabled) return;
+        let active = true;
         let controller: AbortController | null = null;
         let debounce: ReturnType<typeof setTimeout> | undefined;
-        const load = () => {
+        let unsubscribe: (() => void) | null = null;
+        let lastLoadedAt = 0;
+        const load = (): Promise<void> => {
             controller?.abort();
             const current = new AbortController();
             controller = current;
-            api<HomeContinueDto>("/api/home/continue", {
+            lastLoadedAt = Date.now();
+            return api<HomeContinueDto>("/api/home/continue", {
                 signal: current.signal,
             }).then((data) => {
                 if (!current.signal.aborted) {
@@ -65,18 +71,28 @@ export function useHomeContinue(
         };
         const later = () => {
             clearTimeout(debounce);
-            debounce = setTimeout(load, REFRESH_DEBOUNCE_MS);
+            debounce = setTimeout(() => {
+                void load();
+            }, REFRESH_DEBOUNCE_MS);
         };
         const onVisible = () => {
-            if (document.visibilityState === "visible") load();
+            if (document.visibilityState !== "visible") return;
+            if (Date.now() - lastLoadedAt < VISIBILITY_REFRESH_COOLDOWN_MS) {
+                return;
+            }
+            void load();
         };
-        load();
-        const unsubscribe = events.subscribeAll(later);
+        void load().finally(() => {
+            if (active && !unsubscribe) {
+                unsubscribe = events.subscribeAll(later);
+            }
+        });
         document.addEventListener("visibilitychange", onVisible);
         return () => {
+            active = false;
             controller?.abort();
             clearTimeout(debounce);
-            unsubscribe();
+            unsubscribe?.();
             document.removeEventListener("visibilitychange", onVisible);
         };
     }, [userId, enabled, events, refreshKey]);

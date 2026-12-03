@@ -34,6 +34,7 @@ export class WebAppIconService {
     readonly #manifestPath: string;
     readonly #now: () => number;
     #lockTail: Promise<void> = Promise.resolve();
+    #manifestCache: Map<string, IconRecord> | null = null;
 
     constructor(
         storageDir?: string,
@@ -56,6 +57,10 @@ export class WebAppIconService {
 
     get storageDir(): string {
         return this.#storageDir;
+    }
+
+    invalidateCache(): void {
+        this.#manifestCache = null;
     }
 
     async #withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -104,6 +109,9 @@ export class WebAppIconService {
             }
         }
 
+        this.#manifestCache = new Map(
+            Array.from(map.entries(), ([k, v]) => [k, { ...v }]),
+        );
         return map;
     }
 
@@ -113,6 +121,9 @@ export class WebAppIconService {
         try {
             await Deno.writeTextFile(tmpPath, payload);
             await Deno.rename(tmpPath, this.#manifestPath);
+            this.#manifestCache = new Map(
+                records.map((r) => [r.id, { ...r }]),
+            );
         } catch (err) {
             await Deno.remove(tmpPath).catch(() => {});
             throw err;
@@ -201,10 +212,25 @@ export class WebAppIconService {
 
     /**
      * Gets icon binary by id.
+     * Cache hits for current-version icons bypass the write lock for concurrent file reads.
      */
     async getIcon(
         id: string,
     ): Promise<{ record: IconRecord; bytes: Uint8Array } | null> {
+        const cached = this.#manifestCache?.get(id);
+        if (
+            cached &&
+            cached.presentationVersion === CURRENT_PRESENTATION_VERSION
+        ) {
+            const fullPath = join(this.#storageDir, cached.relativePath);
+            try {
+                const bytes = await Deno.readFile(fullPath);
+                return { record: { ...cached }, bytes };
+            } catch {
+                return null;
+            }
+        }
+
         return await this.#withLock(async () => {
             const manifest = await this.#readManifest();
             const record = manifest.get(id);
@@ -236,7 +262,7 @@ export class WebAppIconService {
                         ).catch(() => {});
                     }
                 }
-                return { record, bytes };
+                return { record: { ...record }, bytes };
             } catch {
                 return null;
             }

@@ -1,5 +1,13 @@
-import { type CSSProperties, lazy, type ReactNode, Suspense } from "react";
+import {
+    type CSSProperties,
+    lazy,
+    type ReactNode,
+    Suspense,
+    useEffect,
+    useState,
+} from "react";
 import { cn } from "../../lib/utils.ts";
+import { usePresence } from "../ui/presence.ts";
 import {
     type BotanicalSpecies,
     normalizeBotanicalSpecies,
@@ -35,21 +43,25 @@ export interface WallpaperSurfaceProps {
     children?: ReactNode;
 }
 
-export function formatWallpaperCss(source: string | null | undefined): string {
-    if (!source || typeof source !== "string") return "none";
+function extractWallpaperUrl(
+    source: string | null | undefined,
+): string | null {
+    if (!source || typeof source !== "string") return null;
     const trimmed = source.trim();
-    if (!trimmed) return "none";
+    if (!trimmed) return null;
     if (trimmed.startsWith("data:")) {
         return /^data:image\/(?:png|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/
                 .test(trimmed)
-            ? `url(${JSON.stringify(trimmed)})`
-            : "none";
+            ? trimmed
+            : null;
     }
-    const parsed = typeof source === "string"
-        ? parseWallpaperSource(source)
-        : null;
-    if (!parsed) return "none";
-    return `url(${JSON.stringify(parsed.value)})`;
+    const parsed = parseWallpaperSource(source);
+    return parsed ? parsed.value : null;
+}
+
+export function formatWallpaperCss(source: string | null | undefined): string {
+    const url = extractWallpaperUrl(source);
+    return url ? `url(${JSON.stringify(url)})` : "none";
 }
 
 export function WallpaperSurface({
@@ -73,8 +85,79 @@ export function WallpaperSurface({
         ? (normalizeBotanicalSpecies(botanicalScene) ??
             parseBotanicalSceneSource(source))
         : null;
-    const wallpaperCss = formatWallpaperCss(source);
+    const wallpaperUrl = extractWallpaperUrl(source);
+    const wallpaperCss = wallpaperUrl
+        ? `url(${JSON.stringify(wallpaperUrl)})`
+        : "none";
     const hasImage = wallpaperCss !== "none" && mode !== "canvas";
+    const [displayedCss, setDisplayedCss] = useState<string>(() =>
+        hasImage ? wallpaperCss : "none"
+    );
+    const [previousCss, setPreviousCss] = useState<string>("none");
+
+    useEffect(() => {
+        if (!hasImage || !wallpaperUrl) {
+            setPreviousCss("none");
+            return;
+        }
+        if (displayedCss === wallpaperCss) return;
+        let cancelled = false;
+        const commit = () => {
+            if (cancelled) return;
+            setDisplayedCss((current) => {
+                if (current !== "none" && current !== wallpaperCss) {
+                    setPreviousCss(current);
+                }
+                return wallpaperCss;
+            });
+        };
+        if (typeof window === "undefined" || typeof Image === "undefined") {
+            commit();
+            return;
+        }
+        const img = new Image();
+        img.decoding = "async";
+        img.src = wallpaperUrl;
+        if (img.complete && img.naturalWidth > 0) {
+            if (typeof img.decode === "function") {
+                void img.decode().then(commit, commit);
+            } else {
+                commit();
+            }
+        } else {
+            img.onload = () => {
+                if (typeof img.decode === "function") {
+                    void img.decode().then(commit, commit);
+                } else {
+                    commit();
+                }
+            };
+            img.onerror = commit;
+        }
+        return () => {
+            cancelled = true;
+            img.onload = null;
+            img.onerror = null;
+        };
+    }, [hasImage, wallpaperUrl, wallpaperCss, displayedCss]);
+
+    useEffect(() => {
+        if (previousCss === "none") return;
+        const timer = globalThis.setTimeout(() => {
+            setPreviousCss("none");
+        }, 320);
+        return () => globalThis.clearTimeout(timer);
+    }, [previousCss, displayedCss]);
+
+    const imagePresence = usePresence<HTMLDivElement>(
+        hasImage && displayedCss !== "none",
+    );
+    useEffect(() => {
+        if (!hasImage && !imagePresence.mounted && displayedCss !== "none") {
+            setDisplayedCss("none");
+        }
+    }, [hasImage, imagePresence.mounted, displayedCss]);
+
     const substrate = hasImage ? "image" : "canvas";
     const effectiveMode = !hasImage
         ? "canvas"
@@ -105,16 +188,28 @@ export function WallpaperSurface({
             data-testid={testId}
             style={{
                 ...style,
-                "--wallpaper-image": hasImage ? wallpaperCss : "none",
+                "--wallpaper-image": imagePresence.mounted
+                    ? displayedCss
+                    : "none",
+                "--wallpaper-previous-image": previousCss,
                 "--wallpaper-position": `${focal.focalX * 100}% ${
                     focal.focalY * 100
                 }%`,
             } as CSSProperties}
             aria-hidden={!children}
         >
-            {hasImage && (
+            {previousCss !== "none" && imagePresence.mounted && (
                 <div
+                    className="wallpaper-surface__image wallpaper-surface__image--previous"
+                    aria-hidden="true"
+                />
+            )}
+            {imagePresence.mounted && (
+                <div
+                    key={displayedCss}
+                    ref={imagePresence.ref}
                     className="wallpaper-surface__image"
+                    data-ending-style={imagePresence.ending ? "" : undefined}
                     data-testid={testId ? `${testId}-image` : undefined}
                 />
             )}

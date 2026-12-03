@@ -13,6 +13,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsDto = {
 export class SystemSettingsStore {
     readonly #configPath: string;
     #current: SystemSettingsDto;
+    #loaded: boolean;
     #lockTail: Promise<void> = Promise.resolve();
 
     constructor(configPath?: string) {
@@ -31,6 +32,7 @@ export class SystemSettingsStore {
             }
         }
         this.#current = { ...DEFAULT_SYSTEM_SETTINGS };
+        this.#loaded = this.#configPath === ":memory:";
     }
 
     async #withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -46,40 +48,13 @@ export class SystemSettingsStore {
     }
 
     async get(): Promise<SystemSettingsDto> {
+        if (this.#loaded) {
+            return { ...this.#current };
+        }
         return await this.#withLock(async () => {
-            if (this.#configPath === ":memory:") {
-                return { ...this.#current };
-            }
-            try {
-                const text = await Deno.readTextFile(this.#configPath);
-                const parsed = JSON.parse(text) as Partial<SystemSettingsDto>;
-                this.#current = {
-                    auditRetentionDays:
-                        typeof parsed.auditRetentionDays === "number" &&
-                            parsed.auditRetentionDays >= 1 &&
-                            parsed.auditRetentionDays <= 3650
-                            ? Math.floor(parsed.auditRetentionDays)
-                            : DEFAULT_SYSTEM_SETTINGS.auditRetentionDays,
-                    allowRegistration:
-                        typeof parsed.allowRegistration === "boolean"
-                            ? parsed.allowRegistration
-                            : DEFAULT_SYSTEM_SETTINGS.allowRegistration,
-                    defaultEngine: parsed.defaultEngine &&
-                            ["google", "bing", "baidu", "duckduckgo"].includes(
-                                parsed.defaultEngine,
-                            )
-                        ? parsed.defaultEngine
-                        : DEFAULT_SYSTEM_SETTINGS.defaultEngine,
-                    defaultTheme: isThemeId(parsed.defaultTheme)
-                        ? parsed.defaultTheme
-                        : DEFAULT_SYSTEM_SETTINGS.defaultTheme,
-                    defaultSearchTarget: parsed.defaultSearchTarget &&
-                            ["same", "new"].includes(parsed.defaultSearchTarget)
-                        ? parsed.defaultSearchTarget
-                        : DEFAULT_SYSTEM_SETTINGS.defaultSearchTarget,
-                };
-            } catch {
-                // Return default / current in-memory if file does not exist or in memory
+            if (!this.#loaded) {
+                this.#current = await this.#readUnsafe();
+                this.#loaded = true;
             }
             return { ...this.#current };
         });
@@ -89,7 +64,11 @@ export class SystemSettingsStore {
         patch: Partial<SystemSettingsDto>,
     ): Promise<SystemSettingsDto> {
         return await this.#withLock(async () => {
-            const current = await this.#readUnsafe();
+            if (!this.#loaded) {
+                this.#current = await this.#readUnsafe();
+                this.#loaded = true;
+            }
+            const current = this.#current;
             const next: SystemSettingsDto = {
                 auditRetentionDays:
                     typeof patch.auditRetentionDays === "number" &&
@@ -117,6 +96,7 @@ export class SystemSettingsStore {
 
             await this.#writeUnsafe(next);
             this.#current = next;
+            this.#loaded = true;
             return { ...next };
         });
     }

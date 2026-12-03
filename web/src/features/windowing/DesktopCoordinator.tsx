@@ -65,11 +65,17 @@ const TrashContent = lazy(() =>
         default: module.TrashContent,
     }))
 );
+const loadAskPage = () => import("../../app/AskPage.tsx");
 const AskContent = lazy(() =>
-    import("../../app/AskPage.tsx").then((module) => ({
+    loadAskPage().then((module) => ({
         default: module.AskContent,
     }))
 );
+
+/** Warms the AskPage chunk before the user opens the AI window for the first time. */
+export function preloadAskWindow(): void {
+    void loadAskPage().catch(() => {});
+}
 
 const WINDOW_IDS: readonly WindowId[] = [
     "apps",
@@ -91,6 +97,7 @@ type DesktopFocus = "opener" | null;
 interface StageValue {
     host: PageHost;
     aiModels: AppOutletContext["aiModels"];
+    aiModelsLoaded?: boolean;
     state: WindowState;
     manager: WindowManager;
     widths: Record<WindowId, number>;
@@ -103,8 +110,9 @@ const StageContext = createContext<StageValue | null>(null);
 
 /** A session owns one desktop and one instance of each window. */
 export function DesktopCoordinator(
-    { aiModels, children }: {
+    { aiModels, aiModelsLoaded, children }: {
         aiModels: AppOutletContext["aiModels"];
+        aiModelsLoaded?: boolean;
         children: ReactNode;
     },
 ) {
@@ -124,15 +132,20 @@ export function DesktopCoordinator(
         );
     }
     return (
-        <WindowSession key={epoch.current.value} aiModels={aiModels}>
+        <WindowSession
+            key={epoch.current.value}
+            aiModels={aiModels}
+            aiModelsLoaded={aiModelsLoaded}
+        >
             {children}
         </WindowSession>
     );
 }
 
 function WindowSession(
-    { aiModels, children }: {
+    { aiModels, aiModelsLoaded, children }: {
         aiModels: AppOutletContext["aiModels"];
+        aiModelsLoaded?: boolean;
         children: ReactNode;
     },
 ) {
@@ -391,6 +404,7 @@ function WindowSession(
                 value={{
                     host,
                     aiModels,
+                    aiModelsLoaded,
                     state,
                     manager,
                     widths,
@@ -415,6 +429,7 @@ function ActiveDesktopStage(
     {
         host,
         aiModels,
+        aiModelsLoaded,
         state,
         manager,
         widths,
@@ -467,10 +482,6 @@ function ActiveDesktopStage(
             ];
         }),
     ) as LibraryWindows;
-    const order = [...WINDOW_IDS].sort((a, b) =>
-        state.windows.findIndex((window) => window.id === a) -
-        state.windows.findIndex((window) => window.id === b)
-    );
     return (
         <>
             <div
@@ -493,10 +504,13 @@ function ActiveDesktopStage(
                 />
             </div>
             <div hidden={!visible}>
-                {order.map((id) => {
-                    const record = state.windows.find((window) =>
+                {WINDOW_IDS.map((id) => {
+                    const stackIndex = state.windows.findIndex((window) =>
                         window.id === id
                     );
+                    const record = stackIndex >= 0
+                        ? state.windows[stackIndex]
+                        : undefined;
                     const active = visible && currentId === id &&
                         record?.status === "visible";
                     const localHost: PageHost = {
@@ -516,6 +530,9 @@ function ActiveDesktopStage(
                             open={Boolean(record)}
                             minimized={record?.status === "minimized"}
                             active={Boolean(active)}
+                            stackOrder={stackIndex >= 0
+                                ? stackIndex
+                                : undefined}
                             anchorTo={id === "apps" ? "apps" : undefined}
                             onActivate={() => manager.activate(id)}
                             onMinimize={() => manager.minimize(id)}
@@ -556,6 +573,8 @@ function ActiveDesktopStage(
                                                             localHost.location
                                                                 .pathname,
                                                         ) ?? undefined}
+                                                        aiModels={aiModels}
+                                                        aiModelsLoaded={aiModelsLoaded}
                                                     />
                                                 )
                                                 : (

@@ -19,34 +19,71 @@ export function hasUsableModel(models: readonly AiModelDto[]): boolean {
 }
 
 const NO_MODELS: AiModelDto[] = [];
+const AI_MODELS_CHANGED_EVENT = "searcher:ai-models-changed";
+
+/** Signals that AI providers or models were modified and subscribers should reload. */
+export function notifyAiModelsChanged(): void {
+    globalThis.dispatchEvent(new CustomEvent(AI_MODELS_CHANGED_EVENT));
+}
+
+export interface AiModelsState {
+    models: AiModelDto[];
+    loaded: boolean;
+}
 
 /**
  * The models behind every AI entry point (问 AI row, Alt+Enter, /ai, the home
  * answer card, the top-bar link). Guests and accounts without a usable model
  * get none, so none of those entry points exist; a failed lookup hides them.
- * `refreshKey` re-reads the list, e.g. after the user configured a model.
+ * Refreshes only when auth/account changes or `notifyAiModelsChanged()` fires.
  */
-export function useAiModels(
+export function useAiModelsState(
     signedIn: boolean,
-    refreshKey?: string,
-): AiModelDto[] {
+    accountKey?: string,
+): AiModelsState {
     const [models, setModels] = useState<AiModelDto[]>(NO_MODELS);
+    const [loaded, setLoaded] = useState<boolean>(!signedIn);
+    const [revision, setRevision] = useState(0);
+
+    useEffect(() => {
+        if (!signedIn) return;
+        const onChanged = () => setRevision((v) => v + 1);
+        globalThis.addEventListener(AI_MODELS_CHANGED_EVENT, onChanged);
+        return () =>
+            globalThis.removeEventListener(AI_MODELS_CHANGED_EVENT, onChanged);
+    }, [signedIn]);
+
     useEffect(() => {
         if (!signedIn) {
             setModels(NO_MODELS);
+            setLoaded(true);
             return;
         }
         let alive = true;
         api<AiModelDto[]>("/api/ai/models")
             .then((all) => {
-                if (alive) setModels(usableModels(all));
+                if (alive) {
+                    setModels(usableModels(all));
+                    setLoaded(true);
+                }
             })
             .catch(() => {
-                if (alive) setModels(NO_MODELS);
+                if (alive) {
+                    setModels(NO_MODELS);
+                    setLoaded(true);
+                }
             });
         return () => {
             alive = false;
         };
-    }, [signedIn, refreshKey]);
-    return models;
+    }, [signedIn, accountKey, revision]);
+
+    return { models, loaded };
+}
+
+export function useAiModels(
+    signedIn: boolean,
+    accountKey?: string,
+): AiModelDto[] {
+    return useAiModelsState(signedIn, accountKey).models;
 }

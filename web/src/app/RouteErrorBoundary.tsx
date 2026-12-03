@@ -105,6 +105,7 @@ export function RouteLoadingFallback() {
         <div
             role="status"
             aria-busy="true"
+            className="route-loading-fallback"
             data-testid="route-loading-fallback"
         >
             <LoadingState announce={false}>正在加载页面…</LoadingState>

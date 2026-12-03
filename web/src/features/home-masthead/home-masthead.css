@@ -1647,11 +1647,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
     .home-masthead__sheet {
-        transition: height var(--motion-panel) var(--ease-out-expo),
+        transition: transform var(--motion-panel) var(--ease-out-expo),
             opacity var(--motion-panel) var(--ease-out-expo),
             background-color var(--motion-base) var(--ease-standard),
-            box-shadow var(--motion-base) var(--ease-standard),
-            border-radius var(--motion-panel) var(--ease-out-expo);
+            box-shadow var(--motion-base) var(--ease-standard);
     }
 
     .home-masthead__sheet .home-masthead__content > * {

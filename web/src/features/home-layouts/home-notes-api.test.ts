@@ -37,51 +37,96 @@ function jsonResponse(data: unknown): Response {
     });
 }
 
-Deno.test("home-notes-api: sorts pinned home notes and skips unpinned notes", async () => {
+Deno.test("home-notes-api: uses includeBody=1 and avoids N+1 document fetches when body & version are present", async () => {
     const originalFetch = globalThis.fetch;
-    const noteA: DocumentDto = {
-        ...summary("a", { homeSortOrder: 2 }),
-        body: "# Body A",
-        version: 3,
-    };
-    const noteB: DocumentDto = {
-        ...summary("b", { homeSortOrder: 1 }),
-        body: "# Body B",
-        version: 5,
-    };
-    const unpinned: DocumentDto = {
-        ...summary("c", { isHomeFixed: false }),
-        body: "ignored",
-        version: 1,
-    };
+    const requestedUrls: string[] = [];
 
     globalThis.fetch = (input: RequestInfo | URL) => {
         const url = String(input);
+        requestedUrls.push(url);
         if (url.startsWith("/api/documents?")) {
+            const noteA: DocumentDto = {
+                ...summary("a", { homeSortOrder: 2 }),
+                body: "# Body A",
+                version: 3,
+            };
+            const noteB: DocumentDto = {
+                ...summary("b", { homeSortOrder: 1 }),
+                body: "# Body B",
+                version: 5,
+            };
+            const unpinned: DocumentDto = {
+                ...summary("c", { isHomeFixed: false }),
+                body: "ignored",
+                version: 1,
+            };
             return Promise.resolve(
                 jsonResponse({
-                    items: [summary("a"), summary("b"), summary("c")],
+                    items: [noteA, noteB, unpinned],
                     nextCursor: null,
                 }),
             );
         }
-        if (url === "/api/documents/a") {
-            return Promise.resolve(jsonResponse(noteA));
+        throw new Error(`Unexpected extra request: ${url}`);
+    };
+
+    try {
+        const notes = await fetchHomeNotes();
+        assertEquals(requestedUrls, [
+            "/api/documents?scope=home&limit=100&includeBody=1",
+        ]);
+        assertEquals(notes.map((n) => n.id), ["b", "a"]);
+        assertEquals(notes[0].body, "# Body B");
+        assertEquals(notes[0].version, 5);
+        assertEquals(notes[1].body, "# Body A");
+        assertEquals(notes[1].version, 3);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+Deno.test("home-notes-api: falls back to single document fetch only for items missing body or version", async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = (input: RequestInfo | URL) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.startsWith("/api/documents?")) {
+            const full: DocumentDto = {
+                ...summary("full", { homeSortOrder: 0 }),
+                body: "inline body",
+                version: 2,
+            };
+            const legacy = summary("legacy", { homeSortOrder: 1 });
+            return Promise.resolve(
+                jsonResponse({ items: [full, legacy], nextCursor: null }),
+            );
         }
-        if (url === "/api/documents/b") {
-            return Promise.resolve(jsonResponse(noteB));
-        }
-        if (url === "/api/documents/c") {
-            return Promise.resolve(jsonResponse(unpinned));
+        if (url === "/api/documents/legacy") {
+            const fetched: DocumentDto = {
+                ...summary("legacy", { homeSortOrder: 1 }),
+                body: "fallback body",
+                version: 7,
+            };
+            return Promise.resolve(jsonResponse(fetched));
         }
         throw new Error(`Unexpected request: ${url}`);
     };
 
     try {
         const notes = await fetchHomeNotes();
-        assertEquals(notes.map((n) => n.id), ["b", "a"]);
-        assertEquals(notes[0].body, "# Body B");
-        assertEquals(notes[1].body, "# Body A");
+        assertEquals(requestedUrls, [
+            "/api/documents?scope=home&limit=100&includeBody=1",
+            "/api/documents/legacy",
+        ]);
+        assertEquals(
+            notes.map((n) => ({ id: n.id, body: n.body, version: n.version })),
+            [
+                { id: "full", body: "inline body", version: 2 },
+                { id: "legacy", body: "fallback body", version: 7 },
+            ],
+        );
     } finally {
         globalThis.fetch = originalFetch;
     }

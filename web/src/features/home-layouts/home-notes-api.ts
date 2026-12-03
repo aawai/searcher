@@ -1,7 +1,6 @@
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
     type DocumentDto,
-    type DocumentPageDto,
     type DocumentSummaryDto,
     type HomeOrderDto,
     type UpdateDocumentInput,
@@ -15,20 +14,37 @@ import {
 import { type HomeNoteItem, sortNotes } from "./home-notes.ts";
 const DOCUMENTS = "/api/documents";
 
+type HomeSummaryItem = DocumentSummaryDto & {
+    body?: unknown;
+    version?: unknown;
+};
+
+interface HomeDocumentPageDto {
+    items: HomeSummaryItem[];
+    nextCursor: string | null;
+}
+
+function isFullHomeNote(item: HomeSummaryItem): item is DocumentDto {
+    return typeof item.body === "string" &&
+        typeof item.version === "number" &&
+        Number.isFinite(item.version);
+}
+
 function documentPath(id: string, suffix = ""): string {
     return `${DOCUMENTS}/${encodeURIComponent(id)}${suffix}`;
 }
 
-async function fetchHomeSummaries(): Promise<DocumentSummaryDto[]> {
-    const items: DocumentSummaryDto[] = [];
+async function fetchHomeSummaries(): Promise<HomeSummaryItem[]> {
+    const items: HomeSummaryItem[] = [];
     let cursor: string | null = null;
     do {
         const query = new URLSearchParams({
             scope: "home",
             limit: String(DOCUMENT_PAGE_MAX_LIMIT),
+            includeBody: "1",
         });
         if (cursor) query.set("cursor", cursor);
-        const page = await api<DocumentPageDto>(`${DOCUMENTS}?${query}`);
+        const page = await api<HomeDocumentPageDto>(`${DOCUMENTS}?${query}`);
         items.push(...page.items);
         cursor = page.nextCursor;
     } while (cursor);
@@ -60,7 +76,12 @@ export async function fetchHomeNotes(
 ): Promise<HomeNoteItem[]> {
     const summaries = await fetchHomeSummaries();
     const notes = await Promise.all(
-        summaries.map((summary) => fetchHomeNote(summary.id)),
+        summaries.map((summary) => {
+            if (isFullHomeNote(summary)) {
+                return Promise.resolve(summary.isHomeFixed ? summary : null);
+            }
+            return fetchHomeNote(summary.id);
+        }),
     );
     const sorted = sortNotes(
         notes.filter((note): note is HomeNoteItem => note !== null),

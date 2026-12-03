@@ -118,7 +118,6 @@
     background: var(--surface);
     transition:
         transform var(--motion-base) var(--ease-out-expo),
-        margin-block var(--motion-base) var(--ease-out-expo),
         border-radius var(--motion-base) var(--ease-out-expo),
         box-shadow var(--motion-base) var(--ease-out-expo);
 }

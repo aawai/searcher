@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { createBodyLimitMiddleware } from "@internal/hono/body-policy.ts";
 import { serveStatic } from "hono/deno";
+import { bufferToHex } from "@internal/tool/encoding.ts";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import { loggerMiddleware } from "@internal/hono/middleware/logger.ts";
@@ -36,6 +38,55 @@ import type { Context } from "hono";
 const frontend = new URL("../web/dist/", import.meta.url);
 const frontendPath = decodeURIComponent(frontend.pathname);
 const staticNotFound = (c: Context) => c.text("Not Found", 404);
+
+const PRECOMPRESSED_EXT_RE =
+    /\.(?:png|jpe?g|webp|avif|gif|ico|woff2?|zip|gz|br|mp4|webm|mp3|ogg|pdf)$/i;
+
+function shouldSkipCompression(path: string): boolean {
+    if (
+        path === "/api/documents/events" ||
+        path === "/api/ai/chat/stream" ||
+        path === "/api/system/backup" ||
+        path.startsWith("/api/wallpaper/") ||
+        path.startsWith("/api/webapp-icons/") ||
+        path.startsWith("/api/avatar/") ||
+        path.startsWith("/api/avatars/") ||
+        path.startsWith("/api/ai/blobs/")
+    ) {
+        return true;
+    }
+    if (
+        path.startsWith("/api/documents/") &&
+        path.includes("/assets/")
+    ) {
+        return true;
+    }
+    return PRECOMPRESSED_EXT_RE.test(path);
+}
+
+function matchesIfNoneMatch(
+    ifNoneMatch: string | undefined,
+    etag: string,
+): boolean {
+    if (!ifNoneMatch) return false;
+    const trimmed = ifNoneMatch.trim();
+    if (trimmed === "*") return true;
+    for (const part of trimmed.split(",")) {
+        const candidate = part.trim();
+        if (candidate === etag || candidate === `W/${etag}`) {
+            return true;
+        }
+    }
+    return false;
+}
+
+async function computeSha256Etag(content: string): Promise<string> {
+    const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(content),
+    );
+    return `"${bufferToHex(digest)}"`;
+}
 
 async function computeInlineScriptHashes(
     indexHtmlPath: string,
@@ -158,6 +209,14 @@ export function createApp(
             );
         }
     });
+    const compressMiddleware = compress();
+    app.use("*", async (c, next) => {
+        if (shouldSkipCompression(c.req.path)) {
+            await next();
+            return;
+        }
+        return await compressMiddleware(c, next);
+    });
     app.use("/api/*", createBodyLimitMiddleware());
     app.use("/api/*", createApiSecurityMiddleware({ origin: deps.origin }));
 
@@ -219,13 +278,36 @@ export function createApp(
     }
     app.all(PWA_ICONS_PATH, staticNotFound);
 
+    let cachedIndexHtml: Promise<{ html: string; etag: string }> | null = null;
+    const loadIndexHtml = (): Promise<{ html: string; etag: string }> => {
+        const readAndHash = async () => {
+            const html = await Deno.readTextFile(`${staticRoot}/index.html`);
+            const etag = await computeSha256Etag(html);
+            return { html, etag };
+        };
+        if (Deno.env.get("NODE_ENV") !== "production") {
+            return readAndHash();
+        }
+        if (!cachedIndexHtml) {
+            cachedIndexHtml = readAndHash().catch((error) => {
+                cachedIndexHtml = null;
+                throw error;
+            });
+        }
+        return cachedIndexHtml;
+    };
+
     app.on(["GET", "HEAD"], "*", async (c) => {
         const path = c.req.path;
         if (path === "/api" || path.startsWith("/api/")) {
             return notFoundResponse(c);
         }
-        const html = await Deno.readTextFile(`${staticRoot}/index.html`);
+        const { html, etag } = await loadIndexHtml();
+        c.header("ETag", etag);
         c.header("Cache-Control", "no-cache");
+        if (matchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
+            return c.body(null, 304);
+        }
         return c.html(html);
     });
     return app;

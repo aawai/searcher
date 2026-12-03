@@ -33,6 +33,7 @@ interface ConversationWorkspaceProps {
     allMessages: AiMessageDto[];
     isStreaming: boolean;
     models: AiModelDto[];
+    modelsLoaded?: boolean;
     modelOptions: ModelOption[];
     selectedModelId: string | null;
     onSelectModel: (id: string) => void;
@@ -71,6 +72,7 @@ export function ConversationWorkspace({
     allMessages,
     isStreaming,
     models,
+    modelsLoaded = true,
     modelOptions,
     selectedModelId,
     onSelectModel,
@@ -204,6 +206,7 @@ export function ConversationWorkspace({
                     terminalMessageStatus={latestAssistantMessage?.status ??
                         null}
                     models={models}
+                    modelsLoaded={modelsLoaded}
                     modelOptions={modelOptions}
                     selectedModelId={selectedModelId}
                     onSelectModel={onSelectModel}

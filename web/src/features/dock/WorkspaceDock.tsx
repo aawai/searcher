@@ -105,6 +105,7 @@ import {
 import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import type { ExtendedWebApp } from "../app-library/library-types.ts";
 import { useWindowManager } from "../windowing/window-context.tsx";
+import { preloadAskWindow } from "../windowing/DesktopCoordinator.tsx";
 import { DOCK_SYSTEM_ITEMS } from "./DockOrderList.tsx";
 import { useDock } from "./DockProvider.tsx";
 import "./dock.css";
@@ -205,6 +206,10 @@ function SortableSystemItem({
                         data-window-status={windowStatus}
                         aria-current={isActive ? "page" : undefined}
                         aria-label={windowStatus ? tooltipText : label}
+                        onPointerEnter={id === "ai"
+                            ? preloadAskWindow
+                            : undefined}
+                        onFocus={id === "ai" ? preloadAskWindow : undefined}
                         onClick={onClick}
                         onContextMenu={onContextMenu}
                     >

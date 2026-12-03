@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 import {
+    pickDefaultModelId,
     shouldUseVisualViewportHeight,
     splitHighlightSegments,
 } from "./ask-ui-helpers.ts";
@@ -54,5 +55,23 @@ Deno.test("shouldUseVisualViewportHeight disables inline maxHeight for desktop f
             innerHeight: 900,
         }),
         true,
+    );
+});
+
+Deno.test("pickDefaultModelId picks default model, falls back to first, or returns null when empty", () => {
+    assertEquals(pickDefaultModelId([]), null);
+    assertEquals(
+        pickDefaultModelId([
+            { id: "m1", isDefault: false },
+            { id: "m2", isDefault: true },
+        ]),
+        "m2",
+    );
+    assertEquals(
+        pickDefaultModelId([
+            { id: "m1", isDefault: false },
+            { id: "m2", isDefault: false },
+        ]),
+        "m1",
     );
 });

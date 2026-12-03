@@ -42,6 +42,7 @@ import { CommandPalette } from "./features/command-palette/CommandPalette.tsx";
 import {
     DesktopCoordinator,
     DesktopStage,
+    preloadAskWindow,
 } from "./features/windowing/DesktopCoordinator.tsx";
 import { useWindowManager } from "./features/windowing/window-context.tsx";
 import { windowForLocation } from "./features/windowing/window-state.ts";
@@ -51,7 +52,7 @@ import {
 } from "./app/navigation-guards.tsx";
 import { hasUnsyncedDocumentDrafts } from "./features/documents/local-drafts.ts";
 import type { AppOutletContext } from "./app/outlet-context.ts";
-import { useAiModels } from "./features/omnibox/useAiModels.ts";
+import { useAiModelsState } from "./features/omnibox/useAiModels.ts";
 import {
     RouteErrorBoundary,
     RouteLoadingFallback,
@@ -193,6 +194,8 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                             ? "topbar-link topbar-link--active"
                             : "topbar-link"}
                         aria-label="AI 问答"
+                        onPointerEnter={preloadAskWindow}
+                        onFocus={preloadAskWindow}
                         onClick={(event) => {
                             if (!windowManager) return;
                             event.preventDefault();
@@ -255,11 +258,12 @@ function Layout() {
         }
         wasOnline.current = online;
     }, [online, connectionError, retryConnection]);
-    // Authentication pages hide the retained desktop without clearing its models.
-    const modelSection = useRef(location.pathname.split("/")[1]);
-    if (!isAuthPage) modelSection.current = location.pathname.split("/")[1];
-    const aiModels = useAiModels(Boolean(user), modelSection.current);
-    const outletContext: AppOutletContext = { aiModels };
+    // Reloads only on auth/account changes or explicit AI settings mutations.
+    const { models: aiModels, loaded: aiModelsLoaded } = useAiModelsState(
+        Boolean(user),
+        user?.id ?? "",
+    );
+    const outletContext: AppOutletContext = { aiModels, aiModelsLoaded };
     const requestDestructiveAction = useDestructiveAction();
     const [error, setError] = useState("");
     const [logoutSession, setLogoutSession] = useState<
@@ -338,7 +342,7 @@ function Layout() {
         })
         : undefined;
     return (
-        <DesktopCoordinator aiModels={aiModels}>
+        <DesktopCoordinator aiModels={aiModels} aiModelsLoaded={aiModelsLoaded}>
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}

@@ -9,7 +9,7 @@ export interface WindowRecord {
 }
 
 export interface WindowState {
-    /** Least recently used first; DOM order also determines stacking. */
+    /** Least recently used first; index determines window stacking order. */
     windows: WindowRecord[];
     activeId: WindowId | null;
 }

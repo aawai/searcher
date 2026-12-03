@@ -1250,8 +1250,18 @@ export class DocumentsService {
 
     async list(
         userId: string,
+        input: DocumentListInput & { includeBody: true },
+    ): Promise<{ items: DocumentDto[]; nextCursor: string | null }>;
+    async list(
+        userId: string,
+        input?: DocumentListInput,
+    ): Promise<DocumentPageDto>;
+    async list(
+        userId: string,
         input: DocumentListInput = {},
-    ): Promise<DocumentPageDto> {
+    ): Promise<
+        DocumentPageDto | { items: DocumentDto[]; nextCursor: string | null }
+    > {
         const limit = this.validateLimit(input.limit);
         const scope = input.scope ?? { type: "all" };
         if (scope.type === "tag") {
@@ -1261,6 +1271,7 @@ export class DocumentsService {
             });
         }
         const scopeKey = scopeToKey(scope);
+        const includeBody = Boolean(input.includeBody);
 
         let cursorPayload: ListCursorPayload | null = null;
         if (input.cursor) {
@@ -1385,6 +1396,11 @@ export class DocumentsService {
                 }
             }
 
+            const bodyProjection = includeBody ? documents.currentBody : sql<
+                string
+            >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
+                .as("body_preview");
+
             const query = db
                 .select({
                     id: documents.id,
@@ -1397,12 +1413,8 @@ export class DocumentsService {
                     sortOrder: documents.sortOrder,
                     createdAt: documents.createdAt,
                     updatedAt: documents.updatedAt,
-                    bodyPreview: sql<
-                        string
-                    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN ${documents.currentBody} ELSE substr(${documents.currentBody}, 1, 300) END`
-                        .as(
-                            "body_preview",
-                        ),
+                    bodyPreview: bodyProjection,
+                    currentVersion: documents.currentVersion,
                 })
                 .from(documents)
                 .leftJoin(
@@ -1458,6 +1470,17 @@ export class DocumentsService {
                     },
                 };
                 nextCursor = encodeCursor(nextPayload);
+            }
+
+            if (includeBody) {
+                return {
+                    items: items.map((r): DocumentDto => ({
+                        ...this.toSummaryDto(r),
+                        body: r.bodyPreview,
+                        version: r.currentVersion,
+                    })),
+                    nextCursor,
+                };
             }
 
             return {
@@ -1523,7 +1546,7 @@ export class DocumentsService {
                     updatedAt: documents.updatedAt,
                     bodyPreview: sql<
                         string
-                    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN ${documents.currentBody} ELSE substr(${documents.currentBody}, 1, 300) END`
+                    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
                         .as(
                             "body_preview",
                         ),
@@ -1639,7 +1662,7 @@ export class DocumentsService {
                     d.home_sort_order,
                     d.created_at,
                     d.updated_at,
-                    CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN d.current_body ELSE substr(d.current_body, 1, 300) END AS body_preview,
+                    CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(d.current_body, 1, 4096) ELSE substr(d.current_body, 1, 300) END AS body_preview,
                     nb.name AS notebook_name,
                     ${rankExpr} AS rank
                 ${sourceSql}

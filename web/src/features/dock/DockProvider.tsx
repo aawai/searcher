@@ -66,12 +66,27 @@ export function useDock(): DockContextValue {
     return ctx;
 }
 
+const FOCUS_REFRESH_COOLDOWN_MS = 30_000;
+
 export interface DockSessionProps {
     userId: string | null;
+    loadPreferences?: (
+        options?: { force?: boolean },
+    ) => Promise<PreferencesDto | null>;
+    updatePreferencesCache?: (prefs: PreferencesDto) => void;
+    loadWebApps?: (options?: { force?: boolean }) => Promise<ExtendedWebApp[]>;
     children: ReactNode;
 }
 
-export function DockProviderSession({ userId, children }: DockSessionProps) {
+export function DockProviderSession(
+    {
+        userId,
+        loadPreferences,
+        updatePreferencesCache,
+        loadWebApps,
+        children,
+    }: DockSessionProps,
+) {
     const ownerRef = useRef<string | null>(userId);
     ownerRef.current = userId;
     const sessionRef = useRef(0);
@@ -102,6 +117,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
     const pendingMutationsRef = useRef(0);
     const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
     const refreshEpochRef = useRef(0);
+    const lastRefreshAtRef = useRef(0);
 
     const layoutKey = `dock_layout:${userId ?? "guest"}`;
 
@@ -124,6 +140,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
         pendingMutationsRef.current = 0;
         syncQueueRef.current = Promise.resolve();
         refreshEpochRef.current = 0;
+        lastRefreshAtRef.current = 0;
         const initialRevision = ++layoutRevisionRef.current;
         getLocal<unknown>(layoutKey)
             .then((saved) => {
@@ -160,7 +177,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
     }, [layout, layoutKey]);
 
     // 3. Refresh apps and preferences with revision and pending mutation barrier
-    const refreshApps = useCallback(async (): Promise<void> => {
+    const runRefresh = useCallback(async (force: boolean): Promise<void> => {
         if (!userId) {
             setReady(true);
             return;
@@ -171,10 +188,15 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
         const startRevision = mutationRevisionRef.current;
 
         if (!isActive(currentSession)) return;
+        lastRefreshAtRef.current = Date.now();
         try {
             const [prefs, webappsList] = await Promise.all([
-                api<PreferencesDto>("/api/preferences"),
-                api<ExtendedWebApp[]>("/api/webapps"),
+                loadPreferences
+                    ? loadPreferences({ force })
+                    : api<PreferencesDto>("/api/preferences"),
+                loadWebApps
+                    ? loadWebApps({ force })
+                    : api<ExtendedWebApp[]>("/api/webapps"),
             ]);
             if (
                 !isActive(currentSession) || refreshEpochRef.current !== epoch
@@ -224,25 +246,35 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                 setReady(true);
             }
         }
-    }, [userId]);
+    }, [userId, loadPreferences, loadWebApps]);
 
-    // 4. Initial load of preferences and webapps
+    const refreshApps = useCallback(
+        (): Promise<void> => runRefresh(true),
+        [runRefresh],
+    );
+
+    // 4. Initial load of preferences and webapps (reuses shared in-flight/cached requests)
     useEffect(() => {
-        void refreshApps();
-    }, [refreshApps]);
+        void runRefresh(false);
+    }, [runRefresh]);
 
-    // 5. Window focus triggers refresh
+    // 5. Window focus triggers refresh with 30s minimum cooldown
     useEffect(() => {
         const onFocus = () => {
-            if (userId && ownerRef.current === userId) {
-                void refreshApps();
+            if (!userId || ownerRef.current !== userId) return;
+            if (
+                Date.now() - lastRefreshAtRef.current <
+                    FOCUS_REFRESH_COOLDOWN_MS
+            ) {
+                return;
             }
+            void runRefresh(true);
         };
         globalThis.addEventListener("focus", onFocus);
         return () => {
             globalThis.removeEventListener("focus", onFocus);
         };
-    }, [userId, refreshApps]);
+    }, [userId, runRefresh]);
 
     // 6. Sequential preferences mutations with barrier, synchronous ref chaining and rollback
     const mutatePreferences = useCallback(
@@ -276,6 +308,9 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                         }),
                     );
                     if (!isActive(currentSession)) return;
+                    if (res) {
+                        updatePreferencesCache?.(res);
+                    }
                     if (res?.dock) {
                         const normalized = normalizeDockPreferences(res.dock);
                         confirmedPreferencesRef.current = normalized;
@@ -302,7 +337,7 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
             syncQueueRef.current = syncQueueRef.current.then(task, task);
             await syncQueueRef.current;
         },
-        [userId],
+        [userId, updatePreferencesCache],
     );
 
     const setPinned = useCallback(
@@ -431,9 +466,19 @@ export interface DockProviderProps {
 }
 
 export function DockProvider({ children }: DockProviderProps) {
-    const { user } = useAppState();
+    const {
+        user,
+        loadPreferences,
+        updatePreferencesCache,
+        loadWebApps,
+    } = useAppState();
     return (
-        <DockProviderSession userId={user?.id ?? null}>
+        <DockProviderSession
+            userId={user?.id ?? null}
+            loadPreferences={loadPreferences}
+            updatePreferencesCache={updatePreferencesCache}
+            loadWebApps={loadWebApps}
+        >
             {children}
         </DockProviderSession>
     );

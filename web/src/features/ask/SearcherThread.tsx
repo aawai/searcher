@@ -26,6 +26,7 @@ interface SearcherThreadProps {
     streamingTextLength: number;
     terminalMessageStatus: AiMessageDto["status"] | null;
     models: AiModelDto[];
+    modelsLoaded?: boolean;
     modelOptions: ModelOption[];
     selectedModelId: string | null;
     onSelectModel: (id: string) => void;
@@ -47,6 +48,7 @@ export function SearcherThread({
     streamingTextLength,
     terminalMessageStatus,
     models,
+    modelsLoaded = true,
     modelOptions,
     selectedModelId,
     onSelectModel,
@@ -148,12 +150,14 @@ export function SearcherThread({
                                 size="sm"
                                 className="ask-empty-hero__illustration"
                             />
-                            <h2 className="ask-empty-hero__title">
-                                {selectedModelId
-                                    ? "开始新的问答"
-                                    : "配置模型后即可开始提问"}
-                            </h2>
-                            {!selectedModelId && (
+                            {(selectedModelId || modelsLoaded) && (
+                                <h2 className="ask-empty-hero__title">
+                                    {selectedModelId
+                                        ? "开始新的问答"
+                                        : "配置模型后即可开始提问"}
+                                </h2>
+                            )}
+                            {modelsLoaded && !selectedModelId && (
                                 <Button
                                     variant="default"
                                     className="ask-empty-hero__cta"

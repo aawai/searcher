@@ -247,6 +247,7 @@ export class WallpaperService {
     #store?: DatabaseStore;
     readonly #lockDepth = new AsyncLocalStorage<boolean>();
     #lockTail: Promise<void> = Promise.resolve();
+    #manifestCache: Map<string, WallpaperRecord> | null = null;
 
     constructor(
         storageDir?: string,
@@ -280,6 +281,10 @@ export class WallpaperService {
 
     get store(): DatabaseStore | undefined {
         return this.#store;
+    }
+
+    invalidateCache(): void {
+        this.#manifestCache = null;
     }
 
     /**
@@ -346,7 +351,22 @@ export class WallpaperService {
             map.set(record.id, record);
         }
 
+        this.#manifestCache = new Map(
+            Array.from(map.entries(), ([k, v]) => [k, { ...v }]),
+        );
         return map;
+    }
+
+    async #getManifestCached(): Promise<Map<string, WallpaperRecord>> {
+        if (this.#manifestCache) {
+            return this.#manifestCache;
+        }
+        return await this.withLock(async () => {
+            if (this.#manifestCache) {
+                return this.#manifestCache;
+            }
+            return await this.#readManifest();
+        });
     }
 
     async #atomicWriteManifest(records: WallpaperRecord[]): Promise<void> {
@@ -355,6 +375,9 @@ export class WallpaperService {
         try {
             await Deno.writeTextFile(tmpPath, payload);
             await Deno.rename(tmpPath, this.#manifestPath);
+            this.#manifestCache = new Map(
+                records.map((r) => [r.id, { ...r }]),
+            );
         } catch (err) {
             // Ensure temp file is cleaned up on error
             await Deno.remove(tmpPath).catch(() => {});
@@ -705,6 +728,42 @@ export class WallpaperService {
     }
 
     /**
+     * Retrieves wallpaper metadata by ID and verifies owner using the cached manifest.
+     */
+    async getWallpaperMeta(
+        id: string,
+        userId: string,
+    ): Promise<WallpaperRecord | null> {
+        if (!UUID_REGEX.test(id)) {
+            return null;
+        }
+        const manifest = await this.#getManifestCached();
+        const record = manifest.get(id);
+        if (!record || record.userId !== userId) {
+            return null;
+        }
+        return { ...record };
+    }
+
+    /**
+     * Reads wallpaper binary bytes from disk by ID.
+     */
+    async readWallpaperBytes(id: string): Promise<Uint8Array | null> {
+        if (!UUID_REGEX.test(id)) {
+            return null;
+        }
+        const filePath = join(this.#storageDir, `${id}.bin`);
+        try {
+            return await Deno.readFile(filePath);
+        } catch (e) {
+            if (e instanceof Deno.errors.NotFound) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /**
      * Retrieves wallpaper by ID and verifies owner.
      * Prevents cross-user reads and path traversal.
      */
@@ -712,28 +771,15 @@ export class WallpaperService {
         id: string,
         userId: string,
     ): Promise<{ record: WallpaperRecord; bytes: Uint8Array } | null> {
-        if (!UUID_REGEX.test(id)) {
+        const record = await this.getWallpaperMeta(id, userId);
+        if (!record) {
             return null;
         }
-
-        return await this.withLock(async () => {
-            const manifest = await this.#readManifest();
-            const record = manifest.get(id);
-            if (!record || record.userId !== userId) {
-                return null;
-            }
-
-            const filePath = join(this.#storageDir, `${id}.bin`);
-            try {
-                const bytes = await Deno.readFile(filePath);
-                return { record, bytes };
-            } catch (e) {
-                if (e instanceof Deno.errors.NotFound) {
-                    return null;
-                }
-                throw e;
-            }
-        });
+        const bytes = await this.readWallpaperBytes(id);
+        if (!bytes) {
+            return null;
+        }
+        return { record, bytes };
     }
 
     /**
@@ -1102,16 +1148,14 @@ export class WallpaperService {
      * Lists wallpapers belonging to a user (newest first).
      */
     async listUserWallpapers(userId: string): Promise<WallpaperRecord[]> {
-        return await this.withLock(async () => {
-            const manifest = await this.#readManifest();
-            const userList: WallpaperRecord[] = [];
-            for (const r of manifest.values()) {
-                if (r.userId === userId) {
-                    userList.push(r);
-                }
+        const manifest = await this.#getManifestCached();
+        const userList: WallpaperRecord[] = [];
+        for (const r of manifest.values()) {
+            if (r.userId === userId) {
+                userList.push({ ...r });
             }
-            // Manifest insertion order breaks timestamp ties in favor of later uploads.
-            return userList.sort((a, b) => a.createdAt - b.createdAt).reverse();
-        });
+        }
+        // Manifest insertion order breaks timestamp ties in favor of later uploads.
+        return userList.sort((a, b) => a.createdAt - b.createdAt).reverse();
     }
 }

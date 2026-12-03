@@ -30,11 +30,13 @@ import type {
     ToolsConfig,
 } from "../features/ask/types.ts";
 import { useAskStream } from "../features/ask/useAskStream.ts";
+import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
 import { api, json } from "../lib/api.ts";
 import type { ExpandedAnswerState } from "../features/inline-ai/inline-answer.ts";
 import { usableModels } from "../features/omnibox/useAiModels.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
+import { useAppOutletContext } from "./outlet-context.ts";
 import { errorMessage, useAppState } from "./state.tsx";
 import {
     type PageHost,
@@ -75,10 +77,23 @@ function aiTarget(pathname: string): string | null | undefined {
 export function AskPage() {
     const host = usePagePresenter();
     const { id } = useParams<{ id: string }>();
-    return <AskContent host={host} routeId={id} />;
+    const { aiModels, aiModelsLoaded } = useAppOutletContext();
+    return (
+        <AskContent
+            host={host}
+            routeId={id}
+            aiModels={aiModels}
+            aiModelsLoaded={aiModelsLoaded}
+        />
+    );
 }
 
-export function AskContent(props: { host: PageHost; routeId?: string }) {
+export function AskContent(props: {
+    host: PageHost;
+    routeId?: string;
+    aiModels?: AiModelDto[];
+    aiModelsLoaded?: boolean;
+}) {
     const { user } = useAppState();
     return (
         <PageHostProvider host={props.host}>
@@ -88,9 +103,19 @@ export function AskContent(props: { host: PageHost; routeId?: string }) {
 }
 
 function AskWorkspaceContent(
-    { host, routeId }: { host: PageHost; routeId?: string },
+    {
+        host,
+        routeId,
+        aiModels: sharedAiModels,
+        aiModelsLoaded: sharedAiModelsLoaded,
+    }: {
+        host: PageHost;
+        routeId?: string;
+        aiModels?: AiModelDto[];
+        aiModelsLoaded?: boolean;
+    },
 ) {
-    const { user } = useAppState();
+    const { user, loadPreferences, updatePreferencesCache } = useAppState();
     const { location, navigate, Link } = host;
     // The home answer card hands over its conversation so the first frame of the
     // shared-element transition already shows it; the server copy replaces it.
@@ -112,16 +137,34 @@ function AskWorkspaceContent(
             version: prev.version + 1,
         }));
     }, []);
-    const [models, setModels] = useState<AiModelDto[]>([]);
+    const usesSharedModels = sharedAiModels !== undefined;
+    const initialModels = usesSharedModels ? sharedAiModels : [];
+    const initialModelsLoaded = usesSharedModels
+        ? (sharedAiModelsLoaded ?? true)
+        : false;
+    const initialSelectedModelId = initialModelsLoaded
+        ? pickDefaultModelId(initialModels)
+        : null;
+    const [fetchedModels, setFetchedModels] = useState<AiModelDto[]>([]);
+    const models = usesSharedModels ? sharedAiModels : fetchedModels;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
-    const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+    const [selectedModelId, setSelectedModelId] = useState<string | null>(
+        initialSelectedModelId,
+    );
     const [history, setHistory] = useState<AiConversationDto[]>([]);
     const [conversation, setConversation] = useState<
         ConversationFullData | null
     >(() =>
         handedOver && handedOver.conversation.id === routeId ? handedOver : null
     );
-    const [loaded, setLoaded] = useState(false);
+    const [baseLoaded, setBaseLoaded] = useState(false);
+    const modelsLoaded = usesSharedModels
+        ? (sharedAiModelsLoaded ?? true)
+        : baseLoaded;
+    const loaded = baseLoaded && modelsLoaded;
+    const modelInitializedRef = useRef(initialModelsLoaded);
+    const defaultsAppliedRef = useRef(false);
+    const userEditedConfigRef = useRef(false);
     const handedOverRef = useRef(Boolean(conversation));
     const openedRouteRef = useRef<string | null>(null);
     const [capabilities, setCapabilities] = useState<AiCapabilitiesDto | null>(
@@ -130,7 +173,19 @@ function AskWorkspaceContent(
 
     // Generation and streaming states
     const [generationConfig, setGenerationConfig] = useState<GenerationConfig>(
-        {},
+        () => {
+            const activeModel = initialSelectedModelId
+                ? initialModels.find((item) =>
+                    item.id === initialSelectedModelId
+                )
+                : undefined;
+            return activeModel
+                ? resolveModelSwitchGenerationConfig({
+                    targetModel: activeModel,
+                    userDefaults: {},
+                })
+                : {};
+        },
     );
     const [userDefaults, setUserDefaults] = useState<AiGenerationDefaultsDto>(
         {},
@@ -304,48 +359,28 @@ function AskWorkspaceContent(
         };
     }, []);
 
-    // Initial data load
+    // Initial data load (reuses shared aiModels and AppState preferences when available)
     useEffect(() => {
         if (!user) return;
         let alive = true;
 
         Promise.all([
             api<AiProviderDto[]>("/api/ai/providers"),
-            api<AiModelDto[]>("/api/ai/models"),
+            usesSharedModels
+                ? Promise.resolve<AiModelDto[] | null>(null)
+                : api<AiModelDto[]>("/api/ai/models"),
             api<AiConversationDto[]>("/api/ai/conversations"),
             api<AiCapabilitiesDto>("/api/ai/capabilities"),
-            api<PreferencesDto>("/api/preferences"),
+            loadPreferences(),
         ])
             .then(([p, m, h, caps, preferences]) => {
                 if (!alive) return;
-                const usable = usableModels(m);
                 setProviders(p);
-                setModels(usable);
+                if (m !== null) setFetchedModels(usableModels(m));
                 setHistory(h);
                 setCapabilities(caps);
-                setLoaded(true);
-
-                const defaults = preferences.aiGenerationDefaults ?? {};
-                setUserDefaults(defaults);
-                const def = usable.find((model) => model.isDefault)?.id ??
-                    usable[0]?.id ?? null;
-                setSelectedModelId(def);
-                const activeModel = usable.find((item) => item.id === def);
-                if (activeModel) {
-                    setGenerationConfig(
-                        resolveModelSwitchGenerationConfig({
-                            targetModel: activeModel,
-                            userDefaults: defaults,
-                        }),
-                    );
-                    if (!activeModel.supportsTools) {
-                        setToolsConfig({
-                            documents: false,
-                            apps: false,
-                            webSearch: false,
-                        });
-                    }
-                }
+                setUserDefaults(preferences?.aiGenerationDefaults ?? {});
+                setBaseLoaded(true);
             })
             .catch((e) => {
                 if (alive) setError(errorMessage(e));
@@ -354,7 +389,82 @@ function AskWorkspaceContent(
         return () => {
             alive = false;
         };
-    }, [user?.id]);
+    }, [user?.id, usesSharedModels, loadPreferences]);
+
+    // Select default model as soon as models are ready, and keep selection valid
+    // if the available model list changes.
+    useEffect(() => {
+        if (!modelsLoaded) return;
+        if (!modelInitializedRef.current) {
+            modelInitializedRef.current = true;
+            const def = pickDefaultModelId(models);
+            setSelectedModelId(def);
+            const activeModel = models.find((item) => item.id === def);
+            if (activeModel) {
+                if (!userEditedConfigRef.current) {
+                    setGenerationConfig(
+                        resolveModelSwitchGenerationConfig({
+                            targetModel: activeModel,
+                            userDefaults,
+                        }),
+                    );
+                }
+                if (!activeModel.supportsTools) {
+                    setToolsConfig({
+                        documents: false,
+                        apps: false,
+                        webSearch: false,
+                    });
+                }
+            }
+            return;
+        }
+        if (
+            (selectedModelId &&
+                !models.some((model) => model.id === selectedModelId)) ||
+            (!selectedModelId && models.length > 0)
+        ) {
+            const def = pickDefaultModelId(models);
+            setSelectedModelId(def);
+            const activeModel = models.find((item) => item.id === def);
+            if (activeModel && !userEditedConfigRef.current) {
+                setGenerationConfig(
+                    resolveModelSwitchGenerationConfig({
+                        targetModel: activeModel,
+                        userDefaults,
+                    }),
+                );
+            }
+        }
+    }, [modelsLoaded, models, userDefaults, selectedModelId]);
+
+    // Apply saved generation defaults once preferences finish loading.
+    useEffect(() => {
+        if (!baseLoaded || !modelsLoaded || defaultsAppliedRef.current) return;
+        defaultsAppliedRef.current = true;
+        if (userEditedConfigRef.current) return;
+        const activeModel = models.find((item) => item.id === selectedModelId);
+        if (!activeModel) return;
+        const nextConfig = resolveModelSwitchGenerationConfig({
+            targetModel: activeModel,
+            userDefaults,
+        });
+        setGenerationConfig((previous) =>
+            previous.temperature === nextConfig.temperature &&
+                previous.topP === nextConfig.topP &&
+                previous.maxTokens === nextConfig.maxTokens &&
+                previous.reasoningEffort === nextConfig.reasoningEffort
+                ? previous
+                : nextConfig
+        );
+        if (!activeModel.supportsTools) {
+            setToolsConfig({
+                documents: false,
+                apps: false,
+                webSearch: false,
+            });
+        }
+    }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults]);
 
     // The URL names the conversation: /ask/:id opens it (deep link, sidebar,
     // history navigation) and /ask is the empty workspace.
@@ -419,6 +529,7 @@ function AskWorkspaceContent(
                     },
                 }),
             );
+            updatePreferencesCache(preferences);
             const defaults = preferences.aiGenerationDefaults ?? {};
             setUserDefaults(defaults);
             if (config === null) {
@@ -687,6 +798,7 @@ function AskWorkspaceContent(
             <div className="ask-workspace-layout">
                 <ConversationSidebar
                     history={history}
+                    historyLoaded={baseLoaded}
                     activeId={conversation?.conversation.id ?? null}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
@@ -703,7 +815,7 @@ function AskWorkspaceContent(
                     onDeleteConversation={deleteConversation}
                 />
 
-                {loaded && models.length === 0
+                {modelsLoaded && models.length === 0
                     ? (
                         <AskNoModelsWorkspace
                             isAdmin={user.role === "admin"}
@@ -722,11 +834,15 @@ function AskWorkspaceContent(
                             draftKey={draftKey}
                             onDraftChange={handleDraftChange}
                             models={models}
+                            modelsLoaded={modelsLoaded}
                             modelOptions={modelOptions}
                             selectedModelId={selectedModelId}
                             onSelectModel={handleSelectModel}
                             generationConfig={generationConfig}
-                            onChangeGenerationConfig={setGenerationConfig}
+                            onChangeGenerationConfig={(cfg) => {
+                                userEditedConfigRef.current = true;
+                                setGenerationConfig(cfg);
+                            }}
                             onSaveDefaultGenerationConfig={(config) =>
                                 saveGenerationDefault(config)}
                             onResetDefaultGenerationConfig={() =>
