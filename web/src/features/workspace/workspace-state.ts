@@ -7,7 +7,8 @@ export type DocumentsRoute =
 export type DocumentsScope =
     | { type: "tree" }
     | { type: "recent" }
-    | { type: "favorite" };
+    | { type: "favorite" }
+    | { type: "tag"; tag: string };
 
 export type WorkspaceRoute = DocumentsRoute;
 

@@ -26,6 +26,7 @@ import {
 } from "./masthead-layout.ts";
 import {
     aggregateMastheadTasks,
+    appendTaskToMarkdown,
     mastheadTaskKey,
     summarizeMastheadEntry,
 } from "./masthead-notes.ts";
@@ -921,4 +922,17 @@ Deno.test("mastheadPlacement: defaultSearchRect mirrors tightened home search wi
     if (mobile.mode === "narrow") {
         assertEquals(mobile.searchDock.height, 52);
     }
+});
+
+Deno.test("appendTaskToMarkdown: safely appends task item and rejects blank input", () => {
+    assertEquals(appendTaskToMarkdown("", "   \n\t "), null);
+    assertEquals(appendTaskToMarkdown("", "买咖啡"), "- [ ] 买咖啡");
+    assertEquals(
+        appendTaskToMarkdown("已有内容", "整理周报"),
+        "已有内容\n- [ ] 整理周报",
+    );
+    assertEquals(
+        appendTaskToMarkdown("- [x] 旧任务\n", "多行\n待办  内容"),
+        "- [x] 旧任务\n- [ ] 多行 待办 内容",
+    );
 });

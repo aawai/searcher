@@ -25,11 +25,14 @@ import {
     DOCUMENT_SNAPSHOT_INTERVAL_MS,
     DOCUMENT_SNAPSHOT_RETENTION,
     DOCUMENT_TITLE_MAX_LENGTH,
+    type DocumentBacklinksDto,
     type DocumentDto,
+    type DocumentLinkItemDto,
     type DocumentListInput,
     type DocumentPageDto,
     type DocumentScope,
     type DocumentSummaryDto,
+    type DocumentTagsDto,
     type DocumentVersionDto,
     type DocumentVersionReason,
     type HomeOrderDto,
@@ -44,6 +47,14 @@ import {
     DocumentValidationError,
 } from "./errors.ts";
 import { documentDisplayTitle, documentSnippet } from "./markdown.ts";
+import {
+    extractBacklinkSnippet,
+    extractDocumentMetadata,
+    extractTags,
+    extractWikiLinks,
+    normalizeLinkTarget,
+    normalizeTag,
+} from "./links-tags.ts";
 import { DocumentsEvents } from "./events.ts";
 
 // SQLite trim defaults to ASCII space; match ECMAScript String.trim for titles.
@@ -106,6 +117,9 @@ function decodeCursor<T>(cursor: string): T {
 function scopeToKey(scope: DocumentScope): string {
     if (scope.type === "notebook") {
         return `notebook:${scope.notebookId}`;
+    }
+    if (scope.type === "tag") {
+        return `tag:${normalizeTag(scope.tag)}`;
     }
     return scope.type;
 }
@@ -1240,6 +1254,12 @@ export class DocumentsService {
     ): Promise<DocumentPageDto> {
         const limit = this.validateLimit(input.limit);
         const scope = input.scope ?? { type: "all" };
+        if (scope.type === "tag") {
+            return await this.listByTag(userId, scope.tag, {
+                limit,
+                cursor: input.cursor,
+            });
+        }
         const scopeKey = scopeToKey(scope);
 
         let cursorPayload: ListCursorPayload | null = null;
@@ -1680,6 +1700,245 @@ export class DocumentsService {
                 items: items.map((r) => this.toSummaryDto(r)),
                 nextCursor,
             };
+        });
+    }
+
+    private async listByTag(
+        userId: string,
+        rawTag: string,
+        input: { limit: number; cursor?: string },
+    ): Promise<DocumentPageDto> {
+        const normalizedTag = normalizeTag(rawTag);
+        if (!normalizedTag) {
+            throw new DocumentValidationError("请指定要筛选的标签");
+        }
+        const scopeKey = `tag:${normalizedTag}`;
+        const { limit } = input;
+
+        let cursorPayload: ListCursorPayload | null = null;
+        if (input.cursor) {
+            cursorPayload = decodeCursor<ListCursorPayload>(input.cursor);
+            if (
+                !cursorPayload ||
+                typeof cursorPayload !== "object" ||
+                cursorPayload.u !== userId ||
+                cursorPayload.s !== scopeKey ||
+                !cursorPayload.v ||
+                typeof cursorPayload.v.upd !== "number" ||
+                typeof cursorPayload.v.id !== "string"
+            ) {
+                throw new DocumentValidationError(
+                    "分页参数无效，请刷新页面重试",
+                );
+            }
+        }
+
+        return await this.store.run(async (db) => {
+            const cursorCondition = cursorPayload
+                ? or(
+                    lt(documents.updatedAt, cursorPayload.v.upd),
+                    and(
+                        eq(documents.updatedAt, cursorPayload.v.upd),
+                        lt(documents.id, cursorPayload.v.id),
+                    ),
+                )
+                : undefined;
+
+            const candidates = await db
+                .select({
+                    id: documents.id,
+                    title: documents.title,
+                    notebookId: documents.notebookId,
+                    notebookName: documentNotebooks.name,
+                    isFavorite: documents.isFavorite,
+                    isHomeFixed: documents.isHomeFixed,
+                    homeSortOrder: documents.homeSortOrder,
+                    createdAt: documents.createdAt,
+                    updatedAt: documents.updatedAt,
+                    currentBody: documents.currentBody,
+                })
+                .from(documents)
+                .leftJoin(
+                    documentNotebooks,
+                    eq(documents.notebookId, documentNotebooks.id),
+                )
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        sql`instr(${documents.currentBody}, '#') > 0`,
+                        cursorCondition,
+                    ),
+                )
+                .orderBy(desc(documents.updatedAt), desc(documents.id))
+                .all();
+
+            const matched: typeof candidates = [];
+            for (const row of candidates) {
+                if (extractTags(row.currentBody).includes(normalizedTag)) {
+                    matched.push(row);
+                    if (matched.length > limit) break;
+                }
+            }
+
+            const hasNextPage = matched.length > limit;
+            const items = hasNextPage ? matched.slice(0, limit) : matched;
+
+            let nextCursor: string | null = null;
+            if (hasNextPage && items.length > 0) {
+                const last = items[items.length - 1];
+                const nextPayload: ListCursorPayload = {
+                    u: userId,
+                    s: scopeKey,
+                    v: {
+                        upd: last.updatedAt,
+                        id: last.id,
+                    },
+                };
+                nextCursor = encodeCursor(nextPayload);
+            }
+
+            return {
+                items: items.map((row) =>
+                    this.toSummaryDto({
+                        ...row,
+                        bodyPreview: row.currentBody,
+                    })
+                ),
+                nextCursor,
+            };
+        });
+    }
+
+    async listTags(userId: string): Promise<DocumentTagsDto> {
+        return await this.store.run(async (db) => {
+            const rows = await db
+                .select({
+                    currentBody: documents.currentBody,
+                })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        sql`instr(${documents.currentBody}, '#') > 0`,
+                    ),
+                )
+                .all();
+
+            const counts = new Map<string, number>();
+            for (const row of rows) {
+                for (const tag of extractTags(row.currentBody)) {
+                    counts.set(tag, (counts.get(tag) ?? 0) + 1);
+                }
+            }
+
+            const items = [...counts.entries()]
+                .map(([tag, count]) => ({ tag, count }))
+                .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+
+            return { items };
+        });
+    }
+
+    async getBacklinks(
+        userId: string,
+        id: string,
+    ): Promise<DocumentBacklinksDto> {
+        return await this.store.run(async (db) => {
+            const rows = await db
+                .select({
+                    id: documents.id,
+                    title: documents.title,
+                    currentBody: documents.currentBody,
+                    updatedAt: documents.updatedAt,
+                })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                    ),
+                )
+                .all();
+
+            const current = rows.find((row) => row.id === id);
+            if (!current) {
+                throw new DocumentNotFoundError();
+            }
+
+            const enriched = rows.map((row) => ({
+                ...row,
+                displayTitle: documentDisplayTitle(row.title, row.currentBody),
+            }));
+
+            const byTitle = new Map<string, typeof enriched>();
+            for (const row of enriched) {
+                const key = normalizeLinkTarget(row.displayTitle);
+                if (!key) continue;
+                const bucket = byTitle.get(key);
+                if (bucket) bucket.push(row);
+                else byTitle.set(key, [row]);
+            }
+
+            const currentEnriched = enriched.find((row) => row.id === id)!;
+            const currentTitleKey = normalizeLinkTarget(
+                currentEnriched.displayTitle,
+            );
+            const { tags, links } = extractDocumentMetadata(
+                current.currentBody,
+            );
+
+            const outlinks: DocumentLinkItemDto[] = [];
+            const seenOutlinkIds = new Set<string>();
+            for (const link of links) {
+                const key = normalizeLinkTarget(link.target);
+                const targets = byTitle.get(key);
+                if (!targets) continue;
+                for (const target of targets) {
+                    if (target.id === id || seenOutlinkIds.has(target.id)) {
+                        continue;
+                    }
+                    seenOutlinkIds.add(target.id);
+                    outlinks.push({
+                        id: target.id,
+                        displayTitle: target.displayTitle,
+                        snippet: documentSnippet(target.currentBody),
+                        updatedAt: target.updatedAt,
+                    });
+                }
+            }
+
+            const backlinks: DocumentLinkItemDto[] = [];
+            if (currentTitleKey) {
+                for (const other of enriched) {
+                    if (other.id === id || !other.currentBody.includes("[[")) {
+                        continue;
+                    }
+                    const otherLinks = extractWikiLinks(other.currentBody);
+                    const matchesCurrent = otherLinks.some(
+                        (link) =>
+                            normalizeLinkTarget(link.target) ===
+                                currentTitleKey,
+                    );
+                    if (!matchesCurrent) continue;
+                    backlinks.push({
+                        id: other.id,
+                        displayTitle: other.displayTitle,
+                        snippet: extractBacklinkSnippet(
+                            other.currentBody,
+                            currentEnriched.displayTitle,
+                        ),
+                        updatedAt: other.updatedAt,
+                    });
+                }
+            }
+
+            backlinks.sort(
+                (a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id),
+            );
+
+            return { tags, outlinks, backlinks };
         });
     }
 }

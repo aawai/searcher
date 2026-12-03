@@ -19,6 +19,7 @@ import {
     DocumentValidationError,
 } from "./errors.ts";
 import { DocumentNotebooksService } from "./notebooks.ts";
+import { normalizeTag } from "./links-tags.ts";
 import { DocumentsService } from "./service.ts";
 import { DocumentSettingsService } from "./settings.ts";
 
@@ -168,19 +169,29 @@ export function registerDocumentsRoutes(
                         "home",
                         "notebook",
                         "uncategorized",
+                        "tag",
                     ]),
                     "all",
                 ),
             ),
             notebookId: query(v.optional(Id)),
+            tag: query(v.optional(v.pipe(v.string(), v.trim()))),
         }),
         (c, data) =>
             documentResponse(c, async () => {
                 if (data.scope === "notebook" && !data.notebookId) {
                     return c.fail(400, "请指定要查看的笔记本");
                 }
+                if (
+                    data.scope === "tag" &&
+                    (!data.tag || normalizeTag(data.tag).length === 0)
+                ) {
+                    return c.fail(400, "请指定要筛选的标签");
+                }
                 const scope: DocumentScope = data.scope === "notebook"
                     ? { type: "notebook", notebookId: data.notebookId! }
+                    : data.scope === "tag"
+                    ? { type: "tag", tag: data.tag! }
                     : { type: data.scope };
                 return c.success(
                     await documents.list(c.get("user").id, {
@@ -190,6 +201,15 @@ export function registerDocumentsRoutes(
                     }),
                 );
             }),
+    );
+    routes.get(
+        "/api/documents/tags",
+        (c) =>
+            documentResponse(
+                c,
+                async () =>
+                    c.success(await documents.listTags(c.get("user").id)),
+            ),
     );
     routes.get(
         "/api/documents/search",
@@ -283,6 +303,18 @@ export function registerDocumentsRoutes(
                             data.id,
                             data,
                         ),
+                    ),
+            ),
+    );
+    routes.get(
+        "/api/documents/:id/backlinks",
+        validator(entityParam),
+        (c, data) =>
+            documentResponse(
+                c,
+                async () =>
+                    c.success(
+                        await documents.getBacklinks(c.get("user").id, data.id),
                     ),
             ),
     );

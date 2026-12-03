@@ -1060,6 +1060,71 @@
     opacity: var(--masthead-task-source-opacity);
 }
 
+.home-masthead__quick-todo {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-block-start: var(--space-2);
+    padding-block-end: var(--space-1);
+    border-block-end: 1px solid transparent;
+    transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+.home-masthead__quick-todo:hover,
+.home-masthead__quick-todo:focus-within {
+    border-block-end-color: var(--masthead-divider);
+}
+
+.home-masthead__quick-todo-icon {
+    flex-shrink: 0;
+    color: var(--muted);
+    opacity: 0.72;
+}
+
+.home-masthead__quick-todo-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--foreground);
+    font-family: inherit;
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+    outline: none;
+}
+
+.home-masthead__quick-todo-input::placeholder {
+    color: var(--muted);
+    opacity: 0.72;
+}
+
+.home-masthead__quick-todo-input:focus-visible {
+    outline: none;
+}
+
+.home-masthead__quick-todo:has(.home-masthead__quick-todo-input:focus-visible) {
+    border-block-end-color: var(--accent);
+}
+
+.home-masthead__quick-todo-error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-block-start: var(--space-1);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    color: var(--danger);
+}
+
+[data-slot="button"].home-masthead__quick-todo-open {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
 /* 5. Pinned note entries */
 .home-masthead__entries {
     margin: var(--space-1) 0 0;
