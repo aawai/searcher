@@ -1,0 +1,348 @@
+import { type RefObject, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { Button } from "../../components/ui/button.tsx";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "../../components/ui/alert-dialog.tsx";
+import {
+    EmptyState,
+    LoadingState,
+    SettingsGroup,
+    SettingsRow,
+    StatusBanner,
+} from "../../components/searcher/semantic.tsx";
+import { api } from "../../lib/api.ts";
+import { cn } from "../../lib/utils.ts";
+import { errorMessage } from "../../app/state.tsx";
+import { routes } from "../../app/routes.ts";
+import type { PageHost } from "../../app/page-host.tsx";
+import {
+    describeDevice,
+    formatSessionTime,
+    type SessionDevice,
+} from "./account-helpers.ts";
+
+function SessionConfirmDialog(
+    { open, pending, title, description, pendingLabel, onCancel, onConfirm }: {
+        open: boolean;
+        pending: boolean;
+        title: string;
+        description: string;
+        pendingLabel: string;
+        onCancel: () => void;
+        onConfirm: () => void | Promise<void>;
+    },
+) {
+    return (
+        <AlertDialog
+            open={open}
+            onOpenChange={(next) => {
+                if (!next && !pending) onCancel();
+            }}
+        >
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>{title}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        {description}
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel disabled={pending}>
+                        取消
+                    </AlertDialogCancel>
+                    <AlertDialogAction
+                        variant="destructive"
+                        disabled={pending}
+                        onClick={onConfirm}
+                    >
+                        {pending ? pendingLabel : "确认退出"}
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
+}
+
+interface SessionsSectionProps {
+    host: PageHost;
+    userId: string;
+    authSession: { isCurrent: () => boolean };
+    logout: (options?: { force?: boolean }) => Promise<boolean>;
+    mountedRef: RefObject<boolean>;
+    isCurrent: () => boolean;
+}
+
+export function SessionsSection({
+    host,
+    userId,
+    authSession,
+    logout,
+    mountedRef,
+    isCurrent,
+}: SessionsSectionProps) {
+    const { navigate } = host;
+    const [devices, setDevices] = useState<SessionDevice[]>([]);
+    // Signed-in users fetch on mount; start in the loading state so the first
+    // frame does not flash the empty-list copy.
+    const [devicesLoading, setDevicesLoading] = useState(true);
+    const [devicesError, setDevicesError] = useState("");
+    const [devicesActionMsg, setDevicesActionMsg] = useState("");
+
+    const [revokeDeviceId, setRevokeDeviceId] = useState<string | null>(null);
+    const [revokeDevicePending, setRevokeDevicePending] = useState(false);
+
+    const [logoutCurrentOpen, setLogoutCurrentOpen] = useState(false);
+    const [logoutCurrentPending, setLogoutCurrentPending] = useState(false);
+
+    const [revokeOthersOpen, setRevokeOthersOpen] = useState(false);
+    const [revokeOthersPending, setRevokeOthersPending] = useState(false);
+
+    const loadDevices = async () => {
+        setDevicesLoading(true);
+        setDevicesError("");
+        try {
+            const res = await api<{ devices: SessionDevice[] }>(
+                "/api/auth/devices",
+            );
+            if (!isCurrent()) return;
+            setDevices(res.devices);
+        } catch (err) {
+            if (isCurrent()) setDevicesError(errorMessage(err));
+        } finally {
+            if (isCurrent()) setDevicesLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        void loadDevices();
+    }, [authSession, userId]);
+
+    const handleRevokeDevice = (device: SessionDevice) => {
+        if (device.isCurrent) setLogoutCurrentOpen(true);
+        else setRevokeDeviceId(device.id);
+    };
+
+    const handleConfirmRevokeDevice = async () => {
+        if (!revokeDeviceId) return;
+        setRevokeDevicePending(true);
+        setDevicesError("");
+        setDevicesActionMsg("");
+        try {
+            await api(`/api/auth/devices/${revokeDeviceId}`, {
+                method: "DELETE",
+            });
+            if (!isCurrent()) return;
+            setDevicesActionMsg("已退出该设备");
+            setRevokeDeviceId(null);
+            await loadDevices();
+        } catch (err) {
+            if (!isCurrent()) return;
+            setDevicesError(errorMessage(err));
+            setRevokeDeviceId(null);
+        } finally {
+            if (isCurrent()) setRevokeDevicePending(false);
+        }
+    };
+
+    const handleConfirmLogoutCurrent = async () => {
+        setLogoutCurrentPending(true);
+        try {
+            const loggedOut = await logout();
+            if (!mountedRef.current || !loggedOut || authSession.isCurrent()) {
+                return;
+            }
+            setLogoutCurrentOpen(false);
+            navigate(routes.login, { viewTransition: true });
+        } catch (err) {
+            if (!isCurrent()) return;
+            setDevicesError(errorMessage(err));
+            setLogoutCurrentOpen(false);
+        } finally {
+            setLogoutCurrentPending(false);
+        }
+    };
+
+    const handleConfirmRevokeOthers = async () => {
+        setRevokeOthersPending(true);
+        setDevicesLoading(true);
+        setDevicesError("");
+        setDevicesActionMsg("");
+        try {
+            await api("/api/auth/devices/revoke-others", { method: "POST" });
+            if (!isCurrent()) return;
+            setDevicesActionMsg("已退出其他设备");
+            setRevokeOthersOpen(false);
+            await loadDevices();
+        } catch (err) {
+            if (!isCurrent()) return;
+            setDevicesError(errorMessage(err));
+            setRevokeOthersOpen(false);
+        } finally {
+            if (isCurrent()) {
+                setRevokeOthersPending(false);
+                setDevicesLoading(false);
+            }
+        }
+    };
+
+    const hasOtherDevices = devices.some((device) => !device.isCurrent);
+
+    return (
+        <>
+            <SettingsGroup
+                title="登录设备"
+                actions={
+                    <>
+                        {hasOtherDevices && (
+                            <Button
+                                type="button"
+                                variant="ghost-danger"
+                                size="sm"
+                                disabled={devicesLoading ||
+                                    revokeDevicePending ||
+                                    revokeOthersPending ||
+                                    logoutCurrentPending}
+                                onClick={() => setRevokeOthersOpen(true)}
+                            >
+                                退出其他设备
+                            </Button>
+                        )}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={devicesLoading}
+                            onClick={() => void loadDevices()}
+                        >
+                            <RefreshCw
+                                size="1em"
+                                className={cn(
+                                    "icon-sm account-refresh-icon",
+                                    devicesLoading && "animate-spin",
+                                )}
+                            />
+                            <span>
+                                {devicesLoading ? "刷新中…" : "刷新"}
+                            </span>
+                        </Button>
+                    </>
+                }
+            >
+                {devicesLoading && devices.length === 0
+                    ? (
+                        <LoadingState
+                            density="compact"
+                            className="account-device-empty"
+                        >
+                            正在加载登录设备…
+                        </LoadingState>
+                    )
+                    : devices.length === 0
+                    ? (
+                        <EmptyState
+                            density="inline"
+                            headingLevel={3}
+                            title="暂无登录设备"
+                            className="account-device-empty"
+                        />
+                    )
+                    : (
+                        <div className="account-device-list">
+                            {devices.map((device) => (
+                                <SettingsRow
+                                    key={device.id}
+                                    className="account-device-item"
+                                    title={describeDevice(device.userAgent)}
+                                    description={
+                                        <span className="account-device-meta">
+                                            {device.isCurrent && (
+                                                <span className="account-device-current">
+                                                    当前设备
+                                                </span>
+                                            )}
+                                            <span>
+                                                {device.ip || "未知 IP"}
+                                            </span>
+                                            <span>
+                                                登录于 {formatSessionTime(
+                                                    device.createdAt,
+                                                )}
+                                            </span>
+                                            {device.lastActiveAt && (
+                                                <span>
+                                                    最近活动 {formatSessionTime(
+                                                        device.lastActiveAt,
+                                                    )}
+                                                </span>
+                                            )}
+                                        </span>
+                                    }
+                                >
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost-danger"
+                                        disabled={devicesLoading ||
+                                            revokeDevicePending ||
+                                            logoutCurrentPending ||
+                                            revokeOthersPending}
+                                        onClick={() =>
+                                            handleRevokeDevice(device)}
+                                    >
+                                        退出
+                                    </Button>
+                                </SettingsRow>
+                            ))}
+                        </div>
+                    )}
+            </SettingsGroup>
+
+            {devicesActionMsg && (
+                <StatusBanner tone="success" className="account-status">
+                    {devicesActionMsg}
+                </StatusBanner>
+            )}
+            {devicesError && (
+                <StatusBanner tone="error" className="account-status">
+                    {devicesError}
+                </StatusBanner>
+            )}
+
+            <SessionConfirmDialog
+                open={host.active && revokeDeviceId !== null}
+                pending={revokeDevicePending}
+                title="退出该设备"
+                description="退出后，该设备需要重新登录。"
+                pendingLabel="退出中…"
+                onCancel={() => setRevokeDeviceId(null)}
+                onConfirm={handleConfirmRevokeDevice}
+            />
+            <SessionConfirmDialog
+                open={host.active && logoutCurrentOpen}
+                pending={logoutCurrentPending}
+                title="退出当前设备"
+                description="退出后需要重新登录。"
+                pendingLabel="退出中…"
+                onCancel={() => setLogoutCurrentOpen(false)}
+                onConfirm={handleConfirmLogoutCurrent}
+            />
+            <SessionConfirmDialog
+                open={host.active && revokeOthersOpen}
+                pending={revokeOthersPending}
+                title="退出其他设备"
+                description="退出后，其他设备都需要重新登录。"
+                pendingLabel="退出中…"
+                onCancel={() => setRevokeOthersOpen(false)}
+                onConfirm={handleConfirmRevokeOthers}
+            />
+        </>
+    );
+}
