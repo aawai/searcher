@@ -7,6 +7,7 @@ import {
     SEARCH_QUICK_COMMANDS,
 } from "./shortcut-catalog.ts";
 import { ShortcutsSettings } from "./ShortcutsSettings.tsx";
+import { BookmarkletSection } from "../share/BookmarkletSection.tsx";
 
 Deno.test("routes: shortcuts settings tab routes and resolution contract", () => {
     assertEquals(routes.settings("shortcuts"), "/settings/shortcuts");
@@ -83,4 +84,24 @@ Deno.test("ShortcutsSettings: screen reader accessible text is provided for ever
     // Ensure sr-only span exists for every quick command
     const cmdMatches = html.match(/class="sr-only"[^>]*>快捷命令：/g) ?? [];
     assertEquals(cmdMatches.length, SEARCH_QUICK_COMMANDS.length);
+});
+
+Deno.test("ShortcutsSettings: mounts web clipper bookmarklet section without requiring login", () => {
+    const html = ReactDOMServer.renderToString(
+        <ShortcutsSettings platform="other" />,
+    );
+    assertStringIncludes(html, "网页剪藏书签");
+    assertStringIncludes(html, "复制脚本");
+
+    const withOrigin = ReactDOMServer.renderToString(
+        <BookmarkletSection origin="https://searcher.example.com" />,
+    );
+    assertStringIncludes(withOrigin, "剪藏到 Searcher");
+    assertStringIncludes(withOrigin, "https://searcher.example.com");
+    assertEquals(withOrigin.includes("javascript:"), false);
+
+    const invalidOrigin = ReactDOMServer.renderToString(
+        <BookmarkletSection origin="javascript:alert(1)" />,
+    );
+    assertStringIncludes(invalidOrigin, "暂不可用");
 });
