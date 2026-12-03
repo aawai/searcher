@@ -310,6 +310,13 @@ Deno.test("desktop windows contracts", async (t) => {
             await loginAndVisit(page, app.origin, "/settings/appearance", user);
             const frame = page.locator('[data-window-id="settings"]');
             await frame.waitFor({ state: "visible" });
+            await page.waitForFunction(() => {
+                const el = document.querySelector(
+                    '[data-window-id="settings"]',
+                );
+                return Boolean(el) &&
+                    el!.getAnimations().every((a) => a.playState !== "running");
+            });
             const before = await frame.boundingBox();
             assert(before);
             await frame.getByRole("button", { name: "设置窗口菜单" }).click();
@@ -383,6 +390,13 @@ Deno.test("desktop windows contracts", async (t) => {
             await loginAndVisit(page, app.origin, "/settings/appearance", user);
             const frame = page.locator('[data-window-id="settings"]');
             await frame.waitFor({ state: "visible" });
+            await page.waitForFunction(() => {
+                const el = document.querySelector(
+                    '[data-window-id="settings"]',
+                );
+                return Boolean(el) &&
+                    el!.getAnimations().every((a) => a.playState !== "running");
+            });
             const before = await frame.boundingBox();
             assert(before);
             const cdp = await context.newCDPSession(page);

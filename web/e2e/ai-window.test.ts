@@ -737,6 +737,13 @@ Deno.test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => 
         const textarea = page.locator(".ask-composer__textarea");
         await surface.waitFor({ state: "visible" });
         await textarea.waitFor({ state: "visible" });
+        await page.waitForFunction(() => {
+            const el = document.querySelector(".ask-composer-surface");
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 &&
+                el.getAnimations().every((a) => a.playState !== "running");
+        });
         const box = (await surface.boundingBox())!;
         assert(box);
         const readStripPixels = async (clipY: number) => {

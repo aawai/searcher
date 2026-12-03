@@ -125,16 +125,24 @@ Deno.test("production search shortcuts respect editable focus and submit command
     await t.step(
         "plain global bindings focus search but extra modifiers do not",
         async () => {
-            for (const key of ["/", "Control+k", "Meta+k"]) {
+            await search.evaluate((element) => (element as HTMLElement).blur());
+            await page.keyboard.press("/");
+            assert(
+                await search.evaluate((element) =>
+                    document.activeElement === element
+                ),
+            );
+            for (const key of ["Control+k", "Meta+k"]) {
                 await search.evaluate((element) =>
                     (element as HTMLElement).blur()
                 );
                 await page.keyboard.press(key);
-                assert(
-                    await search.evaluate((element) =>
-                        document.activeElement === element
-                    ),
-                );
+                const palette = page.getByRole("dialog", {
+                    name: "全局快速启动器",
+                });
+                await palette.waitFor({ state: "visible" });
+                await page.keyboard.press("Escape");
+                await palette.waitFor({ state: "hidden" });
             }
             await search.evaluate((element) => (element as HTMLElement).blur());
             await page.keyboard.press("Control+Shift+k");
@@ -142,6 +150,11 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 await search.evaluate((element) =>
                     document.activeElement !== element
                 ),
+            );
+            assertEquals(
+                await page.getByRole("dialog", { name: "全局快速启动器" })
+                    .count(),
+                0,
             );
         },
     );

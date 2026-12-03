@@ -8,6 +8,11 @@ const APPS = '[data-window-id="apps"]';
 const NOTES = '[data-window-id="notes"]';
 
 async function box(page: Page, selector: string) {
+    await page.waitForFunction((sel) => {
+        const el = document.querySelector(sel);
+        return Boolean(el) &&
+            el!.getAnimations().every((a) => a.playState !== "running");
+    }, selector);
     const rect = await page.locator(selector).boundingBox();
     assert(rect, `${selector} has a box`);
     return rect;
@@ -561,7 +566,7 @@ Deno.test("library windows contracts", async (t) => {
                 await page.locator('[data-dock-id="notes"]').click();
                 await page.locator(NOTES).waitFor({ state: "visible" });
                 // One active window at a time; the other keeps its state behind it.
-                assert(await page.locator(APPS).isHidden());
+                await page.locator(APPS).waitFor({ state: "hidden" });
                 assertEquals(
                     await page.locator('[data-dock-id="apps"]').getAttribute(
                         "data-window-status",
@@ -571,7 +576,7 @@ Deno.test("library windows contracts", async (t) => {
                 await page.locator('[data-dock-id="apps"]').click();
                 await page.waitForURL(app.origin + "/?view=apps");
                 await page.locator(APPS).waitFor({ state: "visible" });
-                assert(await page.locator(NOTES).isHidden());
+                await page.locator(NOTES).waitFor({ state: "hidden" });
             } finally {
                 await context.close();
             }

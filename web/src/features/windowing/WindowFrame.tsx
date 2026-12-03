@@ -1,5 +1,6 @@
 import {
     type CSSProperties,
+    Fragment,
     type PointerEvent,
     type ReactNode,
     useEffect,
@@ -636,6 +637,13 @@ export function WindowFrame(
     const visible = open && !minimized && Boolean(rect) &&
         (Boolean(geometry?.wide) || active);
     const presence = usePresence<HTMLElement>(visible);
+    const prevOpenRef = useRef(open);
+    const sessionKeyRef = useRef(0);
+    if (open && !prevOpenRef.current) {
+        sessionKeyRef.current += 1;
+    }
+    prevOpenRef.current = open;
+    const sessionKey = sessionKeyRef.current;
     const lastStackOrder = useRef(0);
     if (stackOrder !== undefined) lastStackOrder.current = stackOrder;
     const effectiveStackOrder = stackOrder ?? lastStackOrder.current;
@@ -962,7 +970,9 @@ export function WindowFrame(
                     </div>
                 )}
                 <div ref={host} className="window-frame__content">
-                    {open || presence.ending ? children : null}
+                    {open || presence.ending
+                        ? <Fragment key={sessionKey}>{children}</Fragment>
+                        : null}
                 </div>
                 {geometry?.wide && !maximized &&
                     ([
