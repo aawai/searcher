@@ -5,11 +5,16 @@ import {
     ILLUSTRATION_NAMES,
     isIllustrationName,
 } from "./Illustration.tsx";
+import { BotanicalIllustration } from "./botanical.tsx";
 
-Deno.test("Illustration: renders all 8 scenarios and legacy alias in botanical etching style without AppState", () => {
+Deno.test("BotanicalIllustration: renders all 8 scenarios and legacy alias in botanical etching style without AppState", () => {
     for (const name of [...ILLUSTRATION_NAMES, "auth-or-error"] as const) {
         const html = ReactDOMServer.renderToString(
-            <Illustration name={name} size="sm" />,
+            <BotanicalIllustration
+                name={name}
+                size="sm"
+                className="system-illustration"
+            />,
         );
         assertEquals(html.includes('aria-hidden="true"'), true);
         assertEquals(html.includes(`data-illustration="${name}"`), true);
@@ -25,30 +30,34 @@ Deno.test("Illustration: renders all 8 scenarios and legacy alias in botanical e
     }
 });
 
-Deno.test("Illustration: includes interactive hooks for not-found, no-results, and empty-documents", () => {
+Deno.test("BotanicalIllustration: includes interactive hooks for not-found, no-results, and empty-documents", () => {
     const notFoundHtml = ReactDOMServer.renderToString(
-        <Illustration name="not-found" />,
+        <BotanicalIllustration name="not-found" />,
     );
     assertEquals(notFoundHtml.includes("ill-compass-needle"), true);
 
     const noResultsHtml = ReactDOMServer.renderToString(
-        <Illustration name="no-results" />,
+        <BotanicalIllustration name="no-results" />,
     );
     assertEquals(noResultsHtml.includes("ill-loupe-group"), true);
     assertEquals(noResultsHtml.includes("ill-critter-group"), true);
 
     const docsHtml = ReactDOMServer.renderToString(
-        <Illustration name="empty-documents" />,
+        <BotanicalIllustration name="empty-documents" />,
     );
     assertEquals(docsHtml.includes("ill-literati-seal"), true);
 });
 
-Deno.test("Illustration: defaults to botanical without AppState provider", () => {
+Deno.test("Illustration: renders zero-CLS botanical placeholder while lazy chunk loads", () => {
     const html = ReactDOMServer.renderToString(
         <Illustration name="empty-documents" />,
     );
+    assertEquals(html.includes('aria-hidden="true"'), true);
+    assertEquals(html.includes('viewBox="24 10 132 100"'), true);
+    assertEquals(html.includes('data-illustration="empty-documents"'), true);
     assertEquals(html.includes('data-illustration-style="botanical"'), true);
     assertEquals(html.includes('data-size="md"'), true);
+    assertEquals(html.includes("system-illustration"), true);
 });
 
 Deno.test("Illustration: isIllustrationName validates 8 standard names and legacy alias", () => {
