@@ -1,3 +1,8 @@
+import {
+    Autocomplete,
+    AutocompleteContent,
+    AutocompleteInput,
+} from "@ui-sdk/react/autocomplete";
 import { Search } from "lucide-react";
 import { EngineSelector } from "./EngineSelector.tsx";
 import {
@@ -13,6 +18,7 @@ import {
 } from "react";
 import { type EngineId } from "@shared/engines.ts";
 import { Button } from "../ui/button.tsx";
+import { defaultPortalContainer } from "../ui/portal-container.ts";
 import { usePresence } from "../ui/presence.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
 import { getLocal, setLocal } from "../../lib/local.ts";
@@ -444,6 +450,8 @@ export function SearcherSearchInput(
         }
     }
 
+    const lastHighlightSourceRef = useRef<"keyboard" | "pointer">("keyboard");
+
     function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
         const native = event.nativeEvent;
         const onField = event.target === field.current;
@@ -467,19 +475,9 @@ export function SearcherSearchInput(
         // Enter never reaches implicit form submission: every variant is decided here.
         if (event.key === "Enter") event.preventDefault();
         switch (action.type) {
-            case "move": {
-                event.preventDefault();
-                const next = action.step === 1
-                    ? (selectedIndex < items.length - 1 ? selectedIndex + 1 : 0)
-                    : (selectedIndex > 0
-                        ? selectedIndex - 1
-                        : items.length - 1);
-                setSelection({
-                    key: omniboxItemKey(items[next]),
-                    source: "keyboard",
-                });
+            case "move":
+                lastHighlightSourceRef.current = "keyboard";
                 return;
-            }
             case "close":
                 event.preventDefault();
                 event.stopPropagation();
@@ -525,125 +523,161 @@ export function SearcherSearchInput(
     const visible = isOpen ? view : lastView.current;
 
     return (
-        <div className="search-form-wrap" onKeyDown={handleKeyDown}>
-            <search>
-                <form
-                    className="search-form"
-                    onSubmit={handleSubmit}
-                >
-                    <div className="search-frame" ref={frameRef}>
-                        <EngineSelector
-                            engine={engine}
-                            onEngineChange={onEngineChange}
-                            reachability={reachability}
-                            onCheck={onCheck}
-                            isChecking={isChecking}
-                        />
-                        <label className="sr-only" htmlFor="search-query">
-                            输入搜索词
-                        </label>
-                        <input
-                            ref={field}
-                            id="search-query"
-                            name="q"
-                            autoComplete="off"
-                            enterKeyHint="search"
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            role="combobox"
-                            aria-autocomplete="list"
-                            aria-expanded={isOpen}
-                            aria-controls={isOpen ? listboxId : undefined}
-                            aria-activedescendant={isOpen && selectedIndex >= 0
-                                ? `${listboxId}-${selectedIndex}`
-                                : undefined}
-                            value={query}
-                            onChange={(e) => {
-                                setQuery(e.target.value);
-                                setFocused(true);
-                                setDismissed(false);
-                                setSelection(null);
-                            }}
-                            onCompositionStart={() => {
-                                composingRef.current = true;
-                            }}
-                            onCompositionEnd={() => {
-                                composingRef.current = false;
-                            }}
-                            onFocus={() => {
-                                setFocused(true);
-                                setDismissed(false);
-                            }}
-                            onBlur={() => {
-                                setFocused(false);
-                                setSelection(null);
-                            }}
-                            placeholder="搜索或输入网址"
-                            disabled={disabled}
-                        />
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <span className="search-submit-tooltip" />
-                                }
-                            >
-                                <Button
-                                    className="search-submit"
-                                    variant="ghost"
-                                    type="submit"
-                                    disabled={disabled || !query.trim()}
-                                    aria-label="搜索"
-                                >
-                                    <Search size="1em" className="icon-lg" />
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>搜索</TooltipContent>
-                        </Tooltip>
-                    </div>
-                </form>
-            </search>
-
-            <span
-                className="sr-only"
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
+        <div
+            className="search-form-wrap"
+            onKeyDownCapture={(event) => {
+                if (
+                    event.key === "ArrowDown" || event.key === "ArrowUp" ||
+                    event.key === "Home" || event.key === "End"
+                ) {
+                    lastHighlightSourceRef.current = "keyboard";
+                }
+            }}
+            onKeyDown={handleKeyDown}
+        >
+            <Autocomplete
+                filter={false}
+                open={isOpen}
+                value={query}
+                modal={false}
+                disabled={disabled}
+                container={defaultPortalContainer()}
+                onOpenChange={(nextOpen) => {
+                    if (!nextOpen) {
+                        setDismissed(true);
+                        setSelection(null);
+                    }
+                }}
+                onValueChange={(nextValue, details) => {
+                    if (details.reason === "item-press") {
+                        details.cancel();
+                        return;
+                    }
+                    setQuery(nextValue);
+                    setFocused(true);
+                    setDismissed(false);
+                    setSelection(null);
+                }}
+                onHighlight={(key) => {
+                    if (!key) {
+                        setSelection(null);
+                        return;
+                    }
+                    setSelection({
+                        key,
+                        source: lastHighlightSourceRef.current,
+                    });
+                }}
             >
-                {isOpen && sources.settled
-                    ? `${countOmniboxItems(groups)} 条建议`
-                    : ""}
-            </span>
-            {suggestionPresence.mounted && (
-                <div
+                <search>
+                    <form
+                        className="search-form"
+                        onSubmit={handleSubmit}
+                    >
+                        <div className="search-frame" ref={frameRef}>
+                            <EngineSelector
+                                engine={engine}
+                                onEngineChange={onEngineChange}
+                                reachability={reachability}
+                                onCheck={onCheck}
+                                isChecking={isChecking}
+                            />
+                            <label className="sr-only" htmlFor="search-query">
+                                输入搜索词
+                            </label>
+                            <AutocompleteInput
+                                ref={field}
+                                id="search-query"
+                                name="q"
+                                autoComplete="off"
+                                enterKeyHint="search"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                onCompositionStart={() => {
+                                    composingRef.current = true;
+                                }}
+                                onCompositionEnd={() => {
+                                    composingRef.current = false;
+                                }}
+                                onFocus={() => {
+                                    setFocused(true);
+                                    setDismissed(false);
+                                }}
+                                onBlur={() => {
+                                    setFocused(false);
+                                    setSelection(null);
+                                }}
+                                placeholder="搜索或输入网址"
+                            />
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <span className="search-submit-tooltip" />
+                                    }
+                                >
+                                    <Button
+                                        className="search-submit"
+                                        variant="ghost"
+                                        type="submit"
+                                        disabled={disabled || !query.trim()}
+                                        aria-label="搜索"
+                                    >
+                                        <Search
+                                            size="1em"
+                                            className="icon-lg"
+                                        />
+                                    </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>搜索</TooltipContent>
+                            </Tooltip>
+                        </div>
+                    </form>
+                </search>
+
+                <span
+                    className="sr-only"
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                >
+                    {isOpen && sources.settled
+                        ? `${countOmniboxItems(groups)} 条建议`
+                        : ""}
+                </span>
+                <AutocompleteContent
+                    anchor={frameRef.current}
+                    side="bottom"
+                    align="start"
+                    sideOffset={DEFAULT_SUGGESTIONS_GAP}
                     className="search-suggestions"
-                    ref={suggestionPresence.ref}
+                    onPointerMoveCapture={() => {
+                        lastHighlightSourceRef.current = "pointer";
+                    }}
                     style={suggestionsMaxHeight === null
                         ? undefined
                         : { maxHeight: suggestionsMaxHeight }}
-                    data-ending-style={suggestionPresence.ending
-                        ? ""
-                        : undefined}
-                    inert={suggestionPresence.ending}
                 >
                     <OmniboxListbox
                         id={listboxId}
                         view={visible}
                         onSelect={(item) =>
                             run(itemAction(item, resolved, false))}
-                        onHover={(item) =>
+                        onHover={(item) => {
+                            lastHighlightSourceRef.current = "pointer";
                             setSelection({
                                 key: omniboxItemKey(item),
                                 source: "pointer",
-                            })}
+                            });
+                        }}
                     />
                     {visible.onlineUnavailable && (
                         <p className="search-suggestions-status" role="status">
                             在线联想暂不可用
                         </p>
                     )}
-                </div>
-            )}
+                </AutocompleteContent>
+            </Autocomplete>
         </div>
     );
 }

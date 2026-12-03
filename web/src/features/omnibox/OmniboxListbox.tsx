@@ -1,4 +1,10 @@
 import {
+    AutocompleteGroup,
+    AutocompleteGroupLabel,
+    AutocompleteItem,
+    AutocompleteList,
+} from "@ui-sdk/react/autocomplete";
+import {
     AppWindow,
     FileText,
     Folder,
@@ -145,38 +151,49 @@ export function OmniboxListbox(
     { id, view, onSelect, onHover }: {
         id: string;
         view: OmniboxListboxView;
-        onSelect: (item: OmniboxItem) => void;
-        onHover: (item: OmniboxItem) => void;
+        onSelect?: (item: OmniboxItem) => void;
+        onHover?: (item: OmniboxItem) => void;
     },
 ) {
     let index = 0;
     return (
-        <div id={id} role="listbox" aria-label="搜索建议">
-            {view.groups.map((group) => (
+        <AutocompleteList
+            id={id}
+            render={(props) => (
                 <div
+                    {...props}
+                    aria-label="搜索建议"
+                    aria-labelledby={undefined}
+                />
+            )}
+        >
+            {view.groups.map((group) => (
+                <AutocompleteGroup
                     key={group.id}
-                    role="group"
                     className="suggestion-group"
-                    aria-labelledby={`${id}-group-${group.id}`}
+                    render={(props) => (
+                        <div
+                            {...props}
+                            aria-labelledby={`${id}-group-${group.id}`}
+                        />
+                    )}
                 >
-                    <div
+                    <AutocompleteGroupLabel
                         id={`${id}-group-${group.id}`}
                         className="suggestion-group-label"
                     >
                         {group.label}
-                    </div>
+                    </AutocompleteGroupLabel>
                     {group.items.map((item) => {
                         const key = omniboxItemKey(item);
                         const optionIndex = index++;
                         const selected = key === view.selection?.key;
                         const badge = itemBadge(item, view.engine);
                         return (
-                            <div
+                            <AutocompleteItem
                                 key={key}
                                 id={`${id}-${optionIndex}`}
-                                role="option"
-                                tabIndex={-1}
-                                aria-selected={selected}
+                                value={key}
                                 data-highlight-source={selected
                                     ? view.selection?.source
                                     : undefined}
@@ -185,16 +202,13 @@ export function OmniboxListbox(
                                 }`}
                                 onPointerDown={(event) =>
                                     event.preventDefault()}
-                                onClick={() => onSelect(item)}
-                                // Movement, not enter: a list that renders
-                                // under a resting cursor must not pick an
-                                // option that Enter would then run.
+                                onClick={() => onSelect?.(item)}
                                 onMouseMove={() => {
                                     if (
                                         !selected ||
                                         view.selection?.source !== "pointer"
                                     ) {
-                                        onHover(item);
+                                        onHover?.(item);
                                     }
                                 }}
                             >
@@ -224,11 +238,11 @@ export function OmniboxListbox(
                                         {badge}
                                     </span>
                                 )}
-                            </div>
+                            </AutocompleteItem>
                         );
                     })}
-                </div>
+                </AutocompleteGroup>
             ))}
-        </div>
+        </AutocompleteList>
     );
 }

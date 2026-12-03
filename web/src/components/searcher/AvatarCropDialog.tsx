@@ -1,13 +1,14 @@
-import {
-    type KeyboardEvent,
-    type PointerEvent,
-    useEffect,
-    useRef,
-    useState,
-    type WheelEvent,
-} from "react";
+import { useEffect, useState } from "react";
 import { RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
-import type { AvatarCrop } from "@shared/avatar.ts";
+import {
+    createImageCropperController,
+    type ImageCrop,
+    ImageCropper,
+    ImageCropperImage,
+    ImageCropperSelection,
+    ImageCropperViewport,
+} from "@ui-sdk/react/image-cropper";
+import { type AvatarCrop, normalizeAvatarCrop } from "@shared/avatar.ts";
 import { Button } from "../ui/button.tsx";
 import {
     Dialog,
@@ -24,17 +25,44 @@ import { StatusBanner } from "./semantic.tsx";
 import {
     AVATAR_CROP_MAX_ZOOM,
     AVATAR_CROP_MIN_ZOOM,
-    avatarCropToViewState,
-    type AvatarCropViewState,
-    clampAvatarPan,
     clampAvatarZoom,
-    computeAvatarImageMetrics,
-    viewStateToAvatarCrop,
 } from "./avatar-crop.ts";
 import "./avatar-crop.css";
 
-const DEFAULT_STAGE_SIZE = 280;
 const PREVIEW_SIZE = 56;
+
+function imageCropToAvatarCrop(
+    crop: Required<ImageCrop>,
+    naturalWidth: number,
+    naturalHeight: number,
+): AvatarCrop {
+    const minDim = Math.max(1, Math.min(naturalWidth, naturalHeight));
+    return normalizeAvatarCrop(
+        {
+            x: crop.x / naturalWidth,
+            y: crop.y / naturalHeight,
+            size: crop.width / minDim,
+        },
+        naturalWidth,
+        naturalHeight,
+    );
+}
+
+function avatarCropToImageCrop(
+    crop: AvatarCrop,
+    naturalWidth: number,
+    naturalHeight: number,
+): ImageCrop {
+    const normalized = normalizeAvatarCrop(crop, naturalWidth, naturalHeight);
+    const minDim = Math.max(1, Math.min(naturalWidth, naturalHeight));
+    const side = normalized.size * minDim;
+    return {
+        x: normalized.x * naturalWidth,
+        y: normalized.y * naturalHeight,
+        width: side,
+        height: side,
+    };
+}
 
 export interface AvatarCropDialogProps {
     open: boolean;
@@ -57,56 +85,22 @@ export function AvatarCropDialog({
     onOpenChange,
     onConfirm,
 }: AvatarCropDialogProps) {
-    const stageRef = useRef<HTMLDivElement>(null);
-    const dragRef = useRef<
-        {
-            pointerId: number;
-            startX: number;
-            startY: number;
-            startOffsetX: number;
-            startOffsetY: number;
-        } | null
-    >(null);
-
-    const [stageSize, setStageSize] = useState(DEFAULT_STAGE_SIZE);
+    const [cropper] = useState(() => createImageCropperController());
     const [naturalSize, setNaturalSize] = useState<
         { width: number; height: number } | null
     >(null);
-    const [viewState, setViewState] = useState<AvatarCropViewState>({
-        zoom: AVATAR_CROP_MIN_ZOOM,
-        offsetX: 0,
-        offsetY: 0,
-    });
-    const [dragging, setDragging] = useState(false);
+    const [currentCrop, setCurrentCrop] = useState<Required<ImageCrop> | null>(
+        null,
+    );
+    const [zoom, setZoom] = useState(AVATAR_CROP_MIN_ZOOM);
 
     useEffect(() => {
         if (!open) {
             setNaturalSize(null);
-            setViewState({
-                zoom: AVATAR_CROP_MIN_ZOOM,
-                offsetX: 0,
-                offsetY: 0,
-            });
-            setDragging(false);
-            dragRef.current = null;
+            setCurrentCrop(null);
+            setZoom(AVATAR_CROP_MIN_ZOOM);
         }
     }, [open, imageUrl]);
-
-    useEffect(() => {
-        const node = stageRef.current;
-        if (!open || !node) return;
-        const update = () => {
-            const rect = node.getBoundingClientRect();
-            if (rect.width > 0) {
-                setStageSize(rect.width);
-            }
-        };
-        update();
-        if (typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver(update);
-        observer.observe(node);
-        return () => observer.disconnect();
-    }, [open]);
 
     const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
         const img = e.currentTarget;
@@ -115,138 +109,49 @@ export function AvatarCropDialog({
         if (width < 1 || height < 1) return;
         setNaturalSize({ width, height });
         if (initialCrop) {
-            setViewState(
-                avatarCropToViewState(initialCrop, stageSize, width, height),
-            );
-        } else {
-            setViewState({
-                zoom: AVATAR_CROP_MIN_ZOOM,
-                offsetX: 0,
-                offsetY: 0,
-            });
+            cropper.setCrop(avatarCropToImageCrop(initialCrop, width, height));
         }
     };
 
     const applyZoom = (nextZoom: number) => {
-        const clampedZoom = clampAvatarZoom(nextZoom);
-        if (!naturalSize) {
-            setViewState((prev) => ({ ...prev, zoom: clampedZoom }));
-            return;
-        }
-        setViewState((prev) => {
-            const ratio = clampedZoom / prev.zoom;
-            return clampAvatarPan(
-                prev.offsetX * ratio,
-                prev.offsetY * ratio,
-                clampedZoom,
-                stageSize,
-                naturalSize.width,
-                naturalSize.height,
-            );
-        });
-    };
-
-    const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-        if (!naturalSize || saving || e.button !== 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-            startOffsetX: viewState.offsetX,
-            startOffsetY: viewState.offsetY,
-        };
-        setDragging(true);
-    };
-
-    const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-        const drag = dragRef.current;
-        if (!drag || drag.pointerId !== e.pointerId || !naturalSize) return;
-        const nextX = drag.startOffsetX + (e.clientX - drag.startX);
-        const nextY = drag.startOffsetY + (e.clientY - drag.startY);
-        setViewState(
-            clampAvatarPan(
-                nextX,
-                nextY,
-                viewState.zoom,
-                stageSize,
-                naturalSize.width,
-                naturalSize.height,
-            ),
-        );
-    };
-
-    const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
-        if (dragRef.current?.pointerId === e.pointerId) {
-            dragRef.current = null;
-            setDragging(false);
-        }
-    };
-
-    const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
-        if (!naturalSize || saving) return;
-        e.preventDefault();
-        applyZoom(viewState.zoom - e.deltaY * 0.002);
-    };
-
-    const handleStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        if (!naturalSize || saving) return;
-        const step = e.shiftKey ? 24 : 8;
-        let dx = 0;
-        let dy = 0;
-        if (e.key === "ArrowLeft") dx = -step;
-        else if (e.key === "ArrowRight") dx = step;
-        else if (e.key === "ArrowUp") dy = -step;
-        else if (e.key === "ArrowDown") dy = step;
-        else if (e.key === "+" || e.key === "=") {
-            e.preventDefault();
-            applyZoom(viewState.zoom + 0.2);
-            return;
-        } else if (e.key === "-" || e.key === "_") {
-            e.preventDefault();
-            applyZoom(viewState.zoom - 0.2);
-            return;
-        } else {
-            return;
-        }
-        e.preventDefault();
-        setViewState((prev) =>
-            clampAvatarPan(
-                prev.offsetX + dx,
-                prev.offsetY + dy,
-                prev.zoom,
-                stageSize,
-                naturalSize.width,
-                naturalSize.height,
-            )
-        );
+        const clamped = clampAvatarZoom(nextZoom);
+        cropper.setZoom(clamped);
+        setZoom(clamped);
     };
 
     const handleReset = () => {
-        setViewState({ zoom: AVATAR_CROP_MIN_ZOOM, offsetX: 0, offsetY: 0 });
+        if (!naturalSize) return;
+        const side = Math.min(naturalSize.width, naturalSize.height);
+        cropper.setCrop({
+            x: (naturalSize.width - side) / 2,
+            y: (naturalSize.height - side) / 2,
+            width: side,
+            height: side,
+        });
+        setZoom(AVATAR_CROP_MIN_ZOOM);
     };
 
     const handleSubmit = () => {
-        if (!naturalSize || saving) return;
-        const crop = viewStateToAvatarCrop(
-            viewState,
-            stageSize,
+        if (!naturalSize || !currentCrop || saving) return;
+        const crop = imageCropToAvatarCrop(
+            currentCrop,
             naturalSize.width,
             naturalSize.height,
         );
         void onConfirm(crop);
     };
 
-    const metrics = naturalSize
-        ? computeAvatarImageMetrics(
-            viewState.zoom,
-            stageSize,
-            naturalSize.width,
-            naturalSize.height,
-        )
+    const previewStyle = naturalSize && currentCrop && currentCrop.width > 0
+        ? (() => {
+            const scale = PREVIEW_SIZE / currentCrop.width;
+            return {
+                width: `${naturalSize.width * scale}px`,
+                height: `${naturalSize.height * scale}px`,
+                left: `${-currentCrop.x * scale}px`,
+                top: `${-currentCrop.y * scale}px`,
+            };
+        })()
         : null;
-
-    const previewScale = PREVIEW_SIZE / stageSize;
 
     return (
         <Dialog
@@ -268,44 +173,31 @@ export function AvatarCropDialog({
                         </DialogDescription>
                     </DialogHeader>
 
-                    <div className="avatar-crop-workspace">
-                        <div
-                            ref={stageRef}
-                            className="avatar-crop-stage"
-                            data-dragging={dragging ? "true" : undefined}
-                            tabIndex={0}
-                            role="application"
-                            aria-label="头像裁剪区域，支持拖动、滚轮缩放或方向键微调位置"
-                            onPointerDown={handlePointerDown}
-                            onPointerMove={handlePointerMove}
-                            onPointerUp={handlePointerUp}
-                            onPointerCancel={handlePointerUp}
-                            onWheel={handleWheel}
-                            onKeyDown={handleStageKeyDown}
-                        >
-                            {imageUrl && (
-                                <img
-                                    src={imageUrl}
-                                    alt="待裁剪头像"
-                                    className="avatar-crop-image"
-                                    draggable={false}
-                                    onLoad={handleImageLoad}
-                                    style={metrics
-                                        ? {
-                                            width: `${metrics.renderedWidth}px`,
-                                            height:
-                                                `${metrics.renderedHeight}px`,
-                                            transform:
-                                                `translate(calc(-50% + ${viewState.offsetX}px), calc(-50% + ${viewState.offsetY}px))`,
-                                        }
-                                        : { opacity: 0 }}
-                                />
-                            )}
-                            <div
-                                className="avatar-crop-mask"
-                                aria-hidden="true"
+                    <ImageCropper
+                        className="avatar-crop-workspace"
+                        aria-label="头像裁剪区域，支持拖动、滚轮缩放或方向键微调位置"
+                        src={imageUrl ?? undefined}
+                        mode="frame"
+                        aspectRatio={1}
+                        shape="circle"
+                        maxZoom={AVATAR_CROP_MAX_ZOOM}
+                        disabled={saving}
+                        controller={cropper}
+                        onCropChange={(nextCrop) => {
+                            setCurrentCrop(nextCrop);
+                            const nextZoom = cropper.getZoom();
+                            if (Number.isFinite(nextZoom)) {
+                                setZoom(clampAvatarZoom(nextZoom));
+                            }
+                        }}
+                    >
+                        <ImageCropperViewport className="avatar-crop-stage">
+                            <ImageCropperImage
+                                alt="待裁剪头像"
+                                onLoad={handleImageLoad}
                             />
-                        </div>
+                            <ImageCropperSelection className="avatar-crop-mask" />
+                        </ImageCropperViewport>
 
                         <div className="avatar-crop-controls">
                             <div className="avatar-crop-preview-row">
@@ -313,30 +205,13 @@ export function AvatarCropDialog({
                                     className="avatar-crop-preview"
                                     aria-hidden="true"
                                 >
-                                    {imageUrl && metrics && (
+                                    {imageUrl && previewStyle && (
                                         <img
                                             src={imageUrl}
                                             alt=""
-                                            className="avatar-crop-image"
+                                            className="avatar-crop-preview-image"
                                             draggable={false}
-                                            style={{
-                                                width: `${
-                                                    metrics.renderedWidth *
-                                                    previewScale
-                                                }px`,
-                                                height: `${
-                                                    metrics.renderedHeight *
-                                                    previewScale
-                                                }px`,
-                                                transform:
-                                                    `translate(calc(-50% + ${
-                                                        viewState.offsetX *
-                                                        previewScale
-                                                    }px), calc(-50% + ${
-                                                        viewState.offsetY *
-                                                        previewScale
-                                                    }px))`,
-                                            }}
+                                            style={previewStyle}
                                         />
                                     )}
                                 </div>
@@ -352,9 +227,8 @@ export function AvatarCropDialog({
                                     size="icon"
                                     aria-label="缩小"
                                     disabled={!naturalSize || saving ||
-                                        viewState.zoom <= AVATAR_CROP_MIN_ZOOM}
-                                    onClick={() =>
-                                        applyZoom(viewState.zoom - 0.25)}
+                                        zoom <= AVATAR_CROP_MIN_ZOOM}
+                                    onClick={() => applyZoom(zoom - 0.25)}
                                 >
                                     <ZoomOut
                                         size="1em"
@@ -367,7 +241,7 @@ export function AvatarCropDialog({
                                     min={AVATAR_CROP_MIN_ZOOM}
                                     max={AVATAR_CROP_MAX_ZOOM}
                                     step={0.01}
-                                    value={viewState.zoom}
+                                    value={zoom}
                                     disabled={!naturalSize || saving}
                                     onValueChange={(value) => {
                                         const next = Array.isArray(value)
@@ -384,9 +258,8 @@ export function AvatarCropDialog({
                                     size="icon"
                                     aria-label="放大"
                                     disabled={!naturalSize || saving ||
-                                        viewState.zoom >= AVATAR_CROP_MAX_ZOOM}
-                                    onClick={() =>
-                                        applyZoom(viewState.zoom + 0.25)}
+                                        zoom >= AVATAR_CROP_MAX_ZOOM}
+                                    onClick={() => applyZoom(zoom + 0.25)}
                                 >
                                     <ZoomIn
                                         size="1em"
@@ -410,7 +283,7 @@ export function AvatarCropDialog({
                                 </Button>
                             </div>
                         </div>
-                    </div>
+                    </ImageCropper>
 
                     {error && <StatusBanner tone="error">{error}</StatusBanner>}
 
@@ -426,7 +299,7 @@ export function AvatarCropDialog({
                         <Button
                             type="button"
                             variant="default"
-                            disabled={!naturalSize || saving}
+                            disabled={!naturalSize || !currentCrop || saving}
                             onClick={handleSubmit}
                         >
                             {saving

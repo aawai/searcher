@@ -366,12 +366,10 @@
 
 /* Suggestions are a floating layer: solid surface, one shadow. */
 .search-suggestions {
-    position: absolute;
-    top: calc(100% + var(--space-2));
-    left: 0;
-    right: 0;
-    width: 100%;
-    max-height: 360px;
+    margin: 0;
+    border: 0;
+    width: var(--anchor-width, 100%);
+    max-height: min(360px, var(--available-height, 360px));
     overflow-y: auto;
     padding: var(--space-1);
     background: var(--material-thick-sheen), var(--material-thick);
@@ -437,7 +435,8 @@
 /* Same highlight as menu items: a neutral fill, with the 3:1 ring only when the
    keyboard moved it (focus stays in the field via aria-activedescendant). */
 .suggestion-item.active,
-.suggestion-item[aria-selected="true"] {
+.suggestion-item[aria-selected="true"],
+.suggestion-item[data-highlighted] {
     background: var(--surface-highlight);
 }
 
@@ -460,7 +459,8 @@
 }
 
 .suggestion-item.active .suggestion-icon,
-.suggestion-item[aria-selected="true"] .suggestion-icon {
+.suggestion-item[aria-selected="true"] .suggestion-icon,
+.suggestion-item[data-highlighted] .suggestion-icon {
     color: var(--foreground);
 }
 

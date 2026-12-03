@@ -6,6 +6,15 @@ import {
     useRef,
     useState,
 } from "react";
+import {
+    Command,
+    CommandEmpty,
+    CommandGroup,
+    CommandGroupLabel,
+    CommandInput,
+    CommandItem,
+    CommandList,
+} from "@ui-sdk/react/command";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     AppWindow,
@@ -48,7 +57,6 @@ import {
     buildCommandPaletteGroups,
     type CommandPaletteItem,
     flattenPaletteGroups,
-    movePaletteSelection,
     paletteItemId,
     type PaletteWindowTarget,
     resolvePaletteSelection,
@@ -343,16 +351,6 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         [flatItems, selectedId],
     );
 
-    const activeItem = useMemo(
-        () =>
-            activeItemId
-                ? flatItems.find((item) =>
-                    paletteItemId(item) === activeItemId
-                ) ?? null
-                : null,
-        [flatItems, activeItemId],
-    );
-
     const optionDomId = useCallback(
         (id: string) => `${optionIdPrefix}-${encodeURIComponent(id)}`,
         [optionIdPrefix],
@@ -497,32 +495,8 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
     const handleInputKeyDown = (
         event: React.KeyboardEvent<HTMLInputElement>,
     ) => {
-        if (isImeComposing(event.nativeEvent)) {
-            if (event.key === "Escape") {
-                event.stopPropagation();
-            }
-            return;
-        }
-        if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setSelectionSource("keyboard");
-            setSelectedId(
-                movePaletteSelection(flatItems, activeItemId, "next"),
-            );
-            return;
-        }
-        if (event.key === "ArrowUp") {
-            event.preventDefault();
-            setSelectionSource("keyboard");
-            setSelectedId(
-                movePaletteSelection(flatItems, activeItemId, "prev"),
-            );
-            return;
-        }
-        if (event.key === "Enter") {
-            if (!activeItem) return;
-            event.preventDefault();
-            executeItem(activeItem);
+        if (isImeComposing(event.nativeEvent) && event.key === "Escape") {
+            event.stopPropagation();
         }
     };
 
@@ -554,95 +528,85 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                     对话、切换工作区窗口、执行快捷命令或计算算术表达式
                 </DialogDescription>
 
-                <div className="command-palette-header">
-                    <Search
-                        size="1em"
-                        className="icon-md command-palette-search-icon"
-                        aria-hidden="true"
-                    />
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        role="combobox"
-                        aria-expanded={open}
-                        aria-controls={listboxId}
-                        aria-autocomplete="list"
-                        aria-activedescendant={activeItemId
-                            ? optionDomId(activeItemId)
-                            : undefined}
-                        aria-label="搜索笔记、应用、对话、命令或输入算式"
-                        className="command-palette-input"
-                        placeholder={signedIn
-                            ? "搜索笔记、应用、AI 对话、命令或输入算式…"
-                            : "搜索窗口、快捷命令或输入算式…"}
-                        value={query}
-                        onChange={(event) => {
-                            clearCopiedTimer();
-                            setCopiedValue(null);
-                            setQuery(event.target.value);
-                            setSelectionSource("keyboard");
-                        }}
-                        onKeyDown={handleInputKeyDown}
-                    />
-                    <kbd className="command-palette-kbd" aria-hidden="true">
-                        {shortcutLabel}
-                    </kbd>
-                </div>
-
-                <div
-                    id={listboxId}
-                    role="listbox"
-                    aria-label="快速启动结果"
-                    className="command-palette-body"
+                <Command
+                    className="command-palette-command"
+                    filter={false}
+                    query={query}
+                    onQueryChange={(nextQuery, details) => {
+                        if (details.reason === "escape-key") {
+                            details.cancel();
+                            return;
+                        }
+                        clearCopiedTimer();
+                        setCopiedValue(null);
+                        setQuery(nextQuery);
+                        setSelectionSource("keyboard");
+                    }}
+                    value={activeItemId}
+                    onValueChange={(nextValue, details) => {
+                        setSelectedId(nextValue);
+                        setSelectionSource(
+                            details.source === "mouse" ? "pointer" : "keyboard",
+                        );
+                    }}
+                    onAction={(value) => {
+                        const target = flatItems.find((item) =>
+                            paletteItemId(item) === value
+                        );
+                        if (target) executeItem(target);
+                    }}
                 >
-                    {groups.length === 0
-                        ? (
-                            <div className="command-palette-empty">
-                                {loadingPersonal ? "正在搜索…" : "未找到匹配项"}
-                            </div>
-                        )
-                        : groups.map((group) => (
-                            <div
+                    <div className="command-palette-header">
+                        <Search
+                            size="1em"
+                            className="icon-md command-palette-search-icon"
+                            aria-hidden="true"
+                        />
+                        <CommandInput
+                            ref={inputRef}
+                            aria-label="搜索笔记、应用、对话、命令或输入算式"
+                            className="command-palette-input"
+                            placeholder={signedIn
+                                ? "搜索笔记、应用、AI 对话、命令或输入算式…"
+                                : "搜索窗口、快捷命令或输入算式…"}
+                            onKeyDown={handleInputKeyDown}
+                        />
+                        <kbd className="command-palette-kbd" aria-hidden="true">
+                            {shortcutLabel}
+                        </kbd>
+                    </div>
+
+                    {groups.length === 0 && (
+                        <CommandEmpty className="command-palette-empty">
+                            {loadingPersonal ? "正在搜索…" : "未找到匹配项"}
+                        </CommandEmpty>
+                    )}
+
+                    <CommandList
+                        id={listboxId}
+                        aria-label="快速启动结果"
+                        className="command-palette-body"
+                    >
+                        {groups.map((group) => (
+                            <CommandGroup
                                 key={group.id}
-                                role="group"
-                                aria-label={group.label}
                                 className="command-palette-group"
                             >
-                                <div
-                                    className="command-palette-group-label"
-                                    aria-hidden="true"
-                                >
+                                <CommandGroupLabel className="command-palette-group-label">
                                     {group.label}
-                                </div>
+                                </CommandGroupLabel>
                                 {group.items.map((item) => {
                                     const id = paletteItemId(item);
                                     const selected = id === activeItemId;
                                     return (
-                                        <div
+                                        <CommandItem
                                             key={id}
                                             id={optionDomId(id)}
-                                            role="option"
-                                            aria-selected={selected}
+                                            value={id}
                                             data-selection-source={selected
                                                 ? selectionSource
                                                 : undefined}
                                             className="command-palette-option"
-                                            onPointerMove={() => {
-                                                if (
-                                                    selectedId !== id ||
-                                                    selectionSource !==
-                                                        "pointer"
-                                                ) {
-                                                    setSelectionSource(
-                                                        "pointer",
-                                                    );
-                                                    setSelectedId(id);
-                                                }
-                                            }}
-                                            onMouseDown={(event) => {
-                                                event.preventDefault();
-                                            }}
-                                            onClick={() => executeItem(item)}
                                         >
                                             <span className="command-palette-option-icon">
                                                 <PaletteItemIcon item={item} />
@@ -651,12 +615,13 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                                                 item={item}
                                                 copiedValue={copiedValue}
                                             />
-                                        </div>
+                                        </CommandItem>
                                     );
                                 })}
-                            </div>
+                            </CommandGroup>
                         ))}
-                </div>
+                    </CommandList>
+                </Command>
 
                 <div className="command-palette-footer">
                     <div className="command-palette-hints" aria-hidden="true">

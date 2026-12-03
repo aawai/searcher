@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-03
+
+- 业务层交互组件全面迁移至 `ui-sdk` 对应原语并修复桌面窗口与高分屏排版细节：
+  - **业务组件原语升级**：将首页搜索建议（`SearcherSearchInput` / `OmniboxListbox` → `Autocomplete`）、全局命令面板（`CommandPalette` → `Command`）、笔记格式工具栏（`DocumentToolbar` → `Toolbar`）、编辑器 AI 写作辅助面板（`EditorAiAssistPanel` → 锚定式非模态 `Popover`）、AI 问答引用笔记列表（`NoteMentionPicker` → `Listbox`）、头像裁剪（`AvatarCropDialog` → `ImageCropper`）、用户头像（`UserAvatar` → `Avatar`）、密码显隐输入（`SecretInput` → `PasswordInput`）、管理分页（`Pagination` → `Pagination`）与 AI 服务商折叠面板（`ProviderModelsSection` → `Collapsible`）统一切换至 `@ui-sdk/react` 原语实现。
+  - **实页与高分屏细节修复**：修复桌面窗口模式下笔记编辑器「AI 辅助」面板错位至浏览器视口右上角的问题，改为锚定于编辑器顶栏按钮正下方右对齐；修复带触控屏的高分屏设备上首页因 `.home` 固定 `min-height` 与 `any-pointer: coarse` 顶栏高度差导致的多余垂直滚动条。
+
 ## [0.40.0] - 2026-12-03
 
 - 前端底层 UI 原语由 shadcn/ui（`@base-ui/react`）全面迁移至 `ui-sdk`（`@ui-sdk/react` / `@ui-sdk/core`）原生 Top Layer 架构，并同步提升体验与 Agent-Ready 能力：

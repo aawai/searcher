@@ -1,4 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
+import {
+    Listbox,
+    ListboxItem,
+    ListboxItemIndicator,
+} from "@ui-sdk/react/listbox";
 import { AtSign, Check, FileText, Search } from "lucide-react";
 import type {
     DocumentDto,
@@ -248,92 +253,121 @@ export function NoteMentionPicker({
                         type="search"
                         variant="search"
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
+                        onValueChange={setQuery}
                         placeholder="搜索笔记标题或内容…"
                         className="note-mention-popover__search-input"
                         autoFocus
                     />
                 </div>
 
-                <div
-                    className="note-mention-popover__list"
-                    role="listbox"
-                    aria-label="笔记列表"
-                    aria-multiselectable="true"
-                >
-                    {loading && (
-                        <div
-                            className="note-mention-popover__status"
-                            role="status"
-                        >
-                            正在加载笔记…
-                        </div>
-                    )}
+                {loading && (
+                    <div
+                        className="note-mention-popover__status"
+                        role="status"
+                    >
+                        正在加载笔记…
+                    </div>
+                )}
 
-                    {!loading && error && (
-                        <div
-                            className="note-mention-popover__status is-error"
-                            role="alert"
-                        >
-                            {error}
-                        </div>
-                    )}
+                {!loading && error && (
+                    <div
+                        className="note-mention-popover__status is-error"
+                        role="alert"
+                    >
+                        {error}
+                    </div>
+                )}
 
-                    {!loading && !error && items.length === 0 && (
-                        <div className="note-mention-popover__status">
-                            {query.trim()
-                                ? "未找到匹配的笔记"
-                                : "暂无可引用的最近笔记"}
-                        </div>
-                    )}
+                {!loading && !error && items.length === 0 && (
+                    <div className="note-mention-popover__status">
+                        {query.trim()
+                            ? "未找到匹配的笔记"
+                            : "暂无可引用的最近笔记"}
+                    </div>
+                )}
 
-                    {!loading && !error && items.map((doc) => {
-                        const isSelected = selectedIds.has(doc.id);
-                        const itemDisabled = !isSelected && atLimit;
-                        return (
-                            <button
-                                key={doc.id}
-                                type="button"
-                                role="option"
-                                aria-selected={isSelected}
-                                disabled={itemDisabled}
-                                className={`note-mention-popover__item ${
-                                    isSelected ? "is-selected" : ""
-                                }`}
-                                onClick={() =>
+                {!loading && !error && items.length > 0 && (
+                    <Listbox
+                        multiple
+                        className="note-mention-popover__list"
+                        aria-label="笔记列表"
+                        value={items
+                            .filter((doc) => selectedIds.has(doc.id))
+                            .map((doc) => doc.id)}
+                        onValueChange={(nextIds) => {
+                            const nextSet = new Set(nextIds);
+                            const byId = new Map(
+                                items.map((doc) => [doc.id, doc]),
+                            );
+                            let remainingSlots = maxNotes -
+                                selectedNotes.length;
+                            for (const doc of items) {
+                                const wasSelected = selectedIds.has(doc.id);
+                                const isNowSelected = nextSet.has(doc.id);
+                                if (wasSelected && !isNowSelected) {
+                                    remainingSlots += 1;
                                     onToggleNote({
                                         id: doc.id,
                                         displayTitle: doc.displayTitle ||
                                             "无标题笔记",
                                         snippet: doc.snippet,
-                                    })}
-                            >
-                                <FileText
-                                    size="1em"
-                                    className="icon-sm note-mention-popover__item-icon"
-                                    aria-hidden="true"
-                                />
-                                <span className="note-mention-popover__item-body">
-                                    <span className="note-mention-popover__item-title">
-                                        {doc.displayTitle || "无标题笔记"}
-                                    </span>
-                                    {doc.snippet && (
-                                        <span className="note-mention-popover__item-snippet">
-                                            {doc.snippet}
-                                        </span>
-                                    )}
-                                </span>
-                                {isSelected && (
-                                    <Check
+                                    });
+                                }
+                            }
+                            for (const id of nextIds) {
+                                if (selectedIds.has(id)) continue;
+                                if (remainingSlots <= 0) break;
+                                const doc = byId.get(id);
+                                if (!doc) continue;
+                                remainingSlots -= 1;
+                                onToggleNote({
+                                    id: doc.id,
+                                    displayTitle: doc.displayTitle ||
+                                        "无标题笔记",
+                                    snippet: doc.snippet,
+                                });
+                            }
+                        }}
+                    >
+                        {items.map((doc) => {
+                            const isSelected = selectedIds.has(doc.id);
+                            const itemDisabled = !isSelected && atLimit;
+                            return (
+                                <ListboxItem
+                                    key={doc.id}
+                                    value={doc.id}
+                                    disabled={itemDisabled}
+                                    className={`note-mention-popover__item ${
+                                        isSelected ? "is-selected" : ""
+                                    }`}
+                                >
+                                    <FileText
                                         size="1em"
-                                        className="icon-sm note-mention-popover__item-check"
+                                        className="icon-sm note-mention-popover__item-icon"
                                         aria-hidden="true"
                                     />
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
+                                    <span className="note-mention-popover__item-body">
+                                        <span className="note-mention-popover__item-title">
+                                            {doc.displayTitle || "无标题笔记"}
+                                        </span>
+                                        {doc.snippet && (
+                                            <span className="note-mention-popover__item-snippet">
+                                                {doc.snippet}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <ListboxItemIndicator className="note-mention-popover__item-check">
+                                        <Check
+                                            size="1em"
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                    </ListboxItemIndicator>
+                                </ListboxItem>
+                            );
+                        })}
+                    </Listbox>
+                )}
             </PopoverContent>
         </Popover>
     );
