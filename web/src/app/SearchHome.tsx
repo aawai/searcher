@@ -55,11 +55,17 @@ import type {
 import {
     fetchHomeNote,
     fetchHomeNotes,
+    fetchHomeNotesWithFallback,
     patchNote,
     reorderHomeNotes,
     restoreNote,
     trashNote,
 } from "../features/home-layouts/home-notes-api.ts";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+    writeSnapshot,
+} from "../lib/offline-snapshot.ts";
 import {
     type HomeNoteItem,
     needsNoteRefresh,
@@ -994,23 +1000,22 @@ export function DesktopHost(
         }).catch(async (cause: unknown) => {
             if (!active) return;
             if (!(cause instanceof ApiError)) {
-                try {
-                    const cached = await getLocal<
-                        { apps: ExtendedWebApp[]; groups: WebAppGroup[] }
-                    >(
-                        `webapps:${userId}`,
-                    );
-                    if (!active) return;
-                    if (
-                        cached && Array.isArray(cached.apps) &&
-                        Array.isArray(cached.groups)
-                    ) {
-                        setApps(cached.apps);
-                        setGroups(cached.groups);
-                        setAppsStatus("offline");
-                        return;
-                    }
-                } catch { /* IndexedDB may be unavailable */ }
+                const cached = await readSnapshot<
+                    { apps: ExtendedWebApp[]; groups: WebAppGroup[] }
+                >(
+                    userId,
+                    OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+                );
+                if (!active) return;
+                if (
+                    cached && Array.isArray(cached.apps) &&
+                    Array.isArray(cached.groups)
+                ) {
+                    setApps(cached.apps);
+                    setGroups(cached.groups);
+                    setAppsStatus("offline");
+                    return;
+                }
             }
             if (active) {
                 setAppsError(errorMessage(cause));
@@ -1019,18 +1024,13 @@ export function DesktopHost(
         });
         setHomeNotesLoading(true);
         setHomeNotesError("");
-        fetchHomeNotes().then((items) => {
+        fetchHomeNotesWithFallback(userId).then(({ items, fromSnapshot }) => {
             if (!active) return;
             setHomeNotes(applyEditorDraft(items));
-        }).catch(async (cause: unknown) => {
-            if (!active) return;
-            try {
-                const cached = await getLocal<HomeNoteItem[]>(
-                    "home-notes:" + userId,
-                );
-                if (!active) return;
-                if (cached && Array.isArray(cached)) setHomeNotes(cached);
-            } catch { /* local cache unavailable */ }
+            if (fromSnapshot) {
+                setHomeNotesError("连接失败，已显示本地缓存");
+            }
+        }).catch((cause: unknown) => {
             if (active) setHomeNotesError(errorMessage(cause));
         }).finally(() => {
             if (active) setHomeNotesLoading(false);
@@ -1067,9 +1067,10 @@ export function DesktopHost(
             user && ownsCurrentUserData && loadedUserId === user.id &&
             appsStatus === "ready"
         ) {
-            void setLocal("webapps:" + user.id, { apps, groups }).catch(
-                () => {},
-            );
+            void writeSnapshot(user.id, OFFLINE_SNAPSHOT_KEYS.WEBAPPS, {
+                apps,
+                groups,
+            });
         }
     }, [
         user?.id,
@@ -1083,7 +1084,11 @@ export function DesktopHost(
         if (
             user && ownsCurrentUserData && !notesLoading && !notesError
         ) {
-            void setLocal("home-notes:" + user.id, homeNotes).catch(() => {});
+            void writeSnapshot(
+                user.id,
+                OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+                homeNotes,
+            );
         }
     }, [user?.id, ownsCurrentUserData, homeNotes, notesLoading, notesError]);
     useEffect(() => {
@@ -1447,7 +1452,7 @@ export function DesktopHost(
             ) {
                 setHomeNotes(previous);
                 setError(errorMessage(cause));
-                void fetchHomeNotes().then((items) => {
+                void fetchHomeNotes({ userId: ownerId }).then((items) => {
                     if (
                         componentMountedRef.current &&
                         currentUserIdRef.current === ownerId

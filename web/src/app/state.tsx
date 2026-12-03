@@ -60,6 +60,10 @@ import type {
 import { api, ApiError, json } from "../lib/api.ts";
 import { deleteLocal, getLocal, setLocal } from "../lib/local.ts";
 import {
+    clearAllSnapshots,
+    clearUserSnapshots,
+} from "../lib/offline-snapshot.ts";
+import {
     applyStyleAttributes,
     applyTabIcon,
     applyTheme,
@@ -340,10 +344,15 @@ export function AppState({ children }: { children: ReactNode }) {
     // Object identity is the auth epoch, renewed even when the same account logs in again.
     const updateUser = useCallback(
         (next: UserDto | null, renew = false, preserveSearch = false) => {
-            if (userRef.current?.id !== next?.id) {
-                setValue(getOrCreateStore(next?.id ?? null).current());
+            const previousUserId = userRef.current?.id ?? null;
+            const nextUserId = next?.id ?? null;
+            if (previousUserId && previousUserId !== nextUserId) {
+                void clearUserSnapshots(previousUserId);
             }
-            if (renew || userRef.current?.id !== next?.id) {
+            if (previousUserId !== nextUserId) {
+                setValue(getOrCreateStore(nextUserId).current());
+            }
+            if (renew || previousUserId !== nextUserId) {
                 if (!preserveSearch) searchContinuation.current = null;
                 sessionRef.current!.documentEvents.dispose();
                 const session: AuthSession = {
@@ -413,6 +422,9 @@ export function AppState({ children }: { children: ReactNode }) {
                 { user: userRef.current, connectionError: false },
                 { type: "success", user },
             );
+            if (next.user === null) {
+                void clearAllSnapshots();
+            }
             updateUser(next.user);
             setAuthConnectionError(next.connectionError);
         } catch (error) {
@@ -421,6 +433,9 @@ export function AppState({ children }: { children: ReactNode }) {
                 { user: userRef.current, connectionError: true },
                 { type: "error", error },
             );
+            if (error instanceof ApiError && error.code === 401) {
+                void clearAllSnapshots();
+            }
             updateUser(next.user);
             setAuthConnectionError(next.connectionError);
         } finally {
@@ -535,6 +550,7 @@ export function AppState({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const expired = () => {
+            void clearAllSnapshots();
             updateUser(null, false, true);
             setSyncFailed(false);
             setAuthConnectionError(false);
@@ -705,6 +721,7 @@ export function AppState({ children }: { children: ReactNode }) {
         if (!session.isCurrent()) return true;
         await api("/api/auth/logout", { method: "POST" });
         if (!session.isCurrent()) return true;
+        void clearAllSnapshots();
         updateUser(null);
         return true;
     };

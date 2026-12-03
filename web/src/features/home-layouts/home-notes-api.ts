@@ -7,6 +7,11 @@ import {
     type UpdateDocumentInput,
 } from "@shared/documents.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+    writeSnapshot,
+} from "../../lib/offline-snapshot.ts";
 import { type HomeNoteItem, sortNotes } from "./home-notes.ts";
 const DOCUMENTS = "/api/documents";
 
@@ -41,14 +46,58 @@ export async function fetchHomeNote(id: string): Promise<HomeNoteItem | null> {
     }
 }
 
-export async function fetchHomeNotes(): Promise<HomeNoteItem[]> {
+export interface HomeNotesFetchOptions {
+    userId?: string | null;
+}
+
+export interface HomeNotesSnapshotResult {
+    items: HomeNoteItem[];
+    fromSnapshot: boolean;
+}
+
+export async function fetchHomeNotes(
+    options?: HomeNotesFetchOptions,
+): Promise<HomeNoteItem[]> {
     const summaries = await fetchHomeSummaries();
     const notes = await Promise.all(
         summaries.map((summary) => fetchHomeNote(summary.id)),
     );
-    return sortNotes(
+    const sorted = sortNotes(
         notes.filter((note): note is HomeNoteItem => note !== null),
     );
+    if (options?.userId) {
+        void writeSnapshot(
+            options.userId,
+            OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+            sorted,
+        );
+    }
+    return sorted;
+}
+
+/**
+ * Fetches pinned home notes online and asynchronously refreshes the user's
+ * offline snapshot. On network/offline failures (never on API errors like 401),
+ * falls back to the account-isolated snapshot and marks `fromSnapshot: true`.
+ */
+export async function fetchHomeNotesWithFallback(
+    userId: string | null | undefined,
+): Promise<HomeNotesSnapshotResult> {
+    try {
+        const items = await fetchHomeNotes({ userId });
+        return { items, fromSnapshot: false };
+    } catch (cause) {
+        if (userId && !(cause instanceof ApiError)) {
+            const cached = await readSnapshot<HomeNoteItem[]>(
+                userId,
+                OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+            );
+            if (Array.isArray(cached)) {
+                return { items: cached, fromSnapshot: true };
+            }
+        }
+        throw cause;
+    }
 }
 
 export function patchNote(
