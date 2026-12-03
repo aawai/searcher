@@ -1,0 +1,152 @@
+/* Editor AI Writing Assist floating panel */
+
+.editor-ai-assist__trigger {
+    gap: var(--space-1);
+    color: var(--accent);
+}
+
+.editor-ai-assist__panel {
+    position: absolute;
+    top: var(--space-9);
+    right: var(--space-4);
+    z-index: var(--elevation-local-20);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    width: min(440px, calc(100% - 2 * var(--space-4)));
+    max-height: min(520px, calc(100% - var(--space-9) - var(--space-6)));
+    padding: var(--space-3);
+    border: var(--space-hairline) solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-l3);
+    box-shadow: var(--shadow-l3);
+    color: var(--foreground);
+    box-sizing: border-box;
+}
+
+.editor-ai-assist__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.editor-ai-assist__title-group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.editor-ai-assist__title-icon {
+    flex-shrink: 0;
+    color: var(--accent);
+}
+
+.editor-ai-assist__title {
+    margin: 0;
+    font-size: var(--font-title-size);
+    line-height: var(--font-title-line-height);
+    font-weight: var(--font-title-weight);
+    color: var(--foreground);
+}
+
+.editor-ai-assist__scope {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    font-weight: var(--font-label-weight);
+    white-space: nowrap;
+}
+
+.editor-ai-assist__presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+}
+
+.editor-ai-assist__preset-btn {
+    min-height: var(--control-compact-height);
+}
+
+.editor-ai-assist__custom-form {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.editor-ai-assist__custom-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.editor-ai-assist__error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--control-radius);
+    background: color-mix(in srgb, var(--danger) 10%, var(--surface-l3));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent);
+    color: var(--danger);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.editor-ai-assist__preview-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 0;
+    flex: 1;
+}
+
+.editor-ai-assist__status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    color: var(--muted);
+}
+
+.editor-ai-assist__preview {
+    flex: 1;
+    min-height: 72px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: var(--space-3);
+    border: var(--space-hairline) solid var(--border-subtle);
+    border-radius: var(--control-radius);
+    background: var(--surface-soft);
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.editor-ai-assist__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding-top: var(--space-1);
+    border-top: var(--space-hairline) solid var(--border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .editor-ai-assist__panel {
+        transition: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .editor-ai-assist__panel {
+        border: 1px solid CanvasText;
+    }
+}
