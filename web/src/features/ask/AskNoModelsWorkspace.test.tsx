@@ -1,0 +1,62 @@
+import { assertEquals } from "@std/assert";
+import type { ComponentProps } from "react";
+import ReactDOMServer from "react-dom/server";
+import type { PageHost } from "../../app/page-host.tsx";
+import { routes } from "../../app/routes.ts";
+import { TooltipProvider } from "../../components/ui/tooltip.tsx";
+import { AskNoModelsWorkspace } from "./AskNoModelsWorkspace.tsx";
+
+const StubLink: PageHost["Link"] = (
+    { to, children, ...rest }: ComponentProps<PageHost["Link"]>,
+) => (
+    <a href={typeof to === "string" ? to : ""} {...rest}>
+        {children}
+    </a>
+);
+
+function renderNoModels(opts: {
+    isAdmin: boolean;
+    desktopSidebarCollapsed?: boolean;
+}): string {
+    return ReactDOMServer.renderToString(
+        <TooltipProvider>
+            <AskNoModelsWorkspace
+                isAdmin={opts.isAdmin}
+                desktopSidebarCollapsed={opts.desktopSidebarCollapsed ?? false}
+                onOpenDrawer={() => {}}
+                onExpandSidebar={() => {}}
+                Link={StubLink}
+            />
+        </TooltipProvider>,
+    );
+}
+
+Deno.test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for signed-in users without models", () => {
+    const html = renderNoModels({ isAdmin: false });
+    const h1Matches = html.match(/<h1\b[^>]*>.*?<\/h1>/g) ?? [];
+    assertEquals(h1Matches, ['<h1 class="sr-only">AI 问答</h1>']);
+
+    const h2Matches = html.match(/<h2\b[^>]*>.*?<\/h2>/g) ?? [];
+    assertEquals(h2Matches.length, 1);
+    assertEquals(h2Matches[0]?.includes("暂无可用 AI 模型"), true);
+
+    assertEquals(
+        html.includes("请前往 AI 设置添加服务商，或联系管理员。"),
+        true,
+    );
+    assertEquals(html.includes(`href="${routes.settings("ai")}"`), true);
+});
+
+Deno.test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle without duplicating h1", () => {
+    const html = renderNoModels({
+        isAdmin: true,
+        desktopSidebarCollapsed: true,
+    });
+    const h1Matches = html.match(/<h1\b[^>]*>.*?<\/h1>/g) ?? [];
+    assertEquals(h1Matches, ['<h1 class="sr-only">AI 问答</h1>']);
+    assertEquals(
+        html.includes("请前往 AI 设置添加服务商或启用模型。"),
+        true,
+    );
+    assertEquals(html.includes('aria-label="展开历史侧栏"'), true);
+});

@@ -10,6 +10,7 @@ import {
     AlertCircle,
     ArrowUp,
     ChevronDown,
+    FileText,
     Paperclip,
     SlidersHorizontal,
     Sparkles,
@@ -49,6 +50,13 @@ import {
 import { ReasoningSelector } from "./ReasoningSelector.tsx";
 import { GenerationSettings } from "./GenerationSettings.tsx";
 import { useAttachmentError } from "./assistant-runtime.tsx";
+import {
+    fetchMentionedNoteBodies,
+    formatMentionedNotesMessage,
+    MAX_MENTIONED_NOTES,
+    type MentionedNoteItem,
+    NoteMentionPicker,
+} from "./NoteMentionPicker.tsx";
 interface SearcherComposerProps {
     models: AiModelDto[];
     modelOptions: ModelOption[];
@@ -138,10 +146,63 @@ export function SearcherComposer({
     const { attachmentError, clearAttachmentError } = useAttachmentError();
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
-    const isComposerEmpty = useAuiState((s) =>
-        s.composer.text.trim().length === 0 &&
-        s.composer.attachments.length === 0
+    const [mentionedNotes, setMentionedNotes] = useState<MentionedNoteItem[]>(
+        [],
     );
+    const [isResolvingMentions, setIsResolvingMentions] = useState(false);
+    const [mentionError, setMentionError] = useState<string | null>(null);
+    const isThreadRunning = useAuiState((s) => s.thread.isRunning);
+    const composerText = useAuiState((s) => s.composer.text);
+    const composerAttachmentCount = useAuiState((s) =>
+        s.composer.attachments.length
+    );
+    const isComposerEmpty = composerText.trim().length === 0 &&
+        composerAttachmentCount === 0;
+
+    const handleToggleMentionedNote = (note: MentionedNoteItem) => {
+        setMentionError(null);
+        setMentionedNotes((prev) => {
+            if (prev.some((item) => item.id === note.id)) {
+                return prev.filter((item) => item.id !== note.id);
+            }
+            if (prev.length >= MAX_MENTIONED_NOTES) return prev;
+            return [...prev, note];
+        });
+    };
+
+    const handleRemoveMentionedNote = (id: string) => {
+        setMentionError(null);
+        setMentionedNotes((prev) => prev.filter((item) => item.id !== id));
+    };
+
+    const handleSendWithMentions = async () => {
+        if (
+            mentionedNotes.length === 0 || isResolvingMentions ||
+            isThreadRunning || isComposerEmpty
+        ) {
+            return;
+        }
+        setIsResolvingMentions(true);
+        setMentionError(null);
+        try {
+            const resolved = await fetchMentionedNoteBodies(mentionedNotes);
+            const enriched = formatMentionedNotesMessage(
+                resolved,
+                composerText,
+            );
+            setMentionedNotes([]);
+            aui.composer.setText(enriched);
+            aui.composer.send();
+        } catch (err: unknown) {
+            setMentionError(
+                err instanceof Error
+                    ? err.message
+                    : "读取引用笔记失败，请重试",
+            );
+        } finally {
+            setIsResolvingMentions(false);
+        }
+    };
 
     const hasFileTransfer = (e: React.DragEvent) =>
         Boolean(
@@ -217,6 +278,13 @@ export function SearcherComposer({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
+                onSubmitCapture={(e) => {
+                    if (mentionedNotes.length > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleSendWithMentions();
+                    }
+                }}
             >
                 {isDraggingFiles && (
                     <div
@@ -234,6 +302,43 @@ export function SearcherComposer({
                         }}
                     />
                 </div>
+                {mentionedNotes.length > 0 && (
+                    <div
+                        className="ask-composer__mentioned-notes"
+                        role="group"
+                        aria-label="已引用的笔记"
+                    >
+                        {mentionedNotes.map((note) => (
+                            <span
+                                key={note.id}
+                                className="ask-composer__note-chip"
+                            >
+                                <FileText
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span className="ask-composer__note-chip-title">
+                                    {note.displayTitle}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="ask-composer__note-chip-remove"
+                                    aria-label={`移除引用笔记：${note.displayTitle}`}
+                                    disabled={isResolvingMentions}
+                                    onClick={() =>
+                                        handleRemoveMentionedNote(note.id)}
+                                >
+                                    <X
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                </button>
+                            </span>
+                        ))}
+                    </div>
+                )}
                 {activeTools.length > 0 && (
                     <div
                         className="ask-composer__active-tools"
@@ -263,8 +368,8 @@ export function SearcherComposer({
                     </div>
                 )}
 
-                {/* User-Visible Attachment Error Banner */}
-                {attachmentError && (
+                {/* User-Visible Attachment / Mention Error Banner */}
+                {(attachmentError || mentionError) && (
                     <div
                         role="alert"
                         className="ask-composer__attachment-error"
@@ -275,13 +380,16 @@ export function SearcherComposer({
                             aria-hidden="true"
                         />
                         <span className="ask-composer__attachment-error-msg">
-                            {attachmentError}
+                            {attachmentError || mentionError}
                         </span>
                         <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            onClick={clearAttachmentError}
+                            onClick={() => {
+                                clearAttachmentError();
+                                setMentionError(null);
+                            }}
                             className="ask-composer__attachment-error-close"
                             aria-label="关闭错误提示"
                         >
@@ -301,6 +409,19 @@ export function SearcherComposer({
                     rows={1}
                     autoFocus
                     aria-label="向 AI 提问"
+                    onKeyDownCapture={(e) => {
+                        if (
+                            mentionedNotes.length > 0 &&
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing &&
+                            e.keyCode !== 229
+                        ) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleSendWithMentions();
+                        }
+                    }}
                 />
 
                 {/* Bottom Controls Bar */}
@@ -335,6 +456,13 @@ export function SearcherComposer({
                                     : "添加文件（支持拖拽）"}
                             </TooltipContent>
                         </Tooltip>
+
+                        {/* Explicit @Note Mention Picker */}
+                        <NoteMentionPicker
+                            selectedNotes={mentionedNotes}
+                            onToggleNote={handleToggleMentionedNote}
+                            disabled={isResolvingMentions}
+                        />
 
                         {/* Low-frequency controls in one shared settings panel */}
                         <Popover>
@@ -576,29 +704,62 @@ export function SearcherComposer({
                         />
                         <ThreadPrimitive.If running={false}>
                             <Tooltip>
-                                <ComposerPrimitive.Send asChild>
-                                    <TooltipTrigger
-                                        render={
-                                            <Button
-                                                variant="default"
-                                                size="icon"
-                                                className="ask-composer__send-btn"
-                                                data-empty={isComposerEmpty
-                                                    ? "true"
-                                                    : undefined}
-                                                aria-label="发送（Enter）"
+                                {mentionedNotes.length > 0
+                                    ? (
+                                        <TooltipTrigger
+                                            render={
+                                                <Button
+                                                    type="button"
+                                                    variant="default"
+                                                    size="icon"
+                                                    disabled={isResolvingMentions ||
+                                                        isComposerEmpty}
+                                                    className="ask-composer__send-btn"
+                                                    data-empty={isComposerEmpty
+                                                        ? "true"
+                                                        : undefined}
+                                                    aria-label={isResolvingMentions
+                                                        ? "正在读取引用笔记…"
+                                                        : "发送（Enter）"}
+                                                    onClick={() =>
+                                                        void handleSendWithMentions()}
+                                                />
+                                            }
+                                        >
+                                            <ArrowUp
+                                                size="1em"
+                                                className="icon-md"
+                                                aria-hidden="true"
                                             />
-                                        }
-                                    >
-                                        <ArrowUp
-                                            size="1em"
-                                            className="icon-md"
-                                            aria-hidden="true"
-                                        />
-                                    </TooltipTrigger>
-                                </ComposerPrimitive.Send>
+                                        </TooltipTrigger>
+                                    )
+                                    : (
+                                        <ComposerPrimitive.Send asChild>
+                                            <TooltipTrigger
+                                                render={
+                                                    <Button
+                                                        variant="default"
+                                                        size="icon"
+                                                        className="ask-composer__send-btn"
+                                                        data-empty={isComposerEmpty
+                                                            ? "true"
+                                                            : undefined}
+                                                        aria-label="发送（Enter）"
+                                                    />
+                                                }
+                                            >
+                                                <ArrowUp
+                                                    size="1em"
+                                                    className="icon-md"
+                                                    aria-hidden="true"
+                                                />
+                                            </TooltipTrigger>
+                                        </ComposerPrimitive.Send>
+                                    )}
                                 <TooltipContent>
-                                    发送（Enter）
+                                    {isResolvingMentions
+                                        ? "正在读取引用笔记…"
+                                        : "发送（Enter）"}
                                 </TooltipContent>
                             </Tooltip>
                         </ThreadPrimitive.If>

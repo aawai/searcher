@@ -59,6 +59,10 @@ Deno.test("shortcut matching normalizes key case but excludes extra modifiers an
     };
     assertEquals(matchesShortcut(event, SHORTCUTS.focusSearch.binding), true);
     assertEquals(
+        matchesShortcut(event, SHORTCUTS.commandPalette.binding),
+        true,
+    );
+    assertEquals(
         matchesShortcut(
             { ...event, ctrlKey: false, metaKey: true },
             SHORTCUTS.noteLink.binding,

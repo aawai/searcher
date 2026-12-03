@@ -1,5 +1,5 @@
 {
-    "version": "0.20.0",
+    "version": "0.30.0",
     "nodeModulesDir": "auto",
     "tasks": {
         "dev": "deno run -A npm:vite@8.3.5 --config web/vite.config.ts",

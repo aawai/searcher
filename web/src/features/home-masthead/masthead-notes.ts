@@ -333,3 +333,5 @@ export function aggregateMastheadTasks(
         items,
     };
 }
+
+export { appendTaskToMarkdown } from "./masthead-quick-todo.ts";

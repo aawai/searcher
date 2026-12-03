@@ -1,0 +1,340 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { AtSign, Check, FileText, Search } from "lucide-react";
+import type {
+    DocumentDto,
+    DocumentPageDto,
+    DocumentSummaryDto,
+} from "@shared/documents.ts";
+import { api } from "../../lib/api.ts";
+import { Button } from "../../components/ui/button.tsx";
+import { Input } from "../../components/ui/input.tsx";
+import {
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from "../../components/ui/popover.tsx";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "../../components/ui/tooltip.tsx";
+
+// Exception (Bundler-only asset):
+// CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
+if (typeof Deno === "undefined") {
+    void import("./note-mention-picker.css");
+}
+
+/** Maximum number of notes that can be referenced in a single message. */
+export const MAX_MENTIONED_NOTES = 3;
+
+/** Maximum characters included from each referenced note body. */
+export const MAX_MENTION_NOTE_CHARS = 6_000;
+
+export interface MentionedNoteItem {
+    id: string;
+    displayTitle: string;
+    snippet?: string;
+}
+
+export interface ResolvedNoteMention {
+    id: string;
+    title: string;
+    body: string;
+    truncated: boolean;
+}
+
+export type NoteMentionFetcher = <T>(path: string) => Promise<T>;
+
+const defaultFetcher: NoteMentionFetcher = <T,>(path: string) => api<T>(path);
+
+/**
+ * Truncates a note body to a safe character budget so referenced notes
+ * do not blow up the prompt context window.
+ */
+export function truncateNoteBody(
+    body: string,
+    maxChars = MAX_MENTION_NOTE_CHARS,
+): { text: string; truncated: boolean } {
+    if (body.length <= maxChars) {
+        return { text: body, truncated: false };
+    }
+    return {
+        text: body.slice(0, maxChars),
+        truncated: true,
+    };
+}
+
+/**
+ * Formats resolved notes and the user's question into a single structured message.
+ */
+export function formatMentionedNotesMessage(
+    notes: readonly ResolvedNoteMention[],
+    userMessage: string,
+): string {
+    const trimmedMessage = userMessage.trim();
+    if (notes.length === 0) return trimmedMessage;
+
+    const blocks = notes.map((note, idx) => {
+        const header = `[引用笔记 ${idx + 1}] ${note.title}`;
+        const body = note.body.trim();
+        const suffix = note.truncated
+            ? `\n[内容已截断，仅包含前 ${MAX_MENTION_NOTE_CHARS} 字符]`
+            : "";
+        return `${header}\n${body || "（空笔记）"}${suffix}`;
+    });
+
+    const contextBlock = `<referenced_notes>\n${
+        blocks.join("\n\n---\n\n")
+    }\n</referenced_notes>`;
+
+    return trimmedMessage ? `${contextBlock}\n\n${trimmedMessage}` : contextBlock;
+}
+
+/**
+ * Fetches full bodies for the selected notes (capped at MAX_MENTIONED_NOTES)
+ * and truncates each body to MAX_MENTION_NOTE_CHARS.
+ */
+export async function fetchMentionedNoteBodies(
+    notes: readonly MentionedNoteItem[],
+    fetcher: NoteMentionFetcher = defaultFetcher,
+    maxChars = MAX_MENTION_NOTE_CHARS,
+): Promise<ResolvedNoteMention[]> {
+    const capped = notes.slice(0, MAX_MENTIONED_NOTES);
+    const results = await Promise.all(
+        capped.map(async (note) => {
+            const detail = await fetcher<DocumentDto>(
+                `/api/documents/${encodeURIComponent(note.id)}`,
+            );
+            const { text, truncated } = truncateNoteBody(
+                detail.body ?? "",
+                maxChars,
+            );
+            return {
+                id: detail.id,
+                title: detail.displayTitle || note.displayTitle || "无标题笔记",
+                body: text,
+                truncated,
+            };
+        }),
+    );
+    return results;
+}
+
+export interface NoteMentionPickerProps {
+    selectedNotes: readonly MentionedNoteItem[];
+    onToggleNote: (note: MentionedNoteItem) => void;
+    disabled?: boolean;
+    maxNotes?: number;
+    defaultOpen?: boolean;
+    fetcher?: NoteMentionFetcher;
+}
+
+export function NoteMentionPicker({
+    selectedNotes,
+    onToggleNote,
+    disabled = false,
+    maxNotes = MAX_MENTIONED_NOTES,
+    defaultOpen = false,
+    fetcher = defaultFetcher,
+}: NoteMentionPickerProps) {
+    const [open, setOpen] = useState(defaultOpen);
+    const [query, setQuery] = useState("");
+    const [items, setItems] = useState<DocumentSummaryDto[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const searchInputId = useId();
+    const requestSeqRef = useRef(0);
+
+    const selectedIds = new Set(selectedNotes.map((n) => n.id));
+    const atLimit = selectedNotes.length >= maxNotes;
+
+    useEffect(() => {
+        if (!open) return;
+
+        const trimmed = query.trim();
+        const seq = ++requestSeqRef.current;
+        const delay = trimmed ? 200 : 0;
+
+        const timer = setTimeout(() => {
+            setLoading(true);
+            setError(null);
+            const endpoint = trimmed
+                ? `/api/documents/search?q=${encodeURIComponent(trimmed)}&limit=10`
+                : "/api/documents?scope=recent&limit=8";
+
+            void fetcher<DocumentPageDto>(endpoint)
+                .then((page) => {
+                    if (requestSeqRef.current !== seq) return;
+                    setItems(page.items ?? []);
+                    setLoading(false);
+                })
+                .catch((err: unknown) => {
+                    if (requestSeqRef.current !== seq) return;
+                    setItems([]);
+                    setError(
+                        err instanceof Error ? err.message : "加载笔记列表失败",
+                    );
+                    setLoading(false);
+                });
+        }, delay);
+
+        return () => {
+            clearTimeout(timer);
+        };
+    }, [open, query, fetcher]);
+
+    const handleOpenChange = (nextOpen: boolean) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+            setQuery("");
+            setError(null);
+        }
+    };
+
+    return (
+        <Popover open={open} onOpenChange={handleOpenChange}>
+            <Tooltip>
+                <TooltipTrigger
+                    render={
+                        <PopoverTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    disabled={disabled}
+                                    className="ask-composer__icon-btn"
+                                    aria-label="引用笔记"
+                                />
+                            }
+                        />
+                    }
+                >
+                    <AtSign
+                        size="1em"
+                        className="icon-md"
+                        aria-hidden="true"
+                    />
+                </TooltipTrigger>
+                <TooltipContent>引用笔记（最多 {maxNotes} 篇）</TooltipContent>
+            </Tooltip>
+
+            <PopoverContent
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="note-mention-popover"
+                aria-label="选择要引用的笔记"
+            >
+                <div className="note-mention-popover__header">
+                    <h3 className="note-mention-popover__title">引用笔记</h3>
+                    <span className="note-mention-popover__count">
+                        {selectedNotes.length}/{maxNotes}
+                    </span>
+                </div>
+
+                <div className="note-mention-popover__search">
+                    <Search
+                        size="1em"
+                        className="icon-sm note-mention-popover__search-icon"
+                        aria-hidden="true"
+                    />
+                    <label className="sr-only" htmlFor={searchInputId}>
+                        搜索笔记
+                    </label>
+                    <Input
+                        id={searchInputId}
+                        type="search"
+                        variant="search"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="搜索笔记标题或内容…"
+                        className="note-mention-popover__search-input"
+                        autoFocus
+                    />
+                </div>
+
+                <div
+                    className="note-mention-popover__list"
+                    role="listbox"
+                    aria-label="笔记列表"
+                    aria-multiselectable="true"
+                >
+                    {loading && (
+                        <div
+                            className="note-mention-popover__status"
+                            role="status"
+                        >
+                            正在加载笔记…
+                        </div>
+                    )}
+
+                    {!loading && error && (
+                        <div
+                            className="note-mention-popover__status is-error"
+                            role="alert"
+                        >
+                            {error}
+                        </div>
+                    )}
+
+                    {!loading && !error && items.length === 0 && (
+                        <div className="note-mention-popover__status">
+                            {query.trim()
+                                ? "未找到匹配的笔记"
+                                : "暂无可引用的最近笔记"}
+                        </div>
+                    )}
+
+                    {!loading && !error && items.map((doc) => {
+                        const isSelected = selectedIds.has(doc.id);
+                        const itemDisabled = !isSelected && atLimit;
+                        return (
+                            <button
+                                key={doc.id}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                disabled={itemDisabled}
+                                className={`note-mention-popover__item ${
+                                    isSelected ? "is-selected" : ""
+                                }`}
+                                onClick={() =>
+                                    onToggleNote({
+                                        id: doc.id,
+                                        displayTitle: doc.displayTitle ||
+                                            "无标题笔记",
+                                        snippet: doc.snippet,
+                                    })}
+                            >
+                                <FileText
+                                    size="1em"
+                                    className="icon-sm note-mention-popover__item-icon"
+                                    aria-hidden="true"
+                                />
+                                <span className="note-mention-popover__item-body">
+                                    <span className="note-mention-popover__item-title">
+                                        {doc.displayTitle || "无标题笔记"}
+                                    </span>
+                                    {doc.snippet && (
+                                        <span className="note-mention-popover__item-snippet">
+                                            {doc.snippet}
+                                        </span>
+                                    )}
+                                </span>
+                                {isSelected && (
+                                    <Check
+                                        size="1em"
+                                        className="icon-sm note-mention-popover__item-check"
+                                        aria-hidden="true"
+                                    />
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
+            </PopoverContent>
+        </Popover>
+    );
+}

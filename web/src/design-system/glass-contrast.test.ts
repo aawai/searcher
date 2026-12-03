@@ -1,20 +1,40 @@
 import { assert } from "@std/assert";
 
 const css = await Deno.readTextFile(new URL("./tokens.css", import.meta.url));
+const semanticCss = await Deno.readTextFile(
+    new URL("../components/searcher/semantic.css", import.meta.url),
+);
 
 type Rgb = readonly [number, number, number];
 type Scheme = "light" | "dark";
+type ThemeMode = {
+    label: string;
+    scheme: Scheme;
+    highContrast: boolean;
+};
 
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
+const THEME_MODES: readonly ThemeMode[] = [
+    { label: "light", scheme: "light", highContrast: false },
+    { label: "dark", scheme: "dark", highContrast: false },
+    { label: "light-hc", scheme: "light", highContrast: true },
+    { label: "dark-hc", scheme: "dark", highContrast: true },
+];
 const WCAG_AA_TEXT = 4.5;
 
-function declarations(selector: string): Map<string, string> {
+function declarationsFrom(
+    source: string,
+    selector: string,
+): Map<string, string> {
+    const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "");
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const blocks = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g");
     const result = new Map<string, string>();
-    for (const block of css.matchAll(blocks)) {
+    for (const block of stripped.matchAll(blocks)) {
         for (
-            const declaration of block[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)
+            const declaration of block[1].matchAll(
+                /(?:^|\n)\s*((?:--)?[\w-]+)\s*:\s*([^;]+);/g,
+            )
         ) {
             result.set(declaration[1], declaration[2].trim());
         }
@@ -22,20 +42,38 @@ function declarations(selector: string): Map<string, string> {
     return result;
 }
 
-function cascadeScheme(scheme: Scheme): Map<string, string> {
+function declarations(selector: string): Map<string, string> {
+    return declarationsFrom(css, selector);
+}
+
+function cascadeTheme(mode: ThemeMode): Map<string, string> {
     const layers = [declarations(":root")];
-    if (scheme === "dark") {
+    if (mode.scheme === "light") {
+        layers.push(declarations('[data-theme="light"]'));
+    } else {
         layers.push(declarations('[data-theme="dark"]'));
+    }
+    if (mode.highContrast) {
+        layers.push(declarations('[data-contrast="more"]'));
+        if (mode.scheme === "dark") {
+            layers.push(
+                declarations('[data-theme="dark"][data-contrast="more"]'),
+            );
+        }
     }
     return new Map(
         layers.flatMap((layer) => [...layer]).map(([name, value]) => {
             const pair = value.match(/^light-dark\(([^,]+), ([^)]+)\)$/);
             return [
                 name,
-                pair ? pair[scheme === "light" ? 1 : 2] : value,
+                pair ? pair[mode.scheme === "light" ? 1 : 2] : value,
             ];
         }),
     );
+}
+
+function cascadeScheme(scheme: Scheme): Map<string, string> {
+    return cascadeTheme({ label: scheme, scheme, highContrast: false });
 }
 
 function resolve(tokens: Map<string, string>, name: string): string {
@@ -50,6 +88,35 @@ function hex(value: string): Rgb {
     if (!match) throw new Error(`expected #RRGGBB, got ${value}`);
     const n = parseInt(match[1], 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function compositeRgb(fg: Rgb, alpha: number, bg: Rgb): Rgb {
+    return [
+        fg[0] * alpha + bg[0] * (1 - alpha),
+        fg[1] * alpha + bg[1] * (1 - alpha),
+        fg[2] * alpha + bg[2] * (1 - alpha),
+    ];
+}
+
+function resolveColorValue(
+    tokens: Map<string, string>,
+    expr: string,
+): Rgb {
+    const trimmed = expr.trim();
+    const varRef = trimmed.match(/^var\((--[\w-]+)\)$/);
+    if (varRef) {
+        return resolveColorValue(tokens, resolve(tokens, varRef[1]));
+    }
+    const mixMatch = trimmed.match(
+        /^color-mix\(in srgb,\s*(.+?)\s+(\d+(?:\.\d+)?)%,\s*(.+?)\)$/,
+    );
+    if (mixMatch) {
+        const weight = Number(mixMatch[2]) / 100;
+        const first = resolveColorValue(tokens, mixMatch[1]);
+        const second = resolveColorValue(tokens, mixMatch[3]);
+        return compositeRgb(first, weight, second);
+    }
+    return hex(trimmed);
 }
 
 function luminance([r, g, b]: Rgb): number {
@@ -211,3 +278,85 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
         );
     }
 });
+
+const STATUS_BANNER_TONES = ["info", "error", "warning", "success"] as const;
+const GLASS_TIERS = ["off", "soft", "regular", "clear"] as const;
+
+for (const mode of THEME_MODES) {
+    Deno.test(`StatusBanner ${mode.label}: all tones hold WCAG AA (4.5:1) on inline, opaque, and floating surfaces`, () => {
+        const tokens = cascadeTheme(mode);
+        const baseDecl = declarationsFrom(semanticCss, ".status-banner");
+        const baseBgExpr = baseDecl.get("background");
+        assert(baseBgExpr, "missing .status-banner background declaration");
+
+        const surfaceL3 = resolveColorValue(tokens, "var(--surface-l3)");
+        const worstBackdrop: Rgb = mode.scheme === "light"
+            ? [0, 0, 0]
+            : [255, 255, 255];
+
+        for (const tone of STATUS_BANNER_TONES) {
+            const toneDecl = tone === "info"
+                ? new Map<string, string>()
+                : declarationsFrom(
+                    semanticCss,
+                    `.status-banner[data-tone="${tone}"]`,
+                );
+            const fgExpr = toneDecl.get("color") ?? "var(--foreground)";
+            const bgExpr = toneDecl.get("background") ?? baseBgExpr;
+
+            const fg = resolveColorValue(tokens, fgExpr);
+            const inlineBg = resolveColorValue(tokens, bgExpr);
+            const inlineRatio = contrast(fg, inlineBg);
+            assert(
+                inlineRatio >= WCAG_AA_TEXT,
+                `${mode.label} inline StatusBanner[data-tone="${tone}"] contrast ${
+                    inlineRatio.toFixed(2)
+                }:1 < ${WCAG_AA_TEXT}`,
+            );
+
+            for (
+                const surfaceToken of [
+                    "--background",
+                    "--surface",
+                    "--surface-soft",
+                ]
+            ) {
+                const surfaceBg = resolveColorValue(
+                    tokens,
+                    `var(${surfaceToken})`,
+                );
+                const surfaceRatio = contrast(fg, surfaceBg);
+                assert(
+                    surfaceRatio >= WCAG_AA_TEXT,
+                    `${mode.label} StatusBanner[data-tone="${tone}"] on ${surfaceToken} contrast ${
+                        surfaceRatio.toFixed(2)
+                    }:1 < ${WCAG_AA_TEXT}`,
+                );
+            }
+
+            // Floating StatusBanner uses --material-thick (surface-l3 at thick fill over backdrop).
+            // High-contrast mode forces 100% opaque fill across all glass tiers.
+            for (const tier of GLASS_TIERS) {
+                const fillPct = mode.highContrast ? 100 : parsePercentage(
+                    declarations(`[data-glass="${tier}"]`).get(
+                        mode.scheme === "light"
+                            ? "--glass-thick-light"
+                            : "--glass-thick-dark",
+                    )!,
+                );
+                const floatingBg = compositeRgb(
+                    surfaceL3,
+                    fillPct / 100,
+                    worstBackdrop,
+                );
+                const floatingRatio = contrast(fg, floatingBg);
+                assert(
+                    floatingRatio >= WCAG_AA_TEXT,
+                    `${mode.label} floating StatusBanner[data-tone="${tone}"] (glass=${tier}, ${fillPct}% over worst backdrop) contrast ${
+                        floatingRatio.toFixed(2)
+                    }:1 < ${WCAG_AA_TEXT}`,
+                );
+            }
+        }
+    });
+}

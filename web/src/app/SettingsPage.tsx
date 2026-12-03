@@ -89,6 +89,7 @@ import {
 export type { WallpaperHistoryRecord };
 import { api, ApiError } from "../lib/api.ts";
 import { ShortcutsSettings } from "../features/shortcuts/ShortcutsSettings.tsx";
+import { DataPortabilitySection } from "../features/portability/DataPortabilitySection.tsx";
 import { AiSettings } from "./AiSettings.tsx";
 import { NotFoundContent } from "./NotFoundPage.tsx";
 import { routes, type SettingsTab, settingsTab } from "./routes.ts";
@@ -1524,30 +1525,36 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         </SettingsRow>
                     </SettingsGroup>
                     {user && (
-                        <SettingsGroup
-                            title="数据管理"
-                            footer="已删除的应用和笔记保留在回收站，可恢复或彻底删除。"
-                        >
-                            <SettingsRow title="回收站">
-                                <Button
-                                    variant="ghost"
-                                    aria-label="打开回收站"
-                                    render={
-                                        <Link
-                                            to={routes.trash}
-                                            viewTransition
+                        <>
+                            <DataPortabilitySection
+                                active={host.active}
+                                onNotify={showToast}
+                            />
+                            <SettingsGroup
+                                title="数据管理"
+                                footer="已删除的应用和笔记保留在回收站，可恢复或彻底删除。"
+                            >
+                                <SettingsRow title="回收站">
+                                    <Button
+                                        variant="ghost"
+                                        aria-label="打开回收站"
+                                        render={
+                                            <Link
+                                                to={routes.trash}
+                                                viewTransition
+                                            />
+                                        }
+                                    >
+                                        打开
+                                        <ChevronRight
+                                            size="1em"
+                                            className="icon-sm"
+                                            aria-hidden="true"
                                         />
-                                    }
-                                >
-                                    打开
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-                            </SettingsRow>
-                        </SettingsGroup>
+                                    </Button>
+                                </SettingsRow>
+                            </SettingsGroup>
+                        </>
                     )}
                     {isAdmin && (
                         <SettingsGroup title="管理员工具">

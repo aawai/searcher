@@ -12,7 +12,9 @@ import {
     useState,
 } from "react";
 import type { HomeContinueDto, UserDto } from "@shared/contracts.ts";
+import type { DocumentDto } from "@shared/documents.ts";
 import type { WallpaperPresentation } from "@shared/wallpaper-presentation.ts";
+import { api, ApiError } from "../../lib/api.ts";
 import { usePageHost } from "../../app/page-host.tsx";
 import { routes } from "../../app/routes.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -29,7 +31,9 @@ import { calmDateTimeAttribute } from "../home-calm/calm-clock.ts";
 import { continueEntries } from "../home-calm/continue-line.ts";
 import { useCalmClock } from "../home-calm/useHomeCalm.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
+import { patchNote } from "../home-layouts/home-notes-api.ts";
 import type { SafeRect } from "../home-layouts/home-viewport.ts";
+import { appendTaskToMarkdown } from "./masthead-quick-todo.ts";
 import {
     buildMastheadStamp,
     mastheadDateParts,
@@ -222,6 +226,61 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             cancelled = true;
         };
     }, [user, notes, placement.mode, sideCollapsed]);
+
+    const handleQuickAddTask = useCallback(
+        async (
+            targetNoteId: string,
+            rawText: string,
+        ): Promise<
+            | { ok: true }
+            | { ok: false; conflict?: boolean; message: string }
+        > => {
+            const target = notes.find((item) => item.id === targetNoteId) ??
+                notes[0];
+            if (!target) {
+                return { ok: false, message: "暂无首页置顶笔记" };
+            }
+            const cleanCheck = appendTaskToMarkdown("", rawText);
+            if (!cleanCheck) {
+                return { ok: false, message: "请输入待办内容" };
+            }
+            try {
+                const latest = await api<DocumentDto>(
+                    `/api/documents/${encodeURIComponent(target.id)}`,
+                );
+                const nextBody = appendTaskToMarkdown(latest.body, rawText);
+                if (nextBody === null) {
+                    return { ok: false, message: "请输入待办内容" };
+                }
+                await patchNote(
+                    { id: latest.id, version: latest.version },
+                    { body: nextBody, origin: "manual" },
+                );
+                return { ok: true };
+            } catch (cause: unknown) {
+                if (cause instanceof ApiError && cause.code === 409) {
+                    return {
+                        ok: false,
+                        conflict: true,
+                        message: "笔记已在别处修改，请重试或打开笔记",
+                    };
+                }
+                if (cause instanceof ApiError && cause.code === 404) {
+                    return {
+                        ok: false,
+                        message: "目标笔记不存在或已删除",
+                    };
+                }
+                return {
+                    ok: false,
+                    message: cause instanceof Error
+                        ? cause.message
+                        : "添加待办失败",
+                };
+            }
+        },
+        [notes],
+    );
 
     const continueList = useMemo(
         () => user && showContinue ? continueEntries(continueCandidates) : [],
@@ -616,6 +675,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                         now={now}
                         onOpenNote={onOpenNote}
                         onToggleTask={onToggleTask}
+                        onQuickAddTask={handleQuickAddTask}
                         onUnpin={onUnpin}
                         onDelete={onDelete}
                         onReorder={onReorder}

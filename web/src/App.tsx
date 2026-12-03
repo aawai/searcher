@@ -38,6 +38,7 @@ import {
 } from "./app/routes.ts";
 import { DockProvider } from "./features/dock/DockProvider.tsx";
 import { WorkspaceDock } from "./features/dock/WorkspaceDock.tsx";
+import { CommandPalette } from "./features/command-palette/CommandPalette.tsx";
 import {
     DesktopCoordinator,
     DesktopStage,
@@ -665,6 +666,7 @@ function Layout() {
                                 </Suspense>
                             </RouteErrorBoundary>
                             <WorkspaceDock aiAvailable={aiModels.length > 0} />
+                            <CommandPalette aiModels={aiModels} />
                         </>
                     )}
             </div>

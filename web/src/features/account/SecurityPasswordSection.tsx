@@ -1,0 +1,288 @@
+import { type SubmitEvent, useRef, useState } from "react";
+import { Button } from "../../components/ui/button.tsx";
+import {
+    Dialog,
+    DialogBackdrop,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogPopup,
+    DialogPortal,
+    DialogTitle,
+} from "../../components/ui/dialog.tsx";
+import {
+    FormField,
+    FormFields,
+    SecretInput,
+    SettingsGroup,
+    SettingsRow,
+    StatusBanner,
+} from "../../components/searcher/semantic.tsx";
+import { api, json } from "../../lib/api.ts";
+import { errorMessage } from "../../app/state.tsx";
+import { routes } from "../../app/routes.ts";
+import type { PageHost } from "../../app/page-host.tsx";
+import {
+    handleDialogTabWrap,
+    PASSWORD_RULE_TEXT,
+    PASSWORD_RULES,
+    type PasswordFieldError,
+    validatePasswordChange,
+} from "./account-helpers.ts";
+
+interface SecurityPasswordSectionProps {
+    host: PageHost;
+    isForcedReset: boolean;
+    logout: (options?: { force?: boolean }) => Promise<boolean>;
+    isCurrent: () => boolean;
+}
+
+export function SecurityPasswordSection({
+    host,
+    isForcedReset,
+    logout,
+    isCurrent,
+}: SecurityPasswordSectionProps) {
+    const { navigate } = host;
+    const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+    const [currentPassword, setCurrentPassword] = useState("");
+    const [newPassword, setNewPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [passwordSaving, setPasswordSaving] = useState(false);
+    const [passwordSuccess, setPasswordSuccess] = useState("");
+    const [passwordError, setPasswordError] = useState("");
+    // Client checks belong to one field and show in its row; server errors
+    // stay in the dialog's banner.
+    const [passwordFieldError, setPasswordFieldError] = useState<
+        PasswordFieldError | null
+    >(null);
+    const passwordTriggerRef = useRef<HTMLButtonElement>(null);
+    const newPasswordRef = useRef<HTMLInputElement>(null);
+    const confirmPasswordRef = useRef<HTMLInputElement>(null);
+
+    const resetPasswordForm = () => {
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setPasswordSuccess("");
+        setPasswordError("");
+        setPasswordFieldError(null);
+    };
+
+    const handlePasswordDialogOpenChange = (open: boolean) => {
+        if (!open && passwordSaving) return;
+        if (!open) resetPasswordForm();
+        setPasswordDialogOpen(open);
+    };
+
+    const handleChangePassword = async (e: SubmitEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        setPasswordError("");
+        setPasswordFieldError(null);
+        setPasswordSuccess("");
+
+        const fieldErr = validatePasswordChange(newPassword, confirmPassword);
+        if (fieldErr) {
+            setPasswordFieldError(fieldErr);
+            if (fieldErr.field === "new") newPasswordRef.current?.focus();
+            else confirmPasswordRef.current?.focus();
+            return;
+        }
+
+        setPasswordSaving(true);
+        try {
+            await api(
+                "/api/account/password",
+                json("PUT", {
+                    currentPassword,
+                    newPassword,
+                }),
+            );
+            if (!isCurrent()) return;
+            setPasswordSuccess(
+                "密码已更新，所有设备均已退出，即将跳转至登录页…",
+            );
+            setCurrentPassword("");
+            setNewPassword("");
+            setConfirmPassword("");
+            setTimeout(() => {
+                if (!isCurrent()) return;
+                void logout().then(() =>
+                    navigate(routes.login, { viewTransition: true })
+                );
+            }, 2500);
+        } catch (err) {
+            if (isCurrent()) setPasswordError(errorMessage(err));
+        } finally {
+            if (isCurrent()) setPasswordSaving(false);
+        }
+    };
+
+    return (
+        <>
+            <SettingsGroup title="安全">
+                <SettingsRow title="密码">
+                    <Button
+                        ref={passwordTriggerRef}
+                        type="button"
+                        size="sm"
+                        variant={isForcedReset ? "default" : "outline"}
+                        onClick={() => setPasswordDialogOpen(true)}
+                    >
+                        {isForcedReset ? "设置新密码" : "修改密码"}
+                    </Button>
+                </SettingsRow>
+            </SettingsGroup>
+
+            <Dialog
+                open={host.active && passwordDialogOpen}
+                onOpenChange={handlePasswordDialogOpenChange}
+            >
+                <DialogPortal>
+                    <DialogBackdrop />
+                    <DialogPopup
+                        className="account-password-dialog"
+                        finalFocus={passwordTriggerRef}
+                        onKeyDown={handleDialogTabWrap}
+                    >
+                        <form
+                            className="account-password-form"
+                            onSubmit={handleChangePassword}
+                        >
+                            <DialogHeader>
+                                <DialogTitle>
+                                    {isForcedReset ? "设置新密码" : "修改密码"}
+                                </DialogTitle>
+                                <DialogDescription>
+                                    修改后，所有设备都将退出登录。
+                                </DialogDescription>
+                            </DialogHeader>
+
+                            <FormFields>
+                                <FormField
+                                    label="当前密码"
+                                    labelFor="account-current-password"
+                                >
+                                    <SecretInput
+                                        key={passwordDialogOpen
+                                            ? "current-open"
+                                            : "current-closed"}
+                                        id="account-current-password"
+                                        name="currentPassword"
+                                        required
+                                        autoComplete="current-password"
+                                        value={currentPassword}
+                                        onChange={(e) =>
+                                            setCurrentPassword(e.target.value)}
+                                    />
+                                </FormField>
+                                <FormField
+                                    label="新密码"
+                                    labelFor="account-new-password"
+                                    hint={PASSWORD_RULE_TEXT}
+                                    error={passwordFieldError?.field === "new"
+                                        ? passwordFieldError.message
+                                        : undefined}
+                                    messageId="account-new-password-hint"
+                                    invalid={passwordFieldError?.field ===
+                                        "new"}
+                                >
+                                    <SecretInput
+                                        key={passwordDialogOpen
+                                            ? "new-open"
+                                            : "new-closed"}
+                                        ref={newPasswordRef}
+                                        id="account-new-password"
+                                        name="newPassword"
+                                        required
+                                        minLength={PASSWORD_RULES.minLength}
+                                        maxLength={PASSWORD_RULES.maxLength}
+                                        autoComplete="new-password"
+                                        aria-describedby="account-new-password-hint"
+                                        aria-invalid={passwordFieldError
+                                                    ?.field === "new" ||
+                                            undefined}
+                                        value={newPassword}
+                                        onChange={(e) =>
+                                            setNewPassword(e.target.value)}
+                                    />
+                                </FormField>
+                                <FormField
+                                    label="确认新密码"
+                                    labelFor="account-confirm-password"
+                                    error={passwordFieldError?.field ===
+                                            "confirm"
+                                        ? passwordFieldError.message
+                                        : undefined}
+                                    messageId="account-confirm-password-error"
+                                    invalid={passwordFieldError?.field ===
+                                        "confirm"}
+                                >
+                                    <SecretInput
+                                        key={passwordDialogOpen
+                                            ? "confirm-open"
+                                            : "confirm-closed"}
+                                        ref={confirmPasswordRef}
+                                        id="account-confirm-password"
+                                        name="confirmPassword"
+                                        required
+                                        minLength={PASSWORD_RULES.minLength}
+                                        maxLength={PASSWORD_RULES.maxLength}
+                                        autoComplete="new-password"
+                                        aria-describedby={passwordFieldError
+                                                ?.field === "confirm"
+                                            ? "account-confirm-password-error"
+                                            : undefined}
+                                        aria-invalid={passwordFieldError
+                                                    ?.field === "confirm" ||
+                                            undefined}
+                                        value={confirmPassword}
+                                        onChange={(e) =>
+                                            setConfirmPassword(e.target.value)}
+                                    />
+                                </FormField>
+                            </FormFields>
+
+                            {passwordSuccess && (
+                                <StatusBanner tone="success">
+                                    {passwordSuccess}
+                                </StatusBanner>
+                            )}
+                            {passwordError && (
+                                <StatusBanner tone="error">
+                                    {passwordError}
+                                </StatusBanner>
+                            )}
+
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={passwordSaving}
+                                    onClick={() =>
+                                        handlePasswordDialogOpenChange(false)}
+                                >
+                                    取消
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    variant="default"
+                                    disabled={passwordSaving ||
+                                        !currentPassword ||
+                                        !newPassword ||
+                                        !confirmPassword}
+                                >
+                                    {passwordSaving
+                                        ? "更新中…"
+                                        : isForcedReset
+                                        ? "确认设置"
+                                        : "更新密码"}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    </DialogPopup>
+                </DialogPortal>
+            </Dialog>
+        </>
+    );
+}

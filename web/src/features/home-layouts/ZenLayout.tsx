@@ -1,5 +1,7 @@
 import {
     type CSSProperties,
+    lazy,
+    Suspense,
     useEffect,
     useLayoutEffect,
     useMemo,
@@ -14,8 +16,13 @@ import {
     HomeAppLibrary,
     type HomeAppLibraryHandle,
 } from "../app-library/HomeAppLibrary.tsx";
-import { InlineAnswerCard } from "../inline-ai/InlineAnswerCard.tsx";
 import { HomeMasthead } from "../home-masthead/HomeMasthead.tsx";
+
+const LazyInlineAnswerCard = lazy(() =>
+    import("../inline-ai/InlineAnswerCard.tsx").then((m) => ({
+        default: m.InlineAnswerCard,
+    }))
+);
 
 export function ZenLayout(
     props: HomeLayoutProps & {
@@ -56,6 +63,14 @@ export function ZenLayout(
     const heroRef = useRef<HTMLElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const { inlineAnswer } = props;
+    const [inlineAnswerEverOpened, setInlineAnswerEverOpened] = useState(
+        () => inlineAnswer.view !== null,
+    );
+    useEffect(() => {
+        if (inlineAnswer.view !== null && !inlineAnswerEverOpened) {
+            setInlineAnswerEverOpened(true);
+        }
+    }, [inlineAnswer.view, inlineAnswerEverOpened]);
     // Closing the card, by button or Escape, returns focus to the search box.
     const answerWasOpen = useRef(false);
     useEffect(() => {
@@ -183,12 +198,16 @@ export function ZenLayout(
                     }}
                     onCapture={user ? props.onCapture : undefined}
                 />
-                <InlineAnswerCard
-                    view={inlineAnswer.view}
-                    conversation={inlineAnswer.conversation}
-                    onClose={inlineAnswer.close}
-                    onOpenDocument={props.openDocument}
-                />
+                {(inlineAnswer.view !== null || inlineAnswerEverOpened) && (
+                    <Suspense fallback={null}>
+                        <LazyInlineAnswerCard
+                            view={inlineAnswer.view}
+                            conversation={inlineAnswer.conversation}
+                            onClose={inlineAnswer.close}
+                            onOpenDocument={props.openDocument}
+                        />
+                    </Suspense>
+                )}
             </section>
 
             {user && showHomeApps && (

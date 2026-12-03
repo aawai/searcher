@@ -30,6 +30,8 @@ import {
     type DocumentNotebookDto,
     type DocumentPageDto,
     type DocumentSummaryDto,
+    type DocumentTagCountDto,
+    type DocumentTagsDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
 import {
@@ -249,6 +251,7 @@ export function DocumentsSidebar({
     const [notebooks, setNotebooks] = useState<DocumentNotebookDto[]>([]);
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
     const [notebookError, setNotebookError] = useState<string | null>(null);
+    const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
 
     // The window stays mounted while another one has focus; returning to it
     // re-reads everything the sidebar shows.
@@ -280,6 +283,21 @@ export function DocumentsSidebar({
                 if (!controller.signal.aborted) {
                     setNotebookError(errorText(cause, "加载笔记本失败"));
                 }
+            });
+        return () => controller.abort();
+    }, [userId, retryCount]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        api<DocumentTagsDto>("/api/documents/tags", {
+            signal: controller.signal,
+        })
+            .then((data) => {
+                if (controller.signal.aborted) return;
+                setTags(data.items ?? []);
+            })
+            .catch(() => {
+                // Keep previous tags silently; tag filtering is optional.
             });
         return () => controller.abort();
     }, [userId, retryCount]);
@@ -512,8 +530,12 @@ export function DocumentsSidebar({
         };
     }, [treeMode, notebooksLoaded, selectedNoteId]);
 
-    // ---- List mode: the flat list of a fixed entry or of the search results.
-    const listKey = isSearching ? `search:${trimmedQuery}` : scope.type;
+    // ---- List mode: the flat list of a fixed entry, tag filter, or search results.
+    const listKey = isSearching
+        ? `search:${trimmedQuery}`
+        : scope.type === "tag"
+        ? `tag:${scope.tag}`
+        : scope.type;
     const loadedListKey = useRef<string | null>(null);
     const [items, setItems] = useState<DocumentSummaryDto[]>([]);
     const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -543,6 +565,10 @@ export function DocumentsSidebar({
         if (isSearching) {
             params.set("q", trimmedQuery);
             url = `/api/documents/search?${params}`;
+        } else if (scope.type === "tag") {
+            params.set("scope", "tag");
+            params.set("tag", scope.tag);
+            url = `/api/documents?${params}`;
         } else {
             params.set("scope", scope.type);
             url = `/api/documents?${params}`;
@@ -580,7 +606,10 @@ export function DocumentsSidebar({
         setLoadMoreError(null);
         const params = new URLSearchParams({ cursor: nextCursor });
         if (isSearching) params.set("q", trimmedQuery);
-        else params.set("scope", scope.type);
+        else if (scope.type === "tag") {
+            params.set("scope", "tag");
+            params.set("tag", scope.tag);
+        } else params.set("scope", scope.type);
         try {
             const data = await api<DocumentPageDto>(
                 `/api/documents${isSearching ? "/search" : ""}?${params}`,
@@ -637,6 +666,14 @@ export function DocumentsSidebar({
     };
     const showFixedEntry = (type: "recent" | "favorite") => {
         onScopeChange({ type });
+        if (isSearching) onQueryChange("");
+    };
+    const showTag = (tag: string) => {
+        if (!isSearching && scope.type === "tag" && scope.tag === tag) {
+            onScopeChange({ type: "tree" });
+            return;
+        }
+        onScopeChange({ type: "tag", tag });
         if (isSearching) onQueryChange("");
     };
     const showTree = () => {
@@ -954,12 +991,20 @@ export function DocumentsSidebar({
         ? "搜索结果"
         : scope.type === "recent"
         ? "最近笔记"
-        : "收藏笔记";
+        : scope.type === "favorite"
+        ? "收藏笔记"
+        : scope.type === "tag"
+        ? `标签：#${scope.tag}`
+        : "笔记列表";
     const scopeName = isSearching
         ? "搜索结果"
         : scope.type === "recent"
         ? "最近"
-        : "收藏";
+        : scope.type === "favorite"
+        ? "收藏"
+        : scope.type === "tag"
+        ? `#${scope.tag}`
+        : "笔记本";
 
     return (
         <div
@@ -1062,6 +1107,37 @@ export function DocumentsSidebar({
                     <span>收藏</span>
                 </Button>
             </div>
+            {tags.length > 0 && (
+                <div
+                    className="documents-tags-section"
+                    role="group"
+                    aria-label="标签筛选"
+                >
+                    {tags.map((item) => {
+                        const activeTag = !isSearching &&
+                            scope.type === "tag" &&
+                            scope.tag === item.tag;
+                        return (
+                            <Button
+                                key={item.tag}
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="documents-tag-chip"
+                                aria-pressed={activeTag}
+                                onClick={() => showTag(item.tag)}
+                            >
+                                <span className="documents-tag-name">
+                                    #{item.tag}
+                                </span>
+                                <span className="documents-tag-count">
+                                    {item.count}
+                                </span>
+                            </Button>
+                        );
+                    })}
+                </div>
+            )}
             <section
                 className="documents-notebook-area"
                 aria-label="笔记本"
@@ -1237,6 +1313,8 @@ export function DocumentsSidebar({
                                                 density="inline"
                                                 title={scope.type === "recent"
                                                     ? "暂无最近笔记"
+                                                    : scope.type === "tag"
+                                                    ? "该标签下暂无笔记"
                                                     : "暂无收藏笔记"}
                                             />
                                         )

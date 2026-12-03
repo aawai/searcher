@@ -23,8 +23,12 @@ import {
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { errorMessage, useAppState } from "../../app/state.tsx";
 import type { ExtendedWebApp } from "../app-library/library-types.ts";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { getLocal, setLocal } from "../../lib/local.ts";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+} from "../../lib/offline-snapshot.ts";
 
 export type {
     DockBallSide,
@@ -199,9 +203,10 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
             ) {
                 return;
             }
-            try {
-                const cached = await getLocal<{ apps: ExtendedWebApp[] }>(
-                    `webapps:${userId}`,
+            if (!(err instanceof ApiError)) {
+                const cached = await readSnapshot<{ apps: ExtendedWebApp[] }>(
+                    userId,
+                    OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
                 );
                 if (
                     !isActive(currentSession) ||
@@ -209,11 +214,9 @@ export function DockProviderSession({ userId, children }: DockSessionProps) {
                 ) {
                     return;
                 }
-                if (cached?.apps) {
+                if (cached && Array.isArray(cached.apps)) {
                     setApps(cached.apps);
                 }
-            } catch {
-                // Ignore cache fallback read errors
             }
             setError(errorMessage(err));
         } finally {

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
-import { ExternalLink, Maximize2, X } from "lucide-react";
+import { ExternalLink, FilePlus2, Maximize2, X } from "lucide-react";
 import { routes } from "../../app/routes.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -11,8 +11,10 @@ import {
 import { usePresence } from "../../components/ui/presence.ts";
 import { runSharedElementTransition } from "../../lib/shared-element.ts";
 import { ASK_SHARED_TARGET } from "../ask/shared-target.ts";
+import { SaveToNoteDialog } from "../ask/SaveToNoteDialog.tsx";
 import type { ConversationFullData } from "../ask/types.ts";
 import type { ExpandedAnswerState, InlineAnswerView } from "./inline-answer.ts";
+import "../ask/save-to-note-dialog.css";
 import "./inline-ai.css";
 
 // The markdown renderer is a large vendor chunk the home page must not load up front.
@@ -44,6 +46,7 @@ export function InlineAnswerCard(
     const lastView = useRef(view);
     if (view) lastView.current = view;
     const [expanding, setExpanding] = useState(false);
+    const [saveNoteOpen, setSaveNoteOpen] = useState(false);
     const shown = view ?? lastView.current;
     if (!presence.mounted || !shown) return null;
 
@@ -52,6 +55,7 @@ export function InlineAnswerCard(
     const target = shown.conversationId;
     const canExpand = settled && target !== null && conversation !== null &&
         !expanding;
+    const canSaveToNote = settled && shown.answer.trim().length > 0;
 
     async function expand() {
         const object = presence.ref.current;
@@ -90,6 +94,16 @@ export function InlineAnswerCard(
                     {shown.question}
                 </p>
                 <div className="inline-ai-actions">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={!canSaveToNote}
+                        onClick={() => setSaveNoteOpen(true)}
+                    >
+                        <FilePlus2 size="1em" className="icon-sm" />
+                        存为笔记
+                    </Button>
                     <Button
                         type="button"
                         variant="ghost"
@@ -208,6 +222,14 @@ export function InlineAnswerCard(
                     </ul>
                 </section>
             )}
+            <SaveToNoteDialog
+                open={saveNoteOpen && view !== null}
+                onOpenChange={setSaveNoteOpen}
+                content={shown.answer}
+                sources={shown.sources}
+                suggestedTitle={shown.question}
+                onOpenDocument={onOpenDocument}
+            />
         </section>
     );
 }

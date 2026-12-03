@@ -38,6 +38,16 @@ export const SHORTCUTS = {
         description: "输入文字时不触发；笔记正文中优先用于插入链接",
         binding: { key: "k", modifiers: ["mod"] },
     },
+    commandPalette: {
+        id: "command-palette",
+        kind: "keyboard",
+        section: "global",
+        action: "打开快速启动器",
+        context: "全局",
+        description:
+            "跨页面与窗口搜索并直达；输入文字时不触发，笔记正文中优先用于插入链接",
+        binding: { key: "k", modifiers: ["mod"] },
+    },
     toggleDock: {
         id: "toggle-dock",
         kind: "keyboard",

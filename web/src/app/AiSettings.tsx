@@ -1,45 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { PageHost } from "./page-host.tsx";
-import {
-    ChevronDown,
-    ChevronRight,
-    MoreHorizontal,
-    Pencil,
-    Plus,
-    Power,
-    PowerOff,
-    RefreshCw,
-    RotateCcw,
-    SlidersHorizontal,
-    Trash2,
-} from "lucide-react";
+import { Plus } from "lucide-react";
 import type {
     AiModelDto,
     AiProviderDto,
 } from "../../../src/features/ai/types.ts";
-import {
-    CANONICAL_REASONING_EFFORTS,
-    type DiscoveryMode,
-    parseModelMetadata,
-    type ReasoningCapability,
-    type ReasoningEffort,
-    type ReasoningOverride,
-    resolveEffectiveCapability,
-} from "../../../src/features/ai/model-capabilities.ts";
-import { Badge } from "../components/ui/badge.tsx";
-import { Button, buttonVariants } from "../components/ui/button.tsx";
-import { Switch } from "../components/ui/switch.tsx";
-import { Checkbox } from "../components/ui/checkbox.tsx";
-import { Input } from "../components/ui/input.tsx";
-import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group.tsx";
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "../components/ui/dialog.tsx";
+import type { ReasoningOverride } from "../../../src/features/ai/model-capabilities.ts";
+import type { PageHost } from "./page-host.tsx";
+import { Button } from "../components/ui/button.tsx";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -51,110 +18,26 @@ import {
     AlertDialogTitle,
 } from "../components/ui/alert-dialog.tsx";
 import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.tsx";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "../components/ui/select.tsx";
-import { api, json } from "../lib/api.ts";
-import { errorMessage, useAppState } from "./state.tsx";
-import { sortProviderModels } from "./ai-settings-models.ts";
-import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
-import { authPath } from "./routes.ts";
-import "./settings.css";
-import "./ai-settings.css";
-import {
-    FormField,
-    FormFields,
-    SearchField,
-    SecretInput,
-    SettingsCard,
     SettingsGroup,
     SettingsRow,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
-
-const DISCOVERY_MODE_ITEMS: Record<DiscoveryMode, string> = {
-    auto: "自动",
-    "openai-compatible": "OpenAI 兼容",
-    cliproxyapi: "CLIProxyAPIHome",
-};
-
-const MODEL_FILTER_THRESHOLD = 5;
-
-function getCapabilitySourceLabel(source: string | undefined): string {
-    switch (source) {
-        case "manual":
-            return "手动配置";
-        case "provider":
-            return "服务商自动发现";
-        case "preset":
-            return "内置预设";
-        case "inferred":
-            return "名称推断";
-        default:
-            return "未知";
-    }
-}
-
-function getReasoningEffortLabel(effort: ReasoningEffort): string {
-    switch (effort) {
-        case "none":
-            return "关闭";
-        case "minimal":
-            return "极低";
-        case "low":
-            return "低";
-        case "medium":
-            return "中";
-        case "high":
-            return "高";
-        case "xhigh":
-            return "极高";
-        case "max":
-            return "最高";
-        case "auto":
-            return "自动";
-        default:
-            return effort;
-    }
-}
-
-function describeReasoning(
-    cap: ReasoningCapability,
-): { label: string; title: string } {
-    if (cap.status === "supported") {
-        const levels = cap.levels.length > 0
-            ? cap.levels.map(getReasoningEffortLabel).join("/")
-            : "支持";
-        return {
-            label: `推理：${levels}${
-                cap.source === "manual" ? "（手动）" : ""
-            }`,
-            title: `来源：${getCapabilitySourceLabel(cap.source)}，默认强度：${
-                cap.defaultLevel
-                    ? getReasoningEffortLabel(cap.defaultLevel)
-                    : "无"
-            }`,
-        };
-    }
-    if (cap.status === "unsupported") {
-        return { label: "无推理", title: "该模型不支持推理或已手动关闭" };
-    }
-    return { label: "未识别推理能力", title: "服务商未声明推理支持状态" };
-}
-
-function isModelUsable(model: AiModelDto): boolean {
-    return model.enabled && model.visibleToUsers;
-}
+import { api, json } from "../lib/api.ts";
+import { errorMessage, useAppState } from "./state.tsx";
+import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
+import { authPath } from "./routes.ts";
+import {
+    countTotalUsableModels,
+    selectBatchToggleCandidates,
+} from "../features/ai-settings/ai-settings-helpers.ts";
+import {
+    ProviderDialog,
+    type ProviderSavePayload,
+} from "../features/ai-settings/ProviderDialog.tsx";
+import { ReasoningConfigDialog } from "../features/ai-settings/ReasoningConfigDialog.tsx";
+import { ProviderModelsSection } from "../features/ai-settings/ProviderModelsSection.tsx";
+import "./settings.css";
+import "./ai-settings.css";
 
 type ChangeModelResult =
     | { ok: true }
@@ -165,27 +48,11 @@ export function AiSettings({ host }: { host: PageHost }) {
     const { location, Link } = host;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [models, setModels] = useState<AiModelDto[]>([]);
-    const [name, setName] = useState("");
-    const [baseUrl, setBaseUrl] = useState("");
-    const [apiKey, setApiKey] = useState("");
-    const [scope, setScope] = useState<"user" | "system">("user");
     const [editing, setEditing] = useState<string | null>(null);
-    const [providerEnabled, setProviderEnabled] = useState(true);
-    const [providerEnabledTouched, setProviderEnabledTouched] = useState(false);
-    const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("auto");
+    const [isModalOpen, setIsModalOpen] = useState(false);
     const [configuringModel, setConfiguringModel] = useState<AiModelDto | null>(
         null,
     );
-    const [manualReasoningEnabled, setManualReasoningEnabled] = useState(false);
-    const [selectedLevels, setSelectedLevels] = useState<ReasoningEffort[]>([
-        "low",
-        "medium",
-        "high",
-    ]);
-    const [defaultLevel, setDefaultLevel] = useState<ReasoningEffort | null>(
-        "medium",
-    );
-    const [isModalOpen, setIsModalOpen] = useState(false);
     const [working, setWorking] = useState(false);
     const [pendingModelIds, setPendingModelIds] = useState<Set<string>>(
         () => new Set(),
@@ -198,8 +65,6 @@ export function AiSettings({ host }: { host: PageHost }) {
         {},
     );
     const [error, setError] = useState("");
-    const [providerFormError, setProviderFormError] = useState("");
-    const [modelConfigError, setModelConfigError] = useState("");
     const [status, setStatus] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<AiProviderDto | null>(
         null,
@@ -251,94 +116,17 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     function openAdd() {
         setEditing(null);
-        setName("");
-        setBaseUrl("");
-        setApiKey("");
-        setScope("user");
-        setProviderEnabled(true);
-        setProviderEnabledTouched(false);
-        setDiscoveryMode("auto");
-        setProviderFormError("");
         setIsModalOpen(true);
     }
 
     function openEdit(provider: AiProviderDto) {
         setEditing(provider.id);
-        setName(provider.name);
-        setBaseUrl(provider.baseUrl);
-        setApiKey("");
-        setProviderEnabled(provider.enabled);
-        setProviderEnabledTouched(false);
-        setDiscoveryMode(provider.discoveryMode ?? "auto");
-        setProviderFormError("");
         setIsModalOpen(true);
     }
 
     function closeProviderModal() {
         if (working) return;
         setIsModalOpen(false);
-        setProviderFormError("");
-    }
-
-    function openModelConfig(model: AiModelDto) {
-        const metadata = parseModelMetadata(model.metadataJson);
-        const override = metadata.capabilities?.overrides?.reasoning;
-        const cap = resolveEffectiveCapability(
-            model.metadataJson,
-            model.modelId,
-        );
-        setConfiguringModel(model);
-        setModelConfigError("");
-        if (override) {
-            setManualReasoningEnabled(override.enabled);
-            const nextLevels: ReasoningEffort[] =
-                Array.isArray(override.levels) && override.levels.length > 0
-                    ? override.levels
-                    : (cap.levels.length > 0
-                        ? cap.levels
-                        : ["low", "medium", "high"]);
-            setSelectedLevels(nextLevels);
-            const nextDefault = override.defaultLevel ?? cap.defaultLevel ??
-                nextLevels[0] ?? null;
-            setDefaultLevel(
-                nextDefault && nextLevels.includes(nextDefault)
-                    ? nextDefault
-                    : nextLevels[0] ?? null,
-            );
-        } else {
-            const isSupported = cap.status === "supported";
-            const nextLevels: ReasoningEffort[] = cap.levels.length > 0
-                ? cap.levels
-                : ["low", "medium", "high"];
-            setManualReasoningEnabled(isSupported);
-            setSelectedLevels(nextLevels);
-            const nextDefault = cap.defaultLevel ?? nextLevels[0] ?? null;
-            setDefaultLevel(
-                nextDefault && nextLevels.includes(nextDefault)
-                    ? nextDefault
-                    : nextLevels[0] ?? null,
-            );
-        }
-    }
-
-    function closeModelConfig() {
-        if (working) return;
-        setConfiguringModel(null);
-        setModelConfigError("");
-    }
-
-    function toggleLevel(level: ReasoningEffort) {
-        setSelectedLevels((prev) => {
-            const updated = prev.includes(level)
-                ? prev.filter((l) => l !== level)
-                : [...prev, level];
-            if (updated.length === 0) {
-                setDefaultLevel(null);
-            } else if (!defaultLevel || !updated.includes(defaultLevel)) {
-                setDefaultLevel(updated[0]);
-            }
-            return updated;
-        });
     }
 
     async function changeModel(
@@ -374,97 +162,88 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
-    async function saveModelConfig() {
-        if (!configuringModel || working) return;
-        const effectiveDefault = manualReasoningEnabled && defaultLevel &&
-                selectedLevels.includes(defaultLevel)
-            ? defaultLevel
-            : manualReasoningEnabled
-            ? selectedLevels[0]
-            : undefined;
-        const override: ReasoningOverride = {
-            enabled: manualReasoningEnabled,
-            levels: manualReasoningEnabled ? selectedLevels : [],
-            defaultLevel: effectiveDefault,
-        };
+    async function saveModelConfig(
+        modelId: string,
+        override: ReasoningOverride,
+    ): Promise<string | null> {
         setWorking(true);
-        setModelConfigError("");
         setStatus("");
         try {
             const result = await changeModel(
-                configuringModel.id,
+                modelId,
                 { reasoningOverride: override },
                 { showPageError: false },
             );
-            if (!result.ok) {
-                setModelConfigError(result.message);
-                return;
-            }
+            if (!result.ok) return result.message;
             setConfiguringModel(null);
-            setModelConfigError("");
             setStatus("模型推理配置已保存");
+            return null;
         } finally {
             setWorking(false);
         }
     }
 
-    async function revertModelConfig() {
-        if (!configuringModel || working) return;
+    async function revertModelConfig(modelId: string): Promise<string | null> {
         setWorking(true);
-        setModelConfigError("");
         setStatus("");
         try {
             const result = await changeModel(
-                configuringModel.id,
+                modelId,
                 { reasoningOverride: null },
                 { showPageError: false },
             );
-            if (!result.ok) {
-                setModelConfigError(result.message);
-                return;
-            }
+            if (!result.ok) return result.message;
             setConfiguringModel(null);
-            setModelConfigError("");
             setStatus("已恢复该模型的自动识别配置");
+            return null;
         } finally {
             setWorking(false);
         }
     }
 
-    async function save(event: React.FormEvent) {
-        event.preventDefault();
-        if (working) return;
-        setProviderFormError("");
+    async function saveProvider(
+        payload: ProviderSavePayload,
+    ): Promise<string | null> {
         setStatus("");
         setWorking(true);
         try {
             await api(
-                editing
-                    ? "/api/ai/providers/" + encodeURIComponent(editing)
+                payload.editingId
+                    ? "/api/ai/providers/" +
+                        encodeURIComponent(payload.editingId)
                     : "/api/ai/providers",
                 json(
-                    editing ? "PUT" : "POST",
-                    editing
+                    payload.editingId ? "PUT" : "POST",
+                    payload.editingId
                         ? {
-                            name,
-                            baseUrl,
-                            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-                            discoveryMode,
-                            enabled: providerEnabled,
+                            name: payload.name,
+                            baseUrl: payload.baseUrl,
+                            ...(payload.apiKey.trim()
+                                ? { apiKey: payload.apiKey.trim() }
+                                : {}),
+                            discoveryMode: payload.discoveryMode,
+                            enabled: payload.enabled,
                         }
-                        : { name, baseUrl, apiKey, scope, discoveryMode },
+                        : {
+                            name: payload.name,
+                            baseUrl: payload.baseUrl,
+                            apiKey: payload.apiKey,
+                            scope: payload.scope,
+                            discoveryMode: payload.discoveryMode,
+                        },
                 ),
             );
             await load();
             setEditing(null);
-            setName("");
-            setBaseUrl("");
-            setApiKey("");
             setIsModalOpen(false);
-            setProviderFormError("");
-            setStatus(editing ? "服务商配置已保存" : "已添加服务商并同步模型");
+            setStatus(
+                payload.editingId
+                    ? "服务商配置已保存"
+                    : "已添加服务商并同步模型",
+            );
+            return null;
         } catch (e) {
-            setProviderFormError(errorMessage(e));
+            return errorMessage(e);
         } finally {
             setWorking(false);
         }
@@ -528,13 +307,11 @@ export function AiSettings({ host }: { host: PageHost }) {
         enable: boolean,
     ) {
         if (working || batchProviderId) return;
-        const candidates = targetModels.filter((m) => {
-            if (provider.scope === "user") {
-                const currentlyOn = m.enabled && m.visibleToUsers;
-                return enable ? !currentlyOn : currentlyOn;
-            }
-            return enable ? !m.enabled : m.enabled;
-        });
+        const candidates = selectBatchToggleCandidates(
+            provider.scope,
+            targetModels,
+            enable,
+        );
         if (candidates.length === 0) return;
 
         setBatchProviderId(provider.id);
@@ -572,7 +349,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
-    async function refresh(id: string) {
+    async function refreshProvider(id: string) {
         if (working) return;
         setWorking(true);
         setError("");
@@ -641,18 +418,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     const editingProvider = editing
         ? providers.find((p) => p.id === editing) ?? null
         : null;
-    const configuringSource = configuringModel
-        ? getCapabilitySourceLabel(
-            resolveEffectiveCapability(
-                configuringModel.metadataJson,
-                configuringModel.modelId,
-            ).source,
-        )
-        : "";
-    const totalUsableModels = models.filter((model) => {
-        const provider = providers.find((p) => p.id === model.providerId);
-        return Boolean(provider?.enabled) && isModelUsable(model);
-    }).length;
+    const totalUsableModels = countTotalUsableModels(providers, models);
 
     return (
         <div className="ai-settings-root">
@@ -713,829 +479,66 @@ export function AiSettings({ host }: { host: PageHost }) {
                 </SettingsGroup>
             )}
 
-            {providers.map((provider) => {
-                const manageable = provider.ownerUserId === user.id ||
-                    user.role === "admin";
-                const providerModels = sortProviderModels(
-                    models.filter((model) => model.providerId === provider.id),
-                    provider.scope,
-                );
-                const usableCount = providerModels.filter(isModelUsable).length;
-                const collapsed = collapsedProviders.has(provider.id);
-                const filterText = (modelFilters[provider.id] ?? "").trim();
-                const showToolbar = providerModels.length >
-                    MODEL_FILTER_THRESHOLD;
-                const filteredModels = filterText
-                    ? providerModels.filter((model) => {
-                        const q = filterText.toLowerCase();
-                        return model.displayName.toLowerCase().includes(q) ||
-                            model.modelId.toLowerCase().includes(q);
-                    })
-                    : providerModels;
-                const isBatchBusy = batchProviderId === provider.id;
-                const panelId = `ai-provider-panel-${provider.id}`;
-                const activeDefaultId = providerModels.find((model) =>
-                    model.isDefault && isModelUsable(model)
-                )?.id ?? null;
-
-                const renderModelRow = (model: AiModelDto) => {
-                    const reasoning = describeReasoning(
-                        resolveEffectiveCapability(
-                            model.metadataJson,
-                            model.modelId,
-                        ),
-                    );
-                    const modelPending = pendingModelIds.has(model.id) ||
-                        isBatchBusy;
-                    const usable = isModelUsable(model);
-                    const effectiveEnabled = provider.scope === "user"
-                        ? model.enabled && model.visibleToUsers
-                        : model.enabled;
-                    const summary = [
-                        model.supportsText ? "文本" : null,
-                        model.supportsVision ? "视觉" : null,
-                        model.supportsTools ? "工具" : null,
-                        model.supportsStreaming ? "流式" : null,
-                    ].filter(Boolean).join(" · ");
-
-                    return (
-                        <div
-                            key={model.id}
-                            className="ai-model-row"
-                            data-pending={modelPending || undefined}
-                            data-inactive={!usable || !provider.enabled ||
-                                undefined}
-                        >
-                            <div className="ai-model-head">
-                                <div className="ai-model-identity">
-                                    <div className="ai-model-title-line">
-                                        <span className="ai-model-name">
-                                            {model.displayName}
-                                        </span>
-                                        {model.displayName !== model.modelId &&
-                                            (
-                                                <span className="ai-model-subid">
-                                                    {model.modelId}
-                                                </span>
-                                            )}
-                                        {!manageable && model.isDefault && (
-                                            <Badge variant="secondary">
-                                                默认
-                                            </Badge>
-                                        )}
-                                        {manageable &&
-                                            provider.scope === "system" &&
-                                            model.enabled &&
-                                            !model.visibleToUsers && (
-                                            <Badge variant="secondary">
-                                                仅管理员可见
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <div className="ai-model-meta">
-                                        {summary}
-                                        {summary && " · "}
-                                        <span title={reasoning.title}>
-                                            {reasoning.label}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                            {manageable && (
-                                <div className="ai-model-controls">
-                                    <label
-                                        className="ai-model-toggle"
-                                        data-disabled={modelPending ||
-                                            undefined}
-                                    >
-                                        <Switch
-                                            aria-label={`启用 ${model.displayName}`}
-                                            checked={effectiveEnabled}
-                                            disabled={modelPending || working}
-                                            onCheckedChange={(checked) =>
-                                                void handleToggleModelEnabled(
-                                                    provider,
-                                                    model,
-                                                    checked,
-                                                )}
-                                        />
-                                        <span>启用</span>
-                                    </label>
-                                    {provider.scope === "system" && (
-                                        <label
-                                            className="ai-model-toggle"
-                                            data-disabled={modelPending ||
-                                                undefined}
-                                        >
-                                            <Switch
-                                                aria-label={`对用户可见 ${model.displayName}`}
-                                                checked={model.visibleToUsers}
-                                                disabled={modelPending ||
-                                                    working}
-                                                onCheckedChange={(checked) =>
-                                                    void handleToggleModelVisible(
-                                                        model,
-                                                        checked,
-                                                    )}
-                                            />
-                                            <span>对用户可见</span>
-                                        </label>
-                                    )}
-                                    <RadioGroupItem
-                                        value={model.id}
-                                        disabled={!usable || modelPending ||
-                                            working}
-                                        className="ai-model-default-radio"
-                                        aria-label={`设为本服务商默认 ${model.displayName}`}
-                                    >
-                                        默认
-                                    </RadioGroupItem>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="ai-model-reasoning-btn"
-                                        disabled={modelPending || working}
-                                        onClick={() =>
-                                            openModelConfig(model)}
-                                    >
-                                        <SlidersHorizontal
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>推理设置</span>
-                                    </Button>
-                                </div>
-                            )}
-                        </div>
-                    );
-                };
-
-                return (
-                    <section
-                        key={provider.id}
-                        className="ai-provider-section"
-                        data-disabled={!provider.enabled || undefined}
-                    >
-                        <header className="ai-provider-header">
-                            <button
-                                type="button"
-                                className="ai-provider-collapse-btn"
-                                aria-expanded={!collapsed}
-                                aria-controls={panelId}
-                                onClick={() =>
-                                    toggleProviderCollapse(provider.id)}
-                            >
-                                {collapsed
-                                    ? (
-                                        <ChevronRight
-                                            size="1em"
-                                            className="icon-sm ai-provider-chevron"
-                                            aria-hidden="true"
-                                        />
-                                    )
-                                    : (
-                                        <ChevronDown
-                                            size="1em"
-                                            className="icon-sm ai-provider-chevron"
-                                            aria-hidden="true"
-                                        />
-                                    )}
-                                <h3 className="ai-provider-title">
-                                    {provider.name}
-                                </h3>
-                                <span className="ai-provider-badges">
-                                    <Badge variant="secondary">
-                                        {provider.scope === "system"
-                                            ? "系统共享"
-                                            : "个人"}
-                                    </Badge>
-                                    {!provider.enabled && (
-                                        <Badge variant="destructive">
-                                            已禁用
-                                        </Badge>
-                                    )}
-                                </span>
-                                <span className="ai-provider-count">
-                                    {`${usableCount} / ${providerModels.length} 可用`}
-                                </span>
-                            </button>
-
-                            {manageable && (
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger
-                                        id={"provider-menu-" + provider.id}
-                                        className={buttonVariants({
-                                            variant: "ghost",
-                                            size: "icon",
-                                            className: "ai-provider-menu-btn",
-                                        })}
-                                        aria-label={`服务商操作：${provider.name}`}
-                                        disabled={working || isBatchBusy}
-                                    >
-                                        <MoreHorizontal
-                                            size="1em"
-                                            className="icon-md"
-                                        />
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent>
-                                        <DropdownMenuItem
-                                            onClick={() => openEdit(provider)}
-                                        >
-                                            <Pencil
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>编辑</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            disabled={working}
-                                            onClick={() =>
-                                                void toggleProviderEnabled(
-                                                    provider,
-                                                )}
-                                        >
-                                            {provider.enabled
-                                                ? (
-                                                    <PowerOff
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
-                                                )
-                                                : (
-                                                    <Power
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
-                                                )}
-                                            <span>
-                                                {provider.enabled
-                                                    ? "禁用服务商"
-                                                    : "启用服务商"}
-                                            </span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            disabled={working}
-                                            onClick={() =>
-                                                void refresh(provider.id)}
-                                        >
-                                            <RefreshCw
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>刷新模型</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            variant="destructive"
-                                            disabled={working || isDeleting}
-                                            onClick={() => openDelete(provider)}
-                                        >
-                                            <Trash2
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>删除</span>
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            )}
-                        </header>
-
-                        {!collapsed && (
-                            <SettingsCard
-                                id={panelId}
-                                className="ai-provider-card"
-                            >
-                                {!provider.enabled && (
-                                    <div className="ai-provider-disabled-banner">
-                                        <span>
-                                            该服务商已禁用，其模型暂不可用
-                                        </span>
-                                        {manageable && (
-                                            <div className="ai-provider-disabled-banner-actions">
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    disabled={working}
-                                                    onClick={() =>
-                                                        openEdit(provider)}
-                                                >
-                                                    编辑
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    variant="default"
-                                                    size="sm"
-                                                    disabled={working}
-                                                    onClick={() =>
-                                                        void toggleProviderEnabled(
-                                                            provider,
-                                                        )}
-                                                >
-                                                    启用
-                                                </Button>
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {showToolbar && (
-                                    <div className="ai-model-toolbar">
-                                        <SearchField
-                                            wrapperClassName="ai-model-search"
-                                            value={modelFilters[provider.id] ??
-                                                ""}
-                                            onValueChange={(value) =>
-                                                setModelFilters((prev) => ({
-                                                    ...prev,
-                                                    [provider.id]: value,
-                                                }))}
-                                            placeholder="筛选模型名称或 ID…"
-                                            aria-label={`筛选 ${provider.name} 的模型`}
-                                            clearLabel={`清除 ${provider.name} 的筛选`}
-                                        />
-                                        {manageable && (
-                                            <div className="ai-model-batch-actions">
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    disabled={working ||
-                                                        isBatchBusy ||
-                                                        filteredModels
-                                                                .length ===
-                                                            0}
-                                                    onClick={() =>
-                                                        void batchToggleModels(
-                                                            provider,
-                                                            filteredModels,
-                                                            true,
-                                                        )}
-                                                >
-                                                    全部启用
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    disabled={working ||
-                                                        isBatchBusy ||
-                                                        filteredModels
-                                                                .length ===
-                                                            0}
-                                                    onClick={() =>
-                                                        void batchToggleModels(
-                                                            provider,
-                                                            filteredModels,
-                                                            false,
-                                                        )}
-                                                >
-                                                    全部停用
-                                                </Button>
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {providerModels.length === 0
-                                    ? (
-                                        <SettingsRow title="暂无模型">
-                                            {manageable && (
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    disabled={working}
-                                                    onClick={() =>
-                                                        void refresh(
-                                                            provider.id,
-                                                        )}
-                                                >
-                                                    刷新
-                                                </Button>
-                                            )}
-                                        </SettingsRow>
-                                    )
-                                    : filteredModels.length === 0
-                                    ? (
-                                        <div className="ai-empty-row">
-                                            <span>没有匹配的模型</span>
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={() =>
-                                                    setModelFilters((prev) => ({
-                                                        ...prev,
-                                                        [provider.id]: "",
-                                                    }))}
-                                            >
-                                                清除筛选
-                                            </Button>
-                                        </div>
-                                    )
-                                    : manageable
-                                    ? (
-                                        <RadioGroup
-                                            variant="rows"
-                                            aria-label={`${provider.name} 默认模型（本服务商）`}
-                                            value={activeDefaultId}
-                                            onValueChange={(modelId) =>
-                                                void changeModel(
-                                                    String(modelId),
-                                                    { isDefault: true },
-                                                )}
-                                        >
-                                            {filteredModels.map(renderModelRow)}
-                                        </RadioGroup>
-                                    )
-                                    : (
-                                        <div>
-                                            {filteredModels.map(renderModelRow)}
-                                        </div>
-                                    )}
-                            </SettingsCard>
-                        )}
-
-                        <p className="settings-group-footer">
-                            <span className="ai-provider-meta">
-                                {`${provider.baseUrl} · Key ${provider.apiKeyMasked}`}
-                            </span>
-                        </p>
-                    </section>
-                );
-            })}
+            {providers.map((provider) => (
+                <ProviderModelsSection
+                    key={provider.id}
+                    provider={provider}
+                    models={models.filter((m) => m.providerId === provider.id)}
+                    manageable={provider.ownerUserId === user.id ||
+                        user.role === "admin"}
+                    collapsed={collapsedProviders.has(provider.id)}
+                    filterValue={modelFilters[provider.id] ?? ""}
+                    working={working}
+                    isBatchBusy={batchProviderId === provider.id}
+                    isDeleting={isDeleting}
+                    pendingModelIds={pendingModelIds}
+                    onToggleCollapse={toggleProviderCollapse}
+                    onFilterChange={(providerId, value) =>
+                        setModelFilters((prev) => ({
+                            ...prev,
+                            [providerId]: value,
+                        }))}
+                    onEditProvider={openEdit}
+                    onToggleProviderEnabled={(p) =>
+                        void toggleProviderEnabled(p)}
+                    onRefreshProvider={(id) => void refreshProvider(id)}
+                    onDeleteProvider={openDelete}
+                    onToggleModelEnabled={(p, m, checked) =>
+                        void handleToggleModelEnabled(p, m, checked)}
+                    onToggleModelVisible={(m, checked) =>
+                        void handleToggleModelVisible(m, checked)}
+                    onSetDefaultModel={(modelId) =>
+                        void changeModel(modelId, { isDefault: true })}
+                    onBatchToggleModels={(p, targetModels, enable) =>
+                        void batchToggleModels(p, targetModels, enable)}
+                    onOpenModelConfig={setConfiguringModel}
+                />
+            ))}
 
             <AiIconPromptSettings
                 onStatus={setStatus}
                 onError={setError}
             />
 
-            <Dialog
+            <ProviderDialog
                 open={host.active && isModalOpen}
-                onOpenChange={(open) => {
-                    if (!open) closeProviderModal();
-                }}
-            >
-                <DialogContent
-                    aria-label={editing ? "编辑 AI 服务商" : "添加 AI 服务商"}
-                >
-                    <DialogHeader>
-                        <DialogTitle>
-                            {editing ? "编辑 AI 服务商" : "添加 AI 服务商"}
-                        </DialogTitle>
-                    </DialogHeader>
-                    <form onSubmit={save} className="ai-provider-form">
-                        <FormFields>
-                            <FormField label="名称" labelFor="ai-provider-name">
-                                <Input
-                                    id="ai-provider-name"
-                                    required
-                                    maxLength={100}
-                                    disabled={working}
-                                    value={name}
-                                    placeholder="例如：OpenAI、DeepSeek、Ollama"
-                                    onChange={(e) => setName(e.target.value)}
-                                />
-                            </FormField>
-                            <FormField
-                                label="接口地址（Base URL）"
-                                labelFor="ai-provider-base-url"
-                            >
-                                <Input
-                                    id="ai-provider-base-url"
-                                    required
-                                    type="url"
-                                    disabled={working}
-                                    placeholder="https://api.openai.com/v1"
-                                    value={baseUrl}
-                                    onChange={(e) => setBaseUrl(e.target.value)}
-                                />
-                            </FormField>
-                            <FormField
-                                label="模型发现方式"
-                                labelFor="ai-discovery-mode"
-                            >
-                                <Select
-                                    items={DISCOVERY_MODE_ITEMS}
-                                    value={discoveryMode}
-                                    disabled={working}
-                                    onValueChange={(next) => {
-                                        if (next !== null) {
-                                            setDiscoveryMode(
-                                                next as DiscoveryMode,
-                                            );
-                                        }
-                                    }}
-                                >
-                                    <SelectTrigger
-                                        id="ai-discovery-mode"
-                                        aria-label="模型发现方式"
-                                    >
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="auto">
-                                            自动
-                                        </SelectItem>
-                                        <SelectItem value="openai-compatible">
-                                            OpenAI 兼容
-                                        </SelectItem>
-                                        <SelectItem value="cliproxyapi">
-                                            CLIProxyAPIHome
-                                        </SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </FormField>
-                            <FormField
-                                label="API Key"
-                                labelFor="ai-api-key"
-                                hint={editing && editingProvider &&
-                                        !editingProvider.enabled
-                                    ? "加密保存；填写新 API Key 后将自动启用该服务商"
-                                    : "加密保存"}
-                                messageId="ai-api-key-hint"
-                            >
-                                <SecretInput
-                                    key={`${editing ?? "new"}-${isModalOpen}`}
-                                    id="ai-api-key"
-                                    required={!editing}
-                                    disabled={working}
-                                    autoComplete="off"
-                                    aria-describedby="ai-api-key-hint"
-                                    value={apiKey}
-                                    onChange={(e) => {
-                                        const nextVal = e.target.value;
-                                        setApiKey(nextVal);
-                                        if (
-                                            editing &&
-                                            editingProvider &&
-                                            !editingProvider.enabled &&
-                                            !providerEnabledTouched &&
-                                            nextVal.trim().length > 0
-                                        ) {
-                                            setProviderEnabled(true);
-                                        }
-                                    }}
-                                    placeholder={editing
-                                        ? "留空保持现有 Key"
-                                        : "sk-..."}
-                                    showLabel="显示 API Key"
-                                    hideLabel="隐藏 API Key"
-                                />
-                            </FormField>
-                            {editing && (
-                                <div className="ai-provider-enable-row">
-                                    <div className="ai-provider-enable-copy">
-                                        <label
-                                            htmlFor="ai-provider-enabled-switch"
-                                            className="ai-provider-enable-label"
-                                        >
-                                            启用该服务商
-                                        </label>
-                                    </div>
-                                    <Switch
-                                        id="ai-provider-enabled-switch"
-                                        aria-label="启用该服务商"
-                                        checked={providerEnabled}
-                                        disabled={working}
-                                        onCheckedChange={(checked) => {
-                                            setProviderEnabled(checked);
-                                            setProviderEnabledTouched(true);
-                                        }}
-                                    />
-                                </div>
-                            )}
-                            {!editing && user.role === "admin" && (
-                                <FormField label="范围">
-                                    <RadioGroup
-                                        variant="segmented"
-                                        aria-label="范围"
-                                        value={scope}
-                                        disabled={working}
-                                        onValueChange={(next) =>
-                                            setScope(
-                                                next as "user" | "system",
-                                            )}
-                                    >
-                                        <RadioGroupItem value="user">
-                                            个人（仅自己）
-                                        </RadioGroupItem>
-                                        <RadioGroupItem value="system">
-                                            系统共享（所有用户）
-                                        </RadioGroupItem>
-                                    </RadioGroup>
-                                </FormField>
-                            )}
-                        </FormFields>
-                        {providerFormError && (
-                            <StatusBanner tone="error">
-                                {providerFormError}
-                            </StatusBanner>
-                        )}
-                        <DialogFooter>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                disabled={working}
-                                onClick={closeProviderModal}
-                            >
-                                取消
-                            </Button>
-                            <Button
-                                type="submit"
-                                variant="default"
-                                disabled={working}
-                            >
-                                {working
-                                    ? "验证中…"
-                                    : editing
-                                    ? "保存并验证"
-                                    : "验证并添加"}
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
+                editingProvider={editingProvider}
+                isAdmin={user.role === "admin"}
+                working={working}
+                onClose={closeProviderModal}
+                onSave={saveProvider}
+            />
 
-            <Dialog
+            <ReasoningConfigDialog
                 open={host.active && configuringModel !== null}
-                onOpenChange={(open) => {
-                    if (!open) closeModelConfig();
+                model={configuringModel}
+                working={working}
+                onClose={() => {
+                    if (!working) setConfiguringModel(null);
                 }}
-            >
-                <DialogContent aria-label="推理设置">
-                    <DialogHeader>
-                        <DialogTitle>推理设置</DialogTitle>
-                        <DialogDescription>
-                            {configuringModel
-                                ? `${configuringModel.displayName} · 来源：${configuringSource}`
-                                : ""}
-                        </DialogDescription>
-                    </DialogHeader>
-                    {configuringModel && (
-                        <div className="model-config-dialog-body">
-                            <div className="reasoning-toggle-row">
-                                <Checkbox
-                                    id="manual-reasoning-toggle"
-                                    checked={manualReasoningEnabled}
-                                    disabled={working}
-                                    aria-label="开启该模型的推理能力"
-                                    onCheckedChange={setManualReasoningEnabled}
-                                />
-                                <label
-                                    htmlFor="manual-reasoning-toggle"
-                                    className="reasoning-toggle-label"
-                                >
-                                    开启推理
-                                </label>
-                            </div>
-                            {manualReasoningEnabled && (
-                                <FormFields>
-                                    <FormField
-                                        label="支持的强度"
-                                        role="group"
-                                        aria-label="支持的强度"
-                                    >
-                                        <div className="reasoning-levels-grid">
-                                            {CANONICAL_REASONING_EFFORTS.map(
-                                                (effort) => (
-                                                    <label
-                                                        key={effort}
-                                                        className="reasoning-level-item"
-                                                    >
-                                                        <Checkbox
-                                                            aria-label={getReasoningEffortLabel(
-                                                                effort,
-                                                            )}
-                                                            checked={selectedLevels
-                                                                .includes(
-                                                                    effort,
-                                                                )}
-                                                            disabled={working}
-                                                            onCheckedChange={() =>
-                                                                toggleLevel(
-                                                                    effort,
-                                                                )}
-                                                        />
-                                                        <span>
-                                                            {getReasoningEffortLabel(
-                                                                effort,
-                                                            )}
-                                                        </span>
-                                                    </label>
-                                                ),
-                                            )}
-                                        </div>
-                                    </FormField>
-                                    <FormField
-                                        label="默认强度"
-                                        labelFor="ai-reasoning-default-level"
-                                    >
-                                        <Select
-                                            items={Object.fromEntries(
-                                                selectedLevels.map((lvl) => [
-                                                    lvl,
-                                                    getReasoningEffortLabel(
-                                                        lvl,
-                                                    ),
-                                                ]),
-                                            )}
-                                            value={selectedLevels.length > 0
-                                                ? defaultLevel
-                                                : null}
-                                            disabled={working ||
-                                                selectedLevels.length === 0}
-                                            onValueChange={(next) => {
-                                                if (next !== null) {
-                                                    setDefaultLevel(
-                                                        next as ReasoningEffort,
-                                                    );
-                                                }
-                                            }}
-                                        >
-                                            <SelectTrigger
-                                                id="ai-reasoning-default-level"
-                                                aria-label="默认强度"
-                                            >
-                                                <SelectValue>
-                                                    {(
-                                                        value:
-                                                            | ReasoningEffort
-                                                            | null,
-                                                    ) => value &&
-                                                            selectedLevels
-                                                                .includes(value)
-                                                        ? getReasoningEffortLabel(
-                                                            value,
-                                                        )
-                                                        : "请先选择支持的强度"}
-                                                </SelectValue>
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {selectedLevels.map((lvl) => (
-                                                    <SelectItem
-                                                        key={lvl}
-                                                        value={lvl}
-                                                    >
-                                                        {getReasoningEffortLabel(
-                                                            lvl,
-                                                        )}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </FormField>
-                                </FormFields>
-                            )}
-                            {modelConfigError && (
-                                <StatusBanner tone="error">
-                                    {modelConfigError}
-                                </StatusBanner>
-                            )}
-                            <div className="model-config-actions">
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    disabled={working}
-                                    onClick={() => void revertModelConfig()}
-                                >
-                                    <RotateCcw size="1em" className="icon-sm" />
-                                    <span>恢复自动发现</span>
-                                </Button>
-                                <div className="model-config-action-group">
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        disabled={working}
-                                        onClick={closeModelConfig}
-                                    >
-                                        取消
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="default"
-                                        onClick={() => void saveModelConfig()}
-                                        disabled={working ||
-                                            (manualReasoningEnabled &&
-                                                selectedLevels.length === 0)}
-                                    >
-                                        {working ? "保存中…" : "保存"}
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </DialogContent>
-            </Dialog>
+                onSave={saveModelConfig}
+                onRevert={revertModelConfig}
+            />
 
             <AlertDialog
                 open={host.active && deleteTarget !== null}

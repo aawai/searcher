@@ -35,9 +35,9 @@ UI 视觉规则以 [Visual Language](design/VISUAL_LANGUAGE.md) 为准，实页�
   `LoadingState` 为 `role="status"` / `presentation` 状态容器，不渲染 heading。
   管理后台 `PageHeader` 的 `h1` 为“管理后台”，`LocalNavigation`（`aria-label="管理后台主导航"`）
   只渲染导航链接、不渲染 Tab `h2`。Ask 访客态 `PageHeader` 为 `h1`“AI 问答”，
-  登录态对话工作区以 `ConversationHeader` 的会话标题作为唯一 `h1`。
-  已知待单独修复的差距：登录用户无可用模型时 Ask 渲染空状态，但不渲染页面 `h1`
-  （`AskPage.tsx`）。这些现状不改变上述标题层级要求。
+  登录态对话工作区以 `ConversationHeader` 的会话标题（新对话为 `.sr-only`
+  的 `h1`“新对话”）作为唯一 `h1`，无可用模型空态在工作区顶栏提供 `.sr-only`
+  的 `h1`“AI 问答”（下方 `EmptyState` 为 `h2`）。
 - 图标使用 Lucide；语义映射：应用 `AppWindow`、笔记 `NotebookPen`、总览 `LayoutGrid`、文件夹 `Folder`。
 - 用户可见文案（应用 / 网站 / 网址、笔记 / 首页刊头、删除与恢复动词、版本冲突选项）以 Visual Language 文案为准；代码与 API
   保持 canonical 英文命名。

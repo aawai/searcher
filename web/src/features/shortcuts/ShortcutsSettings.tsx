@@ -3,6 +3,7 @@ import {
     SettingsGroup,
     SettingsRow,
 } from "../../components/searcher/semantic.tsx";
+import { BookmarkletSection } from "../share/BookmarkletSection.tsx";
 import {
     commandTakesQuery,
     formatShortcut,
@@ -185,6 +186,8 @@ export function ShortcutsSettings(
                     <CommandRow key={cmd.id} cmd={cmd} />
                 ))}
             </SettingsGroup>
+
+            <BookmarkletSection />
         </div>
     );
 }

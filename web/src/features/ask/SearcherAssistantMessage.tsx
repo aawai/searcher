@@ -15,6 +15,7 @@ import {
     ChevronRight,
     Copy,
     ExternalLink,
+    FilePlus2,
     Info,
     RotateCcw,
     Search,
@@ -29,6 +30,7 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { MessageDetailsDialog } from "./MessageDetailsDialog.tsx";
+import { SaveToNoteDialog } from "./SaveToNoteDialog.tsx";
 import type { AskMessageDto } from "./types.ts";
 import { orderSources } from "../inline-ai/inline-answer.ts";
 import { routes } from "../../app/routes.ts";
@@ -60,6 +62,7 @@ export function SearcherAssistantMessage() {
     const copied = useAuiState((s) => s.message.isCopied);
     const { navigate } = usePageHost();
     const [detailsOpen, setDetailsOpen] = useState(false);
+    const [saveNoteOpen, setSaveNoteOpen] = useState(false);
     const [toolsExpanded, setToolsExpanded] = useState(false);
 
     // Extract tool calls, tool results, and sources from parts
@@ -87,6 +90,7 @@ export function SearcherAssistantMessage() {
     );
     const isInterrupted = rawMessage?.status === "interrupted";
     const isFailed = rawMessage?.status === "failed";
+    const canSaveToNote = !isStreamingMessage && contentText.trim().length > 0;
 
     return (
         <MessagePrimitive.Root
@@ -404,6 +408,25 @@ export function SearcherAssistantMessage() {
                         </TooltipContent>
                     </Tooltip>
 
+                    <Tooltip>
+                        <TooltipTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    disabled={!canSaveToNote}
+                                    onClick={() => setSaveNoteOpen(true)}
+                                    className="ask-action-icon-btn"
+                                    aria-label="存为笔记"
+                                />
+                            }
+                        >
+                            <FilePlus2 size="1em" className="icon-sm" />
+                        </TooltipTrigger>
+                        <TooltipContent>存为笔记</TooltipContent>
+                    </Tooltip>
+
                     {!isInterrupted && !isFailed && (
                         <Tooltip>
                             <ActionBarPrimitive.Reload asChild>
@@ -452,6 +475,17 @@ export function SearcherAssistantMessage() {
                     onOpenChange={setDetailsOpen}
                 />
             )}
+
+            <SaveToNoteDialog
+                open={saveNoteOpen}
+                onOpenChange={setSaveNoteOpen}
+                content={contentText}
+                sources={allSources}
+                onOpenDocument={(documentId) =>
+                    navigate(routes.home, {
+                        state: { openDocumentId: documentId },
+                    })}
+            />
         </MessagePrimitive.Root>
     );
 }

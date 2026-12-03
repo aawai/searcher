@@ -23,7 +23,26 @@ export type DocumentScope =
     | {
         readonly type: "all" | "recent" | "favorite" | "home" | "uncategorized";
     }
-    | { readonly type: "notebook"; readonly notebookId: string };
+    | { readonly type: "notebook"; readonly notebookId: string }
+    | { readonly type: "tag"; readonly tag: string };
+export interface DocumentTagCountDto {
+    tag: string;
+    count: number;
+}
+export interface DocumentTagsDto {
+    items: DocumentTagCountDto[];
+}
+export interface DocumentLinkItemDto {
+    id: string;
+    displayTitle: string;
+    snippet: string;
+    updatedAt: number;
+}
+export interface DocumentBacklinksDto {
+    tags: string[];
+    outlinks: DocumentLinkItemDto[];
+    backlinks: DocumentLinkItemDto[];
+}
 export interface DocumentSummaryDto {
     id: string;
     title: string | null;

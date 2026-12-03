@@ -1,6 +1,8 @@
 import {
     forwardRef,
+    lazy,
     type ReactNode,
+    Suspense,
     useCallback,
     useEffect,
     useImperativeHandle,
@@ -40,7 +42,16 @@ import {
     mergeVisibleOrder,
     pinnedRootTiles,
 } from "../../components/searcher/launcherTiles.ts";
-import { FolderDeleteDialog, FolderNameDialog } from "./FolderNameDialog.tsx";
+const LazyFolderNameDialog = lazy(() =>
+    import("./FolderNameDialog.tsx").then((m) => ({
+        default: m.FolderNameDialog,
+    }))
+);
+const LazyFolderDeleteDialog = lazy(() =>
+    import("./FolderNameDialog.tsx").then((m) => ({
+        default: m.FolderDeleteDialog,
+    }))
+);
 import { useGridColumns, WebAppLauncher } from "./WebAppLauncher.tsx";
 import { LibraryPopup } from "./LibraryPopup.tsx";
 import type { LibraryTileActions } from "./LibraryTiles.tsx";
@@ -615,32 +626,44 @@ export const HomeAppLibrary = forwardRef<
                 <div className="launcher-library">{errorBanners}</div>
             )}
             {renderLayer(0)}
-            <FolderNameDialog
-                open={creatingFolder}
-                onOpenChange={setCreatingFolder}
-                mode="create"
-                onSubmit={(name) =>
-                    actions.createGroup(name, { isHomeFixed: true })}
-            />
-            <FolderNameDialog
-                open={Boolean(renaming)}
-                onOpenChange={(open) => {
-                    if (!open) setRenaming(null);
-                }}
-                mode="rename"
-                initialName={renaming?.name}
-                onSubmit={async (name) => {
-                    if (renaming) await actions.renameGroup(renaming, name);
-                }}
-            />
-            <FolderDeleteDialog
-                group={deleting}
-                open={Boolean(deleting)}
-                onOpenChange={(open) => {
-                    if (!open) setDeleting(null);
-                }}
-                onConfirm={actions.deleteGroup}
-            />
+            {creatingFolder && (
+                <Suspense fallback={null}>
+                    <LazyFolderNameDialog
+                        open={creatingFolder}
+                        onOpenChange={setCreatingFolder}
+                        mode="create"
+                        onSubmit={(name) =>
+                            actions.createGroup(name, { isHomeFixed: true })}
+                    />
+                </Suspense>
+            )}
+            {renaming && (
+                <Suspense fallback={null}>
+                    <LazyFolderNameDialog
+                        open={Boolean(renaming)}
+                        onOpenChange={(open) => {
+                            if (!open) setRenaming(null);
+                        }}
+                        mode="rename"
+                        initialName={renaming.name}
+                        onSubmit={async (name) => {
+                            await actions.renameGroup(renaming, name);
+                        }}
+                    />
+                </Suspense>
+            )}
+            {deleting && (
+                <Suspense fallback={null}>
+                    <LazyFolderDeleteDialog
+                        group={deleting}
+                        open={Boolean(deleting)}
+                        onOpenChange={(open) => {
+                            if (!open) setDeleting(null);
+                        }}
+                        onConfirm={actions.deleteGroup}
+                    />
+                </Suspense>
+            )}
         </>
     );
 });

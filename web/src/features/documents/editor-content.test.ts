@@ -195,3 +195,124 @@ function run() {
     assertEquals(result.wordCount > 15, true);
     assertEquals(result.readingMinutes >= 1, true);
 });
+
+Deno.test("editor-content: handles blockquotes, setext, code fences, escapes, underscores, links, and CJK scripts", () => {
+    const markdown = [
+        "> # Quoted Heading",
+        ">",
+        "> > ## Nested Quote Heading",
+        "",
+        "Setext H1",
+        "===",
+        "",
+        "Setext H2",
+        "---",
+        "",
+        "---",
+        "",
+        "    # Indented code not a heading",
+        "    const y = 2;",
+        "",
+        "````md",
+        "```js",
+        "# Fenced not a heading",
+        "```",
+        "````",
+        "",
+        "~~~",
+        "## Tilde fenced not a heading",
+        "~~~",
+        "",
+        "<!--",
+        "# Hidden HTML comment heading",
+        "hidden words",
+        "-->",
+        "",
+        "Use `` `foo` ``, snake_case_name, _italic_, **bold**, ~~del~~, and [link **text**](https://example.com).",
+        "",
+        "See [ref guide][g1] and ![ignored alt](img.png) and <span>inline</span>.",
+        "",
+        '[g1]: https://example.com "Guide"',
+        "",
+        "- [x] Done task",
+        "- [ ] Todo task",
+        "- # List Heading ###",
+        "",
+        "𠀀 こんにちは カタカナ 안녕하세요 it\u2019s a'b'c",
+    ].join("\n");
+
+    const result = analyzeDocumentMarkdown(markdown);
+    assertEquals(result.outline, [
+        { level: 1, text: "Quoted Heading", index: 0 },
+        { level: 2, text: "Nested Quote Heading", index: 1 },
+        { level: 1, text: "Setext H1", index: 2 },
+        { level: 2, text: "Setext H2", index: 3 },
+        { level: 1, text: "List Heading", index: 4 },
+    ]);
+
+    // Verify surrogate pair CJK, Hiragana, Katakana, Hangul, and apostrophe tokenization
+    assertEquals(
+        countDocumentWords("𠀀 こんにちは カタカナ 안녕하세요 it\u2019s a'b'c"),
+        1 + 5 + 4 + 5 + 1 + 2,
+    );
+    // Intraword underscores split tokens (snake + case + name = 3), emphasis strips markers
+    assertEquals(
+        analyzeDocumentMarkdown("snake_case_name _italic_ hello**world**")
+            .wordCount,
+        5,
+    );
+});
+
+Deno.test("editor-content: long document (100k+ chars) deterministic analysis and performance", () => {
+    const section = [
+        "# 章节标题 **加粗** 与 `code`",
+        "",
+        "这是一段用于测试长文档分析性能的正文内容，包含 English words, it's 100% deterministic, 以及 [链接文本](https://example.com) 和 **强调** 语法。",
+        "",
+        "| 列A | 列B |",
+        "|---|---|",
+        "| Core | 核心逻辑 |",
+        "| View | 界面呈现 |",
+        "",
+        "```ts",
+        "function run(x: number) {",
+        "    return x * 2;",
+        "}",
+        "```",
+        "",
+        "<!-- pagebreak -->",
+        "",
+    ].join("\n");
+
+    const single = analyzeDocumentMarkdown(section);
+    const repeatCount = 425;
+    const largeDoc = section.repeat(repeatCount);
+    assertEquals(largeDoc.length > 100_000, true);
+
+    const t0 = performance.now();
+    const result = analyzeDocumentMarkdown(largeDoc);
+    const elapsedMs = performance.now() - t0;
+
+    assertEquals(result.wordCount, single.wordCount * repeatCount);
+    assertEquals(
+        result.readingMinutes,
+        calculateReadingMinutes(result.wordCount),
+    );
+    assertEquals(result.outline.length, repeatCount);
+    assertEquals(result.outline[0], {
+        level: 1,
+        text: "章节标题 加粗 与 code",
+        index: 0,
+    });
+    assertEquals(result.outline[repeatCount - 1], {
+        level: 1,
+        text: "章节标题 加粗 与 code",
+        index: repeatCount - 1,
+    });
+    // Linear-time scanner should easily finish a 100k+ char doc well within 150ms even under CI load
+    assertEquals(
+        elapsedMs < 150,
+        true,
+        `Expected 100k doc analysis < 150ms, got ${elapsedMs.toFixed(2)}ms`,
+    );
+});

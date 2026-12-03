@@ -4,13 +4,7 @@ import type {
 } from "@shared/contracts.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Menu, PanelLeftOpen } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
-import {
-    Tooltip,
-    TooltipContent,
-    TooltipTrigger,
-} from "../components/ui/tooltip.tsx";
 import { resolveModelSwitchGenerationConfig } from "../../../src/features/ai/reasoning.ts";
 import type {
     AiConversationDto,
@@ -25,6 +19,7 @@ import {
     UndoToast,
 } from "../components/searcher/semantic.tsx";
 import "../features/ask/ask-workspace.css";
+import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { ConversationSidebar } from "../features/ask/ConversationSidebar.tsx";
 import { ConversationWorkspace } from "../features/ask/ConversationWorkspace.tsx";
 import type { ComposerDraftCommand } from "../features/ask/assistant-runtime.tsx";
@@ -710,74 +705,13 @@ function AskWorkspaceContent(
 
                 {loaded && models.length === 0
                     ? (
-                        <div className="ask-workspace">
-                            <header
-                                className="ask-header"
-                                aria-label="对话标题与操作"
-                            >
-                                <div className="ask-header__left">
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="ask-header__drawer-toggle"
-                                        onClick={() => setDrawerOpen(true)}
-                                        aria-label="打开历史对话"
-                                    >
-                                        <Menu size="1em" className="icon-md" />
-                                    </Button>
-                                    {desktopSidebarCollapsed && (
-                                        <Tooltip>
-                                            <TooltipTrigger
-                                                render={
-                                                    <Button
-                                                        type="button"
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="ask-header__icon-btn ask-header__sidebar-expand"
-                                                        onClick={() =>
-                                                            setSidebarCollapsed(
-                                                                false,
-                                                            )}
-                                                        aria-label="展开历史侧栏"
-                                                    />
-                                                }
-                                            >
-                                                <PanelLeftOpen
-                                                    size="1em"
-                                                    className="icon-md"
-                                                    aria-hidden="true"
-                                                />
-                                            </TooltipTrigger>
-                                            <TooltipContent>
-                                                展开历史侧栏
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    )}
-                                    <h1 className="sr-only">AI 问答</h1>
-                                </div>
-                            </header>
-                            <div className="ask-workspace__empty">
-                                <EmptyState
-                                    illustration="empty-ask"
-                                    title="暂无可用 AI 模型"
-                                    description={user.role === "admin"
-                                        ? "请前往 AI 设置添加服务商或启用模型。"
-                                        : "请前往 AI 设置添加服务商，或联系管理员。"}
-                                    action={
-                                        <Button
-                                            variant="default"
-                                            render={
-                                                <Link
-                                                    to={routes.settings("ai")}
-                                                />
-                                            }
-                                        >
-                                            前往 AI 设置
-                                        </Button>
-                                    }
-                                />
-                            </div>
-                        </div>
+                        <AskNoModelsWorkspace
+                            isAdmin={user.role === "admin"}
+                            desktopSidebarCollapsed={desktopSidebarCollapsed}
+                            onOpenDrawer={() => setDrawerOpen(true)}
+                            onExpandSidebar={() => setSidebarCollapsed(false)}
+                            Link={Link}
+                        />
                     )
                     : (
                         <ConversationWorkspace

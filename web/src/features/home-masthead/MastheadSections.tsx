@@ -21,6 +21,7 @@ import {
     ExternalLink,
     MoreHorizontal,
     PinOff,
+    Plus,
     Trash2,
 } from "lucide-react";
 import {
@@ -54,11 +55,19 @@ import {
 const INTERACTIVE_SELECTOR =
     "a, button, input, label, [role='menuitem'], [data-slot='dropdown-menu-trigger']";
 
+export type QuickAddTaskResult =
+    | { ok: true }
+    | { ok: false; conflict?: boolean; message: string };
+
 export interface MastheadSectionsProps {
     notes: readonly HomeNoteItem[];
     now: Date;
     onOpenNote: (note: HomeNoteItem) => void;
     onToggleTask: (note: HomeNoteItem, index: number, checked: boolean) => void;
+    onQuickAddTask?: (
+        targetNoteId: string,
+        text: string,
+    ) => Promise<QuickAddTaskResult>;
     onUnpin: (note: HomeNoteItem) => void;
     onDelete: (note: HomeNoteItem) => Promise<void>;
     onReorder: (ids: string[]) => Promise<void>;
@@ -70,12 +79,37 @@ export function MastheadSections({
     now,
     onOpenNote,
     onToggleTask,
+    onQuickAddTask,
     onUnpin,
     onDelete,
     onReorder,
     onOpenTaskCountChange,
 }: MastheadSectionsProps) {
     const [copyTick, setCopyTick] = useState(0);
+    const [quickTodoText, setQuickTodoText] = useState("");
+    const [quickTodoSaving, setQuickTodoSaving] = useState(false);
+    const [quickTodoError, setQuickTodoError] = useState<
+        { message: string; conflict?: boolean } | null
+    >(null);
+    const targetTodoNote = notes[0] ?? null;
+
+    const handleQuickTodoSubmit = async () => {
+        if (!onQuickAddTask || !targetTodoNote || quickTodoSaving) return;
+        const trimmed = quickTodoText.trim();
+        if (!trimmed) return;
+        setQuickTodoSaving(true);
+        setQuickTodoError(null);
+        const result = await onQuickAddTask(targetTodoNote.id, trimmed);
+        setQuickTodoSaving(false);
+        if (result.ok) {
+            setQuickTodoText("");
+        } else {
+            setQuickTodoError({
+                message: result.message,
+                conflict: result.conflict,
+            });
+        }
+    };
 
     useEffect(() => {
         if (copyTick === 0) return;
@@ -137,7 +171,7 @@ export function MastheadSections({
 
     return (
         <>
-            {tasksModel.total > 0 && (
+            {(tasksModel.total > 0 || (notes.length > 0 && onQuickAddTask)) && (
                 <section
                     className="home-masthead__section"
                     aria-label="待办"
@@ -146,51 +180,109 @@ export function MastheadSections({
                         <span className="home-masthead__section-title">
                             待办
                         </span>
-                        <span className="home-masthead__section-count">
-                            {tasksModel.done} / {tasksModel.total}
-                        </span>
+                        {tasksModel.total > 0 && (
+                            <span className="home-masthead__section-count">
+                                {tasksModel.done} / {tasksModel.total}
+                            </span>
+                        )}
                     </div>
-                    <ul className="home-masthead__tasks" aria-label="待办">
-                        {tasksModel.items.map((task) => (
-                            <li
-                                key={task.key}
-                                className="home-masthead__task"
-                                data-note-id={task.noteId}
-                                data-task-index={task.index}
-                                data-checked={task.checked ? "true" : undefined}
-                            >
-                                <span className="home-masthead__task-check-hit">
-                                    <Checkbox
-                                        checked={task.checked}
-                                        aria-label={task.text}
-                                        onCheckedChange={(nextChecked) => {
-                                            const checked = Boolean(
-                                                nextChecked,
-                                            );
-                                            if (!task.checked && checked) {
-                                                emitBotanicalResonance(
-                                                    tasksModel.open === 1
-                                                        ? "tasks-cleared"
-                                                        : "task-completed",
+                    {tasksModel.total > 0 && (
+                        <ul className="home-masthead__tasks" aria-label="待办">
+                            {tasksModel.items.map((task) => (
+                                <li
+                                    key={task.key}
+                                    className="home-masthead__task"
+                                    data-note-id={task.noteId}
+                                    data-task-index={task.index}
+                                    data-checked={task.checked
+                                        ? "true"
+                                        : undefined}
+                                >
+                                    <span className="home-masthead__task-check-hit">
+                                        <Checkbox
+                                            checked={task.checked}
+                                            aria-label={task.text}
+                                            onCheckedChange={(nextChecked) => {
+                                                const checked = Boolean(
+                                                    nextChecked,
                                                 );
-                                            }
-                                            onToggleTask(
-                                                task.note,
-                                                task.index,
-                                                checked,
-                                            );
-                                        }}
-                                    />
-                                </span>
-                                <span className="home-masthead__task-text">
-                                    {task.text}
-                                </span>
-                                <span className="home-masthead__task-source">
-                                    {task.noteTitle}
-                                </span>
-                            </li>
-                        ))}
-                    </ul>
+                                                if (!task.checked && checked) {
+                                                    emitBotanicalResonance(
+                                                        tasksModel.open === 1
+                                                            ? "tasks-cleared"
+                                                            : "task-completed",
+                                                    );
+                                                }
+                                                onToggleTask(
+                                                    task.note,
+                                                    task.index,
+                                                    checked,
+                                                );
+                                            }}
+                                        />
+                                    </span>
+                                    <span className="home-masthead__task-text">
+                                        {task.text}
+                                    </span>
+                                    <span className="home-masthead__task-source">
+                                        {task.noteTitle}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {onQuickAddTask && targetTodoNote && (
+                        <div className="home-masthead__quick-todo">
+                            <Plus
+                                size="1em"
+                                className="icon-sm home-masthead__quick-todo-icon"
+                                aria-hidden="true"
+                            />
+                            <input
+                                type="text"
+                                className="home-masthead__quick-todo-input"
+                                value={quickTodoText}
+                                disabled={quickTodoSaving}
+                                placeholder={`快速添加待办到「${targetTodoNote.displayTitle}」`}
+                                aria-label="快速添加待办"
+                                onChange={(event) => {
+                                    setQuickTodoText(event.target.value);
+                                    if (quickTodoError) setQuickTodoError(null);
+                                }}
+                                onKeyDown={(event) => {
+                                    if (
+                                        event.nativeEvent.isComposing ||
+                                        event.keyCode === 229
+                                    ) {
+                                        return;
+                                    }
+                                    if (event.key === "Enter") {
+                                        event.preventDefault();
+                                        void handleQuickTodoSubmit();
+                                    }
+                                }}
+                            />
+                        </div>
+                    )}
+                    {quickTodoError && (
+                        <div
+                            className="home-masthead__quick-todo-error"
+                            role="alert"
+                        >
+                            <span>{quickTodoError.message}</span>
+                            {quickTodoError.conflict && targetTodoNote && (
+                                <Button
+                                    type="button"
+                                    variant="link"
+                                    size="sm"
+                                    className="home-masthead__quick-todo-open"
+                                    onClick={() => onOpenNote(targetTodoNote)}
+                                >
+                                    打开笔记
+                                </Button>
+                            )}
+                        </div>
+                    )}
                 </section>
             )}
 

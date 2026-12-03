@@ -1,6 +1,15 @@
 import { DOCUMENT_TITLE_MAX_LENGTH } from "@shared/documents.ts";
 
-/** The note a system share (`/share?title&text&url`) records. */
+/** Maximum character length kept from a shared `quote` excerpt. */
+export const SHARE_QUOTE_MAX_LENGTH = 2000;
+
+/** Maximum number of normalized tags appended to a shared note. */
+export const SHARE_MAX_TAGS = 10;
+
+/** Maximum character length of a single normalized tag (excluding `#`). */
+export const SHARE_TAG_MAX_LENGTH = 50;
+
+/** The note a system share (`/share?title&text&url&quote&tags`) records. */
 export interface SharedNote {
     title: string | null;
     body: string;
@@ -14,18 +23,60 @@ export interface SharedNoteHandoff {
 // Per tab and never sent anywhere: holds a guest's share across signing in.
 const PENDING_KEY = "searcher:share:pending";
 
-function noteTitle(raw: string | null): string | null {
-    const title = raw?.trim();
-    if (!title) return null;
-    let cut = title.slice(0, DOCUMENT_TITLE_MAX_LENGTH);
+function truncateSafe(value: string, maxLength: number): string {
+    if (value.length <= maxLength) return value;
+    let cut = value.slice(0, maxLength);
     if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
     return cut;
 }
 
+function noteTitle(raw: string | null): string | null {
+    const title = raw?.trim();
+    if (!title) return null;
+    return truncateSafe(title, DOCUMENT_TITLE_MAX_LENGTH);
+}
+
+function formatQuote(raw: string | null): string {
+    if (!raw) return "";
+    const normalized = raw.replace(/\r\n?/g, "\n").trim();
+    if (!normalized) return "";
+    const truncated = truncateSafe(normalized, SHARE_QUOTE_MAX_LENGTH);
+    return truncated
+        .split("\n")
+        .map((line) => (line.trim() === "" ? ">" : `> ${line}`))
+        .join("\n");
+}
+
+function formatTags(raw: string | null): string {
+    if (!raw) return "";
+    const seen = new Set<string>();
+    const tags: string[] = [];
+    for (const part of raw.split(/[,，]/)) {
+        const cleaned = truncateSafe(
+            part
+                .trim()
+                .replace(/^#+/, "")
+                .trim()
+                .replace(/#+/g, "")
+                .replace(/\s+/g, "-")
+                .replace(/^-+|-+$/g, ""),
+            SHARE_TAG_MAX_LENGTH,
+        ).replace(/-+$/, "");
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tags.push(`#${cleaned}`);
+        if (tags.length >= SHARE_MAX_TAGS) break;
+    }
+    return tags.join(" ");
+}
+
 /**
- * Title is the shared page's title; the body is its URL, then the text that
- * came with it. A link sent as `text` alone counts as the URL, and text that
- * repeats the URL loses the repetition.
+ * Title is the shared page's title; the body is its URL, optional quoted
+ * excerpt, accompanying text, and normalized `#tag` list. A link sent as
+ * `text` alone counts as the URL, and text that repeats the URL loses the
+ * repetition.
  */
 export function sharedNote(params: URLSearchParams): SharedNote | null {
     const title = noteTitle(params.get("title"));
@@ -36,8 +87,10 @@ export function sharedNote(params: URLSearchParams): SharedNote | null {
         text = "";
     }
     if (url) text = text.replaceAll(url, " ").replace(/[ \t]+/g, " ").trim();
-    const body = [url, text].filter(Boolean).join("\n\n");
-    if (!title && !body) return null;
+    const quote = formatQuote(params.get("quote"));
+    if (!title && !url && !text && !quote) return null;
+    const tags = formatTags(params.get("tags"));
+    const body = [url, quote, text, tags].filter(Boolean).join("\n\n");
     return { title, body };
 }
 

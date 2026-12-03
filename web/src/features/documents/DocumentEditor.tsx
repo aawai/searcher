@@ -112,7 +112,12 @@ function deviceStorage(): Storage | null {
         return null;
     }
 }
-import { analyzeDocumentMarkdown } from "./editor-content.ts";
+import { useDeferredDocumentAnalysis } from "./useDeferredDocumentAnalysis.ts";
+import {
+    EditorAiAssistPanel,
+    EditorAiAssistTrigger,
+    type EditorAiContext,
+} from "./EditorAiAssist.tsx";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
 // Outline UI is loaded only when requested; it must not inflate the editor's initial chunk.
 const DocumentOutline = lazy(() =>
@@ -614,6 +619,17 @@ export function DocumentEditor({
         }));
     };
     const [historyOpen, setHistoryOpen] = useState(false);
+    const [aiAssistOpen, setAiAssistOpen] = useState(false);
+    const [aiAssistContext, setAiAssistContext] = useState<EditorAiContext>({
+        selectedText: "",
+        noteTitle: "",
+        noteBody: "",
+    });
+    const aiAssistSelectionRef = useRef<
+        | { mode: "rich"; from: number; to: number }
+        | { mode: "source"; start: number; end: number }
+        | null
+    >(null);
     const [activeCommands, setActiveCommands] = useState<
         DocumentToolbarActiveCommands
     >({});
@@ -1056,10 +1072,8 @@ export function DocumentEditor({
         }
     }, [snapshot.body, richMode]);
 
-    // 9. Document analysis: word count, reading minutes, outline
-    const analysis = useMemo(() => {
-        return analyzeDocumentMarkdown(snapshot.body);
-    }, [snapshot.body]);
+    // 9. Document analysis: word count, reading minutes, outline (deferred for long docs)
+    const analysis = useDeferredDocumentAnalysis(snapshot.body);
 
     useEffect(() => {
         if (paperSettings) paginationRef.current?.setPaper(paperSettings);
@@ -1200,6 +1214,84 @@ export function DocumentEditor({
         a.download = `${filename}.md`;
         a.click();
         URL.revokeObjectURL(url);
+    };
+
+    const handleOpenAiAssist = () => {
+        if (aiAssistOpen) {
+            setAiAssistOpen(false);
+            return;
+        }
+        let selectedText = "";
+        aiAssistSelectionRef.current = null;
+        if (richMode && editorHandleRef.current) {
+            const { state } = editorHandleRef.current.view;
+            const { from, to, empty } = state.selection;
+            if (!empty && from < to) {
+                selectedText = state.doc.textBetween(from, to, "\n").trim();
+                if (selectedText) {
+                    aiAssistSelectionRef.current = { mode: "rich", from, to };
+                }
+            }
+        } else if (viewMode === "source" && sourceTextareaRef.current) {
+            const textarea = sourceTextareaRef.current;
+            const start = textarea.selectionStart;
+            const end = textarea.selectionEnd;
+            if (end > start) {
+                selectedText = textarea.value.slice(start, end).trim();
+                if (selectedText) {
+                    aiAssistSelectionRef.current = {
+                        mode: "source",
+                        start,
+                        end,
+                    };
+                }
+            }
+        }
+        setAiAssistContext({
+            selectedText,
+            noteTitle: documentDisplayTitle(snapshot.title, snapshot.body),
+            noteBody: snapshot.body,
+        });
+        setAiAssistOpen(true);
+    };
+
+    const handleAiAppendToEnd = (text: string) => {
+        const currentBody = session.getSnapshot().body;
+        const nextBody = currentBody.trim().length > 0
+            ? `${currentBody.replace(/\s+$/, "")}\n\n${text}`
+            : text;
+        session.edit({ body: nextBody });
+    };
+
+    const handleAiReplaceSelection = (text: string) => {
+        const range = aiAssistSelectionRef.current;
+        if (!range) {
+            handleAiAppendToEnd(text);
+            return;
+        }
+        if (range.mode === "rich" && richMode && editorHandleRef.current) {
+            const { view } = editorHandleRef.current;
+            if (
+                range.from < range.to &&
+                range.to <= view.state.doc.content.size
+            ) {
+                view.dispatch(
+                    view.state.tr.insertText(text, range.from, range.to),
+                );
+                editorHandleRef.current.focus();
+                return;
+            }
+        }
+        if (range.mode === "source" && viewMode === "source") {
+            const current = session.getSnapshot().body;
+            if (range.start < range.end && range.end <= current.length) {
+                const next = current.slice(0, range.start) + text +
+                    current.slice(range.end);
+                session.edit({ body: next });
+                return;
+            }
+        }
+        handleAiAppendToEnd(text);
     };
 
     // 12. Conflict resolution
@@ -1524,6 +1616,11 @@ export function DocumentEditor({
                                 <TooltipContent>显示格式工具栏</TooltipContent>
                             </Tooltip>
                         )}
+                        <EditorAiAssistTrigger
+                            signedIn={Boolean(userId)}
+                            open={aiAssistOpen}
+                            onOpen={handleOpenAiAssist}
+                        />
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -1902,6 +1999,15 @@ export function DocumentEditor({
                 open={paperOpen}
                 onOpenChange={setPaperOpen}
                 onSaved={setPaperSettings}
+            />
+            <EditorAiAssistPanel
+                open={aiAssistOpen}
+                onClose={() => setAiAssistOpen(false)}
+                context={aiAssistContext}
+                editorOwner={documentEditorOwner}
+                signedIn={Boolean(userId)}
+                onAppendToEnd={handleAiAppendToEnd}
+                onReplaceSelection={handleAiReplaceSelection}
             />
             <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
                 <DialogContent aria-describedby={undefined}>
