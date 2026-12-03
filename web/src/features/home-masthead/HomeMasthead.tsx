@@ -33,7 +33,7 @@ import { useCalmClock } from "../home-calm/useHomeCalm.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
 import { patchNote } from "../home-layouts/home-notes-api.ts";
 import type { SafeRect } from "../home-layouts/home-viewport.ts";
-import { appendTaskToMarkdown } from "./masthead-notes.ts";
+import { appendTaskToMarkdown } from "./masthead-quick-todo.ts";
 import {
     buildMastheadStamp,
     mastheadDateParts,
