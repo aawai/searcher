@@ -506,10 +506,6 @@ a {
         transition: none;
     }
 
-    .animate-spin {
-        animation: none;
-    }
-
     .loading-state[data-delayed-reveal="true"],
     .route-loading-fallback {
         animation: delayed-loading-reveal 1ms linear 150ms both;

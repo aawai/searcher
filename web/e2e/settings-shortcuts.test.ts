@@ -70,6 +70,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
                     "AI 问答",
                     "笔记编辑",
                     "快捷命令",
+                    "网页剪藏书签",
                 ],
             );
             assertEquals(
