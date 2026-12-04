@@ -883,7 +883,7 @@ Deno.test("masthead layout constants and frameless ambient cushion tokens mirror
     }
 });
 
-Deno.test("mastheadPlacement: defaultSearchRect mirrors tightened home search width and 52px height", () => {
+Deno.test("mastheadPlacement: defaultSearchRect mirrors tightened home search width and 48px height", () => {
     const { availableRect: wide1440 } = homeViewport(1440, 900, 56, 32);
     const placed1440 = mastheadPlacement({
         viewportWidth: 1440,
@@ -920,7 +920,7 @@ Deno.test("mastheadPlacement: defaultSearchRect mirrors tightened home search wi
     });
     assertEquals(mobile.mode, "narrow");
     if (mobile.mode === "narrow") {
-        assertEquals(mobile.searchDock.height, 52);
+        assertEquals(mobile.searchDock.height, MASTHEAD_DEFAULT_SEARCH_HEIGHT);
     }
 });
 

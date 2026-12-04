@@ -275,6 +275,9 @@ Deno.test("desktop windows contracts", async (t) => {
                         if (window.textContent?.includes("暂无活跃设备记录")) {
                             seen.push("empty devices");
                         }
+                        if (window.textContent?.includes("页面不存在")) {
+                            seen.push("not-found");
+                        }
                     }).observe(window, {
                         childList: true,
                         subtree: true,
@@ -287,6 +290,11 @@ Deno.test("desktop windows contracts", async (t) => {
                 })
                     .click();
                 await settings.locator(".account-device-list").waitFor();
+                // Closing the settings window must keep its section during exit
+                // instead of flashing the 404 screen after the URL leaves settings.
+                await settings.getByRole("button", { name: "关闭设置" })
+                    .click();
+                await settings.waitFor({ state: "hidden" });
                 assertEquals(
                     await page.evaluate(() =>
                         (globalThis as unknown as { __settingsSeen: string[] })
@@ -384,6 +392,7 @@ Deno.test("desktop windows contracts", async (t) => {
         const context = await browser.newContext({
             viewport: { width: 1440, height: 900 },
             hasTouch: true,
+            isMobile: true,
         });
         const page = await context.newPage();
         try {
@@ -470,7 +479,7 @@ Deno.test("desktop windows contracts", async (t) => {
             await page.reload();
             await frame.waitFor({ state: "visible" });
             await beginResize();
-            await drag(before.x + 60, before.y + 22, 60);
+            await drag(before.x + 60, before.y + 22, 68);
             await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
                 state: "detached",
             });
@@ -559,7 +568,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     await choosePreset(page, frame, "恢复默认大小");
                     const size = {
                         width: 840,
-                        height: Math.min(680, area.height),
+                        height: Math.min(660, area.height),
                     };
                     await waitForFrame(page, "settings", {
                         x: area.x + (area.width - size.width) / 2,
@@ -781,8 +790,34 @@ Deno.test("desktop windows contracts", async (t) => {
             const focused = trash.getByRole("tab", { name: /笔记/ });
             await focused.focus();
             let historyLength = await page.evaluate(() => history.length);
+            await page.evaluate(() => {
+                let sawNotFound = false;
+                Object.assign(globalThis, {
+                    __bgSettingsNotFound: () => sawNotFound,
+                });
+                const win = document.querySelector(
+                    '[data-window-id="settings"]',
+                )!;
+                new MutationObserver(() => {
+                    if (win.textContent?.includes("页面不存在")) {
+                        sawNotFound = true;
+                    }
+                }).observe(win, {
+                    childList: true,
+                    subtree: true,
+                    characterData: true,
+                });
+            });
             await settings.locator('button[aria-label="关闭设置"]').click();
             await settings.waitFor({ state: "hidden" });
+            assertEquals(
+                await page.evaluate(() =>
+                    (globalThis as unknown as {
+                        __bgSettingsNotFound: () => boolean;
+                    }).__bgSettingsNotFound()
+                ),
+                false,
+            );
             assertEquals(new URL(page.url()).pathname, "/trash");
             assertEquals(
                 await page.evaluate(() => history.length),

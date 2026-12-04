@@ -252,13 +252,12 @@ export function createDocumentSession(
     }
     let unsubscribeEvents: (() => void) | undefined;
     function subscribeEvents(): void {
-        if (!documentId) return;
+        if (!documentId || unsubscribeEvents || isDestroyed) return;
         unsubscribeEvents = options.events?.subscribe(documentId, (version) => {
             pendingRemoteVersion = Math.max(pendingRemoteVersion, version);
             void refreshRemote();
         });
     }
-    subscribeEvents();
 
     function notify(): void {
         for (const listener of listeners) {
@@ -533,6 +532,7 @@ export function createDocumentSession(
 
         async load(): Promise<void> {
             if (!documentId) return;
+            subscribeEvents();
             if (snapshot.document !== null) {
                 return;
             }
@@ -1247,6 +1247,7 @@ export function createDocumentSession(
 
         async destroy(): Promise<void> {
             unsubscribeEvents?.();
+            unsubscribeEvents = undefined;
             isDestroyed = true;
             if (autosaveTimer !== null) {
                 clearTimeout(autosaveTimer);

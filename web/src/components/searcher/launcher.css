@@ -120,16 +120,11 @@
     box-shadow: var(--shadow-elevation-material);
 }
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .launcher-plate:not([data-plate="hidden"]) {
-        background: var(--material-regular);
-        box-shadow: var(--launcher-plate-dark-wallpaper-shadow);
-    }
-
     [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .launcher-plate:not([data-plate="hidden"]) {
         background: var(--material-obsidian-regular);
         -webkit-backdrop-filter: var(--material-obsidian-filter);
         backdrop-filter: var(--material-obsidian-filter);
-        box-shadow: var(--launcher-plate-obsidian-shadow);
+        box-shadow: var(--shadow-elevation-material);
     }
 
     :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .launcher-plate:not([data-plate="hidden"]) {
@@ -795,7 +790,7 @@
     z-index: var(--elevation-popover);
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     /* Arranging by touch drags the whole large folder from any preview cell. */
     .launcher-tile.is-managing .launcher-folder-item--large .launcher-folder-mini {
         pointer-events: none;

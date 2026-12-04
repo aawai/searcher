@@ -408,7 +408,19 @@ export function DocumentEditor({
         }).catch(() => {});
     }, [snapshot.document?.id, snapshot.loading]);
 
+    // Defer destroy by a microtask so React StrictMode's synchronous
+    // cleanup-then-remount on the memoized session cancels it instead of
+    // permanently marking the live session destroyed (which would silently
+    // drop edits in controlled inputs such as Markdown source mode).
+    const pendingDestroyRef = useRef<
+        Map<typeof session, { canceled: boolean }>
+    >(new Map());
     useEffect(() => {
+        const pending = pendingDestroyRef.current.get(session);
+        if (pending) {
+            pending.canceled = true;
+            pendingDestroyRef.current.delete(session);
+        }
         void session.load().catch((error: unknown) => {
             // 404 is shown from session.error as the unavailable document state.
             if (error instanceof ApiError && error.code === 404) return;
@@ -417,7 +429,16 @@ export function DocumentEditor({
             );
         });
         return () => {
-            void session.destroy();
+            const token = { canceled: false };
+            pendingDestroyRef.current.set(session, token);
+            queueMicrotask(() => {
+                if (pendingDestroyRef.current.get(session) === token) {
+                    pendingDestroyRef.current.delete(session);
+                }
+                if (!token.canceled) {
+                    void session.destroy();
+                }
+            });
         };
     }, [session]);
     useEffect(() => {
@@ -495,7 +516,7 @@ export function DocumentEditor({
         readDevicePreferences(deviceStorage(), userId)
     );
     const [coarsePointer, setCoarsePointer] = useState(() =>
-        globalThis.matchMedia("(any-pointer: coarse)").matches
+        globalThis.matchMedia("(pointer: coarse)").matches
     );
     const editorContainerRef = useRef<HTMLDivElement>(null);
     const titleInputRef = useRef<HTMLInputElement>(null);
@@ -543,7 +564,7 @@ export function DocumentEditor({
         return () => observer.disconnect();
     }, [snapshot.document?.id, isNewSession]);
     useEffect(() => {
-        const media = globalThis.matchMedia("(any-pointer: coarse)");
+        const media = globalThis.matchMedia("(pointer: coarse)");
         const onChange = () => {
             if (
                 resolveToolbarCollapsed(

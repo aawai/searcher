@@ -292,7 +292,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await openAi(page, app.origin);
                     const box = await aiWindow(page).boundingBox();
                     assert(box);
-                    assertEquals([box.width, box.height], [960, 720]);
+                    assertEquals([box.width, box.height], [960, 700]);
                     assertEquals(
                         await aiWindow(page).getAttribute("aria-label"),
                         "AI 问答",
@@ -777,18 +777,30 @@ Deno.test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => 
             }, strip.toString("base64"));
         };
 
-        // Default theme: the 3px focus glow paints above the composer top edge
+        // Default theme: the focus ring paints above the composer top edge
         // over the dock fade rather than being occluded by it.
         await textarea.evaluate((el) => (el as HTMLElement).blur());
         await page.waitForFunction(() =>
+            document.querySelector(".ask-composer-surface")!
+                .getAnimations().every((a) => a.playState !== "running")
+        );
+        const unfocusedBorder = await page.evaluate(() =>
             getComputedStyle(document.querySelector(".ask-composer-surface")!)
-                .borderTopColor === "rgba(0, 0, 0, 0)"
+                .borderTopColor
         );
         const unfocusedTopEdge = await readStripPixels(box.y - 2);
         await textarea.focus();
-        await page.waitForFunction(() =>
-            getComputedStyle(document.querySelector(".ask-composer-surface")!)
-                .borderTopColor !== "rgba(0, 0, 0, 0)"
+        await page.waitForFunction(
+            (before) => {
+                const surface = document.querySelector(
+                    ".ask-composer-surface",
+                )!;
+                return getComputedStyle(surface).borderTopColor !== before &&
+                    surface.getAnimations().every((a) =>
+                        a.playState !== "running"
+                    );
+            },
+            unfocusedBorder,
         );
         const focusedTopEdge = await readStripPixels(box.y - 2);
         assertNotEquals(focusedTopEdge, unfocusedTopEdge);

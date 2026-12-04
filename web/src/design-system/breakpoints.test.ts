@@ -29,7 +29,7 @@ Deno.test("default notes host is persistent at the measured boundary", () => {
 Deno.test("pointer touch queries and width layout queries stay strictly separated", () => {
     assertEquals(
         MEDIA_QUERIES.touchTarget,
-        "(any-pointer: coarse), (hover: none)",
+        "(pointer: coarse)",
     );
     assertEquals(
         MEDIA_QUERIES.fineHoverPointer,

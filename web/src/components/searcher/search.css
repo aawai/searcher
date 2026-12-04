@@ -5,7 +5,8 @@
     position: relative;
 }
 
-/* Search is a material over the wallpaper: translucent fill, one shadow, no stroke. */
+/* Search is a calm macOS glass bar over the home canvas: single material layer,
+   crisp hairline rim, restrained focus ring. */
 .search-frame {
     position: relative;
     display: flex;
@@ -20,28 +21,8 @@
     backdrop-filter: var(--material-regular-filter);
     border-radius: var(--search-radius);
     box-shadow: var(--shadow-elevation-material);
-    transition: background-color var(--motion-base) var(--ease-standard),
-        box-shadow var(--motion-base) var(--ease-standard);
-}
-
-.search-frame::before {
-    content: "";
-    position: absolute;
-    inset: 0 4% auto 4%;
-    height: 1px;
-    border-radius: var(--radius-pill);
-    background: var(--search-specular-top);
-    opacity: 0.78;
-    transform: scaleX(0.913);
-    transform-origin: center;
-    pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .search-frame::before {
-        transition: transform var(--motion-base) var(--ease-standard),
-            opacity var(--motion-base) var(--ease-standard);
-    }
+    transition: background-color var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 @media (hover: hover) {
@@ -53,7 +34,7 @@
     }
 }
 
-/* Focus anywhere inside the frame lifts the material to thick so controls and typing stay legible over any wallpaper. */
+/* Focus lifts the material to thick so controls and typing stay legible over any wallpaper. */
 .search-frame:focus-within {
     background-color: var(--material-thick);
     background-image: var(--material-thick-sheen);
@@ -62,163 +43,38 @@
 }
 
 .search-frame:has(input:focus-visible) {
-    box-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge),
-        var(--shadow-l2), var(--search-focus-halo);
+    box-shadow: 0 0 0 2px var(--ring), var(--shadow-elevation-material),
+        var(--search-focus-halo);
 }
 
 .search-frame:focus-within:not(:has(input:focus-visible)) {
     box-shadow: var(--shadow-elevation-material), var(--search-focus-halo);
 }
 
-/* Daylight Sanctuary light optics: crystal glass rim, white-jade top filament, and precision dual-hairline focus. */
-@media (forced-colors: none) {
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame {
-        box-shadow: var(--search-frame-light-shadow);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .search-frame {
-        background-color: var(--material-regular);
-        background-image: var(--material-regular-sheen),
-            linear-gradient(180deg, rgb(255 255 255 / 0.05) 0%, transparent 48%, rgb(15 23 42 / 0.025) 100%);
-    }
-
-    @media (hover: hover) {
-        :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame:not(:focus-within):hover {
-            box-shadow: var(--search-frame-light-hover-shadow);
-        }
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame:has(input:focus-visible) {
-        box-shadow: var(--search-frame-light-focus-shadow);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .search-frame:focus-within {
-        background-color: var(--material-thick);
-        background-image: var(--material-thick-sheen),
-            linear-gradient(180deg, rgb(255 255 255 / 0.08) 0%, transparent 46%, rgb(15 23 42 / 0.02) 100%);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame:focus-within:not(:has(input:focus-visible)) {
-        box-shadow: var(--search-frame-light-focus-within-shadow);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame:focus-within::before {
-        opacity: 1;
-        transform: scaleX(1);
-        background: var(--search-specular-top-focus);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .search-frame input {
-        caret-color: var(--accent);
-    }
+.search-frame input {
+    caret-color: var(--accent);
 }
 
-/* Moonlit Sanctuary dark optics: smoked velvet glass, razor directional moonlight filament, and quiet focus stage. */
-@media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .search-frame {
-        box-shadow: var(--search-frame-dark-shadow);
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame {
+        --search-placeholder: #C6C6D0;
+        background-color: var(--material-obsidian-regular);
+        background-image: none;
+        -webkit-backdrop-filter: var(--material-obsidian-filter);
+        backdrop-filter: var(--material-obsidian-filter);
     }
 
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .search-frame {
-        background-color: var(--material-regular);
-        background-image: var(--material-regular-sheen),
-            linear-gradient(180deg, rgb(255 255 255 / 0.04) 0%, rgb(255 255 255 / 0.01) 46%, rgb(0 0 0 / 0.12) 100%);
-    }
-
-    @media (hover: hover) {
-        [data-theme="dark"]:not([data-contrast="more"]) .search-frame:not(:focus-within):hover {
-            box-shadow: var(--search-frame-dark-hover-shadow);
-        }
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .search-frame:has(input:focus-visible) {
-        box-shadow: var(--search-frame-dark-focus-shadow);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .search-frame:focus-within {
+    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame:focus-within {
         background-color: var(--material-thick);
-        background-image: var(--material-thick-sheen),
-            linear-gradient(180deg, rgb(255 255 255 / 0.048) 0%, rgb(255 255 255 / 0.01) 44%, rgb(0 0 0 / 0.14) 100%);
+        -webkit-backdrop-filter: var(--material-obsidian-thick-filter);
+        backdrop-filter: var(--material-obsidian-thick-filter);
     }
 
-    [data-theme="dark"]:not([data-contrast="more"]) .search-frame:focus-within:not(:has(input:focus-visible)) {
-        box-shadow: var(--search-frame-dark-focus-within-shadow);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .search-frame:focus-within::before {
-        opacity: 1;
-        transform: scaleX(1);
-        background: var(--search-specular-top-focus);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .search-frame input {
-        caret-color: var(--accent);
-    }
-
-    /* Dark mode over wallpaper image: flat smoked frosted glass with a crisp
-       light hairline rim and gentle ambient shadow — no glossy top-to-bottom
-       bevel, no bright top filament, and no black outer stroke. */
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .search-frame {
-        background: var(--material-regular);
-        box-shadow: var(--search-frame-dark-wallpaper-shadow);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .search-frame::before {
-        display: none;
-    }
-
-    @media (hover: hover) {
-        [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"] .search-frame:not(:focus-within):hover {
-            background: color-mix(in oklab, var(--material-regular) 95%, white);
-            box-shadow: var(--search-frame-dark-wallpaper-hover-shadow);
-        }
-
-        [data-theme="dark"]:not([data-contrast="more"])[data-glass="off"] .app-shell[data-wallpaper-image="true"] .search-frame:not(:focus-within):hover {
-            box-shadow: var(--search-frame-dark-wallpaper-hover-shadow);
-        }
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .search-frame:focus-within {
-        background: var(--material-thick);
-        -webkit-backdrop-filter: var(--material-thick-filter);
-        backdrop-filter: var(--material-thick-filter);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .search-frame:has(input:focus-visible) {
-        box-shadow: var(--search-frame-dark-wallpaper-focus-shadow);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"] .search-frame:focus-within:not(:has(input:focus-visible)) {
-        box-shadow: var(--search-frame-dark-wallpaper-focus-within-shadow);
-    }
-
-    @media (prefers-reduced-transparency: no-preference) {
-        [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame {
-            --search-placeholder: #C6C6D0;
-            background: var(--material-obsidian-regular);
-            -webkit-backdrop-filter: var(--material-obsidian-filter);
-            backdrop-filter: var(--material-obsidian-filter);
-            box-shadow: var(--search-frame-obsidian-shadow);
-        }
-
-        @media (hover: hover) {
-            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame:not(:focus-within):hover {
-                background: color-mix(in oklab, var(--material-dark-base) calc(var(--glass-obsidian-fill) + 8%), transparent);
-                box-shadow: var(--search-frame-obsidian-hover-shadow);
-            }
-        }
-
-        [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame:focus-within {
-            background: var(--material-thick);
-            -webkit-backdrop-filter: var(--material-obsidian-thick-filter);
-            backdrop-filter: var(--material-obsidian-thick-filter);
-        }
-
-        :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .search-frame {
-            background: var(--material-pearl-regular);
-            -webkit-backdrop-filter: var(--material-pearl-filter);
-            backdrop-filter: var(--material-pearl-filter);
-        }
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .search-frame {
+        background-color: var(--material-pearl-regular);
+        background-image: none;
+        -webkit-backdrop-filter: var(--material-pearl-filter);
+        backdrop-filter: var(--material-pearl-filter);
     }
 }
 
@@ -367,7 +223,7 @@
 /* Suggestions are a floating layer: solid surface, one shadow. */
 .search-suggestions {
     margin: 0;
-    border: 0;
+    border: 1px solid var(--border);
     width: var(--anchor-width, 100%);
     max-height: min(360px, var(--available-height, 360px));
     overflow-y: auto;
@@ -530,7 +386,7 @@
     }
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .search-frame {
         padding-block: 0;
     }

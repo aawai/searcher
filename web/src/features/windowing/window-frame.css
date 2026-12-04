@@ -109,7 +109,10 @@
     gap: var(--space-window-title-gap);
     flex: none;
     min-height: var(--control-touch-target);
-    padding-inline: var(--space-4) var(--space-1);
+    padding-inline: var(--space-4) var(--space-2);
+    background: var(--surface-titlebar);
+    border-start-start-radius: calc(var(--radius-lg) - 1px);
+    border-start-end-radius: calc(var(--radius-lg) - 1px);
     border-bottom: var(--space-hairline) solid var(--border);
     user-select: none;
     touch-action: none;
@@ -118,10 +121,10 @@
 @media (hover: hover) and (pointer: fine) {
     .window-frame__titlebar {
         --window-title-button-size: var(--control-compact-height);
-        min-height: calc(var(--control-height) + var(--space-hairline));
+        min-height: 38px;
     }
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .window-frame__titlebar {
         --space-window-title-gap: calc(
             var(--control-touch-target) - var(--window-title-button-size)
@@ -232,6 +235,8 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
+    border-end-start-radius: calc(var(--radius-lg) - 1px);
+    border-end-end-radius: calc(var(--radius-lg) - 1px);
 }
 .window-frame[data-window-id="ai"] .window-frame__content {
     display: flex;
@@ -242,6 +247,10 @@
    --surface cards; apply it to the whole frame so the title bar forms no band. */
 .window-frame[data-window-id="settings"],
 .window-frame[data-window-id="trash"] {
+    background: var(--surface-grouped-canvas);
+}
+.window-frame[data-window-id="settings"] .window-frame__titlebar,
+.window-frame[data-window-id="trash"] .window-frame__titlebar {
     background: var(--surface-grouped-canvas);
 }
 .window-frame__resize {

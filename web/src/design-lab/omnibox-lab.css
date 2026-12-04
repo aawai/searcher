@@ -79,7 +79,7 @@
     min-height: var(--control-touch-target);
     cursor: pointer;
 }
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .omnibox-lab-page > a {
         display: inline-flex;
         align-items: center;

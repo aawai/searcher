@@ -49,6 +49,7 @@ import { DEFAULT_WINDOW_WIDTHS } from "./window-geometry.ts";
 import {
     locationUrl,
     type PendingWindowAction,
+    resolveWindowLocation,
     stateForLocation,
     windowForLocation,
     type WindowState,
@@ -446,6 +447,7 @@ function ActiveDesktopStage(
     // other window: Tab passes over it (2.4.11).
     const desktop = useRef<HTMLDivElement>(null);
     useBackgroundTabSkip(desktop, currentId !== null);
+    const lastLocations = useRef<Partial<Record<WindowId, Location>>>({});
     const [nodes, setNodes] = useState<Record<string, HTMLElement | null>>({});
     // Stable ref callbacks: a changing identity would re-run them every render.
     const mounts = useMemo(() => {
@@ -520,11 +522,17 @@ function ActiveDesktopStage(
                         : undefined;
                     const active = visible && currentId === id &&
                         record?.status === "visible";
+                    if (record) lastLocations.current[id] = record.location;
+                    const windowLocation = resolveWindowLocation(
+                        record,
+                        lastLocations.current[id],
+                        location,
+                    );
                     const localHost: PageHost = {
                         ...host,
                         inWindow: true,
                         navigate: navigateWindow(id),
-                        location: record?.location ?? location,
+                        location: windowLocation,
                         Link,
                         narrow: widths[id] < BREAKPOINTS.medium,
                         active: Boolean(active),

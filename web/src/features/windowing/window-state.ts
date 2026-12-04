@@ -57,6 +57,21 @@ export function locationUrl(
 }
 
 /**
+ * Address shown inside a window frame. While a closed window plays its exit
+ * transition, its record is already gone from `WindowState` and the router has
+ * moved elsewhere; retaining its last address prevents content (such as
+ * settings tabs or an AI conversation) from switching or flashing a 404 before
+ * unmounting.
+ */
+export function resolveWindowLocation(
+    record: Pick<WindowRecord, "location"> | undefined,
+    retained: Location | undefined,
+    fallback: Location,
+): Location {
+    return record?.location ?? retained ?? fallback;
+}
+
+/**
  * Window state after the address changed. The address decides the focused
  * window; a pending minimize or close completes once its destination commits.
  */

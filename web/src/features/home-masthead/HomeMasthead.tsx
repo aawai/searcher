@@ -913,8 +913,9 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                     left: placement.sheet.x,
                     top: placement.sheet.y,
                     width: placement.sheet.width,
-                    height: effectiveCollapsed
-                        ? peekHeight
+                    height: effectiveCollapsed ? peekHeight : "auto",
+                    maxHeight: effectiveCollapsed
+                        ? undefined
                         : placement.sheet.height,
                 }}
             >

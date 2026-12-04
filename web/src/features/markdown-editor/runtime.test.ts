@@ -375,3 +375,138 @@ Deno.test("Phase 2: Semantic roundtrip across shared fixtures via AST equality",
         await env.cleanup();
     }
 });
+
+Deno.test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+Enter, and click below", async () => {
+    const env = createDomEnvironment();
+    const { TextSelection } = await import("@milkdown/prose/state");
+    const dispatchKey = (
+        view: Awaited<ReturnType<typeof createMarkdownEditor>>["view"],
+        key: string,
+        init?: KeyboardEventInit,
+    ) => {
+        const EventCtor = view.dom.ownerDocument.defaultView!.KeyboardEvent;
+        const event = new EventCtor("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+            ...init,
+        });
+        view.someProp("handleKeyDown", (fn) => fn(view, event));
+        return event;
+    };
+
+    try {
+        // 1. Double Enter at the end of a code block removes the trailing blank line and exits to a paragraph.
+        const editor1 = await createMarkdownEditor(
+            env.root,
+            "```sh\necho one\n```",
+        );
+        const endPos1 = editor1.view.state.doc.content.size - 1;
+        editor1.view.dispatch(
+            editor1.view.state.tr.setSelection(
+                TextSelection.create(editor1.view.state.doc, endPos1),
+            ),
+        );
+        // First Enter inserts a newline inside the code block.
+        dispatchKey(editor1.view, "Enter");
+        assertEquals(
+            editor1.view.state.selection.$from.parent.type.name,
+            "code_block",
+        );
+        assertEquals(
+            editor1.view.state.selection.$from.parent.textContent,
+            "echo one\n",
+        );
+        // Second Enter on that trailing blank line exits into a new paragraph below.
+        dispatchKey(editor1.view, "Enter");
+        assertEquals(
+            editor1.view.state.selection.$from.parent.type.name,
+            "paragraph",
+        );
+        assertEquals(editor1.view.state.doc.childCount, 2);
+        assertEquals(editor1.view.state.doc.child(0).textContent, "echo one");
+        await editor1.destroy();
+
+        // 2. Shift+Enter inserts a literal newline inside a code block without exiting.
+        const editor2 = await createMarkdownEditor(
+            env.root,
+            "```sh\necho one\n```",
+        );
+        const endPos2 = editor2.view.state.doc.content.size - 1;
+        editor2.view.dispatch(
+            editor2.view.state.tr.setSelection(
+                TextSelection.create(editor2.view.state.doc, endPos2),
+            ),
+        );
+        dispatchKey(editor2.view, "Enter");
+        dispatchKey(editor2.view, "Enter", { shiftKey: true });
+        assertEquals(
+            editor2.view.state.selection.$from.parent.type.name,
+            "code_block",
+        );
+        assertEquals(
+            editor2.view.state.selection.$from.parent.textContent,
+            "echo one\n\n",
+        );
+        await editor2.destroy();
+
+        // 3. ArrowDown on the last line of a trailing code block creates and enters a paragraph below.
+        const editor3 = await createMarkdownEditor(
+            env.root,
+            "```sh\nline 1\nline 2\n```",
+        );
+        const endPos3 = editor3.view.state.doc.content.size - 1;
+        editor3.view.dispatch(
+            editor3.view.state.tr.setSelection(
+                TextSelection.create(editor3.view.state.doc, endPos3),
+            ),
+        );
+        dispatchKey(editor3.view, "ArrowDown");
+        assertEquals(
+            editor3.view.state.selection.$from.parent.type.name,
+            "paragraph",
+        );
+        assertEquals(editor3.view.state.doc.childCount, 2);
+        await editor3.destroy();
+
+        // 4. ArrowUp on the first line of a leading code block creates and enters a paragraph above.
+        const editor4 = await createMarkdownEditor(
+            env.root,
+            "```sh\nline 1\nline 2\n```",
+        );
+        editor4.view.dispatch(
+            editor4.view.state.tr.setSelection(
+                TextSelection.create(editor4.view.state.doc, 1),
+            ),
+        );
+        dispatchKey(editor4.view, "ArrowUp");
+        assertEquals(
+            editor4.view.state.selection.$from.parent.type.name,
+            "paragraph",
+        );
+        assertEquals(editor4.view.state.doc.childCount, 2);
+        assertEquals(editor4.view.state.doc.child(0).type.name, "paragraph");
+        assertEquals(editor4.view.state.doc.child(1).type.name, "code_block");
+        await editor4.destroy();
+
+        // 5. Mod+Enter exits from the middle of a code block.
+        const editor5 = await createMarkdownEditor(
+            env.root,
+            "```sh\nline 1\nline 2\n```",
+        );
+        editor5.view.dispatch(
+            editor5.view.state.tr.setSelection(
+                TextSelection.create(editor5.view.state.doc, 3),
+            ),
+        );
+        dispatchKey(editor5.view, "Enter", { ctrlKey: true });
+        assertEquals(
+            editor5.view.state.selection.$from.parent.type.name,
+            "paragraph",
+        );
+        assertEquals(editor5.view.state.doc.childCount, 2);
+        await editor5.destroy();
+    } finally {
+        await env.cleanup();
+    }
+});

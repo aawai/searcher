@@ -86,11 +86,7 @@ a {
     box-shadow: none;
 }
 @media (forced-colors: none) {
-    /* Dark off-state switch thumb holds crisp contrast against its track, and
-       disabled primary buttons stay legible without muddy black-on-dim-accent. */
-    [data-theme="dark"]:not([data-contrast="more"]) .switch:not([data-checked]) .switch-thumb {
-        background: color-mix(in srgb, var(--foreground) 68%, var(--surface-soft));
-    }
+    /* Disabled primary buttons stay legible in dark mode without muddy contrast. */
     [data-theme="dark"]:not([data-contrast="more"]) .button--primary:is(:disabled, [data-disabled]) {
         opacity: 1;
         background: color-mix(in srgb, var(--accent) 24%, var(--surface-soft));
@@ -164,7 +160,7 @@ a {
     padding: 0 var(--space-page-inline);
     gap: var(--space-section);
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .topbar {
         --topbar-target: var(--control-touch-target);
         height: auto;
@@ -272,19 +268,7 @@ a {
 .topbar-icon-chip {
     display: inline-grid;
     place-items: center;
-    width: var(--icon-lg);
-    height: var(--icon-lg);
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--accent) 10%, var(--surface-solid));
-    box-shadow: inset 0 0 0 var(--space-hairline) var(--accent-border);
-    color: var(--accent);
-}
-@media (forced-colors: active) {
-    .topbar-icon-chip {
-        background: Canvas;
-        color: ButtonText;
-        box-shadow: inset 0 0 0 var(--space-hairline) ButtonBorder;
-    }
+    color: inherit;
 }
 /* Appearance controls | identity. Outranks the primitive's stretch. The wide
    margin keeps the small accent dot visibly in the appearance group rather
@@ -371,83 +355,15 @@ a {
     }
 }
 
-/* Home Focus Breathing & Dark Focus Theater: when the search box holds focus,
-   light mode yields a whisper-soft peripheral breath (no dark scrim); dark mode
-   adds the nocturnal focus veil and deeper peripheral dimming. */
+/* Quietly soften the procedural scene only while a full masthead sheet is open. */
 @media (prefers-reduced-motion: no-preference) {
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"] :is(.launcher-plate, .topbar, .wallpaper-surface__scene) {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"] .wallpaper-surface__scene {
         transition: opacity var(--motion-base) var(--ease-standard);
-    }
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"] :is(.home-masthead__column:not(.home-masthead__sheet), .home-masthead__stamp) {
-        transition: opacity var(--motion-base) var(--ease-standard),
-            background-color var(--motion-base) var(--ease-standard),
-            box-shadow var(--motion-base) var(--ease-standard);
     }
 }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .wallpaper-surface__scene {
-        opacity: 0.76;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
-        opacity: 0.38;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-inline-answer="open"]) .wallpaper-surface__scene {
-        opacity: 0.72;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) :is(.home-masthead__column, .home-masthead__stamp, .launcher-plate) {
-        opacity: 0.78;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .dock-bar {
-        --dock-rest-opacity: 0.76;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) > .topbar {
-        opacity: 0.80;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) :is(.home-masthead__column, .home-masthead__stamp, .launcher-plate, .topbar):is(:hover, :focus-within) {
-        opacity: 1;
-    }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .dock-bar:is(:hover, :focus-within) {
-        --dock-rest-opacity: 1;
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .wallpaper-surface:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
-        opacity: var(--wallpaper-focus-scrim);
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-wallpaper-polarity="light"]:has(.search-frame:focus-within) .wallpaper-surface:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
-        opacity: 0;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .wallpaper-surface__scene {
-        opacity: 0.55;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
-        opacity: 0.30;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-inline-answer="open"]) .wallpaper-surface__scene {
-        opacity: 0.56;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) :is(.home-masthead__column, .home-masthead__stamp, .launcher-plate) {
-        opacity: 0.40;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-wallpaper-polarity="light"]:has(.search-frame:focus-within) :is(.home-masthead__column, .home-masthead__stamp, .launcher-plate) {
-        opacity: 0.78;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .dock-bar {
-        --dock-rest-opacity: 0.36;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-wallpaper-polarity="light"]:has(.search-frame:focus-within) .dock-bar {
-        --dock-rest-opacity: 0.80;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) > .topbar {
-        opacity: 0.48;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-wallpaper-polarity="light"]:has(.search-frame:focus-within) > .topbar {
-        opacity: 0.82;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) :is(.home-masthead__column, .home-masthead__stamp, .launcher-plate, .topbar):is(:hover, :focus-within) {
-        opacity: 1;
-    }
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.search-frame:focus-within) .dock-bar:is(:hover, :focus-within) {
-        --dock-rest-opacity: 1;
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
+        opacity: 0.42;
     }
 }
 .user-menu-identity {

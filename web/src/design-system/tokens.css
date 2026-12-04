@@ -7,36 +7,38 @@
     --radius-launcher-ratio: .23;
 
     /* Color roles: neutral, no hue cast. */
-    --background: #F4F4F5;
-    --foreground: #1D1D1F;
+    --background: #F4F4F6;
+    --foreground: #18181B;
     --surface: #FFFFFF;
     --surface-solid: #FFFFFF;
-    --surface-soft: #EBEBEE;
+    --surface-titlebar: #FAFAFB;
+    --surface-soft: #ECECEF;
     /* Menu and suggestion highlight: translucent, so it reads on solid and every glass level. */
-    --surface-highlight: rgb(0 0 0 / 0.08);
-    --surface-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
-    /* Thumb of switches, segmented selection, tabs and sliders: lighter than its track in both themes. */
+    --surface-highlight: rgb(0 0 0 / 0.065);
+    --surface-hover: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+    /* Thumb of segmented selection, tabs and sliders: elevated above its track in both themes. */
     --surface-control-thumb: #FFFFFF;
-    --muted: #66666B;
+    /* Switch thumb is always pure white for crisp macOS-grade readability. */
+    --switch-thumb: #FFFFFF;
+    --muted: #63636A;
     /* Transitional muted ink for `textured` wallpapers; high-contrast muted ink for `contrast` wallpapers & glass. */
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
     /* Reinforced muted ink for `clear` glass over `contrast` dark wallpaper detail. */
     --masthead-clear-muted: #222226;
-    --border: rgb(0 0 0 / 0.09);
+    --border: rgb(0 0 0 / 0.085);
     --border-subtle: rgb(0 0 0 / 0.05);
     /* Graphic control boundary (checkbox, radio, switch): >=3:1 against surface and background. */
     --border-control: #86868B;
-    /* Text field and select border. A visual rule, not the 1.4.11 boundary:
-       fields are identified by their mandatory placeholder or value. */
-    --field-border: rgb(0 0 0 / 0.13);
+    /* Text field, secondary button and select border. */
+    --field-border: rgb(0 0 0 / 0.14);
     --field-border-hover: rgb(0 0 0 / 0.24);
-    /* Scroll thumbs hold >=3:1 non-text contrast against surface and background. */
-    --scrollbar-size: 10px;
-    --scrollbar-thumb: rgb(0 0 0 / 0.48);
-    --scrollbar-thumb-hover: rgb(0 0 0 / 0.62);
+    /* Scroll thumbs hold clear non-text contrast against surface and background. */
+    --scrollbar-size: 8px;
+    --scrollbar-thumb: rgb(0 0 0 / 0.34);
+    --scrollbar-thumb-hover: rgb(0 0 0 / 0.52);
     /* Status text holds 4.5:1 on its own tint (StatusBanner), --surface-soft,
-       and floating --material-thick over dark backdrops, not only on --surface. */
+       and floating --material-thick over dark backdrops. */
     --danger: #a83942;
     --success: #1c6e4e;
     --warning: #855800;
@@ -44,45 +46,45 @@
     --ring: var(--accent);
     --accent-soft-mix: 9%;
     --accent-subtle-mix: 15%;
-    --accent-border-mix: 32%;
+    --accent-border-mix: 30%;
     --accent-mono-soft-mix: 7%;
     --accent-mono-subtle-mix: 12%;
-    --accent-mono-border-mix: 28%;
+    --accent-mono-border-mix: 26%;
     --accent-soft: color-mix(in srgb, var(--accent) var(--accent-soft-mix), var(--surface));
     --accent-subtle: color-mix(in srgb, var(--accent) var(--accent-subtle-mix), var(--surface-soft));
     --accent-border: color-mix(in srgb, var(--accent) var(--accent-border-mix), var(--border));
 
-    /* Layers: canvas, content, floating, overlay. Content has no shadow. */
+    /* Layers: canvas, content, floating, overlay. */
     --surface-l0: var(--background);
     --surface-l3: var(--surface-solid);
-    /* Canvas behind grouped lists inside an Overlay: groups (`--surface`) must read against it. */
+    /* Canvas behind grouped lists inside an Overlay: groups (`--surface`) read crisply against it. */
     --surface-grouped-canvas: var(--background);
-    --surface-scrim: rgb(0 0 0 / 0.32);
-    --shadow-l2: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 8px 24px -6px rgb(0 0 0 / 0.16);
-    --shadow-l3: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 24px 56px -12px rgb(0 0 0 / 0.28);
-    --opacity-disabled: 0.5;
-    --shadow-control-thumb: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.20);
-    /* Text field focus: 1px inset that, with the --ring border, makes a 2px ring. */
-    --shadow-field-focus: inset 0 0 0 1px var(--ring);
-    --shadow-field-invalid-focus: inset 0 0 0 1px var(--danger);
-    --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--accent);
+    --surface-scrim: rgb(0 0 0 / 0.34);
+    --shadow-l2: 0 0 0 1px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+    --shadow-l3: 0 0 0 1px rgb(0 0 0 / 0.08), 0 20px 48px -12px rgb(15 23 42 / 0.22), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+    --opacity-disabled: 0.48;
+    --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+    --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+    --shadow-button-subtle: 0 1px 1px rgb(0 0 0 / 0.03);
+    /* Text field focus: soft 2px accent ring with crisp border. */
+    --shadow-field-focus: 0 0 0 2px color-mix(in srgb, var(--ring) 20%, transparent);
+    --shadow-field-invalid-focus: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
+    --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 3.5px var(--accent);
     /* Hairline edge of the identity badge on the home top bar. */
     --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
 
-    /* Material: translucent surfaces. Fill, blur and saturation come from the glass tier below; --material-solid is the theme's opaque base. */
+    /* Material: clean macOS translucent surfaces. */
     --material-solid: var(--surface-solid);
-    /* Glass rim: a bright top line, a faint inner ring and a darker bottom line. Kept in every tier. */
-    --glass-edge-top: rgb(255 255 255 / 1);
-    --glass-edge-ring: rgb(255 255 255 / 0.7);
-    --glass-edge-bottom: rgb(0 0 0 / 0.07);
-    --glyph-edge: rgb(0 0 0 / 0.12);
-    /* Light catching the top of the glass: peak white at the top edge, fading out by 55% of the height. Scaled by the tier. */
-    --glass-sheen-peak: 60%;
+    --glass-edge-top: rgb(255 255 255 / 0.78);
+    --glass-edge-ring: rgb(255 255 255 / 0.42);
+    --glass-edge-bottom: rgb(0 0 0 / 0.06);
+    --glyph-edge: rgb(0 0 0 / 0.10);
+    --glass-sheen-peak: 36%;
 
     /* Documents paper and achromatic print. */
     --surface-document-paper: var(--surface-solid);
     --space-document-page-gap: var(--space-section-gap);
-    --shadow-document-paper: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 2px 8px -2px rgb(0 0 0 / 0.08);
+    --shadow-document-paper: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 8px -2px rgb(0 0 0 / 0.06);
     --surface-document-print: #ffffff;
     --foreground-document-print: #111111;
     --border-document-print: #cccccc;
@@ -120,7 +122,7 @@
     --elevation-local-20: 20;
     --elevation-local-25: 25;
 
-    /* Typography: four steps plus search and code roles. */
+    /* Typography: crisp precision scale. */
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
         "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
@@ -130,39 +132,40 @@
         "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", monospace;
     --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
     --font-metadata-size: 0.75rem;
-    --font-metadata-line-height: 1rem;
+    --font-metadata-line-height: 1.0625rem;
     --font-body-size: 0.875rem;
     --font-body-line-height: 1.375rem;
-    --font-title-size: 1.0625rem;
-    --font-title-line-height: 1.5rem;
-    --font-page-title-size: 1.5rem;
-    --font-page-title-line-height: 2rem;
-    --font-search-input-size: 1rem;
+    --font-title-size: 1rem;
+    --font-title-line-height: 1.4375rem;
+    --font-page-title-size: 1.375rem;
+    --font-page-title-line-height: 1.875rem;
+    --font-search-input-size: 0.9375rem;
     /* iOS zooms focused fields below 1rem (16px) on touch devices. */
     --font-input-touch-size: 1rem;
     --font-code-size: 0.8125rem;
     --font-code-line-height: 1.25rem;
-    --font-brand-size: 1.1875rem;
+    --font-brand-size: 1.125rem;
     --font-body-weight: 400;
     --font-label-weight: 500;
     --font-title-weight: 600;
     --font-inline-code-size: .9em;
     --font-markdown-title-size: 1.35em;
     --font-markdown-section-size: 1.2em;
-    --font-markdown-subsection-size: 1.1em;
+    --font-markdown-subsection-size: 1.08em;
     --font-masthead-day-size: 7.25rem;
     --font-masthead-day-line-height: 5.9rem;
-    --font-masthead-month-size: 1.25rem;
-    --font-masthead-month-line-height: 1.75rem;
+    --font-masthead-month-size: 1.1875rem;
+    --font-masthead-month-line-height: 1.625rem;
     --font-masthead-entry-size: 1.25rem;
     --font-masthead-entry-line-height: 1.65rem;
 
-    /* Spacing: 4px grid. */
-    /* Grid-gap hairline dividers between cells sharing one surface. */
+    /* Spacing: 4px grid (with 2px / 6px / 10px micro-steps for compact controls). */
     --space-hairline: 1px;
     --space-half: 2px;
     --space-1: 4px;
+    --space-1-5: 6px;
     --space-2: 8px;
+    --space-2-5: 10px;
     --space-3: 12px;
     --space-4: 16px;
     --space-5: 20px;
@@ -171,14 +174,14 @@
     --space-8: 36px;
     --space-9: 48px;
     --space-10: 64px;
-    --space-page-inline: var(--space-7);
-    --space-page-block: var(--space-7);
-    --space-section: var(--space-6);
-    --space-section-gap: var(--space-7);
+    --space-page-inline: var(--space-6);
+    --space-page-block: var(--space-6);
+    --space-section: var(--space-5);
+    --space-section-gap: var(--space-6);
     --space-card-gap: var(--space-3);
     --space-card-padding: var(--space-4);
     --space-row-gap: var(--space-3);
-    --space-row-block: var(--space-3);
+    --space-row-block: var(--space-2);
     --space-control-gap: var(--space-2);
     --space-inline-gap: var(--space-2);
     --space-home-hero-inset: var(--home-hero-inset);
@@ -189,64 +192,64 @@
     --space-markdown-list-indent: var(--space-5);
     --space-visually-hidden-offset: -1px;
 
-    /* Radius: concentric by layer. */
-    --control-radius: 8px;
-    --input-radius: 8px;
-    --multiline-radius: 12px;
-    --radius: 14px;
-    --radius-lg: 20px;
+    /* Radius: crisp concentric geometry by layer. */
+    --control-radius: 7px;
+    --input-radius: 7px;
+    --multiline-radius: 10px;
+    --radius: 12px;
+    --radius-lg: 14px;
     --radius-pill: 999px;
     --search-radius: 12px;
-    --search-inner-radius: max(var(--control-radius), calc(var(--search-radius) - 8px));
+    --search-inner-radius: max(var(--control-radius), calc(var(--search-radius) - 5px));
     --radius-input: var(--input-radius);
     --radius-multiline: var(--multiline-radius);
     --radius-search-inner: var(--search-inner-radius);
-    --radius-sheet: var(--radius-lg);
+    --radius-sheet: 16px;
     --radius-sm: 4px;
     --radius-inline-code: var(--radius-sm);
     --radius-dock-glyph: calc(var(--dock-glyph-size) * var(--radius-launcher-ratio));
 
-    /* Sizes. */
-    --topbar-height: 56px;
-    --search-height: 52px;
-    --control-height: 36px;
-    --control-input-height: 36px;
-    --control-compact-height: 28px;
+    /* Sizes: desktop precision density (touch expands only on pointer: coarse). */
+    --topbar-height: 52px;
+    --search-height: 48px;
+    --control-height: 32px;
+    --control-input-height: 32px;
+    --control-compact-height: 26px;
     --control-touch-target: 44px;
-    --row-min-height: 44px;
+    --row-min-height: 40px;
     --launcher-touch-cell-size: 88px;
     --icon-sm: 14px;
     --icon-md: 16px;
-    --icon-lg: 20px;
+    --icon-lg: 18px;
 
-    /* Dock geometry and layout insets: compact on fine pointers, 44px targets on coarse. */
+    /* Dock geometry and layout insets. */
     --dock-size: 44px;
     --dock-item-size: 36px;
     --dock-glyph-size: 22px;
-    --dock-ball-size: 44px;
+    --dock-ball-size: 42px;
     --dock-inset-top: 0px;
     --dock-inset-bottom: 0px;
     --dock-inset-left: 0px;
     --dock-inset-right: 0px;
     /* Ordinary desktop window dimensions and minimum usable frame. */
     --window-apps-width: 640px;
-    --window-apps-height: 640px;
+    --window-apps-height: 620px;
     --window-notes-width: 960px;
-    --window-notes-height: 720px;
+    --window-notes-height: 700px;
     --window-ai-width: 960px;
-    --window-ai-height: 720px;
+    --window-ai-height: 700px;
     --window-settings-width: 840px;
-    --window-settings-height: 680px;
+    --window-settings-height: 660px;
     --window-trash-width: 880px;
-    --window-trash-height: 640px;
+    --window-trash-height: 620px;
     --window-min-width: 320px;
     --window-min-height: 240px;
-    /* Gap between a window and the viewport, banner, Dock and floating ball. */
     --window-margin: var(--space-4);
-    /* Motion: answers user actions only. */
-    --motion-fast: 120ms;
-    --motion-base: 200ms;
-    --motion-panel: 280ms;
+
+    /* Motion: crisp, restrained, answers user actions only. */
+    --motion-fast: 110ms;
+    --motion-base: 180ms;
+    --motion-panel: 220ms;
     --ease-standard: cubic-bezier(.2, 0, 0, 1);
     --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
 
@@ -259,12 +262,12 @@
     --layout-ask-composer-max: clamp(760px, 50vw, 920px);
     --layout-management-max: 1160px;
     --layout-settings-max: 960px;
-    --layout-settings-sidebar: 220px;
+    --layout-settings-sidebar: 212px;
     --layout-settings-panel-max: 680px;
     --layout-auth-max: 380px;
-    --layout-form-max: 560px;
+    --layout-form-max: 540px;
     --dialog-width-sm: 400px;
-    --dialog-width-md: 480px;
+    --dialog-width-md: 460px;
     --dialog-width-lg: var(--layout-form-max);
     --layout-search-max: 640px;
     --layout-home-search-max: 580px;
@@ -290,8 +293,7 @@
     --home-grid-inline-start: calc(var(--home-grid-axis) - var(--home-grid-content-width) / 2);
     --home-grid-inline-end: calc(var(--home-grid-axis) + var(--home-grid-content-width) / 2);
     --home-grid-block-start: calc(var(--topbar-height) + var(--home-hero-inset));
-    /* ≥768px: 38% viewport centre minus topbar (56px) and half search height. */
-    --home-hero-inset: max(80px, calc(38dvh - var(--topbar-height) - var(--search-height) / 2));
+    --home-hero-inset: max(76px, calc(36dvh - var(--topbar-height) - var(--search-height) / 2));
     --home-hero-inset-engaged: var(--home-hero-inset);
     --layout-sheet-max: 960px;
     --sheet-width: min(65vw, var(--layout-sheet-max));
@@ -306,7 +308,7 @@
     --editor-min-content-height: 240px;
     --workspace-top-inset: calc(var(--control-height) + var(--space-6));
 
-    /* Dark-mode refinement & wallpaper-direct typography defaults. */
+    /* Wallpaper-direct typography & clean ambient defaults. */
     --search-placeholder: var(--muted);
     --appearance-chip-surface: var(--surface-solid);
     --wallpaper-glyph-shadow: drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-solid) 65%, transparent));
@@ -316,108 +318,55 @@
     --topbar-adaptive-hover-bg: var(--material-regular);
     --topbar-adaptive-hover-filter: blur(12px) saturate(1.4);
     --topbar-adaptive-hover-shadow: var(--shadow-material-edge);
-    --material-dark-base: #17171C;
+    --material-dark-base: #16171D;
     --wallpaper-shade-base: var(--background);
     --wallpaper-ambient-glaze: none;
     --wallpaper-ambient-primary: transparent;
     --wallpaper-ambient-secondary: transparent;
     --wallpaper-canvas-ambient: radial-gradient(
-            ellipse 72% 60% at 84% 10%,
-            rgb(255 255 255 / 0.82) 0%,
-            rgb(255 254 250 / 0.36) 42%,
-            transparent 76%
-        ),
-        radial-gradient(
-            ellipse 42% 38% at 82% 76%,
-            color-mix(in oklab, var(--accent) 3.5%, transparent) 0%,
-            transparent 70%
+            ellipse 70% 56% at 84% 12%,
+            rgb(255 255 255 / 0.72) 0%,
+            transparent 72%
         );
     --masthead-display-ink: #18181B;
-    --search-specular-top: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 0.45) 18%, rgb(255 255 255 / 0.96) 56%, color-mix(in oklab, var(--accent) 18%, #ffffff) 82%, transparent 100%);
-    --search-specular-top-focus: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--accent) 34%, rgb(255 255 255 / 0.62)) 18%, rgb(255 255 255 / 0.98) 54%, color-mix(in oklab, var(--accent) 44%, #ffffff) 82%, transparent 100%);
-    --search-focus-halo: 0 12px 32px -12px color-mix(in oklab, var(--accent) 22%, transparent);
-    --search-frame-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.94), inset 0 0 0 1px rgb(255 255 255 / 0.54), inset 0 -1px 0 rgb(0 0 0 / 0.06), 0 0 0 1px rgb(29 29 31 / 0.08), 0 14px 36px -14px rgb(15 23 42 / 0.14), 0 2px 8px -2px rgb(15 23 42 / 0.06);
-    --search-frame-light-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 0.98), inset 0 0 0 1px rgb(255 255 255 / 0.66), inset 0 -1px 0 rgb(0 0 0 / 0.07), 0 0 0 1px color-mix(in oklab, var(--accent) 18%, rgb(29 29 31 / 0.12)), 0 18px 42px -14px rgb(15 23 42 / 0.18), 0 3px 10px -2px rgb(15 23 42 / 0.08);
-    --search-frame-light-focus-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 56%, transparent), 0 0 0 1px color-mix(in oklab, var(--accent) 44%, rgb(0 0 0 / 0.10)), inset 0 1px 0 rgb(255 255 255 / 0.96), 0 18px 44px -14px rgb(15 23 42 / 0.18), var(--search-focus-halo);
-    --search-frame-light-focus-within-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 34%, rgb(255 255 255 / 0.64)), 0 0 0 1px color-mix(in oklab, var(--accent) 28%, rgb(0 0 0 / 0.09)), inset 0 1px 0 rgb(255 255 255 / 0.96), 0 16px 40px -14px rgb(15 23 42 / 0.16), var(--search-focus-halo);
-    --search-frame-dark-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-focus-within-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-wallpaper-focus-within-shadow: var(--shadow-elevation-material);
-    --dock-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --dock-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.92),
-        inset 0 0 0 1px rgb(255 255 255 / 0.56),
-        0 0 0 0.5px rgb(29 29 31 / 0.08),
-        0 10px 28px -10px rgb(15 23 42 / 0.14),
-        0 2px 6px -2px rgb(15 23 42 / 0.06);
+    --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 26%, transparent);
     --dock-light-glyph-edge: inset 0 0 0 0.5px rgb(0 0 0 / 0.07);
     --dock-dark-glyph-edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
-    --dock-peek-bg: rgb(29 29 31 / 0.24);
-    --dock-peek-bg-hover: rgb(29 29 31 / 0.44);
+    --dock-peek-bg: rgb(24 24 27 / 0.24);
+    --dock-peek-bg-hover: rgb(24 24 27 / 0.44);
     --dock-peek-edge: rgb(255 255 255 / 0.72);
-    --dock-popover-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.94),
-        inset 0 0 0 1px rgb(255 255 255 / 0.58),
-        0 0 0 0.5px rgb(29 29 31 / 0.10),
-        0 16px 40px -12px rgb(15 23 42 / 0.18),
-        0 3px 10px -2px rgb(15 23 42 / 0.08);
-    --dock-popover-dark-shadow: inset 0 1px 0 rgb(255 252 246 / 0.14),
-        inset 0 0 0 1px rgb(255 252 246 / 0.08),
-        0 0 0 1px rgb(0 0 0 / 0.52),
-        0 18px 46px -12px rgb(0 0 0 / 0.76),
-        0 4px 12px -2px rgb(0 0 0 / 0.45);
-    --launcher-plate-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-obsidian-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.24),
-        inset 0 0 0 1px rgb(255 255 255 / 0.14),
-        inset 0 1px 0 rgb(255 255 255 / 0.12),
-        0 10px 28px -10px rgb(0 0 0 / 0.24),
-        0 2px 8px -2px rgb(0 0 0 / 0.14);
-    --search-frame-obsidian-hover-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.28),
-        inset 0 0 0 1px rgb(255 255 255 / 0.22),
-        inset 0 1px 0 rgb(255 255 255 / 0.16),
-        0 12px 32px -10px rgb(0 0 0 / 0.28),
-        0 3px 10px -2px rgb(0 0 0 / 0.16);
-    --dock-obsidian-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.22),
-        inset 0 0 0 1px rgb(255 255 255 / 0.13),
-        0 10px 26px -10px rgb(0 0 0 / 0.24),
-        0 2px 8px -2px rgb(0 0 0 / 0.14);
-    --launcher-plate-obsidian-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.20),
-        inset 0 0 0 1px rgb(255 255 255 / 0.12),
-        0 12px 32px -12px rgb(0 0 0 / 0.26);
-    --topbar-adaptive-hover-filter: blur(12px) saturate(1.4);
+    --dock-popover-light-shadow: var(--shadow-elevation-floating);
+    --dock-popover-dark-shadow: var(--shadow-elevation-floating);
     --wallpaper-grain-opacity: 0;
-    --wallpaper-scene-light-grain-opacity: 0.024;
-    --wallpaper-focus-scrim: 0;
-    --dock-active-glow: none;
+    --wallpaper-scene-light-grain-opacity: 0.02;
     --surface-code-well: var(--surface-soft);
 }
 
 [data-theme="light"] {
     color-scheme: light;
-    --background: #F4F4F5;
-    --foreground: #1D1D1F;
+    --background: #F4F4F6;
+    --foreground: #18181B;
     --surface: #FFFFFF;
     --surface-solid: #FFFFFF;
-    --surface-soft: #EBEBEE;
-    --surface-highlight: rgb(0 0 0 / 0.08);
+    --surface-titlebar: #FAFAFB;
+    --surface-soft: #ECECEF;
+    --surface-highlight: rgb(0 0 0 / 0.065);
     --surface-control-thumb: #FFFFFF;
+    --switch-thumb: #FFFFFF;
     --surface-l3: var(--surface-solid);
     --surface-grouped-canvas: var(--background);
     --surface-code-well: var(--surface-soft);
-    --muted: #66666B;
+    --muted: #63636A;
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
     --masthead-clear-muted: #222226;
     --masthead-display-ink: #18181B;
     --search-placeholder: var(--muted);
     --appearance-chip-surface: var(--surface-solid);
-    --border: rgb(0 0 0 / 0.09);
+    --border: rgb(0 0 0 / 0.085);
     --border-subtle: rgb(0 0 0 / 0.05);
     --border-control: #86868B;
-    --field-border: rgb(0 0 0 / 0.13);
+    --field-border: rgb(0 0 0 / 0.14);
     --field-border-hover: rgb(0 0 0 / 0.24);
     --danger: #a83942;
     --success: #1c6e4e;
@@ -429,77 +378,64 @@
 
 [data-theme="dark"] {
     color-scheme: dark;
-    --background: #07080C;
-    --foreground: #F5F5F7;
-    --surface: #1A1A1F;
-    --surface-solid: #1A1A1F;
-    --surface-soft: #25252B;
-    --surface-highlight: rgb(255 255 255 / 0.10);
-    --surface-control-thumb: #707075;
+    --background: #0B0C10;
+    --foreground: #F4F4F6;
+    --surface: #16171D;
+    --surface-solid: #16171D;
+    --surface-titlebar: #121318;
+    --surface-soft: #22232B;
+    --surface-highlight: rgb(255 255 255 / 0.09);
+    --surface-control-thumb: #30323D;
+    --switch-thumb: #FFFFFF;
     --surface-l3: var(--surface-solid);
-    --surface-grouped-canvas: #121216;
-    --surface-code-well: #0E0E13;
-    --muted: #A1A1AA;
+    --surface-grouped-canvas: #101116;
+    --surface-code-well: #0E0F14;
+    --muted: #9D9DA8;
     --masthead-textured-muted: #BEBEC6;
     --masthead-muted: #D4D4D8;
     --masthead-clear-muted: #E4E4E9;
     --masthead-display-ink: #EFECE6;
-    --search-placeholder: #AEAEB8;
+    --search-placeholder: #A1A1AC;
     --border: rgb(255 255 255 / 0.09);
     --border-subtle: rgb(255 255 255 / 0.055);
-    --border-control: #747479;
+    --border-control: #74747D;
     --field-border: rgb(255 255 255 / 0.14);
-    --field-border-hover: rgb(255 255 255 / 0.26);
-    --scrollbar-thumb: rgb(255 255 255 / 0.42);
-    --scrollbar-thumb-hover: rgb(255 255 255 / 0.60);
+    --field-border-hover: rgb(255 255 255 / 0.24);
+    --scrollbar-thumb: rgb(255 255 255 / 0.30);
+    --scrollbar-thumb-hover: rgb(255 255 255 / 0.48);
     --danger: #f2929c;
     --success: #87d9b2;
     --warning: #f6cc75;
-    --accent-soft-mix: 12%;
-    --accent-subtle-mix: 18%;
+    --accent-soft-mix: 13%;
+    --accent-subtle-mix: 19%;
     --accent-mono-soft-mix: 10%;
     --accent-mono-subtle-mix: 16%;
-    --accent-mono-border-mix: 30%;
-    --surface-scrim: rgb(0 0 0 / 0.5);
-    --shadow-l2: 0 0 0 1px rgb(0 0 0 / 0.42), inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent), 0 16px 40px -10px rgb(0 0 0 / 0.68), 0 3px 10px -2px rgb(0 0 0 / 0.46);
-    --shadow-l3: 0 0 0 0.5px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 28px 64px -12px rgb(0 0 0 / 0.72);
-    --shadow-control-thumb: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 1px 3px rgb(0 0 0 / 0.4);
-    --shadow-document-paper: 0 0 0 0.5px rgb(255 255 255 / 0.06), 0 2px 8px -2px rgb(0 0 0 / 0.4);
-    /* Dark materials sink to an obsidian base lightly tinted by the active accent. */
+    --accent-mono-border-mix: 28%;
+    --surface-scrim: rgb(0 0 0 / 0.56);
+    --shadow-l2: 0 0 0 1px rgb(255 255 255 / 0.09), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l3: 0 0 0 1px rgb(255 255 255 / 0.11), 0 24px 60px -12px rgb(0 0 0 / 0.78), 0 6px 16px -4px rgb(0 0 0 / 0.48);
+    --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
+    --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
+    --shadow-button-subtle: none;
+    --shadow-document-paper: 0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 8px -2px rgb(0 0 0 / 0.4);
     --material-solid: var(--material-dark-base);
-    --glass-edge-top: rgb(255 255 255 / 0.13);
-    --glass-edge-ring: rgb(255 255 255 / 0.08);
-    --glass-edge-bottom: rgb(0 0 0 / 0.65);
-    --glyph-edge: rgb(255 255 255 / 0.14);
-    --glass-sheen-peak: 13%;
+    --glass-edge-top: rgb(255 255 255 / 0.12);
+    --glass-edge-ring: rgb(255 255 255 / 0.07);
+    --glass-edge-bottom: rgb(0 0 0 / 0.50);
+    --glyph-edge: rgb(255 255 255 / 0.12);
+    --glass-sheen-peak: 8%;
     --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
     --masthead-direct-stroke: 0px transparent;
     --masthead-direct-shadow: 0 1px 2px rgb(10 6 4 / 0.86),
         0 2px 12px rgb(10 6 4 / 0.56);
-    --search-specular-top: linear-gradient(90deg, transparent 0%, rgb(255 252 245 / 0.18) 20%, rgb(255 252 245 / 0.62) 64%, color-mix(in oklab, var(--accent) 44%, rgb(255 252 245 / 0.42)) 84%, transparent 100%);
-    --search-specular-top-focus: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--accent) 42%, rgb(255 252 245 / 0.38)) 18%, rgb(255 252 245 / 0.90) 56%, color-mix(in oklab, var(--accent) 78%, #f7f5ef) 82%, transparent 100%);
-    --search-focus-halo: 0 12px 40px -14px color-mix(in oklab, var(--accent) 20%, transparent);
-    --search-frame-dark-shadow: inset 0 1px 0 rgb(255 252 246 / 0.13), inset 0 0 0 1px rgb(255 252 246 / 0.075), inset 0 -1px 0 rgb(0 0 0 / 0.62), 0 0 0 1px rgb(0 0 0 / 0.54), 0 28px 72px -20px rgb(0 0 0 / 0.74);
-    --search-frame-dark-hover-shadow: inset 0 1px 0 rgb(255 252 246 / 0.17), inset 0 0 0 1px color-mix(in oklab, var(--accent) 18%, rgb(255 252 246 / 0.10)), inset 0 -1px 0 rgb(0 0 0 / 0.64), 0 0 0 1px rgb(0 0 0 / 0.56), 0 30px 76px -20px rgb(0 0 0 / 0.78);
-    --search-frame-dark-focus-shadow: inset 0 1px 0 rgb(255 252 246 / 0.16), inset 0 0 0 1px color-mix(in oklab, var(--accent) 50%, rgb(240 237 230 / 0.24)), inset 0 8px 18px -12px color-mix(in oklab, var(--accent) 10%, transparent), inset 0 -1px 0 rgb(0 0 0 / 0.68), 0 0 0 1px rgb(0 0 0 / 0.62), 0 32px 84px -16px rgb(0 0 0 / 0.88), var(--search-focus-halo);
-    --search-frame-dark-focus-within-shadow: inset 0 1px 0 rgb(255 252 246 / 0.15), inset 0 0 0 1px color-mix(in oklab, var(--accent) 26%, rgb(240 237 230 / 0.13)), inset 0 8px 18px -12px color-mix(in oklab, var(--accent) 10%, transparent), inset 0 -1px 0 rgb(0 0 0 / 0.68), 0 0 0 1px rgb(0 0 0 / 0.60), 0 32px 84px -16px rgb(0 0 0 / 0.86), var(--search-focus-halo);
-    --search-frame-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.13), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 28px -8px rgb(0 0 0 / 0.34), 0 2px 8px -2px rgb(0 0 0 / 0.18);
-    --search-frame-dark-wallpaper-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.20), inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 32px -8px rgb(0 0 0 / 0.40), 0 2px 10px -2px rgb(0 0 0 / 0.22);
-    --search-frame-dark-wallpaper-focus-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 62%, rgb(255 255 255 / 0.24)), 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent), 0 12px 36px -10px rgb(0 0 0 / 0.46), 0 2px 10px -2px rgb(0 0 0 / 0.24);
-    --search-frame-dark-wallpaper-focus-within-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 36%, rgb(255 255 255 / 0.18)), 0 10px 32px -10px rgb(0 0 0 / 0.42), 0 2px 10px -2px rgb(0 0 0 / 0.22);
-    --dock-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 8px 26px -8px rgb(0 0 0 / 0.34), 0 2px 8px -2px rgb(0 0 0 / 0.18);
-    --launcher-plate-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.11), 0 10px 32px -10px rgb(0 0 0 / 0.36);
-    --wallpaper-grain-opacity: 0.052;
-    --wallpaper-focus-scrim: 0.46;
-    --dock-active-glow: 0 0 7px color-mix(in oklab, var(--accent) 55%, transparent);
+    --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 32%, transparent);
+    --wallpaper-grain-opacity: 0.04;
     --dock-peek-bg: rgb(255 255 255 / 0.26);
     --dock-peek-bg-hover: rgb(255 255 255 / 0.52);
     --dock-peek-edge: rgb(0 0 0 / 0.45);
 }
 
-/* Each palette owns both themes; color-scheme selects the light-dark pair.
-   `--accent-hc*` is the palette's high contrast pair (accent text 7:1 on every
-   high contrast surface), read only under `data-contrast="more"`. */
+/* Accent palettes: each palette owns both themes via light-dark(). */
 :root,
 [data-accent="blue"] {
     --accent: light-dark(#1d4ed8, #60a5fa);
@@ -680,14 +616,12 @@
     --accent-hc: light-dark(#464646, #c4c4c4);
     --accent-hc-hover: light-dark(#343434, #dbdbdb);
     --accent-hc-active: light-dark(#232323, #f2f2f2);
-    /* Achromatic surfaces retain their deliberately quieter mixes. */
     --accent-soft-mix: var(--accent-mono-soft-mix);
     --accent-subtle-mix: var(--accent-mono-subtle-mix);
     --accent-border-mix: var(--accent-mono-border-mix);
 }
 
-/* Wallpaper-derived palette: the derived light / dark pairs are written over these
-   defaults (the blue palette) on <html>; without a readable wallpaper it stays blue. */
+/* Wallpaper-derived palette defaults (blue fallback without a readable wallpaper). */
 :root {
     --wallpaper-accent: light-dark(#1d4ed8, #60a5fa);
     --wallpaper-accent-hover: light-dark(#1e40af, #93c5fd);
@@ -729,25 +663,20 @@
     --accent-hc-active: var(--wallpaper-accent-hc-active);
 }
 
-/*
- * High contrast themes (`data-contrast="more"`, set with the light or dark
- * base): the app's own palette, not an imitation of the system's forced
- * colours, which keep priority (`@media (forced-colors: active)` rules).
- * Pure canvas, opaque surfaces and visible boundaries; the accent is the
- * chosen palette's high contrast pair (`--accent-hc*`, mapped in the block
- * after these two), so every accent preference keeps its hue. Pairs:
- * VISUAL_LANGUAGE.md「高对比主题」, checked by glass-contrast.test.ts.
- */
+/* High contrast themes (`data-contrast="more"`). */
 [data-contrast="more"] {
     --background: #FFFFFF;
     --foreground: #000000;
     --surface: #FFFFFF;
     --surface-solid: #FFFFFF;
+    --surface-titlebar: #FFFFFF;
     --surface-soft: #EDEDED;
     --surface-highlight: #E0E0E0;
     --surface-control-thumb: #FFFFFF;
+    --switch-thumb: #000000;
     --surface-l3: #FFFFFF;
     --surface-grouped-canvas: #F2F2F2;
+    --surface-code-well: var(--surface-soft);
     --muted: #3D3D40;
     --masthead-textured-muted: var(--muted);
     --masthead-muted: var(--muted);
@@ -768,14 +697,14 @@
     --accent-subtle-mix: 18%;
     --accent-border-mix: 70%;
     --surface-scrim: rgb(0 0 0 / 0.5);
-    /* A 1px frame replaces depth; the drop stays small. */
     --shadow-frame: 0 0 0 1px var(--border-control);
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.2);
     --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.3);
     --shadow-control-thumb: 0 0 0 1px var(--border-control);
+    --shadow-switch-thumb: none;
+    --shadow-button-subtle: none;
     --shadow-document-paper: 0 0 0 1px var(--border);
     --material-solid: var(--surface-solid);
-    /* The frame in --shadow-l2 edges Material; no rim or sheen. */
     --glass-edge-top: transparent;
     --glass-edge-ring: transparent;
     --glass-edge-bottom: transparent;
@@ -786,70 +715,29 @@
     --masthead-direct-shadow: none;
     --masthead-display-ink: var(--foreground);
     --wallpaper-canvas-ambient: none;
-    --search-specular-top: none;
-    --search-specular-top-focus: none;
     --search-focus-halo: none;
-    --search-frame-light-shadow: var(--shadow-elevation-material);
-    --search-frame-light-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-light-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-light-focus-within-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-focus-within-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-wallpaper-focus-within-shadow: var(--shadow-elevation-material);
-    --dock-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --dock-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.92),
-        inset 0 0 0 1px rgb(255 255 255 / 0.56),
-        0 0 0 0.5px rgb(29 29 31 / 0.08),
-        0 10px 28px -10px rgb(15 23 42 / 0.14),
-        0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --dock-light-glyph-edge: inset 0 0 0 0.5px rgb(0 0 0 / 0.07);
-    --dock-dark-glyph-edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
-    --dock-peek-bg: rgb(29 29 31 / 0.24);
-    --dock-peek-bg-hover: rgb(29 29 31 / 0.44);
-    --dock-peek-edge: rgb(255 255 255 / 0.72);
-    --dock-popover-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.94),
-        inset 0 0 0 1px rgb(255 255 255 / 0.58),
-        0 0 0 0.5px rgb(29 29 31 / 0.10),
-        0 16px 40px -12px rgb(15 23 42 / 0.18),
-        0 3px 10px -2px rgb(15 23 42 / 0.08);
-    --dock-popover-dark-shadow: inset 0 1px 0 rgb(255 252 246 / 0.14),
-        inset 0 0 0 1px rgb(255 252 246 / 0.08),
-        0 0 0 1px rgb(0 0 0 / 0.52),
-        0 18px 46px -12px rgb(0 0 0 / 0.76),
-        0 4px 12px -2px rgb(0 0 0 / 0.45);
-    --launcher-plate-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-obsidian-shadow: var(--shadow-elevation-material);
-    --search-frame-obsidian-hover-shadow: var(--shadow-elevation-material);
-    --dock-obsidian-shadow: var(--shadow-elevation-material);
-    --launcher-plate-obsidian-shadow: var(--shadow-elevation-material);
     --topbar-adaptive-hover-filter: none;
     --wallpaper-grain-opacity: 0;
     --wallpaper-scene-light-grain-opacity: 0;
-    --wallpaper-focus-scrim: 0;
-    --dock-active-glow: none;
-    --dock-light-shadow: var(--shadow-elevation-material);
     --dock-peek-bg: var(--foreground);
     --dock-peek-bg-hover: var(--foreground);
     --dock-peek-edge: var(--background);
     --dock-popover-light-shadow: var(--shadow-elevation-floating);
     --dock-popover-dark-shadow: var(--shadow-elevation-floating);
-    --surface-code-well: var(--surface-soft);
 }
 [data-theme="dark"][data-contrast="more"] {
     --background: #000000;
     --foreground: #FFFFFF;
     --surface: #000000;
     --surface-solid: #000000;
+    --surface-titlebar: #000000;
     --surface-soft: #1F1F1F;
     --surface-highlight: #333333;
     --surface-control-thumb: #3A3A3C;
+    --switch-thumb: #FFFFFF;
     --surface-l3: #000000;
     --surface-grouped-canvas: #141414;
+    --surface-code-well: var(--surface-soft);
     --muted: #C7C7CC;
     --masthead-textured-muted: var(--muted);
     --masthead-muted: var(--muted);
@@ -873,69 +761,8 @@
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.6);
     --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.7);
     --glyph-edge: rgb(255 255 255 / 0.6);
-    --wallpaper-glyph-shadow: none;
-    --masthead-direct-stroke: 0px transparent;
-    --masthead-direct-shadow: none;
-    --masthead-display-ink: var(--foreground);
-    --wallpaper-canvas-ambient: none;
-    --search-specular-top: none;
-    --search-specular-top-focus: none;
-    --search-focus-halo: none;
-    --search-frame-light-shadow: var(--shadow-elevation-material);
-    --search-frame-light-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-light-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-light-focus-within-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-focus-within-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-hover-shadow: var(--shadow-elevation-material);
-    --search-frame-dark-wallpaper-focus-shadow: 0 0 0 2px var(--ring), var(--shadow-material-edge), var(--shadow-l2);
-    --search-frame-dark-wallpaper-focus-within-shadow: var(--shadow-elevation-material);
-    --dock-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --dock-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.92),
-        inset 0 0 0 1px rgb(255 255 255 / 0.56),
-        0 0 0 0.5px rgb(29 29 31 / 0.08),
-        0 10px 28px -10px rgb(15 23 42 / 0.14),
-        0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --dock-light-glyph-edge: inset 0 0 0 0.5px rgb(0 0 0 / 0.07);
-    --dock-dark-glyph-edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
-    --dock-peek-bg: rgb(29 29 31 / 0.24);
-    --dock-peek-bg-hover: rgb(29 29 31 / 0.44);
-    --dock-peek-edge: rgb(255 255 255 / 0.72);
-    --dock-popover-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.94),
-        inset 0 0 0 1px rgb(255 255 255 / 0.58),
-        0 0 0 0.5px rgb(29 29 31 / 0.10),
-        0 16px 40px -12px rgb(15 23 42 / 0.18),
-        0 3px 10px -2px rgb(15 23 42 / 0.08);
-    --dock-popover-dark-shadow: inset 0 1px 0 rgb(255 252 246 / 0.14),
-        inset 0 0 0 1px rgb(255 252 246 / 0.08),
-        0 0 0 1px rgb(0 0 0 / 0.52),
-        0 18px 46px -12px rgb(0 0 0 / 0.76),
-        0 4px 12px -2px rgb(0 0 0 / 0.45);
-    --launcher-plate-dark-wallpaper-shadow: var(--shadow-elevation-material);
-    --search-frame-obsidian-shadow: var(--shadow-elevation-material);
-    --search-frame-obsidian-hover-shadow: var(--shadow-elevation-material);
-    --dock-obsidian-shadow: var(--shadow-elevation-material);
-    --launcher-plate-obsidian-shadow: var(--shadow-elevation-material);
-    --topbar-adaptive-hover-filter: none;
-    --wallpaper-grain-opacity: 0;
-    --wallpaper-scene-light-grain-opacity: 0;
-    --wallpaper-focus-scrim: 0;
-    --dock-active-glow: none;
-    --dock-light-shadow: var(--shadow-elevation-material);
-    --dock-peek-bg: var(--foreground);
-    --dock-peek-bg-hover: var(--foreground);
-    --dock-peek-edge: var(--background);
-    --dock-popover-light-shadow: var(--shadow-elevation-floating);
-    --dock-popover-dark-shadow: var(--shadow-elevation-floating);
-    --surface-code-well: var(--surface-soft);
 }
 
-/* High contrast accent: on <html> and on every nested `data-accent` scope (the
-   colour swatches and the top-bar chip), so a swatch shows the colour the
-   theme will use. Text on the fills is pure white / black. */
 [data-contrast="more"],
 [data-contrast="more"] [data-accent] {
     --accent: var(--accent-hc);
@@ -945,8 +772,7 @@
     --masthead-accent-text: var(--accent);
 }
 
-/* Re-evaluate derived semantic colors and shadows on every theme / accent /
-   high-contrast scope so nested previews read their local palette, not :root. */
+/* Re-evaluate derived semantic colors on every theme / accent / contrast scope. */
 :root,
 [data-theme],
 [data-accent],
@@ -957,12 +783,12 @@
     --accent-soft: color-mix(in srgb, var(--accent) var(--accent-soft-mix), var(--surface));
     --accent-subtle: color-mix(in srgb, var(--accent) var(--accent-subtle-mix), var(--surface-soft));
     --accent-border: color-mix(in srgb, var(--accent) var(--accent-border-mix), var(--border));
-    --surface-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
-    --material-dark-base: color-mix(in srgb, var(--accent) 4%, #17171C);
-    --wallpaper-shade-base: color-mix(in srgb, var(--accent) 4%, var(--background));
-    --shadow-field-focus: inset 0 0 0 1px var(--ring);
-    --shadow-field-invalid-focus: inset 0 0 0 1px var(--danger);
-    --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--accent);
+    --surface-hover: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+    --material-dark-base: color-mix(in srgb, var(--accent) 3%, #16171D);
+    --wallpaper-shade-base: color-mix(in srgb, var(--accent) 3%, var(--background));
+    --shadow-field-focus: 0 0 0 2px color-mix(in srgb, var(--ring) 20%, transparent);
+    --shadow-field-invalid-focus: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
+    --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 3.5px var(--accent);
 }
 [data-contrast="more"],
 [data-contrast="more"] [data-theme],
@@ -970,18 +796,15 @@
     --wallpaper-shade-base: var(--background);
 }
 
-/* Theme preview tiles (ThemeChoices): colour samples of each theme, readable
-   under any theme. Each scene repeats that theme's --background, --surface,
-   --border-control (lines) and edge (--border; --border-control in high
-   contrast); glass-contrast.test.ts keeps them equal. */
+/* Theme preview tiles (ThemeChoices): colour samples of each theme. */
 :root {
-    --theme-preview-light-canvas: #F4F4F5;
+    --theme-preview-light-canvas: #F4F4F6;
     --theme-preview-light-surface: #FFFFFF;
     --theme-preview-light-line: #86868B;
     --theme-preview-light-edge: rgb(0 0 0 / 0.09);
-    --theme-preview-dark-canvas: #07080C;
-    --theme-preview-dark-surface: #1A1A1F;
-    --theme-preview-dark-line: #747479;
+    --theme-preview-dark-canvas: #0B0C10;
+    --theme-preview-dark-surface: #16171D;
+    --theme-preview-dark-line: #74747D;
     --theme-preview-dark-edge: rgb(255 255 255 / 0.10);
     --theme-preview-high-contrast-light-canvas: #FFFFFF;
     --theme-preview-high-contrast-light-surface: #FFFFFF;
@@ -993,7 +816,7 @@
     --theme-preview-high-contrast-dark-edge: #FFFFFF;
 }
 
-/* Shape preferences affect standalone controls, home top-bar chrome, dock and search suggestions, never content containers. */
+/* Shape preferences affect standalone controls, home top-bar chrome, dock and search suggestions. */
 :root,
 [data-shape="rounded"] {
     --search-radius: 12px;
@@ -1003,17 +826,17 @@
     --shape-segment-inner-radius: calc(var(--shape-segment-radius) - var(--space-half));
     --shape-suggestions-radius: 12px;
     --shape-suggestions-inner-radius: calc(var(--shape-suggestions-radius) - var(--space-1));
-    --shape-dock-radius: 10px;
+    --shape-dock-radius: 12px;
     --shape-dock-inner-radius: calc(var(--shape-dock-radius) - var(--space-1));
-    --shape-plate-radius: var(--radius);
+    --shape-plate-radius: var(--radius-lg);
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     :root,
     [data-shape="rounded"] {
         --dock-size: 56px;
         --dock-item-size: 44px;
-        --dock-glyph-size: var(--control-compact-height);
-        --shape-dock-radius: 12px;
+        --dock-glyph-size: 28px;
+        --shape-dock-radius: 14px;
     }
 }
 [data-shape="pill"] {
@@ -1031,47 +854,22 @@
     --space-search-inset-inline: 8px;
 }
 
-/*
- * Glass intensity: AppState sets data-glass on :root; design-lab nests it to
- * compare tiers. A tier fixes fill, blur and saturation together. Fills are
- * declared per theme. glass-contrast.test.ts checks synthetic backdrops:
- * body text >=4.5:1 and --muted >=3:1 on Material off / soft / regular
- * and Floating in every tier. It does not prove 4.5:1 for informational
- * --muted text or cover clear Material. These are test-coverage limits,
- * not exceptions to the Visual Language contrast floor.
- * The `:root` values are `regular`, the no-attribute default.
- */
-:root {
-    --glass-regular-light: 48%;
-    --glass-regular-dark: 50%;
-    --glass-thick-light: 88%;
-    --glass-thick-dark: 86%;
-    --glass-regular-filter-light: blur(18px) saturate(1.75);
-    --glass-regular-filter-dark: blur(18px) saturate(1.35) brightness(0.94);
-    --material-regular-sheen-scale: 0.45;
-    --material-thick-sheen-scale: 0.55;
-    --material-regular-filter: blur(18px) saturate(1.75);
-    --material-thick-filter: blur(20px) saturate(1.8);
-    --glass-obsidian-fill: 76%;
-    --glass-obsidian-filter: blur(20px) saturate(1.3) brightness(0.58);
-    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.55);
-    --glass-pearl-fill: 72%;
-    --glass-pearl-filter: blur(20px) saturate(1.5);
-}
+/* Glass intensity: clean, monotonic frosted tiers. */
+:root,
 [data-glass="regular"] {
-    --glass-regular-light: 48%;
-    --glass-regular-dark: 50%;
+    --glass-regular-light: 54%;
+    --glass-regular-dark: 56%;
     --glass-thick-light: 88%;
-    --glass-thick-dark: 86%;
-    --glass-regular-filter-light: blur(18px) saturate(1.75);
-    --glass-regular-filter-dark: blur(18px) saturate(1.35) brightness(0.94);
-    --material-regular-sheen-scale: 0.45;
-    --material-thick-sheen-scale: 0.55;
-    --material-regular-filter: blur(18px) saturate(1.75);
-    --material-thick-filter: blur(20px) saturate(1.8);
+    --glass-thick-dark: 88%;
+    --glass-regular-filter-light: blur(18px) saturate(1.6);
+    --glass-regular-filter-dark: blur(18px) saturate(1.35);
+    --material-regular-sheen-scale: 0.30;
+    --material-thick-sheen-scale: 0.25;
+    --material-regular-filter: blur(18px) saturate(1.6);
+    --material-thick-filter: blur(20px) saturate(1.6);
     --glass-obsidian-fill: 76%;
-    --glass-obsidian-filter: blur(20px) saturate(1.3) brightness(0.58);
-    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.55);
+    --glass-obsidian-filter: blur(20px) saturate(1.3) brightness(0.62);
+    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.58);
     --glass-pearl-fill: 72%;
     --glass-pearl-filter: blur(20px) saturate(1.5);
 }
@@ -1098,86 +896,34 @@
     --glass-regular-dark: 78%;
     --glass-thick-light: 92%;
     --glass-thick-dark: 92%;
-    --glass-regular-filter-light: blur(28px) saturate(1.35);
-    --glass-regular-filter-dark: blur(28px) saturate(1.15) brightness(0.84);
-    --material-regular-sheen-scale: 0.35;
-    --material-thick-sheen-scale: 0.4;
-    --material-regular-filter: blur(28px) saturate(1.35);
-    --material-thick-filter: blur(20px) saturate(1.5);
+    --glass-regular-filter-light: blur(26px) saturate(1.35);
+    --glass-regular-filter-dark: blur(26px) saturate(1.2);
+    --material-regular-sheen-scale: 0.25;
+    --material-thick-sheen-scale: 0.20;
+    --material-regular-filter: blur(26px) saturate(1.35);
+    --material-thick-filter: blur(20px) saturate(1.45);
     --glass-obsidian-fill: 86%;
-    --glass-obsidian-filter: blur(28px) saturate(1.2) brightness(0.55);
-    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.55);
+    --glass-obsidian-filter: blur(26px) saturate(1.2) brightness(0.58);
+    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.58);
     --glass-pearl-fill: 84%;
-    --glass-pearl-filter: blur(28px) saturate(1.3);
+    --glass-pearl-filter: blur(26px) saturate(1.3);
 }
 [data-glass="clear"] {
-    --glass-regular-light: 14%;
-    --glass-regular-dark: 18%;
-    /* Floating carries readable text: with the weaker sheen it needs more fill
-       than regular. --muted in top-bar menus over black measured 3.8:1 at 76%
-       and 4.49:1 at 86% (#394 2.2). */
+    --glass-regular-light: 16%;
+    --glass-regular-dark: 20%;
     --glass-thick-light: 90%;
-    --glass-thick-dark: 86%;
-    --glass-regular-filter-light: blur(6px) saturate(1.9) brightness(1.03);
-    --glass-regular-filter-dark: blur(8px) saturate(1.65) brightness(1.04);
-    --material-regular-sheen-scale: 0.2;
-    --material-thick-sheen-scale: 0.35;
-    --material-regular-filter: blur(6px) saturate(1.9) brightness(1.03);
-    --material-thick-filter: blur(14px) saturate(1.8);
+    --glass-thick-dark: 88%;
+    --glass-regular-filter-light: blur(8px) saturate(1.75);
+    --glass-regular-filter-dark: blur(8px) saturate(1.55);
+    --material-regular-sheen-scale: 0.15;
+    --material-thick-sheen-scale: 0.20;
+    --material-regular-filter: blur(8px) saturate(1.75);
+    --material-thick-filter: blur(14px) saturate(1.65);
     --glass-obsidian-fill: 62%;
-    --glass-obsidian-filter: blur(12px) saturate(1.35) brightness(0.56);
-    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.55);
+    --glass-obsidian-filter: blur(12px) saturate(1.35) brightness(0.58);
+    --material-obsidian-thick-filter: blur(20px) saturate(1.35) brightness(0.58);
     --glass-pearl-fill: 58%;
-    --glass-pearl-filter: blur(10px) saturate(1.65);
-}
-
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
-    blur(1px))) {
-    @media (prefers-reduced-transparency: no-preference) and (forced-colors:
-        none) {
-        :root:not([data-theme="dark"]):not([data-contrast="more"])[data-glass="clear"],
-        :root:not([data-theme="dark"]):not([data-contrast="more"]) [data-glass="clear"] {
-            --glass-edge-top: rgb(255 255 255 / 1);
-            --glass-edge-ring: rgb(255 255 255 / 0.82);
-            --glass-edge-bottom: rgb(0 0 0 / 0.11);
-            --search-frame-light-shadow: inset 0 1px 0 rgb(255 255 255 / 0.98),
-                inset 0 0 0 1px rgb(255 255 255 / 0.78),
-                inset 0 -1px 0 rgb(0 0 0 / 0.10),
-                0 0 0 1px rgb(29 29 31 / 0.10),
-                0 14px 36px -14px rgb(15 23 42 / 0.16),
-                0 2px 8px -2px rgb(15 23 42 / 0.07);
-            --search-frame-light-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 1),
-                inset 0 0 0 1px rgb(255 255 255 / 0.88),
-                inset 0 -1px 0 rgb(0 0 0 / 0.11),
-                0 0 0 1px color-mix(in oklab, var(--accent) 22%, rgb(29 29 31 / 0.14)),
-                0 18px 42px -14px rgb(15 23 42 / 0.20),
-                0 3px 10px -2px rgb(15 23 42 / 0.09);
-        }
-
-        [data-theme="dark"]:not([data-contrast="more"])[data-glass="clear"],
-        [data-theme="dark"]:not([data-contrast="more"]) [data-glass="clear"] {
-            --material-regular-sheen-scale: 0.65;
-            --material-thick-sheen-scale: 0.55;
-            --glass-edge-top: rgb(255 255 255 / 0.24);
-            --glass-edge-ring: rgb(255 255 255 / 0.15);
-            --glass-edge-bottom: rgb(0 0 0 / 0.45);
-            --search-frame-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22),
-                inset 0 1px 0 rgb(255 255 255 / 0.26),
-                0 8px 28px -8px rgb(0 0 0 / 0.30),
-                0 2px 8px -2px rgb(0 0 0 / 0.16);
-            --search-frame-dark-wallpaper-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.30),
-                inset 0 1px 0 rgb(255 255 255 / 0.36),
-                0 10px 32px -8px rgb(0 0 0 / 0.36),
-                0 2px 10px -2px rgb(0 0 0 / 0.20);
-            --dock-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.20),
-                inset 0 1px 0 rgb(255 255 255 / 0.22),
-                0 8px 26px -8px rgb(0 0 0 / 0.30),
-                0 2px 8px -2px rgb(0 0 0 / 0.16);
-            --launcher-plate-dark-wallpaper-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18),
-                inset 0 1px 0 rgb(255 255 255 / 0.20),
-                0 10px 32px -10px rgb(0 0 0 / 0.32);
-        }
-    }
+    --glass-pearl-filter: blur(10px) saturate(1.6);
 }
 
 /* Pick the active theme's fills. */
@@ -1194,7 +940,7 @@
     --material-regular-filter: var(--glass-regular-filter-dark);
 }
 
-/* Derived once per scope. Floating (thick) keeps its own base so the dark menu colour does not shift; the edge layers with --shadow-l2 on every Material and Floating surface. */
+/* Derived once per scope: unified, restrained glass edges and shadows. */
 :root,
 [data-theme],
 [data-glass] {
@@ -1210,23 +956,11 @@
     --shadow-elevation-glyph: var(--shadow-material-glyph);
     --shadow-elevation-material: var(--shadow-material-edge), var(--shadow-l2);
     --shadow-elevation-floating: var(--shadow-material-edge), var(--shadow-l2);
-    --material-regular-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent), transparent 55%);
-    --material-thick-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-thick-sheen-scale)), transparent), transparent 55%);
+    --material-regular-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent), transparent 48%);
+    --material-thick-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-thick-sheen-scale)), transparent), transparent 48%);
 }
 
-/* Text and glyphs set directly on the wallpaper (home app labels when the plate is
-   hidden, and the home top bar over an image wallpaper) keep A6 on any
-   wallpaper with a halo in two parts. The core is a solid outline in the
-   surface colour: a stroke of --wallpaper-text-core painted under the glyph
-   (`paint-order: stroke fill`), so only its outer half (2.5px) shows.
-   Following WCAG 1.4.3 (Understanding, note 5) an outline that fills the
-   letters' inner details is the text's background; wallpaper-readability.test.ts
-   samples the 2px next to each glyph, inside the core's antialiased edge. A
-   soft glow outside it eases the edge into the wallpaper. Icons take the same
-   core as a 2px square dilation of chained zero-blur drop-shadows, which
-   follow an SVG's strokes. Forced colours repaint a text stroke in the text
-   colour, filling the letters in, so the core is dropped there; the system
-   palette owns contrast (A7). */
+/* Text and glyphs set directly on wallpaper images. */
 :root {
     --wallpaper-text-core: 2.5px;
 }
@@ -1237,11 +971,8 @@
         0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
     --wallpaper-icon-halo: drop-shadow(1px 0 0 var(--surface-solid)) drop-shadow(-1px 0 0 var(--surface-solid))
         drop-shadow(0 1px 0 var(--surface-solid)) drop-shadow(0 -1px 0 var(--surface-solid))
-        drop-shadow(1px 0 0 var(--surface-solid)) drop-shadow(-1px 0 0 var(--surface-solid))
-        drop-shadow(0 1px 0 var(--surface-solid)) drop-shadow(0 -1px 0 var(--surface-solid))
-        drop-shadow(0 0 var(--space-1) color-mix(in srgb, var(--surface-solid) 90%, transparent));
-    /* Hairline divider between top-bar groups on the wallpaper. */
-    --border-on-wallpaper: color-mix(in srgb, var(--foreground) 28%, transparent);
+        drop-shadow(0 0 var(--space-1) color-mix(in srgb, var(--surface-solid) 85%, transparent));
+    --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
 }
 [data-theme="dark"] {
     --wallpaper-text-core: 0px;
@@ -1262,12 +993,10 @@
     }
 }
 
-/* Wallpaper-derived canvas (览; permitted for settings-class pages): the
-   wallpaper blurred under a --background veil thick enough that body and
-   --muted text set directly on it hold 4.5:1 (glass-contrast.test.ts). */
+/* Wallpaper-derived canvas for utility/settings pages. */
 :root {
     --canvas-derived-light: 94%;
-    --canvas-derived-dark: 84%;
+    --canvas-derived-dark: 86%;
     --canvas-derived-filter: blur(32px) saturate(1.2);
 }
 :root,
@@ -1279,7 +1008,7 @@
     --canvas-derived-mix: var(--canvas-derived-dark);
 }
 
-/* Dark theme ambient glaze and obsidian canvas substrate. */
+/* Subtle dark theme ambient glaze. */
 :root,
 [data-theme] {
     --wallpaper-ambient-glaze: none;
@@ -1287,102 +1016,53 @@
 [data-theme="dark"] {
     --wallpaper-ambient-glaze: radial-gradient(
             ellipse 64% 54% at 80% 18%,
-            color-mix(in oklab, var(--wallpaper-ambient-primary) 52%, transparent) 0%,
-            color-mix(in oklab, var(--wallpaper-ambient-primary) 18%, transparent) 44%,
-            transparent 72%
-        ),
-        radial-gradient(
-            ellipse 68% 58% at 16% 84%,
-            color-mix(in oklab, var(--wallpaper-ambient-secondary) 58%, transparent) 0%,
-            color-mix(in oklab, var(--wallpaper-ambient-secondary) 22%, transparent) 46%,
-            transparent 74%
-        ),
-        radial-gradient(
-            ellipse 48% 42% at 50% 40%,
-            rgb(206 202 222 / 0.04) 0%,
+            color-mix(in oklab, var(--wallpaper-ambient-primary) 42%, transparent) 0%,
             transparent 70%
         ),
         radial-gradient(
+            ellipse 68% 58% at 16% 84%,
+            color-mix(in oklab, var(--wallpaper-ambient-secondary) 46%, transparent) 0%,
+            transparent 72%
+        ),
+        radial-gradient(
             ellipse 92% 88% at 50% 48%,
-            rgb(7 8 12 / 0.24) 0%,
-            rgb(7 8 12 / 0.56) 66%,
-            rgb(7 8 12 / 0.80) 100%
+            rgb(11 12 16 / 0.28) 0%,
+            rgb(11 12 16 / 0.68) 100%
         );
     --wallpaper-canvas-ambient: radial-gradient(
-            ellipse 76% 66% at 84% 12%,
-            rgb(224 228 242 / 0.095) 0%,
-            rgb(196 202 224 / 0.044) 36%,
-            rgb(164 172 204 / 0.014) 62%,
-            transparent 82%
+            ellipse 70% 56% at 84% 12%,
+            rgb(220 225 240 / 0.06) 0%,
+            transparent 76%
         ),
         radial-gradient(
             ellipse 42% 38% at 82% 72%,
-            color-mix(in oklab, var(--accent) 6%, transparent) 0%,
-            color-mix(in oklab, var(--accent) 2%, transparent) 46%,
+            color-mix(in oklab, var(--accent) 4.5%, transparent) 0%,
             transparent 72%
-        ),
-        radial-gradient(
-            ellipse 56% 52% at 50% 40%,
-            rgb(236 232 224 / 0.024) 0%,
-            rgb(236 232 224 / 0.008) 46%,
-            transparent 72%
-        ),
-        radial-gradient(
-            ellipse 90% 86% at 50% 48%,
-            transparent 46%,
-            rgb(3 4 7 / 0.32) 76%,
-            rgb(3 4 7 / 0.64) 100%
         );
 }
 
 :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
     --wallpaper-canvas-ambient: radial-gradient(
-            ellipse 72% 60% at 16% 10%,
-            rgb(255 255 255 / 0.82) 0%,
-            rgb(255 254 250 / 0.36) 42%,
-            transparent 76%
-        ),
-        radial-gradient(
-            ellipse 42% 38% at 18% 76%,
-            color-mix(in oklab, var(--accent) 3.5%, transparent) 0%,
-            transparent 70%
+            ellipse 70% 56% at 16% 12%,
+            rgb(255 255 255 / 0.72) 0%,
+            transparent 72%
         );
 }
 
 [data-theme="dark"]:not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
     --wallpaper-canvas-ambient: radial-gradient(
-            ellipse 76% 66% at 16% 12%,
-            rgb(224 228 242 / 0.095) 0%,
-            rgb(196 202 224 / 0.044) 36%,
-            rgb(164 172 204 / 0.014) 62%,
-            transparent 82%
+            ellipse 70% 56% at 16% 12%,
+            rgb(220 225 240 / 0.06) 0%,
+            transparent 76%
         ),
         radial-gradient(
             ellipse 42% 38% at 18% 72%,
-            color-mix(in oklab, var(--accent) 6%, transparent) 0%,
-            color-mix(in oklab, var(--accent) 2%, transparent) 46%,
+            color-mix(in oklab, var(--accent) 4.5%, transparent) 0%,
             transparent 72%
-        ),
-        radial-gradient(
-            ellipse 56% 52% at 50% 40%,
-            rgb(236 232 224 / 0.024) 0%,
-            rgb(236 232 224 / 0.008) 46%,
-            transparent 72%
-        ),
-        radial-gradient(
-            ellipse 90% 86% at 50% 48%,
-            transparent 46%,
-            rgb(3 4 7 / 0.32) 76%,
-            rgb(3 4 7 / 0.64) 100%
         );
 }
 
-/* Home masthead adaptive ambient cushion & editorial typography tokens:
-   three local wallpaper tiers (`clean` / `textured` / `contrast`) keep
-   same-polarity clean wallpapers 100% cushion-free and shadow-free, while
-   `textured` and `contrast` apply calibrated zero-blur orthogonal separable
-   cushions linked to `data-glass`. `off`, high contrast, reduced transparency
-   and forced colors fall back to an opaque 1px-bordered box. */
+/* Home masthead adaptive ambient cushion & editorial typography tokens. */
 :root {
     --masthead-cushion-base: #F8F8FA;
     --masthead-cushion-textured-light: 36%;
@@ -1404,38 +1084,6 @@
     --masthead-border-textured: rgb(15 23 42 / 0.11);
     --masthead-border-contrast: rgb(15 23 42 / 0.15);
 }
-[data-theme="light"] {
-    color-scheme: light;
-    --background: #F4F4F5;
-    --foreground: #1D1D1F;
-    --surface: #FFFFFF;
-    --surface-solid: #FFFFFF;
-    --surface-soft: #EBEBEE;
-    --surface-highlight: rgb(0 0 0 / 0.08);
-    --surface-control-thumb: #FFFFFF;
-    --surface-l3: var(--surface-solid);
-    --surface-grouped-canvas: var(--background);
-    --surface-code-well: var(--surface-soft);
-    --muted: #66666B;
-    --masthead-textured-muted: #4D4D54;
-    --masthead-muted: #2F2F34;
-    --masthead-clear-muted: #222226;
-    --masthead-display-ink: #18181B;
-    --search-placeholder: var(--muted);
-    --appearance-chip-surface: var(--surface-solid);
-    --border: rgb(0 0 0 / 0.09);
-    --border-subtle: rgb(0 0 0 / 0.05);
-    --border-control: #86868B;
-    --field-border: rgb(0 0 0 / 0.13);
-    --field-border-hover: rgb(0 0 0 / 0.24);
-    --danger: #a83942;
-    --success: #1c6e4e;
-    --warning: #855800;
-    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
-    --material-solid: var(--surface-solid);
-    --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
-}
-
 [data-theme="dark"] {
     --masthead-cushion-base: var(--wallpaper-shade-base);
     --masthead-cushion-textured-compact-scale: 0.56;
@@ -1510,7 +1158,7 @@
     }
 }
 
-/* Without backdrop-filter, or when the OS reduces transparency, every tier renders as `off`. */
+/* Reduced transparency / no backdrop-filter / forced colors / high contrast opaque path. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
     blur(1px))) {
     :root,
@@ -1536,8 +1184,6 @@
         --canvas-derived-filter: none;
     }
 }
-/* Forced colours keep a background's alpha while repainting it Canvas, so a
-   translucent material would let the content behind it show through (A7). */
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
     :root,
     [data-glass] {
@@ -1571,8 +1217,6 @@
         --masthead-icon-shadow: none;
     }
 }
-/* High contrast theme: the same opaque path. A system palette still wins; the
-   query above applies there regardless of this theme. */
 [data-contrast="more"],
 [data-contrast="more"] [data-glass] {
     --glass-regular-light: 100%;
@@ -1605,10 +1249,7 @@
     --masthead-icon-shadow: none;
 }
 
-/* Bidirectional adaptive foreground ink polarity for frameless elements over
-   wallpaper images (`light` = dark ink on bright art; `dark` = light ink on
-   dark art). Masthead columns only inherit polarity when translucent glass is
-   active so solid accessibility fallbacks always follow the app theme. */
+/* Bidirectional adaptive foreground ink polarity for frameless elements over wallpaper images. */
 @media (forced-colors: none) {
     :root:not([data-contrast="more"]) :not(:root)[data-theme="light"] {
         --accent: var(--accent-pair-light);
@@ -1628,9 +1269,9 @@
 
     :root:not([data-contrast="more"]) :is(.topbar, .wallpaper-surface__scene)[data-ink-polarity="light"] {
         color-scheme: light;
-        --foreground: #1D1D1F;
+        --foreground: #18181B;
         --surface-solid: #FFFFFF;
-        --muted: #66666B;
+        --muted: #63636A;
         --accent: var(--accent-pair-light);
         --accent-hover: var(--accent-hover-pair-light);
         --accent-active: var(--accent-active-pair-light);
@@ -1641,18 +1282,17 @@
         --wallpaper-text-halo: 0 0 var(--space-2) color-mix(in srgb, var(--surface-solid) 90%, transparent),
             0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
         --wallpaper-glyph-shadow: drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-solid) 65%, transparent));
-        --border-on-wallpaper: color-mix(in srgb, var(--foreground) 28%, transparent);
+        --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
         --topbar-adaptive-hover-bg: rgb(255 255 255 / 0.56);
-        --topbar-adaptive-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85),
-            inset 0 0 0 1px rgb(255 255 255 / 0.55),
+        --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55),
             0 4px 14px -4px rgb(15 23 42 / 0.14);
     }
 
     :root:not([data-contrast="more"]) :is(.topbar, .wallpaper-surface__scene)[data-ink-polarity="dark"] {
         color-scheme: dark;
-        --foreground: #F5F5F7;
-        --surface-solid: #1A1A1F;
-        --muted: #A1A1AA;
+        --foreground: #F4F4F6;
+        --surface-solid: #16171D;
+        --muted: #9D9DA8;
         --accent: var(--accent-pair-dark);
         --accent-hover: var(--accent-hover-pair-dark);
         --accent-active: var(--accent-active-pair-dark);
@@ -1663,8 +1303,8 @@
         --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65),
             0 2px 10px rgb(0 0 0 / 0.45);
         --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
-        --border-on-wallpaper: color-mix(in srgb, var(--foreground) 28%, transparent);
-        --topbar-adaptive-hover-bg: rgb(23 23 28 / 0.64);
+        --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
+        --topbar-adaptive-hover-bg: rgb(22 23 29 / 0.64);
         --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14),
             0 4px 16px -4px rgb(0 0 0 / 0.36);
     }
@@ -1675,7 +1315,7 @@
     }
 
     :root[data-glass="off"]:not([data-contrast="more"]) .topbar[data-ink-polarity="dark"] {
-        --topbar-adaptive-hover-bg: #1A1A1F;
+        --topbar-adaptive-hover-bg: #16171D;
         --topbar-adaptive-hover-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 4px 12px -4px rgb(0 0 0 / 0.45);
     }
 }
@@ -1684,10 +1324,10 @@
     :root:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__sheet, .home-masthead__stamp)[data-ink-polarity="light"] {
         color-scheme: light;
         color: var(--foreground);
-        --foreground: #1D1D1F;
+        --foreground: #18181B;
         --surface-solid: #FFFFFF;
-        --surface-soft: #EBEBEE;
-        --muted: #66666B;
+        --surface-soft: #ECECEF;
+        --muted: #63636A;
         --accent: var(--accent-pair-light);
         --accent-hover: var(--accent-hover-pair-light);
         --accent-active: var(--accent-active-pair-light);
@@ -1714,19 +1354,19 @@
         --masthead-border-clean: rgb(0 0 0 / 0.06);
         --masthead-border-textured: rgb(15 23 42 / 0.11);
         --masthead-border-contrast: rgb(15 23 42 / 0.15);
-        --masthead-direct-stroke: 2px color-mix(in srgb, #F4F4F5 80%, transparent);
-        --masthead-direct-shadow: 0 0 8px color-mix(in srgb, #F4F4F5 85%, transparent),
-            0 1px 3px color-mix(in srgb, #F4F4F5 92%, transparent);
+        --masthead-direct-stroke: 2px color-mix(in srgb, #F4F4F6 80%, transparent);
+        --masthead-direct-shadow: 0 0 8px color-mix(in srgb, #F4F4F6 85%, transparent),
+            0 1px 3px color-mix(in srgb, #F4F4F6 92%, transparent);
         --border-control: #86868B;
     }
 
     :root:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__sheet, .home-masthead__stamp)[data-ink-polarity="dark"] {
         color-scheme: dark;
         color: var(--foreground);
-        --foreground: #F5F5F7;
-        --surface-solid: #1A1A1F;
-        --surface-soft: #25252B;
-        --muted: #A1A1AA;
+        --foreground: #F4F4F6;
+        --surface-solid: #16171D;
+        --surface-soft: #22232B;
+        --muted: #9D9DA8;
         --accent: var(--accent-pair-dark);
         --accent-hover: var(--accent-hover-pair-dark);
         --accent-active: var(--accent-active-pair-dark);
@@ -1736,7 +1376,7 @@
         --masthead-muted: #D4D4D8;
         --masthead-clear-muted: #E4E4E9;
         --masthead-display-ink: #EFECE6;
-        --masthead-cushion-base: #07080C;
+        --masthead-cushion-base: #0B0C10;
         --masthead-cushion-textured-peak: var(--masthead-cushion-textured-dark);
         --masthead-cushion-contrast-peak: var(--masthead-cushion-contrast-dark);
         --masthead-cushion-textured-compact-scale: 0.56;
@@ -1756,16 +1396,15 @@
         --masthead-direct-stroke: 0px transparent;
         --masthead-direct-shadow: 0 1px 2px rgb(10 6 4 / 0.86),
             0 2px 12px rgb(10 6 4 / 0.56);
-        --border-control: #747479;
+        --border-control: #74747D;
     }
 }
 
-/* Wide home: search box tightens to Spotlight-like proportions (580–620px)
-   while the app plate grows with the viewport (640–880px). */
+/* Responsive layout adjustments. */
 @media (min-width: 1024px) {
     :root {
         --layout-home-search-max: clamp(580px, 32vw, 620px);
-        --layout-home-content-max: clamp(640px, 40vw, 880px);
+        --layout-home-content-max: clamp(640px, 40vw, 860px);
     }
 }
 
@@ -1781,19 +1420,15 @@
         --space-page-inline: var(--space-4);
         --home-grid-cell: var(--home-grid-narrow-cell);
         --home-grid-gap: var(--home-grid-narrow-gap);
-        --space-page-block: var(--space-5);
-        --search-height: 50px;
-        /* Centre of the free area between the top bar and the Dock (about
-           48% of the viewport); while the search box is in use it rises to
-           --home-hero-inset-engaged so suggestions clear the soft keyboard. */
-        --home-hero-inset: max(64px, calc(48dvh - var(--topbar-height) - var(--search-height) / 2));
-        --home-hero-inset-engaged: clamp(64px, 16dvh, 140px);
+        --space-page-block: var(--space-4);
+        --search-height: 46px;
+        --home-hero-inset: max(60px, calc(46dvh - var(--topbar-height) - var(--search-height) / 2));
+        --home-hero-inset-engaged: clamp(56px, 15dvh, 132px);
         --space-search-inset-block: var(--space-1);
         --space-search-inset-inline: 6px;
-        /* iOS zooms focused inputs below 1rem (16px). */
         --font-search-input-size: 1rem;
-        --font-masthead-day-size: 5.5rem;
-        --font-masthead-day-line-height: 4.5rem;
+        --font-masthead-day-size: 5rem;
+        --font-masthead-day-line-height: 4.125rem;
         --sheet-width: 100vw;
         --window-margin: var(--space-2);
     }
@@ -1802,15 +1437,11 @@
     }
 }
 
-/* Narrow settings windows respond to their own host width, not the viewport. */
 .page-shell:has(> .settings-layout[data-host-narrow="true"]) {
     --space-page-inline: var(--space-4);
-    --space-page-block: var(--space-5);
+    --space-page-block: var(--space-4);
 }
 
-/* Phones inset their windows by one gap on every side, the same distance that
-   separates them from the Dock; short wide viewports keep a hairline of
-   wallpaper so the body stays usable. */
 @media (max-height: 480px) and (min-width: 768px) {
     :root {
         --window-margin: var(--space-1);
@@ -1929,14 +1560,14 @@
     height: var(--icon-lg);
 }
 
-@media (any-pointer: coarse) and (min-width: 768px) {
+@media (pointer: coarse) and (min-width: 768px) {
     :root {
         --home-grid-cell: var(--home-grid-wide-coarse-cell);
         --home-grid-gap: var(--home-grid-wide-coarse-gap);
     }
 }
 
-@media (any-pointer: coarse) and (max-width: 767px) {
+@media (pointer: coarse) and (max-width: 767px) {
     :root {
         --home-grid-cell: var(--home-grid-narrow-coarse-cell);
         --home-grid-gap: var(--home-grid-narrow-coarse-gap);

@@ -156,7 +156,7 @@
     }
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     [data-slot="button"].inline-ai-source {
         min-height: var(--control-touch-target);
     }

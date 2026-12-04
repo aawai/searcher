@@ -278,10 +278,7 @@ export function AiIconPromptSettings({
                         </SelectContent>
                     </Select>
                 </SettingsRow>
-                <SettingsRow
-                    title="默认生成数量"
-                    description="建议 1 张，更省费用且更稳定"
-                >
+                <SettingsRow title="默认生成数量">
                     <RadioGroup
                         variant="segmented"
                         aria-label="默认生成数量"
@@ -301,7 +298,7 @@ export function AiIconPromptSettings({
                 </SettingsRow>
                 <SettingsRow
                     title="默认图片协议"
-                    description="参考图重绘推荐使用 Gemini 原生；OpenAI 需服务商支持 /images/edits"
+                    description="参考图重绘建议 Gemini 原生"
                 >
                     <RadioGroup
                         variant="segmented"
@@ -404,7 +401,7 @@ export function AiIconPromptSettings({
 
             <SettingsGroup
                 title="自定义图标风格"
-                footer={`最多可创建 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个自定义风格，用于替换模板中的 {{stylePrompt}}。`}
+                footer={`最多 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个，对应模板中的 {{stylePrompt}}。`}
             >
                 <SettingsRow
                     title="自定义风格"

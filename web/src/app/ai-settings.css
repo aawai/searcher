@@ -107,7 +107,7 @@
     outline-offset: -2px;
 }
 
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .ai-provider-collapse-btn {
         min-height: var(--control-touch-target);
     }
@@ -325,7 +325,7 @@
     }
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .search-field.ai-model-search > .cn-input.search-field-input {
         height: auto;
         min-height: var(--control-touch-target);
@@ -337,7 +337,7 @@
     }
 }
 
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .ai-model-toggle,
     .ai-model-default-radio {
         min-height: var(--control-touch-target);

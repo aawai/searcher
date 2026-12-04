@@ -353,7 +353,7 @@
 }
 /* A coarse pointer's resize zone overlays the editor's leading edge; it stops
    above the footer row so the editor's mode switch stays reachable there. */
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .documents-sidebar-resize {
         margin-block-end: calc(var(--control-touch-target) + 2 *
             var(--space-2));
@@ -638,7 +638,7 @@
    through the shared hit area; entries grow to it. A fine primary pointer
    with a touch screen keeps the compact sizes below, except stacked entries
    (after it). */
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
         opacity: 1;
@@ -679,7 +679,7 @@
    a touch-screen laptop's fine primary pointer included: at the compact size
    their hit areas would cover each other. The lone footer entry keeps the
    compact size there and aligns with the editor footer. */
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     :is(.documents-fixed-entries, .documents-notebook-area) :is([data-slot="button"].documents-summary-open, [data-slot="button"].documents-entry, .documents-tree-row) {
         min-height: var(--control-touch-target);
     }

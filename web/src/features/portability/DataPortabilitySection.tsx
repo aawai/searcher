@@ -216,12 +216,11 @@ export function DataPortabilitySection({
         <>
             <SettingsGroup
                 title="导入与导出"
-                footer="书签导入会自动按网址去重，不会覆盖已有应用；导出包包含 Markdown 笔记（含本地图片）、HTML 书签与 AI 对话记录。"
                 data-testid="data-portability-group"
             >
                 <SettingsRow
                     title="导入浏览器书签"
-                    description="支持 Chrome、Safari、Firefox、Arc 导出的 HTML 书签文件（最大 5 MB）"
+                    description="HTML 书签文件（自动去重，最大 5 MB）"
                 >
                     <input
                         ref={fileInputRef}
@@ -252,7 +251,7 @@ export function DataPortabilitySection({
                 </SettingsRow>
                 <SettingsRow
                     title="导出个人数据"
-                    description="打包下载全部笔记与图片、应用书签及 AI 对话记录（ZIP）"
+                    description="导出笔记、书签与 AI 对话（ZIP）"
                 >
                     <Button
                         type="button"

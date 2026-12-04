@@ -16,6 +16,7 @@ import { redo, undo } from "@milkdown/prose/history";
 import { Slice } from "@milkdown/prose/model";
 import { Plugin, PluginKey, type Transaction } from "@milkdown/prose/state";
 
+import { codeBlockExitPlugin } from "./extensions/code-block-exit.ts";
 import { remarkImageSanitizer } from "./extensions/remark-image.ts";
 import type {
     MarkdownEditorChangeOrigin,
@@ -217,6 +218,7 @@ export async function createMarkdownEditor(
             .use(gfm)
             .use(history)
             .use(remarkImageSanitizer)
+            .use(codeBlockExitPlugin)
             .use(originController.plugin)
             .use(domEvents);
 

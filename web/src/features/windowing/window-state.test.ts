@@ -2,6 +2,7 @@ import { assertEquals } from "@std/assert";
 import type { Location } from "react-router-dom";
 import {
     type PendingWindowAction,
+    resolveWindowLocation,
     stateForLocation,
     windowForLocation,
     type WindowState,
@@ -147,5 +148,34 @@ Deno.test("a pending minimize or close completes only at its destination", () =>
     assertEquals(
         reached("close", "/settings/search", "other").windows.map(([id]) => id),
         ["trash", "notes", "settings"],
+    );
+});
+
+Deno.test("a closing window retains its own last location instead of adopting the new router location", () => {
+    const appearance = at("/settings/appearance");
+    const home = at("/");
+    const trash = at("/trash");
+    const aiSettings = at("/settings/ai");
+
+    // Before a window has ever opened, fall back to the router location.
+    assertEquals(resolveWindowLocation(undefined, undefined, home), home);
+    // While open, use the window record's location.
+    assertEquals(
+        resolveWindowLocation({ location: appearance }, undefined, home),
+        appearance,
+    );
+    // After close removes the record while exit motion runs, keep the retained address.
+    assertEquals(
+        resolveWindowLocation(undefined, appearance, home),
+        appearance,
+    );
+    assertEquals(
+        resolveWindowLocation(undefined, appearance, trash),
+        appearance,
+    );
+    // Reopening at a new tab immediately adopts the new record location.
+    assertEquals(
+        resolveWindowLocation({ location: aiSettings }, appearance, home),
+        aiSettings,
     );
 });

@@ -825,7 +825,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         </SettingsRow>
                         <Choices
                             title="标签图标"
-                            description="只改变浏览器标签上的图标；已安装应用与主屏幕图标保持“刊头”"
+                            description="仅作用于浏览器标签页"
                             control="segmented"
                             value={appearance.tabIcon}
                             values={[
@@ -847,18 +847,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         <Choices
                             title="玻璃效果"
                             description={reducedTransparency
-                                ? "系统已开启“减少透明度”，玻璃效果暂以实色显示"
+                                ? "系统已开启“减少透明度”，暂以实色显示"
                                 : highContrast
-                                ? "高对比主题下玻璃效果以实色显示，切换回其他主题即恢复"
+                                ? "高对比主题下以实色显示"
                                 : appearance.glassIntensity === "clear"
-                                ? (
-                                    <>
-                                        通透会明显透出壁纸，首页文字可读性随壁纸变化
-                                        <br />
-                                        作用于首页搜索框、应用底板与任务栏；聚焦和浮层自动保持可读性
-                                    </>
-                                )
-                                : "作用于首页搜索框、应用底板与任务栏；聚焦和浮层自动保持可读性"}
+                                ? "通透模式会透出壁纸，文字可读性随壁纸变化"
+                                : undefined}
                             control="segmented"
                             value={appearance.glassIntensity}
                             values={GLASS_CHOICES}
@@ -890,10 +884,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             </SettingsRow>
                         )}
                         {user && (
-                            <SettingsRow
-                                title="显示应用名称"
-                                description="同时作用于首页与应用窗口"
-                            >
+                            <SettingsRow title="显示应用名称">
                                 <Switch
                                     checked={appearance.showAppLabels}
                                     onCheckedChange={(checked) =>
@@ -921,7 +912,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         {user && (
                             <SettingsRow
                                 title="显示“继续”"
-                                description="最近编辑的笔记、未完成的 AI 对话与首页待办"
+                                description="最近笔记、AI 对话与待办"
                             >
                                 <Switch
                                     checked={appearance.showHomeContinue}
@@ -931,10 +922,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 />
                             </SettingsRow>
                         )}
-                        <SettingsRow
-                            title="窄屏默认收起今日概览"
-                            description="手机和窄窗口上默认只显示一行日期，下滑展开"
-                        >
+                        <SettingsRow title="窄屏默认收起今日概览">
                             <Switch
                                 checked={appearance.homeMastheadCollapsed}
                                 onCheckedChange={(checked) =>
@@ -958,12 +946,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             title="深色模式壁纸"
                             description={appearance.darkWallpaperMode ===
                                     "follow"
-                                ? "直接使用浅色壁纸，文字颜色随壁纸明暗自适应"
+                                ? "与浅色共用壁纸"
                                 : appearance.darkWallpaperMode === "ambient"
-                                ? "将壁纸柔化为深色流光背景"
+                                ? "柔和流光暗底"
                                 : appearance.darkWallpaperMode === "canvas"
-                                ? "隐藏图片壁纸，仅显示深色纯底"
-                                : "为浅色和深色模式分别设置壁纸与构图"}
+                                ? "纯色暗底"
+                                : "浅色与深色分别设置"}
                         >
                             <RadioGroup
                                 variant="segmented"
@@ -1121,7 +1109,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         </SettingsRow>
                         <SettingsRow
                             title="内置插画"
-                            description="每日一枝植物墨线，可与壁纸叠加显示；高对比度模式下自动隐藏"
+                            description="每日植物墨线，可与壁纸叠加"
                         >
                             <Switch
                                 checked={hasBotanicalScene}
@@ -1517,8 +1505,8 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     <SettingsGroup
                         title="同步"
                         footer={user
-                            ? "偏好设置、应用与笔记保存在账户中；任务栏位置等设备布局只保存在当前设备。"
-                            : "访客外观仅保存在当前设备；登录后可使用账户中的应用、笔记和偏好设置。"}
+                            ? "账户数据跨设备同步；任务栏位置仅保存在当前设备。"
+                            : "访客外观仅保存在当前设备。"}
                     >
                         <SettingsRow title="账户">
                             {user ? user.displayName : "本地访客模式"}
@@ -1530,10 +1518,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 active={host.active}
                                 onNotify={showToast}
                             />
-                            <SettingsGroup
-                                title="数据管理"
-                                footer="已删除的应用和笔记保留在回收站，可恢复或彻底删除。"
-                            >
+                            <SettingsGroup title="数据管理">
                                 <SettingsRow title="回收站">
                                     <Button
                                         variant="ghost"
@@ -1558,10 +1543,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     )}
                     {isAdmin && (
                         <SettingsGroup title="管理员工具">
-                            <SettingsRow
-                                title="管理后台"
-                                description="系统设置、用户管理与数据备份还原"
-                            >
+                            <SettingsRow title="管理后台">
                                 <Button
                                     variant="ghost"
                                     aria-label="打开管理后台"
@@ -1580,10 +1562,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     />
                                 </Button>
                             </SettingsRow>
-                            <SettingsRow
-                                title="备份与还原"
-                                description="导出完整数据快照或导入系统配置"
-                            >
+                            <SettingsRow title="备份与还原">
                                 <Button
                                     variant="ghost"
                                     aria-label="打开备份与还原"
@@ -1602,10 +1581,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     />
                                 </Button>
                             </SettingsRow>
-                            <SettingsRow
-                                title="设计实验室"
-                                description="预览主题配色、材质与交互组件状态"
-                            >
+                            <SettingsRow title="设计实验室">
                                 <Button
                                     variant="ghost"
                                     aria-label="打开设计实验室"
