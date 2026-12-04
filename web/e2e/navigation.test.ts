@@ -425,7 +425,7 @@ Deno.test("production navigation contracts", async (t) => {
                 0,
             );
             await guest.getByText(
-                "访客外观仅保存在当前设备；登录后可使用账户中的应用、笔记和偏好设置。",
+                "访客外观仅保存在当前设备。",
                 { exact: true },
             ).waitFor({ state: "visible" });
             assertEquals(
@@ -446,7 +446,7 @@ Deno.test("production navigation contracts", async (t) => {
                 0,
             );
             await page.getByText(
-                "偏好设置、应用与笔记保存在账户中；任务栏位置等设备布局只保存在当前设备。",
+                "账户数据跨设备同步；任务栏位置仅保存在当前设备。",
                 { exact: true },
             ).waitFor({ state: "visible" });
             assertEquals(
