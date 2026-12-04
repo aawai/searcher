@@ -44,7 +44,7 @@
     gap: var(--space-inline-gap);
     min-height: var(--control-compact-height);
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .app-dialog-url-status {
         min-height: var(--control-touch-target);
     }
@@ -73,7 +73,7 @@
     gap: var(--space-1);
     width: 100%;
     padding: var(--space-3);
-    border: none;
+    border: 1px dashed var(--field-border);
     border-radius: var(--control-radius);
     background: var(--surface-soft);
     cursor: pointer;
@@ -300,7 +300,7 @@
     flex-direction: column;
     min-height: 0;
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .app-upload-dropzone,
     .app-ai-candidate-card {
         min-width: var(--control-touch-target);

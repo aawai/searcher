@@ -109,13 +109,13 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
     return (
         <SettingsGroup
             title="网页剪藏书签"
-            footer="在任意网页点击该书签会抓取页面标题、链接与当前选中文字，并在新标签页打开 Searcher 记录；未登录时仅在当前标签页暂存，登录后自动保存。"
+            footer="点击书签可抓取当前网页标题、链接与选中文字。"
         >
             <SettingsRow
                 title="拖拽到书签栏"
                 description={safeOrigin
-                    ? `将右侧按钮拖到浏览器书签栏，即可一键剪藏到当前站点（${safeOrigin}）。`
-                    : "请在 http 或 https 站点中打开以生成当前站点的剪藏书签。"}
+                    ? `拖到浏览器书签栏即可剪藏到 ${safeOrigin}`
+                    : "请在 http 或 https 站点打开"}
                 message={dragHint
                     ? <span role="status" aria-live="polite">{dragHint}</span>
                     : undefined}
@@ -152,7 +152,7 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
 
             <SettingsRow
                 title="手动添加脚本"
-                description="若书签栏未显示或使用手机浏览器，可复制脚本后新建书签，并将内容粘贴到网址（URL）栏。"
+                description="复制脚本后粘贴到新建书签的网址栏"
                 invalid={copyState === "error"}
                 message={copyMessage
                     ? (

@@ -2443,3 +2443,46 @@ Deno.test("load() rolls back atomically and reports a task conflict when handed-
     assertEquals(conflicts, [serverDoc]);
     assertEquals(drafts.hasKey("text:document:draft:user-1:doc-1"), false);
 });
+
+Deno.test("createDocumentSession defers event subscription until load() so discarded StrictMode instances do not leak", async () => {
+    const serverDoc = createMockDoc({ version: 1, body: "initial" });
+    let subscribes = 0;
+    let unsubscribes = 0;
+    const events = {
+        subscribe: (_id: string, _handler: (version: number) => void) => {
+            subscribes += 1;
+            return () => {
+                unsubscribes += 1;
+            };
+        },
+        subscribeAll: () => () => {},
+        dispose: () => {},
+    };
+
+    // Constructing without load() (as happens on React StrictMode double useMemo) must not subscribe.
+    createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts: new MemoryDraftStorage(),
+        events,
+        request: mockDocRequest(serverDoc),
+    });
+    assertEquals(subscribes, 0);
+
+    const session = createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts: new MemoryDraftStorage(),
+        events,
+        request: mockDocRequest(serverDoc),
+    });
+    await session.load();
+    await session.load();
+    assertEquals(subscribes, 1);
+
+    session.edit({ body: "updated" });
+    assertEquals(session.getSnapshot().body, "updated");
+
+    await session.destroy();
+    assertEquals(unsubscribes, 1);
+});

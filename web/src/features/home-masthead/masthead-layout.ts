@@ -17,7 +17,7 @@ export const MASTHEAD_SWIPE_THRESHOLD = 48;
 export type MastheadSide = "left" | "right";
 
 /** Search box height before it has been measured. */
-export const MASTHEAD_DEFAULT_SEARCH_HEIGHT = 52;
+export const MASTHEAD_DEFAULT_SEARCH_HEIGHT = 48;
 /** Space kept between the open narrow sheet and the search box docked below it. */
 export const MASTHEAD_SHEET_SEARCH_GAP = 24;
 /** Space kept between the collapsed narrow masthead's peek and the search box. */

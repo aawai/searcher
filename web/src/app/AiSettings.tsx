@@ -446,17 +446,23 @@ export function AiSettings({ host }: { host: PageHost }) {
                         </span>
                     )}
                 </div>
-                <Button
-                    ref={addButtonRef}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={working}
-                    onClick={openAdd}
-                >
-                    <Plus size="1em" className="icon-sm" aria-hidden="true" />
-                    <span>添加服务商</span>
-                </Button>
+                {providers.length > 0 && (
+                    <Button
+                        ref={addButtonRef}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={working}
+                        onClick={openAdd}
+                    >
+                        <Plus
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>添加服务商</span>
+                    </Button>
+                )}
             </header>
 
             <StatusBanner
@@ -468,9 +474,10 @@ export function AiSettings({ host }: { host: PageHost }) {
             </StatusBanner>
 
             {providers.length === 0 && (
-                <SettingsGroup footer="添加 OpenAI 兼容服务商并启用模型后即可在首页或对话页发起 AI 问答。">
+                <SettingsGroup footer="添加 OpenAI 兼容服务商并启用模型即可使用 AI 问答。">
                     <SettingsRow title="尚未添加 AI 服务商">
                         <Button
+                            ref={addButtonRef}
                             type="button"
                             variant="outline"
                             size="sm"

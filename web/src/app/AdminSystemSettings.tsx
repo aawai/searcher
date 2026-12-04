@@ -287,7 +287,7 @@ export function AdminSystemSettings() {
                                         允许访客注册
                                     </label>
                                     <span className="admin-ops-row-desc">
-                                        关闭后访客无法自行注册，管理员仍可在用户页创建账户
+                                        关闭后仅管理员可创建账户
                                     </span>
                                 </div>
                                 <div className="admin-ops-row-control">
@@ -314,7 +314,7 @@ export function AdminSystemSettings() {
                                         审计日志保留期限
                                     </label>
                                     <span className="admin-ops-row-desc">
-                                        超出保留天数的历史审计记录会在保存后自动清理
+                                        超期记录将在保存后自动清理
                                     </span>
                                 </div>
 
@@ -524,7 +524,7 @@ export function AdminSystemSettings() {
                         </div>
 
                         <footer className="admin-ops-card-foot">
-                            仅对新创建的账户与未登录访客生效，已有用户的个人设置不受影响。
+                            仅作用于新账户与未登录访客。
                         </footer>
                     </section>
 

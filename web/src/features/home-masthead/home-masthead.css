@@ -1598,6 +1598,7 @@
     right: calc(var(--space-page-inline) + var(--dock-inset-right, 0px));
     margin-inline: auto;
     padding: var(--space-5);
+    border: 1px solid var(--border);
     border-radius: var(--radius-sheet);
     background-color: var(--material-thick);
     background-image: var(--material-thick-sheen);
@@ -1607,6 +1608,7 @@
 }
 
 .home-masthead__sheet[data-open="true"] .home-masthead__scroll {
+    flex: 0 1 auto;
     padding: var(--space-1) var(--space-3);
     margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-3));
 }
@@ -1800,7 +1802,7 @@
 }
 
 /* Coarse pointer: >=44px hit areas and always-visible controls */
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item),
     [data-slot="button"].home-masthead__copy-btn,
     [data-slot="button"].home-masthead__all-notes {

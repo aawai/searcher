@@ -17,13 +17,13 @@
     min-width: 0;
 }
 @media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .settings-layout:not([data-host-narrow="true"]) .settings-nav::after {
+    .settings-layout:not([data-host-narrow="true"]) .settings-nav::after {
         content: "";
         position: absolute;
         inset-block: 0;
         inset-inline-end: calc(-1 * var(--space-4));
         width: 1px;
-        background: color-mix(in oklab, var(--foreground) 6%, transparent);
+        background: var(--border-subtle);
         pointer-events: none;
     }
 }
@@ -55,7 +55,7 @@
     transition: background var(--motion-fast) var(--ease-standard);
 }
 /* Width picks the layout, not the input: the two-column shell can be touched. */
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .settings-nav-item {
         min-height: var(--control-touch-target);
     }
@@ -423,7 +423,7 @@
         opacity: 0;
     }
 }
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .wallpaper-card__menu-trigger {
         width: var(--control-touch-target);
         height: var(--control-touch-target);
@@ -493,7 +493,7 @@
     min-height: var(--control-compact-height);
     cursor: pointer;
 }
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
     .reasoning-level-item {
         min-height: var(--control-touch-target);
     }

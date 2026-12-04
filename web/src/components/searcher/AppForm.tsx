@@ -119,7 +119,7 @@ export function AppForm() {
                         </Button>
                     </>
                 )
-                : "填写后自动获取应用名称和网站图标"}
+                : "输入后自动获取名称与图标"}
         </span>
     );
     const sourceLabel = appIconSource === "website"
@@ -214,8 +214,8 @@ export function AppForm() {
                             title="固定到首页"
                             labelFor="app-home-fixed"
                             description={appGroupId
-                                ? "文件夹成员随文件夹显示，固定状态由文件夹决定"
-                                : "仅控制首页显示，应用仍保留在应用窗口"}
+                                ? "随所属文件夹显示"
+                                : undefined}
                         >
                             <Switch
                                 id="app-home-fixed"
@@ -302,7 +302,7 @@ export function AppForm() {
                             aria-expanded={iconExpanded}
                             onClick={() => setIconExpanded(!iconExpanded)}
                         >
-                            {iconExpanded ? "收起图标设置" : "更换图标"}
+                            {iconExpanded ? "收起" : "更换图标"}
                         </Button>
                         <WebAppGlyph
                             className="app-dialog-preview-icon"

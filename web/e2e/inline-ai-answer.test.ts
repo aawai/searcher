@@ -963,7 +963,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         assert(fades.length === 2, "old and new cross-fade");
                         for (const fade of fades) {
                             assertEquals(fade.properties, ["opacity"]);
-                            assertEquals(fade.duration, 280);
+                            assertEquals(fade.duration, 220);
                         }
                         if (reduced) {
                             assertEquals(
@@ -1033,10 +1033,10 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                                         | HTMLElement
                                         | null)?.blur()
                                 );
-                                const raisedTop = 56 +
+                                const raisedTop = 52 +
                                     Math.min(
-                                        140,
-                                        Math.max(64, viewport.height * 0.16),
+                                        132,
+                                        Math.max(56, viewport.height * 0.15),
                                     );
                                 await page.waitForFunction((top) => {
                                     const box = document.querySelector(

@@ -56,7 +56,7 @@ UI 视觉规则以 [Visual Language](design/VISUAL_LANGUAGE.md) 为准，实页�
   的顺序加载，保持公共交互状态和网格覆盖的级联关系。
 - 页面横向留白在 767px 以下为 16px，通用卡片内边距在 640px 以下为
   16px；触屏常规控件使用 44px 点击目标。不要把不同用途的尺寸合并成同一个 Token。
-- 通用布局断点为 Visual Language 登记的 640 / 768 / 1024；笔记侧栏另按窗口 Host 的 `BREAKPOINTS.notesSidebar` 分档。`max-width` 使用前一像素；JS / TSX 引用 `design-system/breakpoints.ts`，不在组件中写数字媒体查询；触屏能力使用 `any-pointer: coarse`。
+- 通用布局断点为 Visual Language 登记的 640 / 768 / 1024；笔记侧栏另按窗口 Host 的 `BREAKPOINTS.notesSidebar` 分档。`max-width` 使用前一像素；JS / TSX 引用 `design-system/breakpoints.ts`，不在组件中写数字媒体查询；触屏能力使用 `pointer: coarse`。
 - 首页 `tokens.css` 的 `--home-grid-*` 拥有应用方格、间距、中轴与搜索框 / 应用底板外缘对齐线，
   `home-grid.ts` 的 `HOME_GRID` 是其数值镜像，由单元测试保护。首页刊头在
   `web/src/features/home-masthead/`：选边与列几何（`mastheadPlacement`）、条目摘要与待办汇总是纯函数，

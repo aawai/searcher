@@ -14,16 +14,10 @@
 
 .auth-panel {
     background: var(--surface-l3);
+    border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-l2);
-    padding: var(--space-7) var(--space-6);
-}
-
-@media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .auth-panel {
-        box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 8%, transparent),
-            var(--shadow-l2);
-    }
+    padding: var(--space-6);
 }
 
 @media (max-width: 639px) {
@@ -102,7 +96,7 @@
     text-decoration: underline;
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .auth-footer a {
         /* The target grows to the right so the word stays beside its prompt;
            the inline-flex box's baseline is the word's, so it stays on the

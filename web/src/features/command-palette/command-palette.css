@@ -213,7 +213,7 @@
     gap: var(--space-1);
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .command-palette-option {
         min-height: var(--control-touch-target);
     }

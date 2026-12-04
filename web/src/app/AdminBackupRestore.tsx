@@ -372,7 +372,7 @@ export function AdminBackupRestore() {
                                     下载完整备份
                                 </h3>
                                 <p className="admin-ops-card-desc">
-                                    导出完整 ZIP 备份，不中断当前服务
+                                    导出数据库、设置与本地资源（不中断服务）
                                 </p>
                             </div>
                         </div>
@@ -474,7 +474,7 @@ export function AdminBackupRestore() {
                                     从备份还原
                                 </h3>
                                 <p className="admin-ops-card-desc">
-                                    校验备份后覆盖当前数据与壁纸、图标文件
+                                    校验后覆盖当前数据、壁纸与图标
                                 </p>
                             </div>
                         </div>
@@ -845,8 +845,7 @@ export function AdminBackupRestore() {
                                 系统配置导入与导出（JSON）
                             </h3>
                             <p className="admin-ops-card-desc">
-                                仅包含系统设置与系统级 AI
-                                服务商配置，不含用户数据与 API Key
+                                系统设置与系统级 AI 配置（不含用户数据与 API Key）
                             </p>
                         </div>
                     </div>
@@ -877,7 +876,7 @@ export function AdminBackupRestore() {
                             导出配置
                         </h4>
                         <p className="admin-ops-config-pane-desc">
-                            导出当前系统策略与 AI 配置，便于归档或迁移到新实例。
+                            导出当前策略与 AI 服务商配置。
                         </p>
                         <div className="admin-ops-action-row">
                             <Button
@@ -900,7 +899,7 @@ export function AdminBackupRestore() {
                             导入配置
                         </h4>
                         <p className="admin-ops-config-pane-desc">
-                            选择文件后会先预览变更内容，确认后再应用。
+                            导入前预览变更并确认。
                         </p>
                         <div className="admin-ops-action-row">
                             <input

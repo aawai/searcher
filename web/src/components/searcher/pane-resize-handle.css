@@ -32,7 +32,7 @@
         outline-color: Highlight;
     }
 }
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .pane-resize-handle {
         flex-basis: var(--control-touch-target);
         width: var(--control-touch-target);

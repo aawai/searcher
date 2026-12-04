@@ -29,7 +29,7 @@
     inset: calc((100% - var(--touch-target-size)) / 2);
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     :where(.switch, .button:not(.button--sm, .button--link, .button--content), [data-slot="radio-group"][data-variant="segmented"] .radio-item, .touch-target) {
         position: relative;
         --touch-target-size: var(--control-touch-target);
@@ -44,24 +44,32 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    width: 40px;
-    height: 24px;
+    width: 34px;
+    height: 20px;
+    padding: 0;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--border-control);
-    background: var(--surface-soft);
+    border: 0;
+    background: color-mix(in srgb, var(--foreground) 18%, var(--surface-soft));
     cursor: pointer;
-    transition: background var(--motion-fast) var(--ease-standard),
-        border-color var(--motion-fast) var(--ease-standard);
+    transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .switch[data-size="sm"] {
-    width: 34px;
-    height: var(--icon-lg);
+    width: 28px;
+    height: 16px;
 }
 
 .switch[data-checked] {
     background: var(--accent);
-    border-color: var(--accent);
+}
+
+@media (hover: hover) {
+    .switch:not([data-disabled]):not([data-checked]):hover {
+        background: color-mix(in srgb, var(--foreground) 24%, var(--surface-soft));
+    }
+    .switch[data-checked]:not([data-disabled]):hover {
+        background: var(--accent-hover);
+    }
 }
 
 .switch:focus-visible {
@@ -77,32 +85,35 @@
 .switch-thumb {
     pointer-events: none;
     display: block;
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     border-radius: var(--radius-pill);
-    background: var(--surface-control-thumb);
-    box-shadow: var(--shadow-control-thumb);
+    background: var(--switch-thumb);
+    box-shadow: var(--shadow-switch-thumb);
     transform: translateX(2px);
     transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 .switch[data-size="sm"] .switch-thumb {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
+    width: 12px;
+    height: 12px;
 }
 
 .switch[data-checked] .switch-thumb {
-    transform: translateX(18px);
-    background: var(--accent-foreground);
+    transform: translateX(16px);
+    background: var(--switch-thumb);
 }
 
 .switch[data-size="sm"][data-checked] .switch-thumb {
-    transform: translateX(16px);
+    transform: translateX(14px);
 }
 
 /* Forced colours repaint the track and thumb Canvas and drop the thumb's
    shadow: the thumb takes the text colour, the checked track Highlight (A7). */
 @media (forced-colors: active) {
+    .switch {
+        border: 1px solid ButtonBorder;
+    }
     .switch-thumb {
         background: CanvasText;
     }
@@ -115,19 +126,23 @@
     }
 }
 
-/* High contrast theme (not under a system palette): the off thumb takes the
-   text colour so it reads on the track without a shadow. */
+/* High contrast theme (not under a system palette): keep explicit track border
+   and high-contrast thumb without relying on shadows. */
 @media (forced-colors: none) {
+    [data-contrast="more"] .switch {
+        border: 1px solid var(--border-control);
+        background: var(--surface-soft);
+    }
+    [data-contrast="more"] .switch[data-checked] {
+        background: var(--accent);
+        border-color: var(--accent);
+    }
     [data-contrast="more"] .switch-thumb {
         background: var(--foreground);
         box-shadow: none;
     }
     [data-contrast="more"] .switch[data-checked] .switch-thumb {
         background: var(--accent-foreground);
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) .switch[data-checked] {
-        background: color-mix(in oklab, var(--accent) 82%, var(--background));
-        border-color: color-mix(in oklab, var(--accent) 86%, var(--foreground));
     }
 }
 
@@ -203,12 +218,13 @@
     display: inline-grid;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
-    min-width: min(100%, 240px);
+    min-width: min(100%, 220px);
     max-width: 100%;
     padding: var(--space-half);
     gap: var(--space-half);
     border-radius: var(--shape-segment-radius);
     background: var(--surface-soft);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
 [data-slot="radio-group"][data-variant="segmented"] .radio-item {
@@ -289,7 +305,7 @@
     outline-offset: 0;
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .radio-item {
         min-height: var(--control-touch-target);
     }
@@ -384,11 +400,11 @@
 
 .slider-thumb {
     display: block;
-    width: var(--icon-lg);
-    height: var(--icon-lg);
+    width: var(--icon-md);
+    height: var(--icon-md);
     border-radius: var(--radius-pill);
-    background: var(--surface-control-thumb);
-    box-shadow: var(--shadow-control-thumb);
+    background: var(--switch-thumb);
+    box-shadow: var(--shadow-switch-thumb);
 }
 
 .slider-thumb:focus-visible,
@@ -438,12 +454,13 @@
 }
 
 /* --------------------------------------------------------------------------
-   Card: a borderless content surface. Never nest cards.
+   Card: solid framed content surface. Never nest cards.
    -------------------------------------------------------------------------- */
 .card {
     display: flex;
     flex-direction: column;
     gap: var(--space-card-gap);
+    border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--surface);
     padding: var(--space-card-padding);
@@ -488,10 +505,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
-    border: 0;
+    gap: var(--space-1-5);
+    border: 1px solid transparent;
     border-radius: var(--control-radius);
-    padding: 0 var(--space-4);
+    padding: 0 var(--space-3);
     background: none;
     color: var(--foreground);
     font-size: var(--font-body-size);
@@ -499,6 +516,7 @@
     line-height: var(--font-body-line-height);
     white-space: nowrap;
     transition: background var(--motion-fast) var(--ease-standard),
+        border-color var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard),
         opacity var(--motion-fast) var(--ease-standard),
         scale var(--motion-fast) var(--ease-standard);
@@ -524,7 +542,8 @@
 
 .button--sm {
     min-height: var(--control-compact-height);
-    padding: 0 var(--space-3);
+    padding: 0 var(--space-2-5);
+    font-size: var(--font-metadata-size);
 }
 
 .button--icon {
@@ -539,7 +558,7 @@
 }
 
 /* Compact buttons sit in tight toolbars whose gaps cannot hold a hit area. */
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .button--sm {
         min-height: var(--control-touch-target);
         min-width: var(--control-touch-target);
@@ -553,6 +572,7 @@
 .button--primary {
     background: var(--accent);
     color: var(--accent-foreground);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
 }
 
 @media (hover: hover) {
@@ -565,29 +585,47 @@
     background: var(--accent-active);
 }
 
-/* Secondary: filled, no stroke. */
+/* Secondary: crisp framed workbench button. */
 .button--subtle {
+    background: var(--surface-solid);
+    border-color: var(--field-border);
+    box-shadow: var(--shadow-button-subtle);
+}
+
+[data-theme="dark"] .button--subtle {
     background: var(--surface-soft);
+    border-color: var(--border);
 }
 
 .button--subtle[aria-pressed="true"] {
     background: var(--accent-soft);
+    border-color: var(--accent-border);
     color: var(--accent);
     font-weight: var(--font-label-weight);
+    box-shadow: none;
 }
 
 @media (hover: hover) {
     .button--subtle:hover {
-        background: color-mix(in srgb, var(--foreground) 10%,
-            var(--surface-soft));
+        background: var(--surface-soft);
+        border-color: var(--field-border-hover);
+    }
+
+    [data-theme="dark"] .button--subtle:hover {
+        background: color-mix(in srgb, var(--foreground) 8%, var(--surface-soft));
+        border-color: var(--field-border-hover);
     }
 
     .button--subtle[aria-pressed="true"]:hover {
         background: var(--accent-soft);
+        border-color: var(--accent-border);
     }
 }
 
 @media (forced-colors: active) {
+    .button--subtle {
+        border-color: ButtonBorder;
+    }
     .button--subtle[aria-pressed="true"] {
         background: Highlight;
         color: HighlightText;
@@ -607,7 +645,7 @@
 
 .button--ghost:active,
 .button--subtle:active {
-    background: color-mix(in srgb, var(--foreground) 14%, var(--surface-soft));
+    background: color-mix(in srgb, var(--foreground) 10%, var(--surface-soft));
 }
 
 .button--link {
@@ -615,6 +653,7 @@
     color: var(--accent);
     padding: 0;
     min-height: auto;
+    border-color: transparent;
 }
 
 @media (hover: hover) {
@@ -624,7 +663,7 @@
 }
 
 /* A link-styled action is still a control: coarse pointers get the full row. */
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .button--link {
         min-height: var(--control-touch-target);
     }
@@ -646,13 +685,15 @@
 }
 
 .button--danger {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 24%, transparent);
     color: var(--danger);
 }
 
 @media (hover: hover) {
     .button--danger:hover {
-        background: color-mix(in srgb, var(--danger) 18%, transparent);
+        background: color-mix(in srgb, var(--danger) 16%, transparent);
+        border-color: color-mix(in srgb, var(--danger) 36%, transparent);
     }
 }
 
@@ -663,16 +704,17 @@
 
 @media (hover: hover) {
     .button--ghost-danger:hover {
-        background: color-mix(in srgb, var(--danger) 12%, transparent);
+        background: color-mix(in srgb, var(--danger) 10%, transparent);
     }
 }
 
 .button--ghost-danger:active {
-    background: color-mix(in srgb, var(--danger) 18%, transparent);
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 /* Inside confirmation dialogs the destructive action is the primary one. */
 [data-slot="alert-dialog-content"] .button--danger {
+    border-color: transparent;
     background: var(--danger);
     color: var(--surface-solid);
 }
@@ -712,9 +754,9 @@
 .menu-popup {
     inset: auto;
     margin: 0;
-    border: 0;
+    border: 1px solid var(--border);
     z-index: var(--elevation-menu);
-    min-width: 200px;
+    min-width: 192px;
     max-width: min(320px, calc(100vw - var(--space-6)));
     padding: var(--space-1);
     border-radius: var(--radius);
@@ -748,12 +790,12 @@
 }
 
 .menu-item {
-    min-height: 32px;
+    min-height: 30px;
     padding: 0 var(--space-2);
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    border-radius: calc(var(--radius) - 4px);
+    border-radius: calc(var(--radius) - 5px);
     cursor: default;
     outline: 0;
     user-select: none;
@@ -821,7 +863,7 @@
     font-weight: var(--font-label-weight);
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .menu-item {
         min-height: var(--control-touch-target);
     }
@@ -1074,16 +1116,12 @@
     pointer-events: none;
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     .cn-input,
     [data-slot="native-select"],
     [data-slot="select-trigger"] {
         min-height: var(--control-touch-target);
     }
-}
-
-/* iOS zooms focused fields below 16px. */
-@media (any-pointer: coarse) {
     .cn-input,
     .cn-textarea,
     [data-slot="native-select"],
@@ -1104,6 +1142,7 @@
     padding: var(--space-half);
     border-radius: var(--control-radius);
     background: var(--surface-soft);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
     color: var(--muted);
 }
 
@@ -1115,6 +1154,7 @@
     padding: 0;
     gap: var(--space-1);
     background: transparent;
+    box-shadow: none;
 }
 
 [data-slot="tabs-tab"] {
@@ -1304,7 +1344,7 @@
     }
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     [data-slot="checkbox"] {
         --touch-target-size: var(--control-touch-target);
     }
@@ -1349,13 +1389,13 @@
     top: 50%;
     left: 50%;
     margin: 0;
-    border: 0;
+    border: 1px solid var(--border);
     transform: translate(-50%, -50%);
     z-index: var(--elevation-modal);
     width: min(calc(100vw - var(--space-6)), var(--dialog-width-md));
     max-height: calc(100dvh - var(--space-7));
     overflow-y: auto;
-    padding: var(--space-6);
+    padding: var(--space-5);
     border-radius: var(--radius-lg);
     background: var(--surface-l3);
     color: var(--foreground);
@@ -1480,7 +1520,7 @@
     flex-wrap: wrap-reverse;
     justify-content: flex-end;
     gap: var(--space-2);
-    margin-top: var(--space-6);
+    margin-top: var(--space-5);
 }
 
 [data-slot="dialog-footer"][data-bordered] {
@@ -1506,7 +1546,7 @@
 [data-slot="popover-content"] {
     inset: auto;
     margin: 0;
-    border: 0;
+    border: 1px solid var(--border);
     overflow: visible;
     z-index: var(--elevation-popover);
     width: 288px;
@@ -1608,7 +1648,7 @@
     }
 }
 
-@media (any-pointer: coarse), (hover: none) {
+@media (pointer: coarse) {
     [data-slot="tabs-tab"] {
         min-width: var(--control-touch-target);
         min-height: var(--control-touch-target);
@@ -1624,8 +1664,12 @@
     font-size: var(--font-body-size);
 }
 
+[data-slot="table-header"] {
+    background: var(--surface-titlebar);
+}
+
 [data-slot="table-head"] {
-    height: var(--control-height);
+    height: 34px;
     padding: 0 var(--space-3);
     text-align: left;
     color: var(--muted);
@@ -1636,7 +1680,7 @@
 }
 
 [data-slot="table-cell"] {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2-5) var(--space-3);
     vertical-align: middle;
 }
 
