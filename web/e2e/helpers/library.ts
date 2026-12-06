@@ -1,4 +1,3 @@
-import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 
 export function workspaceDock(page: Page): Locator {
@@ -50,15 +49,6 @@ async function waitForEditorFocusBarrier(target: Locator): Promise<void> {
  */
 export async function clickIntoEditor(target: Locator): Promise<void> {
     await target.click();
-    await waitForEditorFocusBarrier(target);
-}
-
-/**
- * Focuses the rich-editor host and waits for ProseMirror's 20 ms focus timer
- * before sending keyboard navigation (e.g. Control+End) or edits.
- */
-export async function focusEditor(target: Locator): Promise<void> {
-    await target.focus();
     await waitForEditorFocusBarrier(target);
 }
 
@@ -148,37 +138,6 @@ export async function openNotesByKeyboard(page: Page): Promise<Locator> {
     await page.keyboard.press("Enter");
     await libraryView(page, "notes").waitFor();
     return libraryPanel(page);
-}
-
-/** Desktop library never replaces, reflows, dims or disables the home. */
-export async function assertInteractiveHome(page: Page): Promise<void> {
-    const search = page.locator("#search-query");
-    const appearance = await search.evaluate((element) => {
-        let opacity = 1;
-        let transformed = false;
-        for (
-            let node: Element | null = element;
-            node;
-            node = node.parentElement
-        ) {
-            const style = getComputedStyle(node);
-            opacity *= Number(style.opacity);
-            if (style.transform !== "none") {
-                const matrix = new DOMMatrixReadOnly(style.transform);
-                transformed ||= matrix.a !== 1 || matrix.d !== 1;
-            }
-        }
-        return {
-            inert: Boolean(element.closest("[inert]")),
-            opacity,
-            transformed,
-        };
-    });
-    assertEquals(appearance, { inert: false, opacity: 1, transformed: false });
-    await search.fill("首页仍可交互");
-    assertEquals(await search.inputValue(), "首页仍可交互");
-    assert(await libraryPanel(page).isVisible());
-    await search.fill("");
 }
 
 /** Closing destroys the window and its content, like leaving the old panel. */

@@ -1,57 +1,53 @@
 import { assertEquals, assertRejects } from "@std/assert";
-import { errors } from "playwright";
-import { chromium } from "./helpers/browser.ts";
-import { loginAndVisit, startProductionApp } from "./helpers/production-app.ts";
-import { openNoteRows } from "./helpers/library.ts";
+import { errors, type Locator, type Page } from "playwright";
 import {
     createHomeNote,
     homeNote,
     waitForNoteCards,
 } from "./helpers/home-notes.ts";
+import { libraryWindow, openNoteRows } from "./helpers/library.ts";
+import {
+    apiRequest,
+    loginAndVisit,
+    openE2eHarness,
+} from "./helpers/production-app.ts";
+
+const isFocused = (locator: Locator) =>
+    locator.evaluate((el) => el === document.activeElement);
+
+const titleInput = (scope: Page | Locator) =>
+    scope.getByRole("textbox", { name: "笔记标题", exact: true });
 
 Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
-    await using cleanup = new AsyncDisposableStack();
-    const app = await startProductionApp();
-    cleanup.defer(() => app.close());
-    const user = await app.seedAskFixtureUser();
-    const browser = await chromium.launch({
-        headless: true,
-        args: ["--no-sandbox"],
-    });
-    cleanup.defer(() => browser.close());
-    const page = await browser.newPage({
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page } = await harness.newPage({
         viewport: { width: 1440, height: 900 },
     });
-    await loginAndVisit(page, app.origin, "/", user);
+    await loginAndVisit(page, harness.origin, "/", user);
     const doc = await createHomeNote(page, {
         title: "焦点入口笔记",
         body: "正文",
     });
     await page.reload();
-    const frame = page.locator('[data-window-id="notes"]');
-    const title = frame.getByRole("textbox", { name: "笔记标题", exact: true });
-    const assertNotFocused = async () => {
-        await title.waitFor({ state: "visible" });
-        assertEquals(await title.inputValue(), "焦点入口笔记");
-        assertEquals(
-            await title.evaluate((el) => el === document.activeElement),
-            false,
-        );
-    };
-    const close = async () => {
-        await frame.getByRole("button", { name: "关闭笔记", exact: true })
-            .click();
-        await frame.waitFor({ state: "hidden" });
+
+    const frame = libraryWindow(page, "notes");
+    const title = titleInput(frame);
+    const assertNotFocused = async (target: Locator = title) => {
+        await target.waitFor();
+        assertEquals(await target.inputValue(), "焦点入口笔记");
+        assertEquals(await isFocused(target), false);
     };
 
     await waitForNoteCards(page, 1);
     await homeNote(page, "焦点入口笔记").click();
     await assertNotFocused();
-    await close();
+    await frame.getByRole("button", { name: "关闭笔记", exact: true }).click();
+    await frame.waitFor({ state: "hidden" });
 
     await page.locator('[data-dock-id="notes"]').click();
-    const tree = frame.getByRole("tree", { name: "笔记本", exact: true });
-    const treeItem = tree.getByRole("treeitem", { name: "焦点入口笔记" });
+    const treeItem = frame.getByRole("tree", { name: "笔记本", exact: true })
+        .getByRole("treeitem", { name: "焦点入口笔记" });
     await treeItem.click();
     await assertNotFocused();
     assertEquals(
@@ -66,148 +62,122 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
     await page.waitForFunction(() =>
         document.activeElement?.getAttribute("aria-label") === "笔记标题"
     );
-    assertEquals(
-        await title.evaluate((el) => el === document.activeElement),
-        true,
+    assertEquals(await isFocused(title), true);
+
+    const storageState = await harness.sessionOf(user);
+    await harness.withPage(
+        { viewport: { width: 1440, height: 900 }, storageState },
+        async (deep) => {
+            await deep.addInitScript((id) => {
+                history.replaceState({
+                    usr: { openDocumentId: id },
+                    key: "focus-link",
+                    idx: 0,
+                }, "");
+            }, doc.id);
+            await deep.goto(harness.origin + "/");
+            await assertNotFocused(titleInput(deep));
+        },
     );
 
-    const deep = await browser.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(deep, app.origin, "/", user);
-    await deep.addInitScript((id) => {
-        history.replaceState({
-            usr: { openDocumentId: id },
-            key: "focus-link",
-            idx: 0,
-        }, "");
-    }, doc.id);
-    await deep.reload();
-    const deepTitle = deep.getByRole("textbox", {
-        name: "笔记标题",
-        exact: true,
-    });
-    await deepTitle.waitFor();
-    assertEquals(await deepTitle.inputValue(), "焦点入口笔记");
-    assertEquals(
-        await deepTitle.evaluate((el) => el === document.activeElement),
-        false,
-    );
+    await harness.withPage(
+        { viewport: { width: 390, height: 844 }, storageState },
+        async (narrow) => {
+            await narrow.goto(harness.origin + "/?view=notes");
+            const narrowFrame = libraryWindow(narrow, "notes");
+            const toggle = narrowFrame.getByRole("button", {
+                name: "笔记侧栏",
+                exact: true,
+            });
+            const drawerState = (state: "open" | "closed") =>
+                narrowFrame.locator(`.documents-layout[data-drawer='${state}']`)
+                    .waitFor();
 
-    const narrow = await browser.newPage({
-        viewport: { width: 390, height: 844 },
-    });
-    await loginAndVisit(narrow, app.origin, "/", user);
-    await narrow.goto(app.origin + "/?view=notes");
-    const narrowFrame = narrow.locator('[data-window-id="notes"]');
-    const toggle = narrowFrame.getByRole("button", {
-        name: "笔记侧栏",
-        exact: true,
-    });
-    await narrowFrame.getByRole("textbox", { name: "笔记标题", exact: true })
-        .waitFor();
-    await toggle.click();
-    await narrowFrame.locator(".documents-layout[data-drawer='open']")
-        .waitFor();
-    await narrowFrame.getByRole("treeitem", { name: "焦点入口笔记" }).click();
-    await narrowFrame.locator(".documents-layout[data-drawer='closed']")
-        .waitFor();
-    await narrow.waitForFunction(() =>
-        document.activeElement?.getAttribute("aria-label") === "笔记侧栏"
+            await titleInput(narrowFrame).waitFor();
+            await toggle.click();
+            await drawerState("open");
+            await narrowFrame.getByRole("treeitem", { name: "焦点入口笔记" })
+                .click();
+            await drawerState("closed");
+            await narrow.waitForFunction(() =>
+                document.activeElement?.getAttribute("aria-label") ===
+                    "笔记侧栏"
+            );
+            assertEquals(await isFocused(toggle), true);
+            assertEquals(await isFocused(titleInput(narrowFrame)), false);
+
+            // Reopening the drawer lands on the current note, never in the search
+            // field; a pointer opening draws no focus ring.
+            await toggle.click();
+            await drawerState("open");
+            const current = narrowFrame.getByRole("treeitem", {
+                name: "焦点入口笔记",
+            });
+            await narrow.waitForFunction(() =>
+                document.activeElement?.getAttribute("role") === "treeitem"
+            );
+            assertEquals(
+                await current.evaluate((el) => ({
+                    focused: el === document.activeElement,
+                    ring: el.matches(":focus-visible"),
+                })),
+                { focused: true, ring: false },
+            );
+            await narrow.keyboard.press("Escape");
+            await drawerState("closed");
+        },
     );
-    assertEquals(
-        await toggle.evaluate((el) => el === document.activeElement),
-        true,
-    );
-    assertEquals(
-        await narrowFrame.getByRole("textbox", {
-            name: "笔记标题",
-            exact: true,
-        })
-            .evaluate((el) => el === document.activeElement),
-        false,
-    );
-    // Reopening the drawer lands on the current note, never in the search
-    // field; a pointer opening draws no focus ring.
-    await toggle.click();
-    await narrowFrame.locator(".documents-layout[data-drawer='open']")
-        .waitFor();
-    const current = narrowFrame.getByRole("treeitem", { name: "焦点入口笔记" });
-    await narrow.waitForFunction(() =>
-        document.activeElement?.getAttribute("role") === "treeitem"
-    );
-    assertEquals(
-        await current.evaluate((el) => ({
-            focused: el === document.activeElement,
-            ring: el.matches(":focus-visible"),
-        })),
-        { focused: true, ring: false },
-    );
-    await narrow.keyboard.press("Escape");
-    await narrowFrame.locator(".documents-layout[data-drawer='closed']")
-        .waitFor();
 });
 
 Deno.test("Documents focus boundaries, IME composition and leave flush contracts", async (t) => {
-    await using cleanup = new AsyncDisposableStack();
-    const app = await startProductionApp();
-    cleanup.defer(() => app.close());
-
-    const credentials = await app.seedAskFixtureUser({
+    await using harness = await openE2eHarness();
+    const credentials = await harness.app.seedAskFixtureUser({
         username: "doc_focus_user",
         password: "Doc-focus-pass-123!",
     });
-
-    const browser = await chromium.launch({
-        handleSIGTERM: false,
-        headless: true,
-        args: ["--no-sandbox"],
-    });
-    cleanup.defer(() => browser.close());
-
-    const page = await browser.newPage({
+    const { page } = await harness.newPage({
         viewport: { width: 1440, height: 900 },
     });
+    await loginAndVisit(page, harness.origin, "/", credentials);
 
-    await loginAndVisit(page, app.origin, "/", credentials);
-
-    const doc = await page.evaluate(async () => {
-        const response = await fetch("/api/documents", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: "Focus契约", body: "初始正文" }),
-        });
-        if (!response.ok) throw new Error("Cannot create document");
-        return (await response.json()).data as { id: string; version: number };
-    });
-
+    const doc = await apiRequest<{ id: string; version: number }>(
+        page,
+        "/api/documents",
+        "POST",
+        { title: "Focus契约", body: "初始正文" },
+    );
     await page.reload();
     await openNoteRows(page);
     await page.locator(`[data-document-id="${doc.id}"] h4 button`).click();
 
     const editor = page.locator(".document-editor-container");
-    const title = editor.getByRole("textbox", {
-        name: "笔记标题",
-        exact: true,
-    });
-    await title.waitFor({ state: "visible" });
+    const title = titleInput(editor);
+    await title.waitFor();
     const prosemirror = editor.locator(".ProseMirror");
-    await prosemirror.waitFor({ state: "visible" });
+    await prosemirror.waitFor();
+
+    const isDocPatch = (method: string, url: string) =>
+        method === "PATCH" && url.endsWith(`/api/documents/${doc.id}`);
+    const waitForPatch = () =>
+        page.waitForResponse((res) =>
+            isDocPatch(res.request().method(), res.url()) &&
+            res.status() === 200
+        );
+    const assertNoPatch = (timeout: number) =>
+        assertRejects(
+            () =>
+                page.waitForRequest(
+                    (req) => isDocPatch(req.method(), req.url()),
+                    { timeout },
+                ),
+            errors.TimeoutError,
+        );
 
     const writes: Array<{ title?: string; body?: string; origin?: string }> =
         [];
-    page.on("request", (request) => {
-        if (
-            request.method() === "PATCH" &&
-            request.url().endsWith(`/api/documents/${doc.id}`)
-        ) {
-            writes.push(
-                request.postDataJSON() as {
-                    title?: string;
-                    body?: string;
-                    origin?: string;
-                },
-            );
+    page.on("request", (req) => {
+        if (isDocPatch(req.method(), req.url())) {
+            writes.push(req.postDataJSON());
         }
     });
 
@@ -219,16 +189,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
             await prosemirror.focus();
             await editor.getByRole("button", { name: /^视图模式，当前：/ })
                 .focus();
-            await assertRejects(
-                () =>
-                    page.waitForRequest(
-                        (request) =>
-                            request.method() === "PATCH" &&
-                            request.url().endsWith(`/api/documents/${doc.id}`),
-                        { timeout: 500 },
-                    ),
-                errors.TimeoutError,
-            );
+            await assertNoPatch(500);
             assertEquals(
                 writes.length,
                 countBefore,
@@ -242,25 +203,14 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
         async () => {
             const countBefore = writes.length;
             await title.fill("失去焦点自动保存标题");
-
-            // Moving focus into the persistent sidebar flushes the editor.
-            const patchPromise = page.waitForResponse(
-                (res) =>
-                    res.request().method() === "PATCH" &&
-                    res.url().endsWith(`/api/documents/${doc.id}`) &&
-                    res.status() === 200,
-            );
-
+            const patchPromise = waitForPatch();
             await page.locator("input[data-workspace-search]:visible").click();
             await patchPromise;
-
             assertEquals(
                 writes.length,
                 countBefore + 1,
                 "Leaving editor must flush dirty content exactly once",
             );
-
-            // The editor remains mounted alongside the sidebar.
             assertEquals(await title.inputValue(), "失去焦点自动保存标题");
         },
     );
@@ -273,16 +223,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
             await title.dispatchEvent("compositionstart", { data: "" });
             await title.fill("正在输入的未完成拼音");
             // No write may arrive even after the 1500ms autosave debounce.
-            await assertRejects(
-                () =>
-                    page.waitForRequest(
-                        (request) =>
-                            request.method() === "PATCH" &&
-                            request.url().endsWith(`/api/documents/${doc.id}`),
-                        { timeout: 1600 },
-                    ),
-                errors.TimeoutError,
-            );
+            await assertNoPatch(1600);
             assertEquals(
                 writes.length,
                 countBefore,
@@ -293,14 +234,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
                 data: "已完成输入标题",
             });
             await title.fill("已完成输入标题");
-
-            await page.waitForResponse(
-                (res) =>
-                    res.request().method() === "PATCH" &&
-                    res.url().endsWith(`/api/documents/${doc.id}`) &&
-                    res.status() === 200,
-            );
-
+            await waitForPatch();
             assertEquals(
                 writes.length,
                 countBefore + 1,

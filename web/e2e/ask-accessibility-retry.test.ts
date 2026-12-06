@@ -1,6 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
-import { type Browser } from "playwright";
-import { chromium } from "./helpers/browser.ts";
+import type { Locator, Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import type {
     AiMessageDto,
@@ -8,551 +7,508 @@ import type {
 } from "../../src/features/ai/types.ts";
 import type { DocumentDto } from "../../src/shared/documents.ts";
 import type { ConversationFullData } from "../src/features/ask/types.ts";
-import { loginAndVisit, startProductionApp } from "./helpers/production-app.ts";
+import {
+    apiRequest,
+    loginAndVisit,
+    openE2eHarness,
+} from "./helpers/production-app.ts";
+
+interface AskDocumentCitation {
+    type: "document";
+    documentId: string;
+    title: string;
+    snippet: string;
+}
+
+type AskFixtureGlobals = typeof globalThis & {
+    __recordAskStreamRequest?: (request: ChatStreamRequest) => Promise<number>;
+    __askStreamControls?: Record<number, {
+        appendToken: (text: string) => void;
+        fail: (reason: string) => void;
+    }>;
+    __askDocumentCitation?: AskDocumentCitation;
+};
+
+const RESPONSE_PLANS: readonly (readonly [string, AiMessageDto["status"]])[] = [
+    ["部分回答", "failed"],
+    ["重试成功的回答", "complete"],
+    ["中断前的内容", "interrupted"],
+    ["中断后重试成功", "complete"],
+];
+
+function makeMessage(
+    fields:
+        & Pick<
+            AiMessageDto,
+            "id" | "conversationId" | "role" | "content" | "createdAt"
+        >
+        & Partial<AiMessageDto>,
+): AiMessageDto {
+    return {
+        parentMessageId: null,
+        parts: [{ type: "text", text: fields.content }],
+        providerId: null,
+        modelId: null,
+        status: "complete",
+        variantGroupId: null,
+        inputTokens: null,
+        outputTokens: null,
+        ...fields,
+    };
+}
+
+async function selectModel(page: Page, name: RegExp) {
+    await page.getByRole("button", { name: "选择 AI 模型" }).click();
+    await page.getByRole("menuitemradio", { name }).click();
+}
+
+async function sendPrompt(page: Page, composer: Locator, text: string) {
+    await composer.fill(text);
+    await page.getByRole("button", { name: /发送（Enter）/ }).click();
+}
+
+async function assertCompletedNoAlert(page: Page, text: string) {
+    await page.getByText(text, { exact: true }).waitFor();
+    assertEquals(
+        await page.locator(".ask-assistant-msg-container")
+            .filter({ hasText: text }).locator("[role='alert']").count(),
+        0,
+    );
+}
+
+async function waitLiveStatus(
+    page: Page,
+    expected: string,
+    mode: "exact" | "includes" = "exact",
+) {
+    await page.waitForFunction(
+        ({ expected, mode }) => {
+            const text = document.querySelector(".ask-thread__live-status")
+                ?.textContent?.trim() ?? "";
+            return mode === "exact"
+                ? text === expected
+                : text.includes(expected);
+        },
+        { expected, mode },
+    );
+}
 
 Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", async () => {
-    const app = await startProductionApp();
-    let browser: Browser | null = null;
-    try {
-        const credentials = await app.seedAskFixtureUser({
-            username: "ask_ui_204",
-            password: "Ask-UI-password-204!",
-        });
-        await app.store.run(async (db) => {
-            await db.insert(aiModels).values({
-                id: "model_stability_no_tools_204",
-                providerId: credentials.providerId,
-                modelId: "mock-model-no-tools",
-                displayName: "无工具模型",
-                enabled: true,
-                visibleToUsers: true,
-                isDefault: false,
-                supportsText: true,
-                supportsVision: false,
-                supportsTools: false,
-                supportsStreaming: true,
-                updatedAt: Date.now(),
-            });
-        });
+    await using harness = await openE2eHarness();
+    const credentials = await harness.app.seedAskFixtureUser({
+        username: "ask_ui_204",
+        password: "Ask-UI-password-204!",
+    });
+    await harness.app.store.run((db) =>
+        db.insert(aiModels).values({
+            id: "model_stability_no_tools_204",
+            providerId: credentials.providerId,
+            modelId: "mock-model-no-tools",
+            displayName: "无工具模型",
+            enabled: true,
+            visibleToUsers: true,
+            isDefault: false,
+            supportsText: true,
+            supportsVision: false,
+            supportsTools: false,
+            supportsStreaming: true,
+            updatedAt: Date.now(),
+        })
+    );
 
-        browser = await chromium.launch({
-            handleSIGTERM: false,
-            headless: true,
-            args: ["--no-sandbox"],
-        });
-        const page = await browser.newPage({
+    await harness.withPage(
+        {
             viewport: { width: 390, height: 844 },
             isMobile: true,
             hasTouch: true,
-        });
-        const conversationId = `ask_ux_204_${crypto.randomUUID()}`;
-        const requests: ChatStreamRequest[] = [];
-        let canonicalConversation: ConversationFullData | null = null;
-        let citationDocument:
-            | Pick<DocumentDto, "id" | "displayTitle">
-            | null = null;
+        },
+        async (page) => {
+            const conversationId = `ask_ux_204_${crypto.randomUUID()}`;
+            const requests: ChatStreamRequest[] = [];
+            let canonicalConversation: ConversationFullData | null = null;
+            let citationDocument:
+                | Pick<DocumentDto, "id" | "displayTitle">
+                | null = null;
 
-        const createCanonicalConversation = (
-            request: ChatStreamRequest,
-            requestNumber: number,
-        ): ConversationFullData => {
-            const previousMessages = request.regenerateMessageId
-                ? canonicalConversation?.messages ?? []
-                : [];
-            const previousAssistant = previousMessages.find((message) =>
-                message.id === request.regenerateMessageId
-            );
-            const userMessageId = previousAssistant?.parentMessageId ??
-                `ask-user-${requestNumber}`;
-            const assistantMessageId = `ask-assistant-${requestNumber}`;
-            const now = Date.now();
-            const userMessage = previousMessages.find((message) =>
-                message.id === userMessageId
-            ) ?? {
-                id: userMessageId,
-                conversationId,
-                parentMessageId: null,
-                role: "user" as const,
-                content: request.message,
-                parts: [{ type: "text" as const, text: request.message }],
-                providerId: null,
-                modelId: null,
-                status: "complete" as const,
-                variantGroupId: null,
-                inputTokens: null,
-                outputTokens: null,
-                createdAt: now,
-            };
-            const responseText = requestNumber === 1
-                ? "部分回答"
-                : requestNumber === 2
-                ? "重试成功的回答"
-                : requestNumber === 3
-                ? "中断前的内容"
-                : "中断后重试成功";
-            const status: AiMessageDto["status"] = requestNumber === 1
-                ? "failed"
-                : requestNumber === 3
-                ? "interrupted"
-                : "complete";
-            const assistantParts: NonNullable<AiMessageDto["parts"]> = [
-                { type: "text", text: responseText },
-            ];
-            if (requestNumber === 2 && citationDocument) {
-                assistantParts.push({
-                    type: "sources",
-                    sources: [{
-                        type: "document",
-                        documentId: citationDocument.id,
-                        title: citationDocument.displayTitle,
-                        snippet: "引用的笔记内容",
-                    }],
-                });
-            }
-            const assistantMessage: AiMessageDto = {
-                id: assistantMessageId,
-                conversationId,
-                parentMessageId: userMessageId,
-                role: "assistant",
-                content: responseText,
-                parts: assistantParts,
-                providerId: credentials.providerId,
-                modelId: "mock-model-standard",
-                status,
-                variantGroupId: request.regenerateMessageId ?? null,
-                inputTokens: null,
-                outputTokens: null,
-                createdAt: now + 1,
-            };
-            const messages = previousMessages.filter((message) =>
-                message.id !== assistantMessageId
-            );
-            if (
-                !messages.some((message) =>
-                    message.id === userMessageId
-                )
-            ) {
-                messages.push(userMessage);
-            }
-            messages.push(assistantMessage);
-            return {
-                conversation: {
-                    id: conversationId,
-                    userId: credentials.userId,
-                    title: request.message.slice(0, 60),
-                    historyEnabled: true,
-                    activeLeafMessageId: assistantMessageId,
-                    systemInstruction: null,
-                    createdAt: now,
-                    updatedAt: now,
-                },
-                messages,
-            };
-        };
-
-        await page.exposeFunction(
-            "__recordAskStreamRequest",
-            (request: ChatStreamRequest) => {
-                requests.push(request);
-                canonicalConversation = createCanonicalConversation(
-                    request,
-                    requests.length,
+            const buildConversation = (
+                request: ChatStreamRequest,
+                requestNumber: number,
+            ): ConversationFullData => {
+                const previous = request.regenerateMessageId
+                    ? canonicalConversation?.messages ?? []
+                    : [];
+                const prevAssistant = previous.find((m) =>
+                    m.id === request.regenerateMessageId
                 );
-                return requests.length;
-            },
-        );
-        await page.addInitScript(({ conversationId }) => {
-            type AskFixtureGlobals = typeof globalThis & {
-                __recordAskStreamRequest?: (
-                    request: ChatStreamRequest,
-                ) => Promise<number>;
-                __askStreamControls?: Record<number, {
-                    appendToken: (text: string) => void;
-                    fail: (reason: string) => void;
-                }>;
-                __askDocumentCitation?: {
-                    type: "document";
-                    documentId: string;
-                    title: string;
-                    snippet: string;
+                const userMessageId = prevAssistant?.parentMessageId ??
+                    `ask-user-${requestNumber}`;
+                const assistantMessageId = `ask-assistant-${requestNumber}`;
+                const now = Date.now();
+                const [responseText, status] =
+                    RESPONSE_PLANS[requestNumber - 1] ??
+                        RESPONSE_PLANS[RESPONSE_PLANS.length - 1];
+                const assistantParts: NonNullable<AiMessageDto["parts"]> = [
+                    { type: "text", text: responseText },
+                ];
+                if (requestNumber === 2 && citationDocument) {
+                    assistantParts.push({
+                        type: "sources",
+                        sources: [{
+                            type: "document",
+                            documentId: citationDocument.id,
+                            title: citationDocument.displayTitle,
+                            snippet: "引用的笔记内容",
+                        }],
+                    });
+                }
+                const messages = previous.filter((m) =>
+                    m.id !== assistantMessageId
+                );
+                if (!messages.some((m) => m.id === userMessageId)) {
+                    messages.push(makeMessage({
+                        id: userMessageId,
+                        conversationId,
+                        role: "user",
+                        content: request.message,
+                        createdAt: now,
+                    }));
+                }
+                messages.push(makeMessage({
+                    id: assistantMessageId,
+                    conversationId,
+                    parentMessageId: userMessageId,
+                    role: "assistant",
+                    content: responseText,
+                    parts: assistantParts,
+                    providerId: credentials.providerId,
+                    modelId: "mock-model-standard",
+                    status,
+                    variantGroupId: request.regenerateMessageId ?? null,
+                    createdAt: now + 1,
+                }));
+                return {
+                    conversation: {
+                        id: conversationId,
+                        userId: credentials.userId,
+                        title: request.message.slice(0, 60),
+                        historyEnabled: true,
+                        activeLeafMessageId: assistantMessageId,
+                        systemInstruction: null,
+                        createdAt: now,
+                        updatedAt: now,
+                    },
+                    messages,
                 };
             };
-            const fixtureGlobal = globalThis as AskFixtureGlobals;
-            const nativeFetch = globalThis.fetch.bind(globalThis);
-            globalThis.fetch = async (input, init) => {
-                const inputUrl = input instanceof Request
-                    ? input.url
-                    : String(input);
-                if (
-                    new URL(inputUrl, location.origin).pathname !==
-                        "/api/ai/chat/stream"
-                ) {
-                    return nativeFetch(input, init);
-                }
-                const request = JSON.parse(
-                    String(init?.body ?? "{}"),
-                ) as ChatStreamRequest;
-                const record = fixtureGlobal.__recordAskStreamRequest;
-                if (!record) throw new Error("Ask SSE fixture is not ready");
-                const requestNumber = await record(request);
-                const userMessageId = requestNumber % 2 === 0
-                    ? `ask-user-${requestNumber - 1}`
-                    : `ask-user-${requestNumber}`;
-                const encoder = new TextEncoder();
-                return new Response(
-                    new ReadableStream<Uint8Array>({
-                        start(controller) {
-                            const write = (event: string, data: unknown) => {
-                                controller.enqueue(
-                                    encoder.encode(
-                                        `event: ${event}\ndata: ${
-                                            JSON.stringify(data)
-                                        }\n\n`,
-                                    ),
-                                );
-                            };
-                            write("meta", {
-                                conversationId,
-                                userMessageId,
-                                assistantMessageId:
-                                    `ask-assistant-${requestNumber}`,
-                                title: request.message.slice(0, 60),
-                            });
-                            if (requestNumber === 1) {
-                                write("token", "部分");
-                                const controls = fixtureGlobal
-                                    .__askStreamControls ??= {};
-                                controls[requestNumber] = {
-                                    appendToken: (text) => write("token", text),
-                                    fail: (reason) => {
-                                        write("error", reason);
-                                        controller.close();
-                                    },
-                                };
-                                return;
-                            }
-                            if (requestNumber === 3) {
-                                write("token", "中断前的内容");
-                                init?.signal?.addEventListener(
-                                    "abort",
-                                    () => controller.close(),
-                                    { once: true },
-                                );
-                                return;
-                            }
-                            write(
-                                "token",
-                                requestNumber === 2
-                                    ? "重试成功的回答"
-                                    : "中断后重试成功",
-                            );
-                            if (requestNumber === 2) {
-                                const citation =
-                                    fixtureGlobal.__askDocumentCitation;
-                                if (!citation) {
-                                    throw new Error(
-                                        "Document citation fixture is not ready",
-                                    );
-                                }
-                                write("sources", { sources: [citation] });
-                            }
-                            write("done", {});
-                            controller.close();
-                        },
-                    }),
-                    { headers: { "Content-Type": "text/event-stream" } },
-                );
-            };
-        }, { conversationId });
-        await page.route(
-            `**/api/ai/conversations/${conversationId}`,
-            async (route) => {
-                if (!canonicalConversation) {
-                    await route.continue();
-                    return;
-                }
-                await route.fulfill({
-                    status: 200,
-                    contentType: "application/json",
-                    body: JSON.stringify({
-                        status: "success",
-                        data: canonicalConversation,
-                    }),
-                });
-            },
-        );
 
-        await loginAndVisit(page, app.origin, "/ask", credentials);
-        const createdDocument = await page.evaluate(async () => {
-            const response = await fetch("/api/documents", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+            await page.exposeFunction(
+                "__recordAskStreamRequest",
+                (request: ChatStreamRequest) => {
+                    requests.push(request);
+                    canonicalConversation = buildConversation(
+                        request,
+                        requests.length,
+                    );
+                    return requests.length;
+                },
+            );
+            await page.addInitScript(({ conversationId }) => {
+                const globals = globalThis as AskFixtureGlobals;
+                const nativeFetch = globalThis.fetch.bind(globalThis);
+                globalThis.fetch = async (input, init) => {
+                    const url = input instanceof Request
+                        ? input.url
+                        : String(input);
+                    if (
+                        new URL(url, location.origin).pathname !==
+                            "/api/ai/chat/stream"
+                    ) return nativeFetch(input, init);
+                    const request = JSON.parse(
+                        String(init?.body ?? "{}"),
+                    ) as ChatStreamRequest;
+                    const record = globals.__recordAskStreamRequest;
+                    if (!record) {
+                        throw new Error("Ask SSE fixture is not ready");
+                    }
+                    const n = await record(request);
+                    const userMessageId = `ask-user-${n % 2 === 0 ? n - 1 : n}`;
+                    const encoder = new TextEncoder();
+                    return new Response(
+                        new ReadableStream<Uint8Array>({
+                            start(controller) {
+                                const write = (event: string, data: unknown) =>
+                                    controller.enqueue(
+                                        encoder.encode(
+                                            `event: ${event}\ndata: ${
+                                                JSON.stringify(data)
+                                            }\n\n`,
+                                        ),
+                                    );
+                                write("meta", {
+                                    conversationId,
+                                    userMessageId,
+                                    assistantMessageId: `ask-assistant-${n}`,
+                                    title: request.message.slice(0, 60),
+                                });
+                                if (n === 1) {
+                                    write("token", "部分");
+                                    (globals.__askStreamControls ??= {})[n] = {
+                                        appendToken: (t) => write("token", t),
+                                        fail: (reason) => {
+                                            write("error", reason);
+                                            controller.close();
+                                        },
+                                    };
+                                    return;
+                                }
+                                if (n === 3) {
+                                    write("token", "中断前的内容");
+                                    init?.signal?.addEventListener(
+                                        "abort",
+                                        () => controller.close(),
+                                        { once: true },
+                                    );
+                                    return;
+                                }
+                                write(
+                                    "token",
+                                    n === 2
+                                        ? "重试成功的回答"
+                                        : "中断后重试成功",
+                                );
+                                if (n === 2) {
+                                    const citation =
+                                        globals.__askDocumentCitation;
+                                    if (!citation) {
+                                        throw new Error(
+                                            "Document citation fixture is not ready",
+                                        );
+                                    }
+                                    write("sources", { sources: [citation] });
+                                }
+                                write("done", {});
+                                controller.close();
+                            },
+                        }),
+                        { headers: { "Content-Type": "text/event-stream" } },
+                    );
+                };
+            }, { conversationId });
+
+            await page.route(
+                `**/api/ai/conversations/${conversationId}`,
+                (route) =>
+                    canonicalConversation
+                        ? route.fulfill({
+                            status: 200,
+                            contentType: "application/json",
+                            body: JSON.stringify({
+                                status: "success",
+                                data: canonicalConversation,
+                            }),
+                        })
+                        : route.continue(),
+            );
+
+            await loginAndVisit(page, harness.origin, "/ask", credentials);
+            const createdDocument = await apiRequest<DocumentDto>(
+                page,
+                "/api/documents",
+                "POST",
+                {
                     title: "AI 来源笔记",
                     body: "此长笔记应由 AI 来源卡片打开。",
-                }),
-            });
-            if (!response.ok) {
-                throw new Error(await response.text());
-            }
-            const payload = await response.json() as { data: DocumentDto };
-            return {
-                id: payload.data.id,
-                displayTitle: payload.data.displayTitle,
+                },
+            );
+            citationDocument = {
+                id: createdDocument.id,
+                displayTitle: createdDocument.displayTitle,
             };
-        });
-        citationDocument = createdDocument;
-        await page.evaluate((document) => {
-            const fixtureGlobal = globalThis as typeof globalThis & {
-                __askDocumentCitation?: {
-                    type: "document";
-                    documentId: string;
-                    title: string;
-                    snippet: string;
+            await page.evaluate((doc) => {
+                (globalThis as AskFixtureGlobals).__askDocumentCitation = {
+                    type: "document",
+                    documentId: doc.id,
+                    title: doc.displayTitle,
+                    snippet: "引用的笔记内容",
                 };
-            };
-            fixtureGlobal.__askDocumentCitation = {
-                type: "document",
-                documentId: document.id,
-                title: document.displayTitle,
-                snippet: "引用的笔记内容",
-            };
-        }, createdDocument);
-        assertEquals(
-            await page.getByRole("group", { name: "示例问题" }).count(),
-            0,
-        );
-        const composer = page.locator(".ask-composer__textarea");
-        await composer.waitFor({ state: "visible" });
-        assertEquals(await composer.inputValue(), "");
-        await composer.fill("用一个生活化例子解释机器学习");
-        // The window's own title bar replaces the page's return-home control.
-        assertEquals(
-            await page.getByRole("link", { name: "返回首页", exact: true })
-                .count(),
-            0,
-        );
-        // Window title-bar targets are covered by touch-targets.test.ts.
-        const history = await page.getByRole("button", {
-            name: "打开历史对话",
-            exact: true,
-        }).boundingBox();
-        assert(history && history.width >= 44 && history.height >= 44);
+            }, citationDocument);
 
-        const toolbarFits = await page.locator(".ask-composer__toolbar")
-            .evaluate((toolbar) => {
-                const bounds = toolbar.getBoundingClientRect();
-                return toolbar.scrollWidth <= toolbar.clientWidth &&
-                    Array.from(toolbar.children).every((child) => {
-                        const childBounds = child.getBoundingClientRect();
-                        return childBounds.left >= bounds.left &&
-                            childBounds.right <= bounds.right;
-                    });
+            assertEquals(
+                await page.getByRole("group", { name: "示例问题" }).count(),
+                0,
+            );
+            const composer = page.locator(".ask-composer__textarea");
+            await composer.waitFor({ state: "visible" });
+            assertEquals(await composer.inputValue(), "");
+            await composer.fill("用一个生活化例子解释机器学习");
+            // The window's own title bar replaces the page's return-home control.
+            assertEquals(
+                await page.getByRole("link", { name: "返回首页", exact: true })
+                    .count(),
+                0,
+            );
+            // Window title-bar targets are covered by touch-targets.test.ts.
+            const history = await page.getByRole("button", {
+                name: "打开历史对话",
+                exact: true,
+            }).boundingBox();
+            assert(history && history.width >= 44 && history.height >= 44);
+
+            const toolbarFits = await page.locator(".ask-composer__toolbar")
+                .evaluate((toolbar) => {
+                    const bounds = toolbar.getBoundingClientRect();
+                    return toolbar.scrollWidth <= toolbar.clientWidth &&
+                        Array.from(toolbar.children).every((child) => {
+                            const box = child.getBoundingClientRect();
+                            return box.left >= bounds.left &&
+                                box.right <= bounds.right;
+                        });
+                });
+            assertEquals(toolbarFits, true, "390px composer controls must fit");
+
+            const moreSettings = page.getByRole("button", { name: "更多设置" });
+            const documentSwitch = page.getByRole("switch", {
+                name: "搜索笔记",
             });
-        assertEquals(toolbarFits, true, "390px composer controls must fit");
+            const appsSwitch = page.getByRole("switch", { name: "搜索应用" });
 
-        await page.getByRole("button", { name: "更多设置" }).click();
-        await page.getByRole("button", { name: "选择 AI 模型" }).click();
-        await page.getByRole("menuitemradio", { name: /无工具模型/ }).click();
-        await page.getByRole("button", { name: "更多设置" }).click();
-        await page.getByText(
-            "当前模型不支持检索工具，切换模型后可用。",
-            { exact: true },
-        ).waitFor({ state: "visible" });
-        assertEquals(
-            await page.getByRole("switch", { name: "搜索笔记" })
-                .isDisabled(),
-            true,
-        );
-        assertEquals(
-            await page.getByRole("switch", { name: "搜索应用" })
-                .isDisabled(),
-            true,
-        );
-        await page.getByRole("button", { name: "选择 AI 模型" }).click();
-        await page.getByRole("menuitemradio", { name: /标准稳定模型/ }).click();
-        await page.getByRole("button", { name: "更多设置" }).click();
-        const documentSwitch = page.getByRole("switch", { name: "搜索笔记" });
-        const appsSwitch = page.getByRole("switch", { name: "搜索应用" });
-        await documentSwitch.click();
-        assertEquals(
-            await documentSwitch.getAttribute("aria-checked"),
-            "true",
-        );
-        assertEquals(await appsSwitch.getAttribute("aria-checked"), "false");
-        await appsSwitch.click();
-        const toolChipAboveInput = await page.locator(
-            ".ask-composer__active-tools",
-        ).evaluate((chips) => {
-            const textarea = document.querySelector(
-                ".ask-composer__textarea",
-            );
-            return textarea !== null &&
-                chips.getBoundingClientRect().bottom <=
-                    textarea.getBoundingClientRect().top;
-        });
-        assertEquals(toolChipAboveInput, true);
-        const settingsPanel = page.locator(".ask-composer__settings-panel");
-        await page.keyboard.press("Escape");
-        await settingsPanel.waitFor({ state: "hidden" });
+            await moreSettings.click();
+            await selectModel(page, /无工具模型/);
+            await moreSettings.click();
+            await page.getByText(
+                "当前模型不支持检索工具，切换模型后可用。",
+                { exact: true },
+            ).waitFor({ state: "visible" });
+            assertEquals(await documentSwitch.isDisabled(), true);
+            assertEquals(await appsSwitch.isDisabled(), true);
 
-        await composer.click();
-        await composer.fill("解释数据可视化");
-        await page.getByRole("button", { name: /发送（Enter）/ }).click();
-        const liveStatus = page.locator(".ask-thread__live-status");
-        await page.waitForFunction(() => {
-            const status = document.querySelector(
-                ".ask-thread__live-status",
+            await selectModel(page, /标准稳定模型/);
+            await moreSettings.click();
+            await documentSwitch.click();
+            assertEquals(
+                await documentSwitch.getAttribute("aria-checked"),
+                "true",
             );
-            return status?.textContent?.trim() === "正在生成回答。";
-        });
-        assertEquals(await liveStatus.getAttribute("aria-live"), "polite");
-        await page.evaluate(() => {
-            const fixtureGlobal = globalThis as typeof globalThis & {
-                __askStreamControls?: Record<number, {
-                    appendToken: (text: string) => void;
-                    fail: (reason: string) => void;
-                }>;
-            };
-            fixtureGlobal.__askStreamControls?.[1]?.appendToken("回答");
-        });
-        await page.getByText("部分回答", { exact: true }).waitFor();
-        assertEquals(await liveStatus.textContent(), "正在生成回答。");
-        await page.evaluate(() => {
-            const fixtureGlobal = globalThis as typeof globalThis & {
-                __askStreamControls?: Record<number, {
-                    appendToken: (text: string) => void;
-                    fail: (reason: string) => void;
-                }>;
-            };
-            fixtureGlobal.__askStreamControls?.[1]?.fail(
-                "Provider\u0000 failure\nTry again",
+            assertEquals(
+                await appsSwitch.getAttribute("aria-checked"),
+                "false",
             );
-        });
-        const globalError = page.locator(".status-banner[role='alert']");
-        await globalError.waitFor({ state: "visible" });
-        assertEquals(
-            (await globalError.textContent())?.includes("Provider"),
-            true,
-        );
-
-        const failedMessage = page.locator(
-            ".ask-interrupted-banner[role='alert']",
-        );
-        await failedMessage.getByText(
-            "Provider failure Try again",
-            { exact: true },
-        ).waitFor({ state: "visible" });
-        const retryButton = failedMessage.getByRole("button", {
-            name: "重试生成",
-        });
-        const retryHeight = await retryButton.evaluate((button) =>
-            button.getBoundingClientRect().height
-        );
-        assertEquals(retryHeight >= 44, true);
-        await page.waitForFunction(() => {
-            const status = document.querySelector(
-                ".ask-thread__live-status",
-            );
-            return status?.textContent?.includes("回答生成失败") ?? false;
-        });
-        await retryButton.click();
-        await page.getByText("重试成功的回答", { exact: true }).waitFor();
-        await page.waitForFunction(() =>
-            document.querySelector(".ask-thread__live-status")?.textContent
-                ?.trim() === "回答生成完成。"
-        );
-        const completedRetryMessage = page.locator(
-            ".ask-assistant-msg-container",
-        ).filter({ hasText: "重试成功的回答" });
-        assertEquals(
-            await completedRetryMessage.locator("[role='alert']").count(),
-            0,
-        );
-        assertEquals(requests.length, 2);
-        assertEquals(requests[1].message, "解释数据可视化");
-        assertEquals(requests[1].regenerateMessageId, "ask-assistant-1");
-        assertEquals(requests[0].tools, {
-            documents: true,
-            apps: true,
-            webSearch: false,
-        });
-        const documentCitation = page.getByRole("button", {
-            name: `打开笔记：${createdDocument.displayTitle}`,
-        });
-        await documentCitation.waitFor({ state: "visible" });
-        assertEquals(
-            await page.getByText("笔记", { exact: true }).count() > 0,
-            true,
-        );
-        await documentCitation.click();
-        await page.waitForURL(app.origin + "/");
-        await page.getByRole("textbox", {
-            name: "笔记标题",
-            exact: true,
-        }).waitFor();
-        assertEquals(requests[1].tools, requests[0].tools);
-        await page.route("**/api/ai/capabilities", async (route) => {
-            const response = await route.fetch();
-            const payload = await response.json() as {
-                data: { tools: { documents: boolean } };
-            };
-            payload.data.tools.documents = false;
-            await route.fulfill({
-                response,
-                body: JSON.stringify(payload),
+            await appsSwitch.click();
+            const toolChipAboveInput = await page.locator(
+                ".ask-composer__active-tools",
+            ).evaluate((chips) => {
+                const textarea = document.querySelector(
+                    ".ask-composer__textarea",
+                );
+                return textarea !== null &&
+                    chips.getBoundingClientRect().bottom <=
+                        textarea.getBoundingClientRect().top;
             });
-        });
+            assertEquals(toolChipAboveInput, true);
+            await page.keyboard.press("Escape");
+            await page.locator(".ask-composer__settings-panel").waitFor({
+                state: "hidden",
+            });
 
-        await page.goto(app.origin + "/ask");
-        await page.locator(".ask-empty-composer-wrap").waitFor({
-            state: "visible",
-        });
-        await page.getByRole("button", { name: "更多设置" }).click();
-        assertEquals(
-            await page.getByRole("switch", { name: "搜索笔记" })
-                .isDisabled(),
-            true,
-        );
-        assertEquals(
-            await page.getByRole("switch", { name: "搜索应用" })
-                .isDisabled(),
-            false,
-        );
-        await page.keyboard.press("Escape");
-        await composer.fill("停下来后继续");
-        await page.getByRole("button", { name: /发送（Enter）/ }).click();
-        await page.getByText("中断前的内容", { exact: true }).waitFor();
-        await page.getByRole("button", { name: "停止生成" }).click();
-        const interruptedMessage = page.locator(
-            ".ask-interrupted-banner[role='alert']",
-        );
-        await interruptedMessage.getByText("生成已中断", { exact: true })
-            .waitFor({
+            await composer.click();
+            await sendPrompt(page, composer, "解释数据可视化");
+            const liveStatus = page.locator(".ask-thread__live-status");
+            await waitLiveStatus(page, "正在生成回答。");
+            assertEquals(await liveStatus.getAttribute("aria-live"), "polite");
+            await page.evaluate(() =>
+                (globalThis as AskFixtureGlobals).__askStreamControls?.[1]
+                    ?.appendToken("回答")
+            );
+            await page.getByText("部分回答", { exact: true }).waitFor();
+            assertEquals(await liveStatus.textContent(), "正在生成回答。");
+            await page.evaluate(() =>
+                (globalThis as AskFixtureGlobals).__askStreamControls?.[1]
+                    ?.fail("Provider\u0000 failure\nTry again")
+            );
+            const globalError = page.locator(".status-banner[role='alert']");
+            await globalError.waitFor({ state: "visible" });
+            assertEquals(
+                (await globalError.textContent())?.includes("Provider"),
+                true,
+            );
+
+            const failedMessage = page.locator(
+                ".ask-interrupted-banner[role='alert']",
+            );
+            await failedMessage.getByText("Provider failure Try again", {
+                exact: true,
+            }).waitFor({ state: "visible" });
+            const retryButton = failedMessage.getByRole("button", {
+                name: "重试生成",
+            });
+            assertEquals(
+                await retryButton.evaluate((b) =>
+                    b.getBoundingClientRect().height >= 44
+                ),
+                true,
+            );
+            await waitLiveStatus(page, "回答生成失败", "includes");
+            await retryButton.click();
+            await assertCompletedNoAlert(page, "重试成功的回答");
+            await waitLiveStatus(page, "回答生成完成。");
+            assertEquals(requests.length, 2);
+            assertEquals(requests[1].message, "解释数据可视化");
+            assertEquals(requests[1].regenerateMessageId, "ask-assistant-1");
+            assertEquals(requests[0].tools, {
+                documents: true,
+                apps: true,
+                webSearch: false,
+            });
+            const documentCitation = page.getByRole("button", {
+                name: `打开笔记：${createdDocument.displayTitle}`,
+            });
+            await documentCitation.waitFor({ state: "visible" });
+            assertEquals(
+                await page.getByText("笔记", { exact: true }).count() > 0,
+                true,
+            );
+            await documentCitation.click();
+            await page.waitForURL(harness.origin + "/");
+            await page.getByRole("textbox", { name: "笔记标题", exact: true })
+                .waitFor();
+            assertEquals(requests[1].tools, requests[0].tools);
+
+            await page.route("**/api/ai/capabilities", async (route) => {
+                const response = await route.fetch();
+                const payload = await response.json() as {
+                    data: { tools: { documents: boolean } };
+                };
+                payload.data.tools.documents = false;
+                await route.fulfill({
+                    response,
+                    body: JSON.stringify(payload),
+                });
+            });
+
+            await page.goto(harness.origin + "/ask");
+            await page.locator(".ask-empty-composer-wrap").waitFor({
                 state: "visible",
             });
-        await interruptedMessage.getByRole("button", {
-            name: "重试生成",
-        }).click();
-        await page.getByText("中断后重试成功", { exact: true }).waitFor();
-        const completedInterruptedRetry = page.locator(
-            ".ask-assistant-msg-container",
-        ).filter({ hasText: "中断后重试成功" });
-        assertEquals(
-            await completedInterruptedRetry.locator("[role='alert']").count(),
-            0,
-        );
-        assertEquals(requests.length, 4);
-        assertEquals(requests[3].message, "停下来后继续");
-        assertEquals(requests[3].regenerateMessageId, "ask-assistant-3");
-        assertEquals(requests[2].tools, {
-            documents: false,
-            apps: false,
-            webSearch: false,
-        });
-        assertEquals(requests[3].tools, requests[2].tools);
-    } finally {
-        await browser?.close();
-        await app.close();
-    }
+            await moreSettings.click();
+            assertEquals(await documentSwitch.isDisabled(), true);
+            assertEquals(await appsSwitch.isDisabled(), false);
+            await page.keyboard.press("Escape");
+            await sendPrompt(page, composer, "停下来后继续");
+            await page.getByText("中断前的内容", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "停止生成" }).click();
+            await failedMessage.getByText("生成已中断", { exact: true })
+                .waitFor({ state: "visible" });
+            await retryButton.click();
+            await assertCompletedNoAlert(page, "中断后重试成功");
+            assertEquals(requests.length, 4);
+            assertEquals(requests[3].message, "停下来后继续");
+            assertEquals(requests[3].regenerateMessageId, "ask-assistant-3");
+            assertEquals(requests[2].tools, {
+                documents: false,
+                apps: false,
+                webSearch: false,
+            });
+            assertEquals(requests[3].tools, requests[2].tools);
+        },
+    );
 });

@@ -1,9 +1,24 @@
+import { assert } from "@std/assert";
 import {
     type Browser,
     type BrowserContext,
+    type BrowserContextOptions,
     chromium as playwrightChromium,
     type LaunchOptions,
+    type Page,
 } from "playwright";
+
+export type StorageState = Exclude<
+    NonNullable<BrowserContextOptions["storageState"]>,
+    string
+>;
+
+export interface RectBox {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 
 /**
  * Implicit action and wait timeout for local triage, set by
@@ -59,3 +74,72 @@ export const chromium = {
         return context;
     },
 };
+
+export const DEFAULT_LAUNCH_OPTIONS: LaunchOptions = {
+    handleSIGTERM: false,
+    headless: true,
+    args: ["--no-sandbox"],
+};
+
+export function launchBrowser(options: LaunchOptions = {}): Promise<Browser> {
+    return chromium.launch({
+        ...DEFAULT_LAUNCH_OPTIONS,
+        ...options,
+    });
+}
+
+/** Waits for running CSS/Web animations (optionally scoped to `selector`) to finish. */
+export async function settleAnimations(
+    page: Page,
+    selector?: string,
+    timeout = 5_000,
+): Promise<void> {
+    await page.waitForFunction(
+        (sel) => {
+            const target = sel ? document.querySelector(sel) : null;
+            if (sel && !target) return false;
+            const list = target
+                ? target.getAnimations()
+                : document.getAnimations();
+            return list.every((animation) =>
+                !Number.isFinite(
+                    animation.effect?.getComputedTiming().endTime,
+                ) || (animation.playState !== "running" && !animation.pending)
+            );
+        },
+        selector ?? null,
+        { timeout },
+    );
+}
+
+/** Waits for fonts, finite animations, and two layout frames to settle. */
+export async function settlePresentation(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+    });
+    await settleAnimations(page);
+    await page.evaluate(async () => {
+        for (let frame = 0; frame < 2; frame++) {
+            const { promise, resolve } = Promise.withResolvers<number>();
+            requestAnimationFrame(resolve);
+            await promise;
+        }
+    });
+}
+
+/** Asserts the document has no horizontal overflow beyond the viewport width. */
+export async function assertNoHorizontalOverflow(
+    page: Page,
+    label = "page",
+    tolerance = 0,
+): Promise<void> {
+    const metrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        innerWidth: globalThis.innerWidth,
+    }));
+    assert(
+        metrics.scrollWidth <= metrics.innerWidth + tolerance,
+        `${label}: horizontal overflow (${metrics.scrollWidth} > ${metrics.innerWidth})`,
+    );
+}

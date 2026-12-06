@@ -1,135 +1,114 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { type Page } from "playwright";
-import { chromium } from "./helpers/browser.ts";
-import { loginAndVisit, startProductionApp } from "./helpers/production-app.ts";
-import { createApp } from "../../src/app.ts";
-import { openDatabase } from "../../src/db/database.ts";
-import { migrateDatabase } from "../../src/db/migrate.ts";
-import { AuthService } from "../../src/features/auth/service.ts";
-import { SystemSettingsStore } from "../../src/features/system/settings-store.ts";
-import { WallpaperService } from "../../src/features/wallpaper/service.ts";
-import { WebAppIconService } from "../../src/features/webapp-icons/service.ts";
+import type { Page } from "playwright";
 import type { PreferencesDto } from "../../src/shared/contracts.ts";
+import {
+    apiRequest,
+    loginAndVisit,
+    openE2eHarness,
+} from "./helpers/production-app.ts";
+
+function toBase64(bytes: Uint8Array): string {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode(
+            ...bytes.subarray(i, Math.min(i + 8192, bytes.length)),
+        );
+    }
+    return btoa(binary);
+}
+
+async function writeCanvasPng(
+    page: Page,
+    path: string,
+    width: number,
+    height: number,
+    focalX?: number,
+) {
+    const data = await page.evaluate(({ w, h, x }) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d")!;
+        if (x === undefined) {
+            ctx.fillRect(0, 0, w, h);
+        } else {
+            ctx.fillStyle = "#162330";
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = "#ff1010";
+            ctx.fillRect(x * w - 55, 250, 110, 400);
+        }
+        return canvas.toDataURL("image/png").split(",")[1];
+    }, { w: width, h: height, x: focalX });
+    await Deno.writeFile(
+        path,
+        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+    );
+}
 
 Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) => {
-    await using cleanup = new AsyncDisposableStack();
-    const files = await Deno.makeTempDir({ prefix: "searcher_wallpaper_e2e_" });
-    cleanup.defer(() => Deno.remove(files, { recursive: true }));
+    await using harness = await openE2eHarness({
+        app: {
+            tempPrefix: "searcher_wallpaper_e2e_",
+            wallpaperHistoryLimit: 5,
+        },
+    });
+    const { app, origin } = harness;
+    const files = app.tempDir;
     const evidenceDir = "artifacts/wallpaper";
     await Deno.mkdir(evidenceDir, { recursive: true });
-    const store = openDatabase(":memory:");
-    cleanup.defer(() => store.close());
-    await migrateDatabase(store);
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
-        (r) => app.fetch(r),
-    );
-    cleanup.defer(() => server.shutdown());
-    const origin = `http://127.0.0.1:${server.addr.port}`;
-    const auth = new AuthService({ store, origin });
-    const app = createApp({
-        store,
-        auth,
-        origin,
-        settings: new SystemSettingsStore(":memory:"),
-        wallpaper: new WallpaperService(
-            `${files}/wallpapers`,
-            5,
-            Date.now,
-            store,
-        ),
-        icons: new WebAppIconService(`${files}/icons`),
-    });
-    const browser = await chromium.launch({
-        handleSIGTERM: false,
-        headless: true,
-        args: ["--no-sandbox"],
-    });
-    cleanup.defer(() => browser.close());
-    const context = await browser.newContext({
+
+    const { context, page } = await harness.newPage({
         viewport: { width: 1440, height: 900 },
         reducedMotion: "reduce",
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
-    cleanup.defer(async () => {
+    harness.cleanup.defer(async () => {
         try {
-            await context.tracing.stop({
-                path: `${evidenceDir}/trace.zip`,
-            });
+            await context.tracing.stop({ path: `${evidenceDir}/trace.zip` });
         } catch {
             // Context may be already closed
         }
     });
-    const page = await context.newPage();
+
     const username = "wallpaper_tester";
     const password = "Wallpaper-password-75!";
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    async function signIn(target: Page = page) {
-        await target.goto(origin + "/login");
-        await target.locator("#auth-username").fill(username);
-        await target.locator("#auth-password").fill(password);
-        await target.locator('form button[type="submit"]').click();
-        await target.waitForURL(origin + "/");
-    }
-    async function prefs(target: Page = page): Promise<PreferencesDto> {
-        return await target.evaluate(async () =>
-            (await (await fetch("/api/preferences")).json()).data
-        );
-    }
-    async function waitCurrent(source: string | null, target: Page = page) {
-        await target.waitForFunction(async (expected) => {
+
+    const signIn = (target: Page = page) =>
+        loginAndVisit(target, origin, "/", { username, password });
+    const prefs = (target: Page = page) =>
+        apiRequest<PreferencesDto>(target, "/api/preferences");
+    const waitCurrent = (source: string | null, target: Page = page) =>
+        target.waitForFunction(async (expected) => {
             const result = await (await fetch("/api/preferences")).json();
             return result.data.backgroundImage === expected;
         }, source);
-    }
-    async function upload(focalX: number) {
-        const data = await page.evaluate((x) => {
-            const canvas = document.createElement("canvas");
-            canvas.width = 1600;
-            canvas.height = 900;
-            const ctx = canvas.getContext("2d")!;
-            ctx.fillStyle = "#162330";
-            ctx.fillRect(0, 0, 1600, 900);
-            ctx.fillStyle = "#ff1010";
-            ctx.fillRect(x * 1600 - 55, 250, 110, 400);
-            return canvas.toDataURL("image/png").split(",")[1];
-        }, focalX);
-        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const openHistoryMenu = async (id: string, actionTestId: string) => {
+        await page.getByTestId(`wallpaper-menu-trigger-${id}`).click();
+        await page.getByTestId(actionTestId).click();
+    };
+
+    const upload = async (focalX: number) => {
         const path = `${files}/subject-${focalX}.png`;
-        await Deno.writeFile(path, bytes);
+        await writeCanvasPng(page, path, 1600, 900, focalX);
         await page.getByTestId("wallpaper-file-input").setInputFiles(path);
         await page.getByTestId("wallpaper-toast").filter({ hasText: "已上传" })
             .waitFor();
         const source = (await prefs()).backgroundImage;
-        assert(source);
-        assert(source.startsWith("/api/wallpaper/"));
+        assert(source && source.startsWith("/api/wallpaper/"));
         return source;
-    }
-    function toBase64(bytes: Uint8Array): string {
-        let binary = "";
-        const chunkSize = 8192;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-            binary += String.fromCharCode(
-                ...bytes.subarray(i, Math.min(i + chunkSize, bytes.length)),
-            );
-        }
-        return btoa(binary);
-    }
-    async function subjectVisible(target: Page, selector: string) {
-        // A top-level navigation cross-fades for --motion-base; sampling pixels
-        // mid-fade would blend the previous page over the wallpaper.
+    };
+
+    const subjectVisible = async (target: Page, selector: string) => {
         await target.evaluate(() =>
             Promise.allSettled(
-                document.getAnimations().filter((animation) =>
-                    Number.isFinite(
-                        animation.effect?.getComputedTiming().endTime,
-                    )
-                ).map((animation) => animation.finished),
+                document.getAnimations().filter((a) =>
+                    Number.isFinite(a.effect?.getComputedTiming().endTime)
+                ).map((a) => a.finished),
             )
         );
-        const bytes = await target.locator(selector).screenshot();
-        const base64 = toBase64(bytes);
+        const base64 = toBase64(await target.locator(selector).screenshot());
         const count = await target.evaluate(async (encoded) => {
             const image = new Image();
             image.src = "data:image/png;base64," + encoded;
@@ -152,9 +131,10 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             count > 100,
             "The off-center red subject must remain visible in the actual rendered screenshot",
         );
-    }
+    };
+
     const registration = await context.request.post(
-        origin + "/api/auth/register",
+        `${origin}/api/auth/register`,
         {
             headers: { Origin: origin },
             data: {
@@ -168,29 +148,33 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
     assertEquals(registration.status(), 200);
     await context.clearCookies();
     await signIn();
-    await page.goto(origin + "/settings/appearance");
+    await page.goto(`${origin}/settings/appearance`);
     await page.getByTestId("wallpaper-input").waitFor();
+
     let left = "";
     let right = "";
+
     await t.step(
         "off-center subjects survive desktop/mobile preview, apply and refresh",
         async () => {
-            for (const focalX of [0.2, 0.8]) {
-                const source = await upload(focalX);
-                const input = page.getByTestId("wallpaper-input");
-                const applyBtn = page.getByTestId("wallpaper-apply-btn");
-
-                assertEquals(await input.inputValue(), "");
+            const input = page.getByTestId("wallpaper-input");
+            const applyBtn = page.getByTestId("wallpaper-apply-btn");
+            const assertUploadedDraftState = async (contextLabel: string) => {
+                assertEquals(await input.inputValue(), "", contextLabel);
                 const placeholder = await input.getAttribute("placeholder");
                 assert(
                     Boolean(placeholder && placeholder.includes("替换")),
-                    "Placeholder should prompt replacement instead of exposing uploaded source",
+                    `${contextLabel}: placeholder should prompt replacement`,
                 );
                 assert(
                     await applyBtn.isDisabled(),
-                    "Apply button should be disabled when input is empty",
+                    `${contextLabel}: apply button should be disabled when empty`,
                 );
+            };
 
+            for (const focalX of [0.2, 0.8]) {
+                const source = await upload(focalX);
+                await assertUploadedDraftState("after upload");
                 await input.press("Enter");
                 assertEquals(
                     (await prefs()).backgroundImage,
@@ -200,67 +184,42 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
 
                 await page.reload();
                 await input.waitFor();
-                assertEquals(
-                    await input.inputValue(),
-                    "",
-                    "Uploaded source path must remain hidden after reload",
-                );
-                const reloadPlaceholder = await input.getAttribute(
-                    "placeholder",
-                );
-                assert(
-                    Boolean(
-                        reloadPlaceholder && reloadPlaceholder.includes("替换"),
-                    ),
-                    "Placeholder must continue prompting replacement after reload",
-                );
-                assert(
-                    await applyBtn.isDisabled(),
-                    "Apply button must remain disabled after reload while input is empty",
-                );
+                await assertUploadedDraftState("after reload");
 
                 if (focalX === 0.2) {
                     left = source;
                     const remote = "https://images.unsplash.com/photo-custom";
                     await input.fill(remote);
-                    assert(
-                        !await applyBtn.isDisabled(),
-                        "Apply button should enable when new remote source is drafted",
-                    );
+                    assert(!await applyBtn.isDisabled());
                     await input.press("Enter");
                     await waitCurrent(remote);
                     assertEquals((await prefs()).backgroundImage, remote);
                     assertEquals(await input.inputValue(), remote);
-                    assert(
-                        await applyBtn.isDisabled(),
-                        "Apply button should be disabled when input matches current remote source",
-                    );
+                    assert(await applyBtn.isDisabled());
 
-                    const leftId = source.split("/").pop()!;
-                    await page.getByTestId(`wallpaper-menu-trigger-${leftId}`)
-                        .click();
-                    await page.getByTestId("wallpaper-menu-set-current")
-                        .click();
+                    await openHistoryMenu(
+                        source.split("/").pop()!,
+                        "wallpaper-menu-set-current",
+                    );
                     await waitCurrent(source);
                     assertEquals(await input.inputValue(), "");
                     assert(await applyBtn.isDisabled());
                 } else {
                     right = source;
                 }
+
                 await page.getByTestId("wallpaper-current-adjust-focal-btn")
                     .click();
                 const desktop = page.getByTestId("wallpaper-preview-desktop");
                 await desktop.waitFor();
-                // The dialog opens with a CSS transition. Pointer fractions must be
-                // measured on the settled box, or they map onto a stale width.
                 await page.waitForFunction(() => {
                     const dialog = document.querySelector(
                         '[data-testid="wallpaper-preview-dialog"]',
                     );
                     return dialog instanceof Element &&
-                        dialog.getAnimations({ subtree: true }).every((
-                            animation,
-                        ) => animation.playState !== "running");
+                        dialog.getAnimations({ subtree: true }).every(
+                            (a) => a.playState !== "running",
+                        );
                 });
                 const box = await desktop.boundingBox();
                 assert(box);
@@ -285,6 +244,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                 await page.getByTestId("wallpaper-preview-dialog").waitFor({
                     state: "hidden",
                 });
+
                 const composition =
                     (await prefs()).wallpaperPresentations[source].composition;
                 assert(Math.abs(composition.focalX - focalX) < 0.015);
@@ -294,7 +254,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     (await prefs()).wallpaperPresentations[source].composition,
                     composition,
                 );
-                await page.goto(origin + "/");
+                await page.goto(`${origin}/`);
                 await page.getByTestId("home-wallpaper-surface-image")
                     .waitFor();
                 await subjectVisible(
@@ -302,35 +262,36 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     '[data-testid="home-wallpaper-surface-image"]',
                 );
                 await page.setViewportSize({ width: 1440, height: 900 });
-                await page.goto(origin + "/settings/appearance");
+                await page.goto(`${origin}/settings/appearance`);
                 await page.getByTestId("wallpaper-input").waitFor();
             }
         },
     );
+
     await t.step(
         "fresh device login restores cloud selection and asset-specific composition",
-        async () => {
-            const device = await browser.newContext({
-                viewport: { width: 390, height: 844 },
-            });
-            const mobile = await device.newPage();
-            await signIn(mobile);
-            await mobile.getByTestId("home-wallpaper-surface-image").waitFor();
-            await waitCurrent(right, mobile);
-            assert(
-                Math.abs(
-                    (await prefs(mobile)).wallpaperPresentations[right]
-                        .composition.focalX -
-                        0.8,
-                ) < 0.015,
-            );
-            await subjectVisible(
-                mobile,
-                '[data-testid="home-wallpaper-surface-image"]',
-            );
-            await device.close();
-        },
+        () =>
+            harness.withPage(
+                { viewport: { width: 390, height: 844 } },
+                async (mobile) => {
+                    await signIn(mobile);
+                    await mobile.getByTestId("home-wallpaper-surface-image")
+                        .waitFor();
+                    await waitCurrent(right, mobile);
+                    assert(
+                        Math.abs(
+                            (await prefs(mobile)).wallpaperPresentations[right]
+                                .composition.focalX - 0.8,
+                        ) < 0.015,
+                    );
+                    await subjectVisible(
+                        mobile,
+                        '[data-testid="home-wallpaper-surface-image"]',
+                    );
+                },
+            ),
     );
+
     await t.step(
         "history primary action previews, menu selects, clear does not delete",
         async () => {
@@ -354,11 +315,11 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     .count(),
                 1,
             );
-            await page.getByTestId(`wallpaper-menu-trigger-${leftId}`).click();
-            await page.getByTestId("wallpaper-menu-set-current").click();
+            await openHistoryMenu(leftId, "wallpaper-menu-set-current");
             await waitCurrent(left);
         },
     );
+
     await t.step(
         "delete failure preserves selection; non-current and current deletion have distinct consequences",
         async () => {
@@ -376,8 +337,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     });
                 } else await route.continue();
             });
-            await page.getByTestId(`wallpaper-menu-trigger-${leftId}`).click();
-            await page.getByTestId("wallpaper-menu-delete").click();
+            await openHistoryMenu(leftId, "wallpaper-menu-delete");
             assertStringIncludes(
                 await page.getByTestId("wallpaper-delete-dialog").innerText(),
                 "恢复默认背景",
@@ -392,8 +352,8 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             assertEquals((await prefs()).backgroundImage, left);
             await page.getByTestId("wallpaper-delete-cancel-btn").click();
             await page.unroute(`**/api/wallpaper/${leftId}`);
-            await page.getByTestId(`wallpaper-menu-trigger-${rightId}`).click();
-            await page.getByTestId("wallpaper-menu-delete").click();
+
+            await openHistoryMenu(rightId, "wallpaper-menu-delete");
             assertStringIncludes(
                 await page.getByTestId("wallpaper-delete-dialog").innerText(),
                 "无法恢复",
@@ -403,8 +363,8 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                 { state: "detached" },
             );
             assertEquals((await prefs()).backgroundImage, left);
-            await page.getByTestId(`wallpaper-menu-trigger-${leftId}`).click();
-            await page.getByTestId("wallpaper-menu-delete").click();
+
+            await openHistoryMenu(leftId, "wallpaper-menu-delete");
             await page.getByTestId("wallpaper-delete-confirm-btn").click();
             await page.getByTestId(`wallpaper-history-item-${leftId}`).waitFor({
                 state: "detached",
@@ -414,25 +374,26 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                 (await prefs()).wallpaperPresentations[left],
                 undefined,
             );
-            await page.goto(origin + "/");
+            await page.goto(`${origin}/`);
             assertEquals(
                 await page.getByTestId("home-wallpaper-surface").getAttribute(
                     "data-wallpaper-image",
                 ),
                 null,
             );
-            await page.goto(origin + "/settings/appearance");
+            await page.goto(`${origin}/settings/appearance`);
         },
     );
+
     await t.step(
         "URL draft does not PATCH; failed sync recovers and rapid changes retain the latest value",
         async () => {
             const patchResponses: number[] = [];
-            page.on("response", (response) => {
+            page.on("response", (res) => {
                 if (
-                    response.url().endsWith("/api/preferences") &&
-                    response.request().method() === "PATCH"
-                ) patchResponses.push(response.status());
+                    res.url().endsWith("/api/preferences") &&
+                    res.request().method() === "PATCH"
+                ) patchResponses.push(res.status());
             });
             const input = page.getByTestId("wallpaper-input");
             await input.fill("https://");
@@ -440,10 +401,11 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             assertEquals(patchResponses, []);
             await page.getByTestId("wallpaper-apply-btn").click();
             await waitCurrent("https://example.com/test.png");
+
             let fail = true;
+            let holdNext = true;
             const held = Promise.withResolvers<void>();
             const release = Promise.withResolvers<void>();
-            let holdNext = true;
             await page.route("**/api/preferences", async (route) => {
                 if (route.request().method() === "PATCH" && fail) {
                     fail = false;
@@ -489,152 +451,96 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             await page.unroute("**/api/preferences");
         },
     );
+
     await t.step(
         "anonymous remote URL and local upload survive reload without touching cloud preferences",
         async () => {
-            const guestContext = await browser.newContext();
             const cloudBefore = await prefs();
-            const guest = await guestContext.newPage();
-            await guest.goto(origin + "/settings/appearance");
-            await guest.getByTestId("wallpaper-guest-notice").waitFor();
-            const remote = "https://images.unsplash.com/photo-guest-restore";
-            await guest.getByTestId("wallpaper-input").fill(remote);
-            await guest.getByTestId("wallpaper-apply-btn").click();
-            await guest.getByTestId("wallpaper-toast").waitFor();
-            await guest.reload();
-            await guest.waitForFunction(
-                (value) =>
-                    (document.querySelector(
-                        '[data-testid="wallpaper-input"]',
-                    ) as HTMLInputElement)?.value === value,
-                remote,
-            );
-            await guest.getByTestId("wallpaper-file-input").setInputFiles(
-                `${files}/subject-0.2.png`,
-            );
-            await guest.getByTestId("wallpaper-toast").filter({
-                hasText: "已设为当前壁纸",
-            }).waitFor();
-            await guest.reload();
-            await guest.getByTestId("wallpaper-current-adjust-focal-btn")
-                .waitFor();
-            assertEquals(
-                await guest.getByTestId("wallpaper-current-preview")
-                    .getAttribute("data-substrate"),
-                "image",
-            );
-            await guest.goto(origin + "/");
-            // The surface can render the cached remote URL before IndexedDB
-            // appearance hydration restores the uploaded image.
-            await guest.waitForFunction(() => {
-                const surface = document.querySelector(
-                    '[data-testid="home-wallpaper-surface-image"]',
+            await harness.withPage({}, async (guest) => {
+                await guest.goto(`${origin}/settings/appearance`);
+                await guest.getByTestId("wallpaper-guest-notice").waitFor();
+                const remote =
+                    "https://images.unsplash.com/photo-guest-restore";
+                await guest.getByTestId("wallpaper-input").fill(remote);
+                await guest.getByTestId("wallpaper-apply-btn").click();
+                await guest.getByTestId("wallpaper-toast").waitFor();
+                await guest.reload();
+                await guest.waitForFunction(
+                    (value) =>
+                        (document.querySelector(
+                            '[data-testid="wallpaper-input"]',
+                        ) as HTMLInputElement)?.value === value,
+                    remote,
                 );
-                return surface && getComputedStyle(surface).backgroundImage
-                    .includes("data:image/png;base64,");
-            }).catch(async (error: unknown) => {
-                console.error(
-                    "Anonymous wallpaper diagnostics",
-                    await guest.evaluate(async () => {
-                        const surface = document.querySelector(
-                            '[data-testid="home-wallpaper-surface"]',
-                        );
-                        const image = document.querySelector(
-                            '[data-testid="home-wallpaper-surface-image"]',
-                        );
-                        const opened = Promise.withResolvers<IDBDatabase>();
-                        const req = indexedDB.open("searcher-client", 1);
-                        req.onsuccess = () => opened.resolve(req.result);
-                        req.onerror = () => opened.reject(req.error);
-                        const db = await opened.promise;
-                        const loaded = Promise.withResolvers<
-                            { wallpaper?: string }
-                        >();
-                        const get = db.transaction("state").objectStore("state")
-                            .get("appearance:anonymous");
-                        get.onsuccess = () => loaded.resolve(get.result);
-                        get.onerror = () => loaded.reject(get.error);
-                        const value = await loaded.promise;
-                        db.close();
-                        return {
-                            url: location.href,
-                            storedWallpaper: value?.wallpaper?.slice(0, 100),
-                            storedLength: value?.wallpaper?.length,
-                            substrate: surface?.getAttribute("data-substrate"),
-                            source: surface instanceof HTMLElement
-                                ? surface.style.getPropertyValue(
-                                    "--wallpaper-image",
-                                ).slice(0, 100)
-                                : null,
-                            computed: image
-                                ? getComputedStyle(image).backgroundImage.slice(
-                                    0,
-                                    100,
-                                )
-                                : null,
-                            page: document.body.innerText.slice(0, 300),
-                        };
-                    }),
+                await guest.getByTestId("wallpaper-file-input").setInputFiles(
+                    `${files}/subject-0.2.png`,
                 );
-                throw error;
+                await guest.getByTestId("wallpaper-toast").filter({
+                    hasText: "已设为当前壁纸",
+                }).waitFor();
+                await guest.reload();
+                await guest.getByTestId("wallpaper-current-adjust-focal-btn")
+                    .waitFor();
+                assertEquals(
+                    await guest.getByTestId("wallpaper-current-preview")
+                        .getAttribute("data-substrate"),
+                    "image",
+                );
+                await guest.goto(`${origin}/`);
+                await guest.waitForFunction(() => {
+                    const surface = document.querySelector(
+                        '[data-testid="home-wallpaper-surface-image"]',
+                    );
+                    return surface && getComputedStyle(surface).backgroundImage
+                        .includes("data:image/png;base64,");
+                });
+                assertStringIncludes(
+                    await guest.getByTestId("home-wallpaper-surface-image")
+                        .evaluate((el) => getComputedStyle(el).backgroundImage),
+                    "data:image/png;base64,",
+                );
             });
-            assertStringIncludes(
-                await guest.getByTestId("home-wallpaper-surface-image")
-                    .evaluate((el) => getComputedStyle(el).backgroundImage),
-                "data:image/png;base64,",
-            );
             assertEquals(await prefs(), cloudBefore);
-            await guestContext.close();
         },
     );
+
     let uploadedSource = "";
-    await t.step(
-        "clearing wallpaper detaches current preview",
-        async () => {
-            await page.goto(origin + "/settings/appearance");
-            await page.getByTestId("wallpaper-input").waitFor();
+    await t.step("clearing wallpaper detaches current preview", async () => {
+        await page.goto(`${origin}/settings/appearance`);
+        await page.getByTestId("wallpaper-input").waitFor();
+        uploadedSource = await upload(0.3);
+        await waitCurrent(uploadedSource);
+        await page.getByTestId("wallpaper-clear-btn").click();
+        await waitCurrent(null);
+        assertEquals(
+            await page.getByTestId("wallpaper-current-preview").count(),
+            0,
+            "Current preview must be detached when wallpaper is cleared",
+        );
+        assertEquals(
+            await page.getByTestId("wallpaper-current-adjust-focal-btn")
+                .count(),
+            0,
+            "Adjust focal button must be detached when wallpaper is cleared",
+        );
+    });
 
-            // 1. Upload fresh wallpaper and verify it becomes current
-            uploadedSource = await upload(0.3);
-            await waitCurrent(uploadedSource);
-
-            // 2. Clear wallpaper -> no wallpaper state
-            await page.getByTestId("wallpaper-clear-btn").click();
-            await waitCurrent(null);
-
-            assertEquals(
-                await page.getByTestId("wallpaper-current-preview").count(),
-                0,
-                "Current preview must be detached when wallpaper is cleared",
-            );
-            assertEquals(
-                await page.getByTestId("wallpaper-current-adjust-focal-btn")
-                    .count(),
-                0,
-                "Adjust focal button must be detached when wallpaper is cleared",
-            );
-        },
-    );
     await t.step(
         "focal composition dialog persists adjusted focal point",
         async () => {
-            // 1. Switch back to uploaded wallpaper
-            const uploadedId = uploadedSource.split("/").pop()!;
-            await page.getByTestId(`wallpaper-menu-trigger-${uploadedId}`)
-                .click();
-            await page.getByTestId("wallpaper-menu-set-current").click();
+            await openHistoryMenu(
+                uploadedSource.split("/").pop()!,
+                "wallpaper-menu-set-current",
+            );
             await waitCurrent(uploadedSource);
-
-            // Open focal composition dialog
-            await page.goto(origin + "/settings/appearance");
-            await page.getByTestId("wallpaper-current-adjust-focal-btn")
-                .waitFor();
-            await page.getByTestId("wallpaper-current-adjust-focal-btn")
-                .click();
+            await page.goto(`${origin}/settings/appearance`);
+            const adjustBtn = page.getByTestId(
+                "wallpaper-current-adjust-focal-btn",
+            );
+            await adjustBtn.waitFor();
+            await adjustBtn.click();
             await page.getByTestId("wallpaper-preview-dialog").waitFor();
 
-            // The focal control explains that the home search and plate cover
-            // the middle of the viewport and marks that footprint on the preview.
             const focalHint = page.getByTestId("wallpaper-focal-hint");
             await focalHint.waitFor();
             assert(
@@ -643,25 +549,21 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             );
             await page.getByTestId("wallpaper-cover-band").waitFor();
 
-            // Adjust focal point and save
             const desktop = page.getByTestId("wallpaper-preview-desktop");
             const box = await desktop.boundingBox();
             assert(box);
             await desktop.click({
                 position: { x: box.width * 0.7, y: box.height * 0.4 },
             });
-            const savedResponse = page.waitForResponse(
-                (r) =>
-                    r.request().method() === "PATCH" &&
-                    r.url().endsWith(uploadedSource),
+            const savedResponse = page.waitForResponse((r) =>
+                r.request().method() === "PATCH" &&
+                r.url().endsWith(uploadedSource)
             );
             await page.getByTestId("wallpaper-preview-save-btn").click();
             await savedResponse;
             await page.getByTestId("wallpaper-preview-dialog").waitFor({
                 state: "hidden",
             });
-
-            // Persisted focal point must be saved
             const pres = (await prefs()).wallpaperPresentations[uploadedSource];
             assert(
                 Math.abs(pres.composition.focalX - 0.7) < 0.05,
@@ -669,73 +571,57 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             );
         },
     );
-    await t.step(
-        "capture visual evidence for Main verification",
-        async () => {
-            await page.goto(origin + "/");
-            await page.getByTestId("home-wallpaper-surface").waitFor();
-            const homeProof = `${evidenceDir}/home-wallpaper.png`;
-            await page.screenshot({ path: homeProof });
-            assert(await Deno.stat(homeProof));
 
-            await page.goto(origin + "/settings/appearance");
-            await page.getByTestId("wallpaper-current-preview").waitFor();
-            const settingsProof = `${evidenceDir}/settings-live-preview.png`;
-            await page.screenshot({ path: settingsProof });
-            assert(await Deno.stat(settingsProof));
-        },
-    );
+    await t.step("capture visual evidence for Main verification", async () => {
+        for (
+            const [path, testId, file] of [
+                ["/", "home-wallpaper-surface", "home-wallpaper.png"],
+                [
+                    "/settings/appearance",
+                    "wallpaper-current-preview",
+                    "settings-live-preview.png",
+                ],
+            ] as const
+        ) {
+            await page.goto(origin + path);
+            await page.getByTestId(testId).waitFor();
+            const proof = `${evidenceDir}/${file}`;
+            await page.screenshot({ path: proof });
+            assert(await Deno.stat(proof));
+        }
+    });
     assertEquals(errors, []);
 });
 
 // 1.4.13 (#370 B5): the hover-revealed card menu covers part of the thumbnail,
 // so Escape hides it without moving the pointer or closing settings.
 Deno.test("壁纸卡片悬停菜单可用 Escape 关闭，移开再悬停恢复", async () => {
-    const app = await startProductionApp();
-    const user = await app.seedAskFixtureUser();
-    const browser = await chromium.launch({ args: ["--no-sandbox"] });
-    try {
-        const page = await browser.newPage({
-            viewport: { width: 1440, height: 900 },
-        });
-        await loginAndVisit(page, app.origin, "/settings/appearance", user);
-        const path = `${app.tempDir}/card.png`;
-        const data = await page.evaluate(() => {
-            const canvas = document.createElement("canvas");
-            canvas.width = 640;
-            canvas.height = 360;
-            canvas.getContext("2d")!.fillRect(0, 0, 640, 360);
-            return canvas.toDataURL("image/png").split(",")[1];
-        });
-        await Deno.writeFile(
-            path,
-            Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page } = await harness.newPage({
+        viewport: { width: 1440, height: 900 },
+    });
+    await loginAndVisit(page, harness.origin, "/settings/appearance", user);
+    const path = `${harness.app.tempDir}/card.png`;
+    await writeCanvasPng(page, path, 640, 360);
+    await page.getByTestId("wallpaper-file-input").setInputFiles(path);
+    const card = page.locator(".wallpaper-card").first();
+    await card.scrollIntoViewIfNeeded();
+    const settle = (value: string) =>
+        page.waitForFunction(
+            (expected) =>
+                getComputedStyle(
+                    document.querySelector(".wallpaper-card__menu-trigger")!,
+                ).opacity === expected,
+            value,
         );
-        await page.getByTestId("wallpaper-file-input").setInputFiles(path);
-        const card = page.locator(".wallpaper-card").first();
-        await card.scrollIntoViewIfNeeded();
-        const settle = (value: string) =>
-            page.waitForFunction(
-                (value) =>
-                    getComputedStyle(
-                        document.querySelector(
-                            ".wallpaper-card__menu-trigger",
-                        )!,
-                    ).opacity === value,
-                value,
-            );
 
-        await card.locator(".wallpaper-card__thumbnail").hover();
-        await settle("1");
-        await page.keyboard.press("Escape");
-        await settle("0");
-        assert(await page.locator('[data-window-id="settings"]').isVisible());
-        // Leaving and hovering again brings the button back.
-        await page.mouse.move(0, 0);
-        await card.locator(".wallpaper-card__thumbnail").hover();
-        await settle("1");
-    } finally {
-        await browser.close();
-        await app.close();
-    }
+    await card.locator(".wallpaper-card__thumbnail").hover();
+    await settle("1");
+    await page.keyboard.press("Escape");
+    await settle("0");
+    assert(await page.locator('[data-window-id="settings"]').isVisible());
+    await page.mouse.move(0, 0);
+    await card.locator(".wallpaper-card__thumbnail").hover();
+    await settle("1");
 });

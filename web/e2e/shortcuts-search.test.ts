@@ -1,41 +1,51 @@
 import { assert, assertEquals } from "@std/assert";
-import { chromium } from "./helpers/browser.ts";
-import { createApp } from "../../src/app.ts";
-import { openDatabase } from "../../src/db/database.ts";
-import { migrateDatabase } from "../../src/db/migrate.ts";
-import { AuthService } from "../../src/features/auth/service.ts";
-import { SystemSettingsStore } from "../../src/features/system/settings-store.ts";
-import { WallpaperService } from "../../src/features/wallpaper/service.ts";
-import { WebAppIconService } from "../../src/features/webapp-icons/service.ts";
+import type { Locator, Page, Route } from "playwright";
+import {
+    assertNoHorizontalOverflow,
+    settleAnimations,
+} from "./helpers/browser.ts";
+import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
+import {
+    apiRequest,
+    openE2eHarness,
+    registerUser,
+} from "./helpers/production-app.ts";
+
+const isFocused = (locator: Locator) =>
+    locator.evaluate((el) => document.activeElement === el);
+const blur = (locator: Locator) =>
+    locator.evaluate((el) => (el as HTMLElement).blur());
+const expectExpanded = async (search: Locator, expected: "true" | "false") =>
+    assertEquals(await search.getAttribute("aria-expanded"), expected);
+
+async function assertSearchQuery(
+    page: Page,
+    urlPattern: RegExp,
+    expectedQuery: string,
+) {
+    await page.waitForURL(urlPattern);
+    assertEquals(new URL(page.url()).searchParams.get("q"), expectedQuery);
+}
+
+async function withSuggestionsRoute(
+    page: Page,
+    search: Locator,
+    handler: (route: Route) => Promise<void> | void,
+    run: () => Promise<void>,
+) {
+    await page.route(SUGGESTIONS_ROUTE, handler);
+    try {
+        await run();
+    } finally {
+        await page.unroute(SUGGESTIONS_ROUTE);
+        await search.fill("");
+    }
+}
 
 Deno.test("production search shortcuts respect editable focus and submit command targets", async (t) => {
-    await using cleanup = new AsyncDisposableStack();
-    const files = await Deno.makeTempDir();
-    cleanup.defer(() => Deno.removeSync(files, { recursive: true }));
-    const store = openDatabase(":memory:");
-    cleanup.defer(() => store.close());
-    await migrateDatabase(store);
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
-        (request) => app.fetch(request),
-    );
-    cleanup.defer(() => server.shutdown());
-    const origin = `http://127.0.0.1:${server.addr.port}`;
-    const app = createApp({
-        store,
-        auth: new AuthService({ store, origin }),
-        origin,
-        settings: new SystemSettingsStore(":memory:"),
-        wallpaper: new WallpaperService(`${files}/wallpapers`),
-        icons: new WebAppIconService(`${files}/icons`),
-    });
-    const browser = await chromium.launch({
-        handleSIGTERM: false,
-        headless: true,
-        args: ["--no-sandbox"],
-    });
-    cleanup.defer(() => browser.close());
-    const page = await browser.newPage();
+    await using harness = await openE2eHarness();
+    const { origin } = harness;
+    const { page } = await harness.newPage();
     await page.goto(origin);
     const search = page.locator(".search-form input");
     await search.waitFor();
@@ -43,8 +53,9 @@ Deno.test("production search shortcuts respect editable focus and submit command
     await t.step(
         "web suggestions are limited to six and search has one trailing control",
         async () => {
-            await page.route(
-                /\/api\/search\/suggestions\?/,
+            await withSuggestionsRoute(
+                page,
+                search,
                 (route) =>
                     route.fulfill({
                         contentType: "application/json",
@@ -56,20 +67,17 @@ Deno.test("production search shortcuts respect editable focus and submit command
                             })),
                         }),
                     }),
+                async () => {
+                    await search.fill("bounded query");
+                    await page.getByRole("option").first().waitFor();
+                    assertEquals(await page.getByRole("option").count(), 6);
+                    assertEquals(
+                        await search.getAttribute("placeholder"),
+                        "搜索或输入网址",
+                    );
+                    assertEquals(await page.locator(".search-hint").count(), 0);
+                },
             );
-            try {
-                await search.fill("bounded query");
-                await page.getByRole("option").first().waitFor();
-                assertEquals(await page.getByRole("option").count(), 6);
-                assertEquals(
-                    await search.getAttribute("placeholder"),
-                    "搜索或输入网址",
-                );
-                assertEquals(await page.locator(".search-hint").count(), 0);
-            } finally {
-                await page.unroute(/\/api\/search\/suggestions\?/);
-                await search.fill("");
-            }
         },
     );
 
@@ -86,10 +94,9 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 ]
             ) {
                 await page.evaluate((kind) => {
+                    const composite = kind === "editable" || kind === "textbox";
                     const node = document.createElement(
-                        kind === "editable" || kind === "textbox"
-                            ? "div"
-                            : kind,
+                        composite ? "div" : kind,
                     );
                     node.id = "shortcut-fixture";
                     node.tabIndex = 0;
@@ -97,7 +104,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     if (kind === "textbox") {
                         node.setAttribute("role", "textbox");
                     }
-                    if (kind === "editable" || kind === "textbox") {
+                    if (composite) {
                         const child = document.createElement("span");
                         child.tabIndex = 0;
                         node.append(child);
@@ -122,24 +129,19 @@ Deno.test("production search shortcuts respect editable focus and submit command
             }
         },
     );
+
     await t.step(
         "plain global bindings focus search but extra modifiers do not",
         async () => {
-            await search.evaluate((element) => (element as HTMLElement).blur());
+            await blur(search);
             await page.keyboard.press("/");
-            assert(
-                await search.evaluate((element) =>
-                    document.activeElement === element
-                ),
-            );
+            assert(await isFocused(search));
+            const palette = page.getByRole("dialog", {
+                name: "全局快速启动器",
+            });
             for (const key of ["Control+k", "Meta+k"]) {
-                await search.evaluate((element) =>
-                    (element as HTMLElement).blur()
-                );
+                await blur(search);
                 await page.keyboard.press(key);
-                const palette = page.getByRole("dialog", {
-                    name: "全局快速启动器",
-                });
                 await palette.waitFor({ state: "visible" });
                 await page.keyboard.press("Escape");
                 await palette.waitFor({ state: "detached" });
@@ -151,20 +153,13 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     requestAnimationFrame(() => requestAnimationFrame(resolve))
                 )
             );
-            await search.evaluate((element) => (element as HTMLElement).blur());
+            await blur(search);
             await page.keyboard.press("Control+Shift+k");
-            assert(
-                await search.evaluate((element) =>
-                    document.activeElement !== element
-                ),
-            );
-            assertEquals(
-                await page.getByRole("dialog", { name: "全局快速启动器" })
-                    .count(),
-                0,
-            );
+            assert(!(await isFocused(search)));
+            assertEquals(await palette.count(), 0);
         },
     );
+
     await t.step(
         "combobox keeps focus, skips options on Tab and exposes online failure",
         async () => {
@@ -172,29 +167,27 @@ Deno.test("production search shortcuts respect editable focus and submit command
             const options = page.getByRole("option");
             await options.first().waitFor();
             assertEquals(await search.getAttribute("role"), "combobox");
-            assertEquals(await search.getAttribute("aria-expanded"), "true");
+            await expectExpanded(search, "true");
             await search.press("ArrowDown");
             assertEquals(
                 await search.getAttribute("aria-activedescendant"),
                 await options.first().getAttribute("id"),
             );
-            assert(
-                await search.evaluate((el) => document.activeElement === el),
-            );
+            assert(await isFocused(search));
             await search.press("Escape");
-            assertEquals(await search.getAttribute("aria-expanded"), "false");
-            assert(
-                await search.evaluate((el) => document.activeElement === el),
-            );
+            await expectExpanded(search, "false");
+            assert(await isFocused(search));
             await search.fill("/b");
             await options.first().waitFor();
             await search.press("Tab");
             assert(
-                await page.getByRole("button", { name: "搜索", exact: true })
-                    .evaluate((el) => document.activeElement === el),
+                await isFocused(
+                    page.getByRole("button", { name: "搜索", exact: true }),
+                ),
             );
-            await page.route(
-                /\/api\/search\/suggestions\?/,
+            await withSuggestionsRoute(
+                page,
+                search,
                 (route) =>
                     route.fulfill({
                         status: 503,
@@ -204,27 +197,22 @@ Deno.test("production search shortcuts respect editable focus and submit command
                             message: "private upstream detail",
                         }),
                     }),
+                async () => {
+                    await search.fill("unavailable unique query");
+                    await page.getByText("在线联想暂不可用", { exact: true })
+                        .waitFor();
+                    assertEquals(await options.count(), 0);
+                    assertEquals(
+                        await page.getByText("private upstream detail").count(),
+                        0,
+                    );
+                    await search.press("Escape");
+                    await expectExpanded(search, "false");
+                },
             );
-            try {
-                await search.fill("unavailable unique query");
-                await page.getByText("在线联想暂不可用", { exact: true })
-                    .waitFor();
-                assertEquals(await options.count(), 0);
-                assertEquals(
-                    await page.getByText("private upstream detail").count(),
-                    0,
-                );
-                await search.press("Escape");
-                assertEquals(
-                    await search.getAttribute("aria-expanded"),
-                    "false",
-                );
-            } finally {
-                await page.unroute(/\/api\/search\/suggestions\?/);
-                await search.fill("");
-            }
         },
     );
+
     await t.step(
         "IME candidate keys and submit do not select commands, then normal Enter works",
         async () => {
@@ -236,28 +224,34 @@ Deno.test("production search shortcuts respect editable focus and submit command
 
             const engine = page.locator(".search-engine");
             const initialEngine = await engine.getAttribute("aria-label");
-            await search.evaluate((element) => {
-                element.dispatchEvent(
-                    new CompositionEvent("compositionstart", {
-                        bubbles: true,
-                    }),
-                );
-            });
+            const dispatchImeKey = (
+                key: string,
+                extra: {
+                    isComposing?: boolean;
+                    keyCode?: number;
+                    which?: number;
+                } = { isComposing: true },
+            ) => search.evaluate(
+                (el, { key, extra }) =>
+                    el.dispatchEvent(
+                        new KeyboardEvent("keydown", {
+                            key,
+                            bubbles: true,
+                            cancelable: true,
+                            ...extra,
+                        }),
+                    ),
+                { key, extra },
+            );
+
+            await search.evaluate((el) =>
+                el.dispatchEvent(
+                    new CompositionEvent("compositionstart", { bubbles: true }),
+                )
+            );
             for (const key of ["ArrowUp", "ArrowDown"]) {
-                const candidateKeyWasNotCancelled = await search.evaluate(
-                    (element, key) =>
-                        element.dispatchEvent(
-                            new KeyboardEvent("keydown", {
-                                key,
-                                bubbles: true,
-                                cancelable: true,
-                                isComposing: true,
-                            }),
-                        ),
-                    key,
-                );
                 assert(
-                    candidateKeyWasNotCancelled,
+                    await dispatchImeKey(key),
                     `${key} remains available to the IME candidate UI`,
                 );
                 assertEquals(
@@ -268,16 +262,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 );
             }
 
-            await search.evaluate((element) => {
-                element.dispatchEvent(
-                    new KeyboardEvent("keydown", {
-                        key: "Enter",
-                        bubbles: true,
-                        cancelable: true,
-                        isComposing: true,
-                    }),
-                );
-            });
+            await dispatchImeKey("Enter");
             await page.getByRole("button", { name: "搜索", exact: true })
                 .click();
             assertEquals(await search.inputValue(), "/g");
@@ -286,23 +271,15 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 initialEngine,
             );
 
-            await search.evaluate((element) => {
-                element.dispatchEvent(
+            await search.evaluate((el) =>
+                el.dispatchEvent(
                     new CompositionEvent("compositionend", {
                         bubbles: true,
                         data: "g",
                     }),
-                );
-                element.dispatchEvent(
-                    new KeyboardEvent("keydown", {
-                        key: "Enter",
-                        keyCode: 229,
-                        which: 229,
-                        bubbles: true,
-                        cancelable: true,
-                    }),
-                );
-            });
+                )
+            );
+            await dispatchImeKey("Enter", { keyCode: 229, which: 229 });
             assertEquals(await search.inputValue(), "/g");
             assertEquals(
                 await engine.getAttribute("aria-label"),
@@ -315,60 +292,60 @@ Deno.test("production search shortcuts respect editable focus and submit command
             assertEquals(await search.inputValue(), "/g ");
         },
     );
+
     await t.step(
         "late suggestions do not reopen the listbox after search loses focus",
         async () => {
             const gate = Promise.withResolvers<void>();
-            await page.route(/\/api\/search\/suggestions\?/, async (route) => {
-                await gate.promise;
-                await route.fulfill({
-                    status: 200,
-                    contentType: "application/json",
-                    body: JSON.stringify({
-                        status: true,
-                        data: [
-                            {
-                                text: "late popup regression check",
-                                source: "engine",
-                                engine: "google",
-                            },
-                        ],
-                    }),
-                });
-            });
             try {
-                const requested = page.waitForRequest(
-                    /\/api\/search\/suggestions\?/,
-                );
-                await search.fill("late popup regression");
-                await requested;
-                await search.evaluate((element) =>
-                    (element as HTMLElement).blur()
-                );
-                const completed = page.waitForResponse(
-                    /\/api\/search\/suggestions\?/,
-                );
-                gate.resolve();
-                await (await completed).finished();
-                assert(
-                    await search.evaluate((element) =>
-                        document.activeElement !== element
-                    ),
-                );
-                // Wait past the production debounce/propagation window so a
-                // fixed component has time to wrongly reopen the listbox.
-                await page.waitForTimeout(240);
-                assertEquals(
-                    await page.getByRole("listbox", { name: "搜索建议" })
-                        .isVisible(),
-                    false,
+                await withSuggestionsRoute(
+                    page,
+                    search,
+                    async (route) => {
+                        await gate.promise;
+                        await route.fulfill({
+                            status: 200,
+                            contentType: "application/json",
+                            body: JSON.stringify({
+                                status: true,
+                                data: [{
+                                    text: "late popup regression check",
+                                    source: "engine",
+                                    engine: "google",
+                                }],
+                            }),
+                        });
+                    },
+                    async () => {
+                        const requested = page.waitForRequest(
+                            SUGGESTIONS_ROUTE,
+                        );
+                        await search.fill("late popup regression");
+                        await requested;
+                        await blur(search);
+                        const completed = page.waitForResponse(
+                            SUGGESTIONS_ROUTE,
+                        );
+                        gate.resolve();
+                        await (await completed).finished();
+                        assert(!(await isFocused(search)));
+                        // Wait past the production debounce/propagation window so a
+                        // fixed component has time to wrongly reopen the listbox.
+                        await page.waitForTimeout(240);
+                        assertEquals(
+                            await page.getByRole("listbox", {
+                                name: "搜索建议",
+                            }).isVisible(),
+                            false,
+                        );
+                    },
                 );
             } finally {
                 gate.resolve();
-                await page.unroute(/\/api\/search\/suggestions\?/);
             }
         },
     );
+
     await t.step(
         "engine prefixes fill their command and run with a query; /ai is plain text without a usable model",
         async () => {
@@ -387,28 +364,26 @@ Deno.test("production search shortcuts respect editable focus and submit command
             // Without a usable model /ai is not an AI route: a literal web search.
             await search.fill("/ai guest question");
             await search.press("Enter");
-            await page.waitForURL(/bing\.com\/search/);
-            assertEquals(
-                new URL(page.url()).searchParams.get("q"),
+            await assertSearchQuery(
+                page,
+                /bing\.com\/search/,
                 "/ai guest question",
             );
-            await page.goto(origin + "/register");
-            await page.locator("#auth-username").fill("shortcut_search");
-            await page.locator("#auth-display-name").fill("Shortcut Search");
-            await page.locator("#auth-password").fill(
-                "Shortcut-test-password-103",
-            );
-            await page.locator("form button[type=submit]").click();
-            await page.waitForURL(origin + "/");
+            await registerUser(page, origin, {
+                username: "shortcut_search",
+                displayName: "Shortcut Search",
+                password: "Shortcut-test-password-103",
+            });
             await search.fill("/ai signed in question");
             await search.press("Enter");
-            await page.waitForURL(/bing\.com\/search/);
-            assertEquals(
-                new URL(page.url()).searchParams.get("q"),
+            await assertSearchQuery(
+                page,
+                /bing\.com\/search/,
                 "/ai signed in question",
             );
         },
     );
+
     await t.step(
         "mod Enter opens the stripped engine query in a new tab",
         async () => {
@@ -422,15 +397,16 @@ Deno.test("production search shortcuts respect editable focus and submit command
             const popupPromise = page.waitForEvent("popup");
             await search.press("Control+Enter");
             const popup = await popupPromise;
-            await popup.waitForURL(/google\.com\/search/);
-            assertEquals(
-                new URL(popup.url()).searchParams.get("q"),
+            await assertSearchQuery(
+                popup,
+                /google\.com\/search/,
                 "shortcut smoke",
             );
             assertEquals(new URL(page.url()).origin, origin);
             await popup.close();
         },
     );
+
     await t.step(
         "app matches use their own icon and remain separated from web suggestions",
         async () => {
@@ -450,42 +426,26 @@ Deno.test("production search shortcuts respect editable focus and submit command
             );
             assert(uploaded.ok(), await uploaded.text());
             const { data: icon } = await uploaded.json();
-            const response = await page.request.post(origin + "/api/webapps", {
-                headers: { Origin: origin },
-                data: {
-                    name: "Figma",
-                    url: "https://figma.example.test",
-                    iconAssetId: icon.id,
-                    iconSource: "upload",
-                    isHomeFixed: true,
-                },
+            await apiRequest(page, "/api/webapps", "POST", {
+                name: "Figma",
+                url: "https://figma.example.test",
+                iconAssetId: icon.id,
+                iconSource: "upload",
+                isHomeFixed: true,
             });
-            assert(response.ok(), await response.text());
-            await page.request.patch(origin + "/api/preferences", {
-                headers: { Origin: origin },
-                data: { showHomeApps: true },
+            await apiRequest(page, "/api/preferences", "PATCH", {
+                showHomeApps: true,
             });
-            await page.route(
-                /\/api\/search\/suggestions\?/,
-                (route) =>
-                    route.fulfill({
-                        contentType: "application/json",
-                        body: JSON.stringify({
-                            status: true,
-                            data: [{
-                                text: "Figma tutorial",
-                                source: "engine",
-                            }],
-                        }),
-                    }),
-            );
+            await mockWebSearch(page, {
+                suggestions: [{ text: "Figma tutorial", source: "engine" }],
+                mockBing: false,
+            });
             try {
                 await page.reload();
                 await page.getByRole("button", {
                     name: "打开 Figma",
                     exact: true,
-                })
-                    .waitFor();
+                }).waitFor();
                 await search.fill("Figma");
                 const options = page.getByRole("option");
                 await options.nth(1).waitFor();
@@ -495,8 +455,8 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 );
                 assertEquals(
                     await page.getByRole("group", { name: "网页" }).evaluate((
-                        element,
-                    ) => getComputedStyle(element).borderTopStyle),
+                        el,
+                    ) => getComputedStyle(el).borderTopStyle),
                     "solid",
                 );
                 await search.press("ArrowDown");
@@ -506,64 +466,48 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     await options.nth(1).getAttribute("id"),
                 );
             } finally {
-                await page.unroute(/\/api\/search\/suggestions\?/);
+                await page.unroute(SUGGESTIONS_ROUTE);
                 await search.fill("");
             }
         },
     );
+
     await t.step(
         "touch search targets stay usable inside the search frame",
         async () => {
-            const touch = await browser.newContext({
-                hasTouch: true,
-                viewport: { width: 390, height: 844 },
-            });
-            try {
-                const mobile = await touch.newPage();
-                await mobile.goto(origin);
-                await mobile.getByRole("combobox").fill("/g");
-                await mobile.getByRole("option").first().waitFor();
-                // Focus raises the phone search box; measure once it settled.
-                await mobile.locator(".hero").evaluate((hero) =>
-                    Promise.all(
-                        hero.getAnimations().map((animation) =>
-                            animation.finished
-                        ),
-                    )
-                );
-                const frame = await mobile.locator(".search-frame")
-                    .boundingBox();
-                assert(frame);
-                for (
-                    const target of [
-                        mobile.locator(".search-engine"),
-                        mobile.getByRole("button", {
-                            name: "搜索",
-                            exact: true,
-                        }),
-                        mobile.getByRole("option").first(),
-                    ]
-                ) {
-                    const box = await target.boundingBox();
-                    assert(box && box.width >= 44 && box.height >= 44);
-                }
-                const submit = await mobile.getByRole("button", {
-                    name: "搜索",
-                    exact: true,
-                }).boundingBox();
-                assert(
-                    submit && submit.y >= frame.y &&
-                        submit.y + submit.height <= frame.y + frame.height,
-                );
-                assertEquals(
-                    await mobile.evaluate(() =>
-                        document.documentElement.scrollWidth > innerWidth
-                    ),
-                    false,
-                );
-            } finally {
-                await touch.close();
-            }
+            await harness.withPage(
+                { hasTouch: true, viewport: { width: 390, height: 844 } },
+                async (mobile) => {
+                    await mobile.goto(origin);
+                    await mobile.getByRole("combobox").fill("/g");
+                    await mobile.getByRole("option").first().waitFor();
+                    // Focus raises the phone search box; measure once it settled.
+                    await settleAnimations(mobile, ".hero");
+                    const frame = await mobile.locator(".search-frame")
+                        .boundingBox();
+                    assert(frame);
+                    const submitBtn = mobile.getByRole("button", {
+                        name: "搜索",
+                        exact: true,
+                    });
+                    for (
+                        const target of [
+                            mobile.locator(".search-engine"),
+                            submitBtn,
+                            mobile.getByRole("option").first(),
+                        ]
+                    ) {
+                        const box = await target.boundingBox();
+                        assert(box && box.width >= 44 && box.height >= 44);
+                    }
+                    const submit = await submitBtn.boundingBox();
+                    assert(
+                        submit && submit.y >= frame.y &&
+                            submit.y + submit.height <= frame.y + frame.height,
+                    );
+                    await assertNoHorizontalOverflow(mobile, "touch search");
+                },
+            );
         },
     );
 });
