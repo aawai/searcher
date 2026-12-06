@@ -1,15 +1,11 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { ShieldCheck, SlidersHorizontal } from "lucide-react";
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "../components/ui/alert-dialog.tsx";
+    type FormEvent,
+    type ReactNode,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
+import { ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group.tsx";
@@ -34,6 +30,12 @@ import type { SystemSettingsDto } from "./AdminOverview.tsx";
 import { normalizeTheme } from "@shared/contracts.ts";
 import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { AdminPanelHeader } from "./AdminShell.tsx";
+import { ConfirmAlertDialog, useAutoClear } from "./shared-ui.tsx";
+import {
+    AdminOpsCard,
+    AdminOpsRow,
+    AdminPill,
+} from "../features/admin/admin-shared.tsx";
 import {
     DESTRUCTIVE_ACTION_KEY,
     useNavigationGuard,
@@ -82,26 +84,75 @@ export function AdminSystemSettings() {
     const [error, setError] = useState("");
     const [savedAt, setSavedAt] = useState<number | null>(null);
 
-    const registrationChanged = savedSettings !== null &&
-        settings.allowRegistration !== savedSettings.allowRegistration;
-    const retentionChanged = savedSettings !== null &&
-        retentionInput.trim() !== String(savedSettings.auditRetentionDays);
-    const engineChanged = savedSettings !== null &&
-        settings.defaultEngine !== savedSettings.defaultEngine;
-    const themeChanged = savedSettings !== null &&
-        settings.defaultTheme !== savedSettings.defaultTheme;
-    const targetChanged = savedSettings !== null &&
-        settings.defaultSearchTarget !== savedSettings.defaultSearchTarget;
-
-    const changedCount = [
-        registrationChanged,
-        retentionChanged,
-        engineChanged,
-        themeChanged,
-        targetChanged,
-    ].filter(Boolean).length;
-    const isDirty = changedCount > 0;
     const parsedRetention = parseRetentionDays(retentionInput);
+    const retentionSummary = parsedRetention !== null
+        ? `${parsedRetention} 天`
+        : retentionInput.trim()
+        ? `${retentionInput.trim()} 天（无效）`
+        : "未填写";
+
+    const summaryItems: {
+        label: string;
+        changed: boolean;
+        value: ReactNode;
+        tone?: "danger";
+    }[] = [
+        {
+            label: "访客注册",
+            changed: savedSettings !== null &&
+                settings.allowRegistration !== savedSettings.allowRegistration,
+            value: (
+                <AdminPill
+                    tone={settings.allowRegistration ? "success" : "neutral"}
+                    dot
+                >
+                    <span>
+                        {settings.allowRegistration
+                            ? "开放注册"
+                            : "仅管理员创建"}
+                    </span>
+                </AdminPill>
+            ),
+        },
+        {
+            label: "审计保留",
+            changed: savedSettings !== null &&
+                retentionInput.trim() !==
+                    String(savedSettings.auditRetentionDays),
+            value: retentionSummary,
+            tone: parsedRetention === null ? "danger" : undefined,
+        },
+        {
+            label: "默认搜索引擎",
+            changed: savedSettings !== null &&
+                settings.defaultEngine !== savedSettings.defaultEngine,
+            value: DEFAULT_ENGINE_LABELS[settings.defaultEngine],
+        },
+        {
+            label: "默认主题",
+            changed: savedSettings !== null &&
+                settings.defaultTheme !== savedSettings.defaultTheme,
+            value: THEME_LABELS[settings.defaultTheme],
+        },
+        {
+            label: "搜索打开方式",
+            changed: savedSettings !== null &&
+                settings.defaultSearchTarget !==
+                    savedSettings.defaultSearchTarget,
+            value: settings.defaultSearchTarget === "new"
+                ? "新标签页"
+                : "当前标签页",
+        },
+    ];
+    const changedCount = summaryItems.filter((item) => item.changed).length;
+    const isDirty = changedCount > 0;
+
+    function patchSetting<K extends keyof SystemSettingsDto>(
+        key: K,
+        value: SystemSettingsDto[K],
+    ) {
+        setSettings((prev) => ({ ...prev, [key]: value }));
+    }
 
     const blocked = useNavigationGuard({
         blocks: (intent) => {
@@ -113,11 +164,7 @@ export function AdminSystemSettings() {
         warnOnUnload: () => isDirty,
     });
 
-    useEffect(() => {
-        if (savedAt === null) return;
-        const timer = setTimeout(() => setSavedAt(null), SAVED_NOTICE_MS);
-        return () => clearTimeout(timer);
-    }, [savedAt]);
+    useAutoClear(savedAt !== null, () => setSavedAt(null), SAVED_NOTICE_MS);
 
     function applySettings(next: SystemSettingsDto) {
         setSettings(next);
@@ -146,9 +193,7 @@ export function AdminSystemSettings() {
     }, []);
 
     function handleDiscard() {
-        if (savedSettings) {
-            applySettings(savedSettings);
-        }
+        if (savedSettings) applySettings(savedSettings);
         setError("");
     }
 
@@ -206,12 +251,6 @@ export function AdminSystemSettings() {
         );
     }
 
-    const retentionSummary = parsedRetention !== null
-        ? `${parsedRetention} 天`
-        : retentionInput.trim()
-        ? `${retentionInput.trim()} 天（无效）`
-        : "未填写";
-
     return (
         <form
             onSubmit={handleSubmit}
@@ -222,17 +261,9 @@ export function AdminSystemSettings() {
                 title="设置"
                 actions={isDirty
                     ? (
-                        <span
-                            className="admin-pill"
-                            data-tone="warning"
-                            role="status"
-                        >
-                            <span
-                                className="admin-pill-dot"
-                                aria-hidden="true"
-                            />
+                        <AdminPill tone="warning" dot role="status">
                             <span>有未保存更改</span>
-                        </span>
+                        </AdminPill>
                     )
                     : undefined}
             />
@@ -253,43 +284,18 @@ export function AdminSystemSettings() {
 
             <div className="admin-settings-layout">
                 <div className="admin-settings-main">
-                    <section
-                        className="admin-surface admin-ops-card"
-                        aria-labelledby="admin-settings-security-heading"
+                    <AdminOpsCard
+                        headingId="admin-settings-security-heading"
+                        title="访问与安全策略"
+                        icon={<ShieldCheck size="1.05em" />}
+                        iconTone="accent"
                     >
-                        <header className="admin-ops-card-head">
-                            <div className="admin-ops-card-head-main">
-                                <span
-                                    className="admin-ops-icon-chip"
-                                    data-tone="accent"
-                                    aria-hidden="true"
-                                >
-                                    <ShieldCheck size="1.05em" />
-                                </span>
-                                <div className="admin-ops-card-titles">
-                                    <h3
-                                        id="admin-settings-security-heading"
-                                        className="admin-ops-card-title"
-                                    >
-                                        访问与安全策略
-                                    </h3>
-                                </div>
-                            </div>
-                        </header>
-
                         <div className="admin-ops-card-body">
-                            <div className="admin-ops-row">
-                                <div className="admin-ops-row-label">
-                                    <label
-                                        htmlFor="allowRegistration"
-                                        className="admin-ops-row-title"
-                                    >
-                                        允许访客注册
-                                    </label>
-                                    <span className="admin-ops-row-desc">
-                                        关闭后仅管理员可创建账户
-                                    </span>
-                                </div>
+                            <AdminOpsRow
+                                title="允许访客注册"
+                                labelFor="allowRegistration"
+                                description="关闭后仅管理员可创建账户"
+                            >
                                 <div className="admin-ops-row-control">
                                     <Switch
                                         id="allowRegistration"
@@ -297,27 +303,20 @@ export function AdminSystemSettings() {
                                         checked={settings.allowRegistration}
                                         disabled={saving}
                                         onCheckedChange={(checked) =>
-                                            setSettings((prev) => ({
-                                                ...prev,
-                                                allowRegistration: checked,
-                                            }))}
+                                            patchSetting(
+                                                "allowRegistration",
+                                                checked,
+                                            )}
                                     />
                                 </div>
-                            </div>
+                            </AdminOpsRow>
 
-                            <div className="admin-ops-row admin-ops-row--vertical">
-                                <div className="admin-ops-row-label">
-                                    <label
-                                        htmlFor="auditRetentionDays"
-                                        className="admin-ops-row-title"
-                                    >
-                                        审计日志保留期限
-                                    </label>
-                                    <span className="admin-ops-row-desc">
-                                        超期记录将在保存后自动清理
-                                    </span>
-                                </div>
-
+                            <AdminOpsRow
+                                title="审计日志保留期限"
+                                labelFor="auditRetentionDays"
+                                description="超期记录将在保存后自动清理"
+                                vertical
+                            >
                                 <div className="admin-ops-retention-stack">
                                     <div className="admin-ops-retention-controls">
                                         <div className="admin-ops-retention-field">
@@ -398,41 +397,18 @@ export function AdminSystemSettings() {
                                             </div>
                                         )}
                                 </div>
-                            </div>
+                            </AdminOpsRow>
                         </div>
-                    </section>
+                    </AdminOpsCard>
 
-                    <section
-                        className="admin-surface admin-ops-card"
-                        aria-labelledby="admin-settings-defaults-heading"
+                    <AdminOpsCard
+                        headingId="admin-settings-defaults-heading"
+                        title="新账户与访客默认值"
+                        icon={<SlidersHorizontal size="1.05em" />}
+                        iconTone="neutral"
                     >
-                        <header className="admin-ops-card-head">
-                            <div className="admin-ops-card-head-main">
-                                <span
-                                    className="admin-ops-icon-chip"
-                                    data-tone="neutral"
-                                    aria-hidden="true"
-                                >
-                                    <SlidersHorizontal size="1.05em" />
-                                </span>
-                                <div className="admin-ops-card-titles">
-                                    <h3
-                                        id="admin-settings-defaults-heading"
-                                        className="admin-ops-card-title"
-                                    >
-                                        新账户与访客默认值
-                                    </h3>
-                                </div>
-                            </div>
-                        </header>
-
                         <div className="admin-ops-card-body">
-                            <div className="admin-ops-row">
-                                <div className="admin-ops-row-label">
-                                    <span className="admin-ops-row-title">
-                                        默认搜索引擎
-                                    </span>
-                                </div>
+                            <AdminOpsRow title="默认搜索引擎">
                                 <div className="admin-ops-row-control">
                                     <Select
                                         items={DEFAULT_ENGINE_ITEMS}
@@ -440,13 +416,12 @@ export function AdminSystemSettings() {
                                         disabled={saving}
                                         onValueChange={(next) => {
                                             if (next !== null) {
-                                                setSettings((prev) => ({
-                                                    ...prev,
-                                                    defaultEngine:
-                                                        next as SystemSettingsDto[
-                                                            "defaultEngine"
-                                                        ],
-                                                }));
+                                                patchSetting(
+                                                    "defaultEngine",
+                                                    next as SystemSettingsDto[
+                                                        "defaultEngine"
+                                                    ],
+                                                );
                                             }
                                         }}
                                     >
@@ -468,35 +443,23 @@ export function AdminSystemSettings() {
                                         </SelectContent>
                                     </Select>
                                 </div>
-                            </div>
+                            </AdminOpsRow>
 
-                            <div className="admin-ops-row admin-ops-row--vertical">
-                                <div className="admin-ops-row-label">
-                                    <span className="admin-ops-row-title">
-                                        默认界面主题
-                                    </span>
-                                </div>
+                            <AdminOpsRow title="默认界面主题" vertical>
                                 <div className="admin-ops-row-control">
                                     <ThemeChoices
                                         value={settings.defaultTheme}
                                         label="默认界面主题"
                                         onValueChange={(next) =>
-                                            setSettings((prev) => ({
-                                                ...prev,
-                                                defaultTheme: normalizeTheme(
-                                                    next,
-                                                ),
-                                            }))}
+                                            patchSetting(
+                                                "defaultTheme",
+                                                normalizeTheme(next),
+                                            )}
                                     />
                                 </div>
-                            </div>
+                            </AdminOpsRow>
 
-                            <div className="admin-ops-row">
-                                <div className="admin-ops-row-label">
-                                    <span className="admin-ops-row-title">
-                                        搜索打开方式
-                                    </span>
-                                </div>
+                            <AdminOpsRow title="搜索打开方式">
                                 <div className="admin-ops-row-control">
                                     <RadioGroup
                                         variant="segmented"
@@ -504,13 +467,12 @@ export function AdminSystemSettings() {
                                         disabled={saving}
                                         value={settings.defaultSearchTarget}
                                         onValueChange={(next) =>
-                                            setSettings((prev) => ({
-                                                ...prev,
-                                                defaultSearchTarget:
-                                                    next as SystemSettingsDto[
-                                                        "defaultSearchTarget"
-                                                    ],
-                                            }))}
+                                            patchSetting(
+                                                "defaultSearchTarget",
+                                                next as SystemSettingsDto[
+                                                    "defaultSearchTarget"
+                                                ],
+                                            )}
                                     >
                                         <RadioGroupItem value="same">
                                             当前标签页
@@ -520,13 +482,13 @@ export function AdminSystemSettings() {
                                         </RadioGroupItem>
                                     </RadioGroup>
                                 </div>
-                            </div>
+                            </AdminOpsRow>
                         </div>
 
                         <footer className="admin-ops-card-foot">
                             仅作用于新账户与未登录访客。
                         </footer>
-                    </section>
+                    </AdminOpsCard>
 
                     {isDirty && (
                         <div
@@ -577,156 +539,46 @@ export function AdminSystemSettings() {
                                 策略生效摘要
                             </h3>
                         </div>
-                        <span
-                            className="admin-pill"
-                            data-tone={isDirty ? "accent" : "neutral"}
-                        >
+                        <AdminPill tone={isDirty ? "accent" : "neutral"}>
                             {isDirty ? `${changedCount} 项变更` : "已生效"}
-                        </span>
+                        </AdminPill>
                     </header>
 
                     <dl className="admin-ops-summary-list">
-                        <div
-                            className="admin-ops-summary-item"
-                            data-changed={registrationChanged || undefined}
-                        >
-                            <dt>
-                                {registrationChanged && (
-                                    <span
-                                        className="admin-ops-changed-dot"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>访客注册</span>
-                            </dt>
-                            <dd>
-                                <span
-                                    className="admin-pill"
-                                    data-tone={settings.allowRegistration
-                                        ? "success"
-                                        : "neutral"}
-                                >
-                                    <span
-                                        className="admin-pill-dot"
-                                        aria-hidden="true"
-                                    />
-                                    <span>
-                                        {settings.allowRegistration
-                                            ? "开放注册"
-                                            : "仅管理员创建"}
-                                    </span>
-                                </span>
-                            </dd>
-                        </div>
-
-                        <div
-                            className="admin-ops-summary-item"
-                            data-changed={retentionChanged || undefined}
-                        >
-                            <dt>
-                                {retentionChanged && (
-                                    <span
-                                        className="admin-ops-changed-dot"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>审计保留</span>
-                            </dt>
-                            <dd
-                                data-tone={parsedRetention === null
-                                    ? "danger"
-                                    : undefined}
+                        {summaryItems.map(({ label, changed, value, tone }) => (
+                            <div
+                                key={label}
+                                className="admin-ops-summary-item"
+                                data-changed={changed || undefined}
                             >
-                                {retentionSummary}
-                            </dd>
-                        </div>
-
-                        <div
-                            className="admin-ops-summary-item"
-                            data-changed={engineChanged || undefined}
-                        >
-                            <dt>
-                                {engineChanged && (
-                                    <span
-                                        className="admin-ops-changed-dot"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>默认搜索引擎</span>
-                            </dt>
-                            <dd>
-                                {DEFAULT_ENGINE_LABELS[settings.defaultEngine]}
-                            </dd>
-                        </div>
-
-                        <div
-                            className="admin-ops-summary-item"
-                            data-changed={themeChanged || undefined}
-                        >
-                            <dt>
-                                {themeChanged && (
-                                    <span
-                                        className="admin-ops-changed-dot"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>默认主题</span>
-                            </dt>
-                            <dd>{THEME_LABELS[settings.defaultTheme]}</dd>
-                        </div>
-
-                        <div
-                            className="admin-ops-summary-item"
-                            data-changed={targetChanged || undefined}
-                        >
-                            <dt>
-                                {targetChanged && (
-                                    <span
-                                        className="admin-ops-changed-dot"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>搜索打开方式</span>
-                            </dt>
-                            <dd>
-                                {settings.defaultSearchTarget === "new"
-                                    ? "新标签页"
-                                    : "当前标签页"}
-                            </dd>
-                        </div>
+                                <dt>
+                                    {changed && (
+                                        <span
+                                            className="admin-ops-changed-dot"
+                                            aria-hidden="true"
+                                        />
+                                    )}
+                                    <span>{label}</span>
+                                </dt>
+                                <dd data-tone={tone}>{value}</dd>
+                            </div>
+                        ))}
                     </dl>
                 </aside>
             </div>
 
-            <AlertDialog
+            <ConfirmAlertDialog
                 open={blocked !== null}
                 onOpenChange={(open) => {
                     if (!open) blocked?.reset();
                 }}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            放弃未保存的设置更改？
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            当前有 {changedCount}{" "}
-                            项系统设置修改尚未保存，离开后这些更改将会丢失。
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>继续编辑</AlertDialogCancel>
-                        <AlertDialogAction
-                            type="button"
-                            variant="destructive"
-                            data-agent-confirm="放弃未保存的系统设置修改并离开"
-                            onClick={() => blocked?.proceed()}
-                        >
-                            放弃并离开
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+                title="放弃未保存的设置更改？"
+                description={`当前有 ${changedCount} 项系统设置修改尚未保存，离开后这些更改将会丢失。`}
+                cancelLabel="继续编辑"
+                confirmLabel="放弃并离开"
+                agentConfirm="放弃未保存的系统设置修改并离开"
+                onConfirm={() => blocked?.proceed()}
+            />
         </form>
     );
 }

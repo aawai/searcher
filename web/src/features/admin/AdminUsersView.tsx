@@ -1,10 +1,8 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
     Eye,
     Lock,
     MoreHorizontal,
-    RefreshCw,
-    Shield,
     Trash2,
     UserCheck,
     UserPlus,
@@ -12,12 +10,10 @@ import {
 } from "lucide-react";
 import type { AdminUserDto } from "@shared/contracts.ts";
 import { AdminPanelHeader } from "../../app/AdminShell.tsx";
-import { errorMessage, useAppState } from "../../app/state.tsx";
+import { errorMessage } from "../../app/state.tsx";
 import { api, json } from "../../lib/api.ts";
 import { UserAvatar } from "../../components/searcher/UserAvatar.tsx";
 import {
-    EmptyState,
-    LoadingState,
     ManagementTable,
     Pagination,
     SearchField,
@@ -50,86 +46,70 @@ import {
     ResetPasswordDialog,
     UserDetailDialog,
 } from "./AdminUserDialogs.tsx";
+import {
+    AdminListStateCard,
+    AdminPill,
+    AdminRefreshButton,
+    formatAdminTime,
+    usePaginatedAdminList,
+    UserRolePill,
+    UserStatusPills,
+} from "./admin-shared.tsx";
 import "./admin-users-audit.css";
 
 const USERS_PAGE_SIZE = 20;
 
 type UserFilter = "all" | "admin" | "disabled";
+type UserModalKind = "inspect" | "reset" | "delete" | "disable";
 
-interface UserListResponse {
-    items: AdminUserDto[];
-    page: number;
-    total: number;
-}
+const USER_FILTER_OPTIONS: readonly { value: UserFilter; label: string }[] = [
+    { value: "all", label: "全部" },
+    { value: "admin", label: "管理员" },
+    { value: "disabled", label: "已禁用" },
+];
 
-function formatCompactTime(timestamp: number): string {
-    if (!timestamp) return "—";
-    return new Date(timestamp).toLocaleString("zh-CN", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-    });
-}
-
-function formatFullTime(timestamp: number): string {
-    if (!timestamp) return "—";
-    return new Date(timestamp).toLocaleString("zh-CN", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-    });
-}
-
-function UserRolePill({ isAdmin }: { isAdmin: boolean }) {
-    if (isAdmin) {
-        return (
-            <span className="admin-pill" data-tone="accent">
-                <Shield
-                    size="1em"
-                    className="admin-pill-icon"
-                    aria-hidden="true"
-                />
-                管理员
-            </span>
-        );
-    }
+function UserIdentityButton({
+    user,
+    isSelf,
+    className,
+    showInlineDate = false,
+    onInspect,
+}: {
+    user: AdminUserDto;
+    isSelf: boolean;
+    className?: string;
+    showInlineDate?: boolean;
+    onInspect: (user: AdminUserDto, trigger: HTMLElement | null) => void;
+}) {
+    const label = user.displayName || user.username;
     return (
-        <span className="admin-pill" data-tone="neutral">
-            普通用户
-        </span>
-    );
-}
-
-function UserStatusPills({ user }: { user: AdminUserDto }) {
-    if (user.disabled) {
-        return (
-            <span className="admin-status-group">
-                <span className="admin-pill" data-tone="danger">
-                    <span className="admin-pill-dot" aria-hidden="true" />
-                    已禁用
-                </span>
+        <button
+            type="button"
+            className={className
+                ? `admin-user-identity-btn ${className}`
+                : "admin-user-identity-btn"}
+            onClick={(event) => onInspect(user, event.currentTarget)}
+            aria-label={`查看用户 ${label} 详情`}
+        >
+            <span className="admin-user-avatar" aria-hidden="true">
+                <UserAvatar user={user} />
             </span>
-        );
-    }
-    return (
-        <span className="admin-status-group">
-            <span className="admin-pill" data-tone="success">
-                <span className="admin-pill-dot" aria-hidden="true" />
-                正常
-            </span>
-            {user.mustChangePassword && (
-                <span className="admin-pill" data-tone="warning">
-                    待改密
+            <span className="admin-user-text">
+                <span className="admin-user-name-line">
+                    <span className="admin-user-name">{label}</span>
+                    {isSelf && <AdminPill tone="accent">当前登录</AdminPill>}
                 </span>
-            )}
-        </span>
+                <span className="admin-user-handle">
+                    @{user.username}
+                    {user.email ? ` · ${user.email}` : ""}
+                </span>
+                {showInlineDate && (
+                    <span className="admin-user-handle admin-ua-user-date-inline admin-tabular">
+                        创建于 {formatAdminTime(user.createdAt, "compact")}
+                    </span>
+                )}
+            </span>
+        </button>
     );
 }
 
@@ -137,23 +117,24 @@ interface UserRowActionsProps {
     user: AdminUserDto;
     isSelf: boolean;
     toggling: boolean;
-    onInspect: (user: AdminUserDto, trigger: HTMLElement | null) => void;
-    onResetPassword: (user: AdminUserDto, trigger: HTMLElement | null) => void;
+    onAction: (
+        kind: Exclude<UserModalKind, "disable">,
+        user: AdminUserDto,
+        trigger: HTMLElement | null,
+    ) => void;
     onToggleDisable: (user: AdminUserDto, trigger: HTMLElement | null) => void;
-    onDelete: (user: AdminUserDto, trigger: HTMLElement | null) => void;
 }
 
 function UserRowActions({
     user,
     isSelf,
     toggling,
-    onInspect,
-    onResetPassword,
+    onAction,
     onToggleDisable,
-    onDelete,
 }: UserRowActionsProps) {
     const menuTriggerRef = useRef<HTMLButtonElement>(null);
     const isAdmin = user.role === "admin";
+    const ToggleIcon = user.disabled ? UserCheck : UserX;
 
     if (isSelf) {
         return (
@@ -163,7 +144,7 @@ function UserRowActions({
                     variant="ghost"
                     size="sm"
                     onClick={(event) =>
-                        onResetPassword(user, event.currentTarget)}
+                        onAction("reset", user, event.currentTarget)}
                 >
                     重置密码
                 </Button>
@@ -178,7 +159,8 @@ function UserRowActions({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={(event) => onInspect(user, event.currentTarget)}
+                    onClick={(event) =>
+                        onAction("inspect", user, event.currentTarget)}
                 >
                     查看详情
                 </Button>
@@ -186,11 +168,7 @@ function UserRowActions({
                     className="admin-protected-tag"
                     title="管理员账户受安全策略保护，不能在后台直接重置、禁用或删除"
                 >
-                    <Lock
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
+                    <Lock size="1em" className="icon-sm" aria-hidden="true" />
                     <span>受保护</span>
                 </span>
             </div>
@@ -203,7 +181,8 @@ function UserRowActions({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={(event) => onResetPassword(user, event.currentTarget)}
+                onClick={(event) =>
+                    onAction("reset", user, event.currentTarget)}
             >
                 重置密码
             </Button>
@@ -224,7 +203,8 @@ function UserRowActions({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent sideOffset={4}>
                     <DropdownMenuItem
-                        onClick={() => onInspect(user, menuTriggerRef.current)}
+                        onClick={() =>
+                            onAction("inspect", user, menuTriggerRef.current)}
                     >
                         <Eye
                             size="1em"
@@ -238,27 +218,18 @@ function UserRowActions({
                         onClick={() =>
                             onToggleDisable(user, menuTriggerRef.current)}
                     >
-                        {user.disabled
-                            ? (
-                                <UserCheck
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )
-                            : (
-                                <UserX
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )}
+                        <ToggleIcon
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
                         <span>{user.disabled ? "启用用户" : "禁用用户"}</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                         variant="destructive"
-                        onClick={() => onDelete(user, menuTriggerRef.current)}
+                        onClick={() =>
+                            onAction("delete", user, menuTriggerRef.current)}
                     >
                         <Trash2
                             size="1em"
@@ -274,115 +245,46 @@ function UserRowActions({
 }
 
 export function AdminUsersView() {
-    const { user: currentUser } = useAppState();
-
-    const [users, setUsers] = useState<AdminUserDto[]>([]);
-    const [userTotal, setUserTotal] = useState(0);
-    const [userPage, setUserPage] = useState(1);
-    const [userSearch, setUserSearch] = useState("");
-    const [submittedSearch, setSubmittedSearch] = useState("");
     const [userFilter, setUserFilter] = useState<UserFilter>("all");
-    const [usersLoading, setUsersLoading] = useState(false);
-    const [usersInitialized, setUsersInitialized] = useState(false);
-    const [userError, setUserError] = useState("");
     const [userSuccess, setUserSuccess] = useState("");
+    const [createModalOpen, setCreateModalOpen] = useState(false);
+    const [activeModal, setActiveModal] = useState<
+        { kind: UserModalKind; user: AdminUserDto } | null
+    >(null);
+    const [togglingId, setTogglingId] = useState<string | null>(null);
 
     const modalTriggerRef = useRef<HTMLElement | null>(null);
     const createTriggerRef = useRef<HTMLButtonElement>(null);
 
-    const [createModalOpen, setCreateModalOpen] = useState(false);
-    const [inspectModalUser, setInspectModalUser] = useState<
-        AdminUserDto | null
-    >(null);
-    const [resetModalUser, setResetModalUser] = useState<AdminUserDto | null>(
-        null,
-    );
-    const [deleteModalUser, setDeleteModalUser] = useState<AdminUserDto | null>(
-        null,
-    );
-    const [disableModalUser, setDisableModalUser] = useState<
-        AdminUserDto | null
-    >(null);
-    const [togglingId, setTogglingId] = useState<string | null>(null);
-
-    async function loadUsers(
-        page = userPage,
-        q = submittedSearch,
-        filter = userFilter,
-    ) {
-        if (currentUser?.role !== "admin") return;
-        setUsersLoading(true);
-        setUserError("");
-        try {
+    const list = usePaginatedAdminList<AdminUserDto>({
+        pageSize: USERS_PAGE_SIZE,
+        buildUrl: (page, q) => {
             const qs = new URLSearchParams({
                 page: String(page),
-                filter,
+                filter: userFilter,
             });
             if (q.trim()) qs.set("q", q);
-            const res = await api<UserListResponse>(`/api/admin/users?${qs}`);
-            setUsers(res.items);
-            setUserTotal(res.total);
-            setUserPage(res.page);
-        } catch (err) {
-            setUserError(errorMessage(err));
-        } finally {
-            setUsersLoading(false);
-            setUsersInitialized(true);
-        }
+            return `/api/admin/users?${qs}`;
+        },
+        deps: [userFilter],
+    });
+
+    function openModal(
+        kind: UserModalKind,
+        user: AdminUserDto,
+        trigger?: HTMLElement | null,
+    ) {
+        if (trigger !== undefined) modalTriggerRef.current = trigger;
+        setActiveModal({ kind, user });
     }
 
-    useEffect(() => {
-        if (currentUser?.role === "admin") {
-            void loadUsers(userPage, submittedSearch, userFilter);
-        }
-    }, [currentUser, userPage, submittedSearch, userFilter]);
-
-    function handleSearchSubmit(event: FormEvent) {
-        event.preventDefault();
-        setUserPage(1);
-        setSubmittedSearch(userSearch);
-    }
-
-    function clearSearch() {
-        setUserSearch("");
-        setUserPage(1);
-        setSubmittedSearch("");
+    function modalUser(kind: UserModalKind): AdminUserDto | null {
+        return activeModal?.kind === kind ? activeModal.user : null;
     }
 
     function resetFilters() {
-        setUserSearch("");
-        setSubmittedSearch("");
         setUserFilter("all");
-        setUserPage(1);
-    }
-
-    function openCreateModal(trigger: HTMLElement) {
-        modalTriggerRef.current = trigger;
-        setCreateModalOpen(true);
-    }
-
-    function openInspectModal(
-        target: AdminUserDto,
-        trigger: HTMLElement | null,
-    ) {
-        modalTriggerRef.current = trigger;
-        setInspectModalUser(target);
-    }
-
-    function openResetModal(
-        target: AdminUserDto,
-        trigger: HTMLElement | null,
-    ) {
-        modalTriggerRef.current = trigger;
-        setResetModalUser(target);
-    }
-
-    function openDeleteModal(
-        target: AdminUserDto,
-        trigger: HTMLElement | null,
-    ) {
-        modalTriggerRef.current = trigger;
-        setDeleteModalUser(target);
+        list.clearSearch();
     }
 
     async function setUserDisabled(
@@ -390,7 +292,7 @@ export function AdminUsersView() {
         disabled: boolean,
     ) {
         setTogglingId(targetUser.id);
-        setUserError("");
+        list.setError("");
         setUserSuccess("");
         try {
             await api(
@@ -400,9 +302,9 @@ export function AdminUsersView() {
             setUserSuccess(
                 `已${disabled ? "禁用" : "启用"}用户 @${targetUser.username}`,
             );
-            await loadUsers();
+            await list.load();
         } catch (err) {
-            setUserError(errorMessage(err));
+            list.setError(errorMessage(err));
         } finally {
             setTogglingId(null);
         }
@@ -411,57 +313,44 @@ export function AdminUsersView() {
     /** Enabling is harmless and immediate; disabling signs the user out everywhere, so it is confirmed first. */
     function requestToggleDisable(
         targetUser: AdminUserDto,
-        trigger: HTMLElement | null,
+        trigger?: HTMLElement | null,
     ) {
         if (targetUser.disabled) {
             void setUserDisabled(targetUser, false);
             return;
         }
-        modalTriggerRef.current = trigger;
-        setDisableModalUser(targetUser);
+        openModal("disable", targetUser, trigger);
     }
 
     async function confirmDisable(targetUser: AdminUserDto) {
         await setUserDisabled(targetUser, true);
-        setDisableModalUser(null);
+        setActiveModal(null);
     }
 
-    const totalPages = Math.max(1, Math.ceil(userTotal / USERS_PAGE_SIZE));
-    const hasFilters = Boolean(submittedSearch || userFilter !== "all");
+    const inspectUser = modalUser("inspect");
+    const hasFilters = Boolean(list.submittedSearch || userFilter !== "all");
+    const showStateCard = (!list.initialized && list.loading) ||
+        list.items.length === 0;
 
     return (
         <div className="semantic-section">
             <AdminPanelHeader
                 title="用户"
-                meta={usersInitialized ? `共 ${userTotal} 位` : undefined}
+                meta={list.initialized ? `共 ${list.total} 位` : undefined}
                 actions={
                     <>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            disabled={usersLoading}
-                            onClick={() =>
-                                void loadUsers(
-                                    userPage,
-                                    submittedSearch,
-                                    userFilter,
-                                )}
-                        >
-                            <RefreshCw
-                                size="1em"
-                                className={usersLoading
-                                    ? "admin-spin"
-                                    : undefined}
-                                aria-hidden="true"
-                            />
-                            <span>{usersLoading ? "刷新中…" : "刷新"}</span>
-                        </Button>
+                        <AdminRefreshButton
+                            loading={list.loading}
+                            onRefresh={() => void list.load()}
+                        />
                         <Button
                             ref={createTriggerRef}
                             type="button"
                             variant="default"
-                            onClick={(event) =>
-                                openCreateModal(event.currentTarget)}
+                            onClick={(event) => {
+                                modalTriggerRef.current = event.currentTarget;
+                                setCreateModalOpen(true);
+                            }}
                         >
                             <UserPlus
                                 size="1em"
@@ -474,9 +363,9 @@ export function AdminUsersView() {
                 }
             />
 
-            {userError && (
+            {list.error && (
                 <StatusBanner tone="error" density="compact">
-                    {userError}
+                    {list.error}
                 </StatusBanner>
             )}
             {userSuccess && (
@@ -489,20 +378,14 @@ export function AdminUsersView() {
                 <form
                     role="search"
                     className="admin-ua-search-field"
-                    onSubmit={handleSearchSubmit}
+                    onSubmit={list.handleSearchSubmit}
                 >
                     <SearchField
                         name="userSearch"
                         aria-label="搜索用户"
                         placeholder="按用户名、显示名称或邮箱搜索"
-                        value={userSearch}
-                        onValueChange={(next) => {
-                            if (next === "" && submittedSearch) {
-                                clearSearch();
-                                return;
-                            }
-                            setUserSearch(next);
-                        }}
+                        value={list.search}
+                        onValueChange={list.handleSearchValueChange}
                     />
                 </form>
                 <RadioGroup
@@ -515,72 +398,49 @@ export function AdminUsersView() {
                             value === "disabled"
                         ) {
                             setUserFilter(value);
-                            setUserPage(1);
+                            list.setPage(1);
                         }
                     }}
                 >
-                    <RadioGroupItem value="all">全部</RadioGroupItem>
-                    <RadioGroupItem value="admin">管理员</RadioGroupItem>
-                    <RadioGroupItem value="disabled">已禁用</RadioGroupItem>
+                    {USER_FILTER_OPTIONS.map(({ value, label }) => (
+                        <RadioGroupItem key={value} value={value}>
+                            {label}
+                        </RadioGroupItem>
+                    ))}
                 </RadioGroup>
             </WorkspaceToolbar>
 
-            {!usersInitialized && usersLoading
+            {showStateCard
                 ? (
-                    <div className="admin-surface admin-ua-state-card">
-                        <LoadingState>正在加载用户…</LoadingState>
-                    </div>
-                )
-                : userError && users.length === 0
-                ? (
-                    <div className="admin-surface admin-ua-state-card">
-                        <EmptyState
-                            illustration="load-error"
-                            title="无法加载用户列表"
-                            action={
+                    <AdminListStateCard
+                        initialized={list.initialized}
+                        loading={list.loading}
+                        error={list.error}
+                        empty={list.items.length === 0}
+                        loadingLabel="正在加载用户…"
+                        errorTitle="无法加载用户列表"
+                        emptyTitle={list.submittedSearch
+                            ? `没有匹配“${list.submittedSearch}”的用户`
+                            : userFilter !== "all"
+                            ? "当前筛选条件下暂无用户"
+                            : "暂无用户"}
+                        onRetry={() => void list.load()}
+                        emptyAction={hasFilters
+                            ? (
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    onClick={() =>
-                                        void loadUsers(
-                                            userPage,
-                                            submittedSearch,
-                                            userFilter,
-                                        )}
+                                    onClick={list.submittedSearch
+                                        ? list.clearSearch
+                                        : resetFilters}
                                 >
-                                    重试
+                                    {list.submittedSearch
+                                        ? "清除搜索"
+                                        : "查看全部用户"}
                                 </Button>
-                            }
-                        />
-                    </div>
-                )
-                : users.length === 0
-                ? (
-                    <div className="admin-surface admin-ua-state-card">
-                        <EmptyState
-                            illustration="no-results"
-                            title={submittedSearch
-                                ? `没有匹配“${submittedSearch}”的用户`
-                                : userFilter !== "all"
-                                ? "当前筛选条件下暂无用户"
-                                : "暂无用户"}
-                            action={hasFilters
-                                ? (
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        onClick={submittedSearch
-                                            ? clearSearch
-                                            : resetFilters}
-                                    >
-                                        {submittedSearch
-                                            ? "清除搜索"
-                                            : "查看全部用户"}
-                                    </Button>
-                                )
-                                : undefined}
-                        />
-                    </div>
+                            )
+                            : undefined}
+                    />
                 )
                 : (
                     <>
@@ -616,75 +476,32 @@ export function AdminUsersView() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {users.map((u) => {
-                                        const isSelf = u.id === currentUser?.id;
-                                        const isAdmin = u.role === "admin";
-                                        const fullTime = formatFullTime(
-                                            u.createdAt,
-                                        );
+                                    {list.items.map((u) => {
+                                        const isSelf =
+                                            u.id === list.currentUser?.id;
                                         return (
                                             <TableRow key={u.id}>
                                                 <TableCell>
                                                     <div className="admin-user-cell">
-                                                        <button
-                                                            type="button"
-                                                            className="admin-user-identity-btn"
-                                                            onClick={(event) =>
-                                                                openInspectModal(
-                                                                    u,
-                                                                    event
-                                                                        .currentTarget,
-                                                                )}
-                                                            aria-label={`查看用户 ${
-                                                                u.displayName ||
-                                                                u.username
-                                                            } 详情`}
-                                                        >
-                                                            <span
-                                                                className="admin-user-avatar"
-                                                                aria-hidden="true"
-                                                            >
-                                                                <UserAvatar
-                                                                    user={u}
-                                                                />
-                                                            </span>
-                                                            <span className="admin-user-text">
-                                                                <span className="admin-user-name-line">
-                                                                    <span className="admin-user-name">
-                                                                        {u
-                                                                            .displayName ||
-                                                                            u
-                                                                                .username}
-                                                                    </span>
-                                                                    {isSelf && (
-                                                                        <span
-                                                                            className="admin-pill"
-                                                                            data-tone="accent"
-                                                                        >
-                                                                            当前登录
-                                                                        </span>
-                                                                    )}
-                                                                </span>
-                                                                <span className="admin-user-handle">
-                                                                    @{u.username}
-                                                                    {u.email
-                                                                        ? ` · ${u.email}`
-                                                                        : ""}
-                                                                </span>
-                                                                <span className="admin-user-handle admin-ua-user-date-inline admin-tabular">
-                                                                    创建于{" "}
-                                                                    {formatCompactTime(
-                                                                        u
-                                                                            .createdAt,
-                                                                    )}
-                                                                </span>
-                                                            </span>
-                                                        </button>
+                                                        <UserIdentityButton
+                                                            user={u}
+                                                            isSelf={isSelf}
+                                                            showInlineDate
+                                                            onInspect={(
+                                                                target,
+                                                                trigger,
+                                                            ) => openModal(
+                                                                "inspect",
+                                                                target,
+                                                                trigger,
+                                                            )}
+                                                        />
                                                     </div>
                                                 </TableCell>
                                                 <TableCell className="admin-ua-hide-narrow admin-ua-nowrap">
                                                     <UserRolePill
-                                                        isAdmin={isAdmin}
+                                                        isAdmin={u.role ===
+                                                            "admin"}
                                                     />
                                                 </TableCell>
                                                 <TableCell className="admin-ua-nowrap">
@@ -692,10 +509,14 @@ export function AdminUsersView() {
                                                 </TableCell>
                                                 <TableCell
                                                     className="admin-ua-user-date-col admin-ua-muted admin-tabular admin-ua-nowrap"
-                                                    title={fullTime}
-                                                >
-                                                    {formatCompactTime(
+                                                    title={formatAdminTime(
                                                         u.createdAt,
+                                                        "full",
+                                                    )}
+                                                >
+                                                    {formatAdminTime(
+                                                        u.createdAt,
+                                                        "compact",
                                                     )}
                                                 </TableCell>
                                                 <TableCell className="admin-ua-cell-actions">
@@ -704,10 +525,8 @@ export function AdminUsersView() {
                                                         isSelf={isSelf}
                                                         toggling={togglingId ===
                                                             u.id}
-                                                        onInspect={openInspectModal}
-                                                        onResetPassword={openResetModal}
+                                                        onAction={openModal}
                                                         onToggleDisable={requestToggleDisable}
-                                                        onDelete={openDeleteModal}
                                                     />
                                                 </TableCell>
                                             </TableRow>
@@ -722,9 +541,8 @@ export function AdminUsersView() {
                             role="list"
                             aria-label="用户列表"
                         >
-                            {users.map((u) => {
-                                const isSelf = u.id === currentUser?.id;
-                                const isAdmin = u.role === "admin";
+                            {list.items.map((u) => {
+                                const isSelf = u.id === list.currentUser?.id;
                                 return (
                                     <article
                                         role="listitem"
@@ -732,62 +550,36 @@ export function AdminUsersView() {
                                         key={u.id}
                                     >
                                         <div className="admin-ua-user-card-head">
-                                            <button
-                                                type="button"
-                                                className="admin-user-identity-btn admin-ua-user-card-identity"
-                                                onClick={(event) =>
-                                                    openInspectModal(
-                                                        u,
-                                                        event.currentTarget,
+                                            <UserIdentityButton
+                                                user={u}
+                                                isSelf={isSelf}
+                                                className="admin-ua-user-card-identity"
+                                                onInspect={(target, trigger) =>
+                                                    openModal(
+                                                        "inspect",
+                                                        target,
+                                                        trigger,
                                                     )}
-                                                aria-label={`查看用户 ${
-                                                    u.displayName || u.username
-                                                } 详情`}
-                                            >
-                                                <span
-                                                    className="admin-user-avatar"
-                                                    aria-hidden="true"
-                                                >
-                                                    <UserAvatar user={u} />
-                                                </span>
-                                                <span className="admin-user-text">
-                                                    <span className="admin-user-name-line">
-                                                        <span className="admin-user-name">
-                                                            {u.displayName ||
-                                                                u.username}
-                                                        </span>
-                                                        {isSelf && (
-                                                            <span
-                                                                className="admin-pill"
-                                                                data-tone="accent"
-                                                            >
-                                                                当前登录
-                                                            </span>
-                                                        )}
-                                                    </span>
-                                                    <span className="admin-user-handle">
-                                                        @{u.username}
-                                                        {u.email
-                                                            ? ` · ${u.email}`
-                                                            : ""}
-                                                    </span>
-                                                </span>
-                                            </button>
+                                            />
                                         </div>
                                         <div className="admin-ua-user-card-meta">
                                             <div className="admin-status-group">
                                                 <UserRolePill
-                                                    isAdmin={isAdmin}
+                                                    isAdmin={u.role === "admin"}
                                                 />
                                                 <UserStatusPills user={u} />
                                             </div>
                                             <time
                                                 className="admin-ua-muted admin-tabular admin-ua-card-time"
-                                                title={formatFullTime(
+                                                title={formatAdminTime(
                                                     u.createdAt,
+                                                    "full",
                                                 )}
                                             >
-                                                {formatCompactTime(u.createdAt)}
+                                                {formatAdminTime(
+                                                    u.createdAt,
+                                                    "compact",
+                                                )}
                                             </time>
                                         </div>
                                         <div className="admin-ua-user-card-actions">
@@ -795,10 +587,8 @@ export function AdminUsersView() {
                                                 user={u}
                                                 isSelf={isSelf}
                                                 toggling={togglingId === u.id}
-                                                onInspect={openInspectModal}
-                                                onResetPassword={openResetModal}
+                                                onAction={openModal}
                                                 onToggleDisable={requestToggleDisable}
-                                                onDelete={openDeleteModal}
                                             />
                                         </div>
                                     </article>
@@ -806,14 +596,14 @@ export function AdminUsersView() {
                             })}
                         </div>
 
-                        {totalPages > 1 && (
+                        {list.totalPages > 1 && (
                             <Pagination
                                 label="用户列表分页"
-                                total={`共 ${userTotal} 位`}
-                                page={userPage}
-                                pageCount={totalPages}
-                                busy={usersLoading}
-                                onPageChange={setUserPage}
+                                total={`共 ${list.total} 位`}
+                                page={list.page}
+                                pageCount={list.totalPages}
+                                busy={list.loading}
+                                onPageChange={list.setPage}
                             />
                         )}
                     </>
@@ -825,68 +615,61 @@ export function AdminUsersView() {
                 finalFocus={modalTriggerRef}
                 onCreated={async (username) => {
                     setUserSuccess(`已创建用户 @${username}`);
-                    await loadUsers(1, submittedSearch, userFilter);
+                    await list.load(1);
                 }}
             />
 
             <UserDetailDialog
-                user={inspectModalUser}
+                user={inspectUser}
                 isSelf={Boolean(
-                    inspectModalUser &&
-                        inspectModalUser.id === currentUser?.id,
+                    inspectUser && inspectUser.id === list.currentUser?.id,
                 )}
                 toggling={Boolean(
-                    inspectModalUser && togglingId === inspectModalUser.id,
+                    inspectUser && togglingId === inspectUser.id,
                 )}
-                onClose={() => setInspectModalUser(null)}
+                onClose={() => setActiveModal(null)}
                 finalFocus={modalTriggerRef}
-                onResetPassword={(target) => {
-                    setInspectModalUser(null);
-                    setResetModalUser(target);
-                }}
+                onResetPassword={(target) => openModal("reset", target)}
                 onToggleDisable={(target) => {
-                    setInspectModalUser(null);
                     if (target.disabled) {
+                        setActiveModal(null);
                         void setUserDisabled(target, false);
                     } else {
-                        setDisableModalUser(target);
+                        openModal("disable", target);
                     }
                 }}
-                onDelete={(target) => {
-                    setInspectModalUser(null);
-                    setDeleteModalUser(target);
-                }}
+                onDelete={(target) => openModal("delete", target)}
             />
 
             <ResetPasswordDialog
-                user={resetModalUser}
-                currentUserId={currentUser?.id}
-                onClose={() => setResetModalUser(null)}
+                user={modalUser("reset")}
+                currentUserId={list.currentUser?.id}
+                onClose={() => setActiveModal(null)}
                 finalFocus={modalTriggerRef}
                 onResetSuccess={async (username) => {
                     setUserSuccess(
                         `已重置 @${username} 的密码，其全部登录设备已退出，下次登录需修改密码`,
                     );
-                    await loadUsers();
+                    await list.load();
                 }}
             />
 
             <DeleteUserDialog
-                user={deleteModalUser}
-                onClose={() => setDeleteModalUser(null)}
+                user={modalUser("delete")}
+                onClose={() => setActiveModal(null)}
                 finalFocus={modalTriggerRef}
                 onDeleteSuccess={async (username) => {
                     setUserSuccess(`已删除用户 @${username}`);
                     modalTriggerRef.current = createTriggerRef.current;
-                    setDeleteModalUser(null);
-                    await loadUsers();
+                    setActiveModal(null);
+                    await list.load();
                 }}
             />
 
             <DisableUserAlertDialog
-                user={disableModalUser}
+                user={modalUser("disable")}
                 busy={Boolean(togglingId)}
-                onClose={() => setDisableModalUser(null)}
+                onClose={() => setActiveModal(null)}
                 onConfirm={confirmDisable}
                 finalFocus={modalTriggerRef}
             />

@@ -1,4 +1,10 @@
-import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
+import {
+    type ChangeEvent,
+    type DragEvent,
+    type RefObject,
+    useRef,
+    useState,
+} from "react";
 import {
     Check,
     CheckCircle2,
@@ -16,20 +22,16 @@ import {
 } from "lucide-react";
 import type { ConfigImportPreviewDto } from "@shared/contracts.ts";
 import { Button } from "../components/ui/button.tsx";
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "../components/ui/alert-dialog.tsx";
 import { StatusBanner } from "../components/searcher/semantic.tsx";
-import { api } from "../lib/api.ts";
+import { api, json } from "../lib/api.ts";
 import { errorMessage } from "./state.tsx";
 import { AdminPanelHeader } from "./AdminShell.tsx";
+import { ConfirmAlertDialog } from "./shared-ui.tsx";
+import {
+    AdminOpsCard,
+    AdminPill,
+    formatAdminTime,
+} from "../features/admin/admin-shared.tsx";
 import "../features/admin/admin-ops.css";
 
 interface BackupManifest {
@@ -62,22 +64,45 @@ interface PendingConfigImport {
     preview: ConfigImportPreviewDto;
 }
 
+interface ZipRestoreState {
+    file: File | null;
+    manifest: BackupManifest | null;
+    validationError: string;
+    validationWarnings: string[];
+    restoreSuccess: string;
+    restoreError: string;
+    restoreWarnings: string[];
+}
+
+const EMPTY_ZIP_STATE: ZipRestoreState = {
+    file: null,
+    manifest: null,
+    validationError: "",
+    validationWarnings: [],
+    restoreSuccess: "",
+    restoreError: "",
+    restoreWarnings: [],
+};
+
+const BACKUP_CHECKLIST: readonly { label: string; meta: string }[] = [
+    {
+        label: "用户与工作区数据",
+        meta: "用户账户、应用、笔记、AI 配置与审计记录",
+    },
+    { label: "系统设置", meta: "全局注册策略、审计保留期与默认偏好" },
+    { label: "壁纸与图标文件", meta: "本地存储的壁纸原图与应用图标文件" },
+];
+
 function formatFileSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function formatManifestTime(timestamp: number): string {
-    if (!timestamp) return "—";
-    return new Date(timestamp).toLocaleString("zh-CN", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-    });
+function triggerFileInput(ref: RefObject<HTMLInputElement | null>) {
+    if (!ref.current) return;
+    ref.current.value = "";
+    ref.current.click();
 }
 
 /** Names everything the import changes, for the confirmation. */
@@ -130,47 +155,40 @@ export function AdminBackupRestore() {
         PendingConfigImport | null
     >(null);
 
-    const [selectedZipFile, setSelectedZipFile] = useState<File | null>(null);
+    const [zip, setZip] = useState<ZipRestoreState>(EMPTY_ZIP_STATE);
     const [isDraggingZip, setIsDraggingZip] = useState(false);
     const [validating, setValidating] = useState(false);
-    const [validatedManifest, setValidatedManifest] = useState<
-        BackupManifest | null
-    >(null);
-    const [validationError, setValidationError] = useState("");
-    const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
-
     const [restoring, setRestoring] = useState(false);
     const [restoreModalOpen, setRestoreModalOpen] = useState(false);
-    const [restoreSuccess, setRestoreSuccess] = useState("");
-    const [restoreError, setRestoreError] = useState("");
-    const [restoreWarnings, setRestoreWarnings] = useState<string[]>([]);
+
+    const patchZip = (patch: Partial<ZipRestoreState>) =>
+        setZip((prev) => ({ ...prev, ...patch }));
 
     const zipBusy = validating || restoring;
-    const step1State: "active" | "done" = selectedZipFile ? "done" : "active";
-    const step2State: "pending" | "active" | "done" = validatedManifest
-        ? "done"
-        : selectedZipFile
-        ? "active"
-        : "pending";
-    const step3State: "pending" | "active" | "done" = restoreSuccess
-        ? "done"
-        : validatedManifest
-        ? "active"
-        : "pending";
-
-    function openConfigPicker() {
-        if (configInputRef.current) {
-            configInputRef.current.value = "";
-            configInputRef.current.click();
-        }
-    }
+    const restoreSteps: {
+        num: string;
+        label: string;
+        state: "pending" | "active" | "done";
+    }[] = [
+        { num: "1", label: "选择文件", state: zip.file ? "done" : "active" },
+        {
+            num: "2",
+            label: "校验备份",
+            state: zip.manifest ? "done" : zip.file ? "active" : "pending",
+        },
+        {
+            num: "3",
+            label: "确认还原",
+            state: zip.restoreSuccess
+                ? "done"
+                : zip.manifest
+                ? "active"
+                : "pending",
+        },
+    ];
 
     function openZipPicker() {
-        if (zipBusy) return;
-        if (zipInputRef.current) {
-            zipInputRef.current.value = "";
-            zipInputRef.current.click();
-        }
+        if (!zipBusy) triggerFileInput(zipInputRef);
     }
 
     async function handleConfigFileChange(file: File) {
@@ -188,11 +206,7 @@ export function AdminBackupRestore() {
             }
             const preview = await api<ConfigImportPreviewDto>(
                 "/api/admin/system/config/preview",
-                {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify(config),
-                },
+                json("POST", config),
             );
             setPendingImport({ fileName: file.name, config, preview });
         } catch (err) {
@@ -214,11 +228,7 @@ export function AdminBackupRestore() {
         try {
             const res = await api<ConfigImportResult>(
                 "/api/admin/system/config/import",
-                {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify(pendingImport.config),
-                },
+                json("POST", pendingImport.config),
             );
             const keyNote = res.createdProvidersCount > 0
                 ? "新服务商默认禁用，在 AI 设置中配置 API Key 后启用。"
@@ -233,29 +243,13 @@ export function AdminBackupRestore() {
         }
     }
 
-    function clearSelectedZip() {
-        setSelectedZipFile(null);
-        setValidatedManifest(null);
-        setValidationError("");
-        setValidationWarnings([]);
-        setRestoreSuccess("");
-        setRestoreError("");
-        setRestoreWarnings([]);
-    }
-
-    function handleZipFileChange(file: File) {
-        setSelectedZipFile(file);
-        setValidatedManifest(null);
-        setValidationError("");
-        setValidationWarnings([]);
-        setRestoreSuccess("");
-        setRestoreError("");
-        setRestoreWarnings([]);
+    function selectZipFile(file: File | null) {
+        setZip({ ...EMPTY_ZIP_STATE, file });
     }
 
     function handleZipInputChange(e: ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
-        if (file) handleZipFileChange(file);
+        if (file) selectZipFile(file);
         e.target.value = "";
     }
 
@@ -282,146 +276,130 @@ export function AdminBackupRestore() {
             file.type !== "application/zip" &&
             file.type !== "application/x-zip-compressed"
         ) {
-            setValidationError("请选择扩展名为 .zip 的备份文件");
+            patchZip({ validationError: "请选择扩展名为 .zip 的备份文件" });
             return;
         }
-        handleZipFileChange(file);
+        selectZipFile(file);
+    }
+
+    function buildZipFormData(file: File): FormData {
+        const formData = new FormData();
+        formData.append("backup", file);
+        return formData;
     }
 
     async function handlePreValidate() {
-        if (!selectedZipFile) return;
+        if (!zip.file) return;
         setValidating(true);
-        setValidationError("");
-        setValidatedManifest(null);
-        setValidationWarnings([]);
+        patchZip({
+            validationError: "",
+            manifest: null,
+            validationWarnings: [],
+        });
         try {
-            const formData = new FormData();
-            formData.append("backup", selectedZipFile);
             const res = await api<{
                 valid: boolean;
                 manifest: BackupManifest;
                 warnings: string[];
-            }>(
-                "/api/admin/backup/validate",
-                { method: "POST", body: formData },
-            );
+            }>("/api/admin/backup/validate", {
+                method: "POST",
+                body: buildZipFormData(zip.file),
+            });
             if (res.valid && res.manifest) {
-                setValidatedManifest(res.manifest);
-                setValidationWarnings(res.warnings);
+                patchZip({
+                    manifest: res.manifest,
+                    validationWarnings: res.warnings,
+                });
             } else {
-                setValidationError("备份文件校验未通过");
+                patchZip({ validationError: "备份文件校验未通过" });
             }
         } catch (err) {
-            setValidationError(errorMessage(err));
+            patchZip({ validationError: errorMessage(err) });
         } finally {
             setValidating(false);
         }
     }
 
     async function handleExecuteRestore() {
-        if (!selectedZipFile) return;
+        if (!zip.file) return;
         setRestoring(true);
-        setRestoreError("");
-        setRestoreSuccess("");
-        setRestoreWarnings([]);
+        patchZip({ restoreError: "", restoreSuccess: "", restoreWarnings: [] });
         try {
-            const formData = new FormData();
-            formData.append("backup", selectedZipFile);
             const restored = await api<{
                 manifest: BackupManifest;
                 snapshotCreated: boolean;
                 snapshotPath: string;
                 warnings: string[];
-            }>("/api/admin/backup/restore", { method: "POST", body: formData });
-            setRestoreWarnings(restored.warnings);
-            setRestoreSuccess(
-                "备份已还原（已保留还原前快照），重新加载页面后生效；如登录已失效，请重新登录。",
-            );
+            }>("/api/admin/backup/restore", {
+                method: "POST",
+                body: buildZipFormData(zip.file),
+            });
+            patchZip({
+                restoreWarnings: restored.warnings,
+                restoreSuccess:
+                    "备份已还原（已保留还原前快照），重新加载页面后生效；如登录已失效，请重新登录。",
+            });
             setRestoreModalOpen(false);
         } catch (err) {
-            setRestoreError(`还原失败：${errorMessage(err)}`);
+            patchZip({ restoreError: `还原失败：${errorMessage(err)}` });
             setRestoreModalOpen(false);
         } finally {
             setRestoring(false);
         }
     }
 
+    const manifestCells = zip.manifest
+        ? [
+            {
+                label: "生成时间",
+                value: formatAdminTime(zip.manifest.createdAt, "compact"),
+            },
+            { label: "用户", value: zip.manifest.counts.users },
+            { label: "应用", value: zip.manifest.counts.webapps },
+            { label: "笔记", value: zip.manifest.counts.documents },
+            {
+                label: "AI 服务商 · 模型",
+                value:
+                    `${zip.manifest.counts.aiProviders} · ${zip.manifest.counts.aiModels}`,
+            },
+            {
+                label: "壁纸 · 图标",
+                value:
+                    `${zip.manifest.assets.wallpapersCount} · ${zip.manifest.assets.iconsCount}`,
+            },
+        ]
+        : [];
+
     return (
         <div className="admin-ops-section">
             <AdminPanelHeader title="备份" />
 
             <div className="admin-backup-grid">
-                <section
-                    className="admin-surface admin-ops-card"
-                    aria-labelledby="admin-backup-export-heading"
+                <AdminOpsCard
+                    headingId="admin-backup-export-heading"
+                    title="下载完整备份"
+                    description="导出数据库、设置与本地资源（不中断服务）"
+                    icon={<HardDriveDownload size="1.1em" />}
+                    iconTone="accent"
                 >
-                    <header className="admin-ops-card-head">
-                        <div className="admin-ops-card-head-main">
-                            <span
-                                className="admin-ops-icon-chip"
-                                data-tone="accent"
-                                aria-hidden="true"
-                            >
-                                <HardDriveDownload size="1.1em" />
-                            </span>
-                            <div className="admin-ops-card-titles">
-                                <h3
-                                    id="admin-backup-export-heading"
-                                    className="admin-ops-card-title"
-                                >
-                                    下载完整备份
-                                </h3>
-                                <p className="admin-ops-card-desc">
-                                    导出数据库、设置与本地资源（不中断服务）
-                                </p>
-                            </div>
-                        </div>
-                    </header>
-
                     <div className="admin-ops-card-body admin-ops-card-body--padded">
                         <ul className="admin-ops-checklist">
-                            <li>
-                                <Check
-                                    className="admin-ops-check-icon"
-                                    aria-hidden="true"
-                                />
-                                <div className="admin-ops-check-text">
-                                    <span className="admin-ops-check-label">
-                                        用户与工作区数据
-                                    </span>
-                                    <span className="admin-ops-check-meta">
-                                        用户账户、应用、笔记、AI 配置与审计记录
-                                    </span>
-                                </div>
-                            </li>
-                            <li>
-                                <Check
-                                    className="admin-ops-check-icon"
-                                    aria-hidden="true"
-                                />
-                                <div className="admin-ops-check-text">
-                                    <span className="admin-ops-check-label">
-                                        系统设置
-                                    </span>
-                                    <span className="admin-ops-check-meta">
-                                        全局注册策略、审计保留期与默认偏好
-                                    </span>
-                                </div>
-                            </li>
-                            <li>
-                                <Check
-                                    className="admin-ops-check-icon"
-                                    aria-hidden="true"
-                                />
-                                <div className="admin-ops-check-text">
-                                    <span className="admin-ops-check-label">
-                                        壁纸与图标文件
-                                    </span>
-                                    <span className="admin-ops-check-meta">
-                                        本地存储的壁纸原图与应用图标文件
-                                    </span>
-                                </div>
-                            </li>
+                            {BACKUP_CHECKLIST.map(({ label, meta }) => (
+                                <li key={label}>
+                                    <Check
+                                        className="admin-ops-check-icon"
+                                        aria-hidden="true"
+                                    />
+                                    <div className="admin-ops-check-text">
+                                        <span className="admin-ops-check-label">
+                                            {label}
+                                        </span>
+                                        <span className="admin-ops-check-meta">
+                                            {meta}
+                                        </span>
+                                    </div>
+                                </li>
+                            ))}
                         </ul>
 
                         <div className="admin-ops-callout">
@@ -451,104 +429,48 @@ export function AdminBackupRestore() {
                             </Button>
                         </div>
                     </div>
-                </section>
+                </AdminOpsCard>
 
-                <section
-                    className="admin-surface admin-ops-card admin-danger-surface"
-                    aria-labelledby="admin-backup-restore-heading"
-                >
-                    <header className="admin-ops-card-head">
-                        <div className="admin-ops-card-head-main">
-                            <span
-                                className="admin-ops-icon-chip"
-                                data-tone="danger"
-                                aria-hidden="true"
-                            >
-                                <ShieldAlert size="1.1em" />
-                            </span>
-                            <div className="admin-ops-card-titles">
-                                <h3
-                                    id="admin-backup-restore-heading"
-                                    className="admin-ops-card-title"
-                                >
-                                    从备份还原
-                                </h3>
-                                <p className="admin-ops-card-desc">
-                                    校验后覆盖当前数据、壁纸与图标
-                                </p>
-                            </div>
-                        </div>
-                        <span className="admin-pill" data-tone="danger">
-                            <span
-                                className="admin-pill-dot"
-                                aria-hidden="true"
-                            />
+                <AdminOpsCard
+                    headingId="admin-backup-restore-heading"
+                    title="从备份还原"
+                    description="校验后覆盖当前数据、壁纸与图标"
+                    icon={<ShieldAlert size="1.1em" />}
+                    iconTone="danger"
+                    className="admin-danger-surface"
+                    badge={
+                        <AdminPill tone="danger" dot>
                             <span>覆盖当前数据</span>
-                        </span>
-                    </header>
-
+                        </AdminPill>
+                    }
+                >
                     <div className="admin-ops-card-body admin-ops-card-body--padded">
                         <ol
                             className="admin-ops-steps"
                             aria-label="备份还原步骤"
                         >
-                            <li
-                                className="admin-ops-step"
-                                data-state={step1State}
-                                aria-current={step1State === "active"
-                                    ? "step"
-                                    : undefined}
-                            >
-                                <span
-                                    className="admin-ops-step-num"
-                                    aria-hidden="true"
+                            {restoreSteps.map(({ num, label, state }) => (
+                                <li
+                                    key={num}
+                                    className="admin-ops-step"
+                                    data-state={state}
+                                    aria-current={state === "active"
+                                        ? "step"
+                                        : undefined}
                                 >
-                                    {step1State === "done"
-                                        ? <Check size="0.8em" />
-                                        : "1"}
-                                </span>
-                                <span className="admin-ops-step-label">
-                                    选择文件
-                                </span>
-                            </li>
-                            <li
-                                className="admin-ops-step"
-                                data-state={step2State}
-                                aria-current={step2State === "active"
-                                    ? "step"
-                                    : undefined}
-                            >
-                                <span
-                                    className="admin-ops-step-num"
-                                    aria-hidden="true"
-                                >
-                                    {step2State === "done"
-                                        ? <Check size="0.8em" />
-                                        : "2"}
-                                </span>
-                                <span className="admin-ops-step-label">
-                                    校验备份
-                                </span>
-                            </li>
-                            <li
-                                className="admin-ops-step"
-                                data-state={step3State}
-                                aria-current={step3State === "active"
-                                    ? "step"
-                                    : undefined}
-                            >
-                                <span
-                                    className="admin-ops-step-num"
-                                    aria-hidden="true"
-                                >
-                                    {step3State === "done"
-                                        ? <Check size="0.8em" />
-                                        : "3"}
-                                </span>
-                                <span className="admin-ops-step-label">
-                                    确认还原
-                                </span>
-                            </li>
+                                    <span
+                                        className="admin-ops-step-num"
+                                        aria-hidden="true"
+                                    >
+                                        {state === "done"
+                                            ? <Check size="0.8em" />
+                                            : num}
+                                    </span>
+                                    <span className="admin-ops-step-label">
+                                        {label}
+                                    </span>
+                                </li>
+                            ))}
                         </ol>
 
                         <input
@@ -563,7 +485,7 @@ export function AdminBackupRestore() {
                             aria-hidden="true"
                         />
 
-                        {!selectedZipFile
+                        {!zip.file
                             ? (
                                 <div
                                     className="admin-ops-dropzone"
@@ -615,12 +537,10 @@ export function AdminBackupRestore() {
                                         </span>
                                         <div className="admin-ops-file-meta">
                                             <span className="admin-ops-file-name">
-                                                {selectedZipFile.name}
+                                                {zip.file.name}
                                             </span>
                                             <span className="admin-ops-file-size">
-                                                {formatFileSize(
-                                                    selectedZipFile.size,
-                                                )}
+                                                {formatFileSize(zip.file.size)}
                                             </span>
                                         </div>
                                     </div>
@@ -639,7 +559,7 @@ export function AdminBackupRestore() {
                                             variant="ghost"
                                             size="sm"
                                             disabled={zipBusy}
-                                            onClick={clearSelectedZip}
+                                            onClick={() => selectZipFile(null)}
                                         >
                                             清除
                                         </Button>
@@ -647,24 +567,24 @@ export function AdminBackupRestore() {
                                 </div>
                             )}
 
-                        {validationError && (
+                        {zip.validationError && (
                             <StatusBanner
                                 id="backup-validate-error"
                                 tone="error"
                                 density="compact"
                             >
-                                校验失败：{validationError}
+                                校验失败：{zip.validationError}
                             </StatusBanner>
                         )}
 
-                        {selectedZipFile && !validatedManifest && (
+                        {zip.file && !zip.manifest && (
                             <div className="admin-ops-action-row">
                                 <Button
                                     type="button"
                                     variant="outline"
                                     onClick={handlePreValidate}
                                     disabled={zipBusy}
-                                    aria-describedby={validationError
+                                    aria-describedby={zip.validationError
                                         ? "backup-validate-error"
                                         : undefined}
                                 >
@@ -676,7 +596,7 @@ export function AdminBackupRestore() {
                             </div>
                         )}
 
-                        {validatedManifest && (
+                        {zip.manifest && (
                             <>
                                 <div
                                     className="admin-ops-verified-strip"
@@ -686,64 +606,28 @@ export function AdminBackupRestore() {
                                         size="1em"
                                         aria-hidden="true"
                                     />
-                                    <span>
-                                        校验通过，备份文件完整可用
-                                    </span>
+                                    <span>校验通过，备份文件完整可用</span>
                                 </div>
 
-                                {validationWarnings.length > 0 && (
+                                {zip.validationWarnings.length > 0 && (
                                     <StatusBanner
                                         tone="warning"
                                         density="compact"
                                     >
-                                        {validationWarnings.join(" ")}
+                                        {zip.validationWarnings.join(" ")}
                                     </StatusBanner>
                                 )}
 
                                 <dl className="admin-ops-manifest-grid">
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>生成时间</dt>
-                                        <dd>
-                                            {formatManifestTime(
-                                                validatedManifest.createdAt,
-                                            )}
-                                        </dd>
-                                    </div>
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>用户</dt>
-                                        <dd>
-                                            {validatedManifest.counts.users}
-                                        </dd>
-                                    </div>
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>应用</dt>
-                                        <dd>
-                                            {validatedManifest.counts.webapps}
-                                        </dd>
-                                    </div>
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>笔记</dt>
-                                        <dd>
-                                            {validatedManifest.counts.documents}
-                                        </dd>
-                                    </div>
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>AI 服务商 · 模型</dt>
-                                        <dd>
-                                            {validatedManifest.counts
-                                                .aiProviders} ·{" "}
-                                            {validatedManifest.counts.aiModels}
-                                        </dd>
-                                    </div>
-                                    <div className="admin-ops-manifest-cell">
-                                        <dt>壁纸 · 图标</dt>
-                                        <dd>
-                                            {validatedManifest.assets
-                                                .wallpapersCount} ·{" "}
-                                            {validatedManifest.assets
-                                                .iconsCount}
-                                        </dd>
-                                    </div>
+                                    {manifestCells.map(({ label, value }) => (
+                                        <div
+                                            key={label}
+                                            className="admin-ops-manifest-cell"
+                                        >
+                                            <dt>{label}</dt>
+                                            <dd>{value}</dd>
+                                        </div>
+                                    ))}
                                 </dl>
 
                                 <div className="admin-ops-restore-box">
@@ -757,28 +641,28 @@ export function AdminBackupRestore() {
                                         </span>
                                     </p>
 
-                                    {restoreError && (
+                                    {zip.restoreError && (
                                         <StatusBanner
                                             tone="error"
                                             density="compact"
                                         >
-                                            {restoreError}
+                                            {zip.restoreError}
                                         </StatusBanner>
                                     )}
-                                    {restoreWarnings.length > 0 && (
+                                    {zip.restoreWarnings.length > 0 && (
                                         <StatusBanner
                                             tone="warning"
                                             density="compact"
                                         >
-                                            {restoreWarnings.join(" ")}
+                                            {zip.restoreWarnings.join(" ")}
                                         </StatusBanner>
                                     )}
-                                    {restoreSuccess && (
+                                    {zip.restoreSuccess && (
                                         <StatusBanner
                                             tone="success"
                                             density="compact"
                                         >
-                                            {restoreSuccess}
+                                            {zip.restoreSuccess}
                                         </StatusBanner>
                                     )}
 
@@ -802,7 +686,7 @@ export function AdminBackupRestore() {
                                             </span>
                                         </Button>
 
-                                        {restoreSuccess && (
+                                        {zip.restoreSuccess && (
                                             <Button
                                                 type="button"
                                                 variant="outline"
@@ -822,35 +706,15 @@ export function AdminBackupRestore() {
                             </>
                         )}
                     </div>
-                </section>
+                </AdminOpsCard>
             </div>
 
-            <section
-                className="admin-surface admin-ops-card"
-                aria-labelledby="admin-backup-config-heading"
+            <AdminOpsCard
+                headingId="admin-backup-config-heading"
+                title="系统配置导入与导出（JSON）"
+                description="系统设置与系统级 AI 配置（不含用户数据与 API Key）"
+                icon={<FileJson size="1.1em" />}
             >
-                <header className="admin-ops-card-head">
-                    <div className="admin-ops-card-head-main">
-                        <span
-                            className="admin-ops-icon-chip"
-                            aria-hidden="true"
-                        >
-                            <FileJson size="1.1em" />
-                        </span>
-                        <div className="admin-ops-card-titles">
-                            <h3
-                                id="admin-backup-config-heading"
-                                className="admin-ops-card-title"
-                            >
-                                系统配置导入与导出（JSON）
-                            </h3>
-                            <p className="admin-ops-card-desc">
-                                系统设置与系统级 AI 配置（不含用户数据与 API Key）
-                            </p>
-                        </div>
-                    </div>
-                </header>
-
                 {(configSuccess || configError) && (
                     <div className="admin-ops-config-feedback">
                         {configSuccess && (
@@ -921,7 +785,7 @@ export function AdminBackupRestore() {
                                 aria-describedby={configError
                                     ? "config-import-error"
                                     : undefined}
-                                onClick={openConfigPicker}
+                                onClick={() => triggerFileInput(configInputRef)}
                             >
                                 <Upload size="1em" aria-hidden="true" />
                                 <span>
@@ -936,73 +800,38 @@ export function AdminBackupRestore() {
                         </div>
                     </div>
                 </div>
-            </section>
+            </AdminOpsCard>
 
-            <AlertDialog
+            <ConfirmAlertDialog
                 open={pendingImport !== null}
                 onOpenChange={(open) => {
-                    if (!configBusy && !open) {
+                    if (!open) {
                         setPendingImport(null);
                         setConfigFileName("");
                     }
                 }}
-            >
-                <AlertDialogContent finalFocus={configTriggerRef}>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            导入“{pendingImport?.fileName}”？
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {pendingImport &&
-                                describeConfigImport(pendingImport.preview)}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel disabled={configBusy}>
-                            取消
-                        </AlertDialogCancel>
-                        <AlertDialogAction
-                            type="button"
-                            variant="default"
-                            disabled={configBusy}
-                            data-agent-confirm="导入所选配置文件并覆盖对应系统设置"
-                            onClick={handleConfirmImport}
-                        >
-                            {configBusy ? "导入中…" : "导入"}
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+                finalFocus={configTriggerRef}
+                title={`导入“${pendingImport?.fileName}”？`}
+                description={pendingImport &&
+                    describeConfigImport(pendingImport.preview)}
+                confirmLabel={configBusy ? "导入中…" : "导入"}
+                confirmVariant="default"
+                agentConfirm="导入所选配置文件并覆盖对应系统设置"
+                busy={configBusy}
+                onConfirm={handleConfirmImport}
+            />
 
-            <AlertDialog
+            <ConfirmAlertDialog
                 open={restoreModalOpen}
-                onOpenChange={(open) => {
-                    if (!restoring) setRestoreModalOpen(open);
-                }}
-            >
-                <AlertDialogContent finalFocus={restoreTriggerRef}>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>还原此备份？</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            将用“{selectedZipFile
-                                ?.name}”覆盖当前的数据库、系统设置、图标和壁纸。
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel disabled={restoring}>
-                            取消
-                        </AlertDialogCancel>
-                        <AlertDialogAction
-                            type="button"
-                            disabled={restoring}
-                            data-agent-confirm="用所选备份覆盖当前数据库、系统设置、图标和壁纸"
-                            onClick={handleExecuteRestore}
-                        >
-                            {restoring ? "还原中…" : "还原备份"}
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+                onOpenChange={setRestoreModalOpen}
+                finalFocus={restoreTriggerRef}
+                title="还原此备份？"
+                description={`将用“${zip.file?.name}”覆盖当前的数据库、系统设置、图标和壁纸。`}
+                confirmLabel={restoring ? "还原中…" : "还原备份"}
+                agentConfirm="用所选备份覆盖当前数据库、系统设置、图标和壁纸"
+                busy={restoring}
+                onConfirm={handleExecuteRestore}
+            />
         </div>
     );
 }

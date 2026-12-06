@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
     ChevronRight,
     FileClock,
     HardDriveDownload,
     Layers,
-    RefreshCw,
+    type LucideIcon,
     Sparkles,
     Users,
 } from "lucide-react";
@@ -19,6 +19,13 @@ import {
     LoadingState,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
+import {
+    AdminPill,
+    type AdminPillTone,
+    AdminRefreshButton,
+    formatAdminTime,
+    formatAuditActor,
+} from "../features/admin/admin-shared.tsx";
 import { AdminPanelHeader } from "./AdminShell.tsx";
 import { describeAuditAction, describeAuditTarget } from "./admin-audit.ts";
 import { api } from "../lib/api.ts";
@@ -45,36 +52,26 @@ export interface SystemOverviewDto {
     settings: SystemSettingsDto;
 }
 
-interface RecentAuditResponse {
-    items: AuditLogDto[];
-}
-
 const ENGINE_LABELS: Readonly<
     Record<SystemSettingsDto["defaultEngine"], string>
 > = Object.fromEntries(
     SEARCH_ENGINES.map((engine) => [engine.id, engine.label]),
 ) as Record<SystemSettingsDto["defaultEngine"], string>;
 
-function formatRecentTime(timestamp: number): string {
-    if (!timestamp) return "—";
-    return new Date(timestamp).toLocaleString("zh-CN", {
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-    });
-}
+const POLICY_SHORTCUTS: readonly {
+    to: string;
+    icon: LucideIcon;
+    label: string;
+}[] = [
+    { to: routes.admin("users"), icon: Users, label: "用户管理" },
+    {
+        to: routes.admin("backup"),
+        icon: HardDriveDownload,
+        label: "备份与还原",
+    },
+];
 
-function formatActor(log: AuditLogDto): string {
-    if (log.actorUsername) return `@${log.actorUsername}`;
-    if (log.actorUserId) return "已删除用户";
-    return "系统";
-}
-
-type PillTone = "neutral" | "accent" | "success" | "warning" | "danger";
-
-function activityTone(action: string, danger: boolean): PillTone {
+function activityTone(action: string, danger: boolean): AdminPillTone {
     if (danger) return "danger";
     if (action.startsWith("ai.")) return "accent";
     if (action === "admin.user.disable") return "warning";
@@ -85,14 +82,17 @@ function activityTone(action: string, danger: boolean): PillTone {
 }
 
 /** Admin tabs replace the history entry like the sidebar navigation does. */
-function DrillLink(
-    { to, label, accessibleLabel, replace = false }: {
-        to: string;
-        label: string;
-        accessibleLabel: string;
-        replace?: boolean;
-    },
-) {
+function DrillLink({
+    to,
+    label,
+    accessibleLabel,
+    replace = false,
+}: {
+    to: string;
+    label: string;
+    accessibleLabel: string;
+    replace?: boolean;
+}) {
     return (
         <Button
             variant="ghost"
@@ -107,6 +107,39 @@ function DrillLink(
     );
 }
 
+function KpiCard({
+    icon: Icon,
+    iconTone,
+    label,
+    action,
+    children,
+}: {
+    icon: LucideIcon;
+    iconTone: "accent" | "neutral";
+    label: string;
+    action?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <article className="admin-kpi-card">
+            <div className="admin-kpi-head">
+                <div className="admin-kpi-title-group">
+                    <span
+                        className="admin-kpi-icon"
+                        data-tone={iconTone}
+                        aria-hidden="true"
+                    >
+                        <Icon size="1em" className="icon-sm" />
+                    </span>
+                    <span className="admin-kpi-label">{label}</span>
+                </div>
+                {action}
+            </div>
+            {children}
+        </article>
+    );
+}
+
 export function AdminOverview() {
     const [overview, setOverview] = useState<SystemOverviewDto | null>(null);
     const [recentLogs, setRecentLogs] = useState<AuditLogDto[]>([]);
@@ -114,14 +147,14 @@ export function AdminOverview() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    const loadOverview = async () => {
+    async function loadOverview() {
         setLoading(true);
         setError("");
         setRecentError("");
         try {
             const [overviewRes, auditRes] = await Promise.allSettled([
                 api<SystemOverviewDto>("/api/admin/system/overview"),
-                api<RecentAuditResponse>("/api/admin/audit-logs?limit=5"),
+                api<{ items: AuditLogDto[] }>("/api/admin/audit-logs?limit=5"),
             ]);
             if (overviewRes.status === "fulfilled") {
                 setOverview(overviewRes.value);
@@ -136,35 +169,24 @@ export function AdminOverview() {
         } finally {
             setLoading(false);
         }
-    };
+    }
 
     useEffect(() => {
         void loadOverview();
     }, []);
 
     const refreshButton = (
-        <Button
-            type="button"
-            variant="outline"
-            onClick={() => void loadOverview()}
-            disabled={loading}
-        >
-            <RefreshCw
-                size="1em"
-                className={loading ? "icon-sm animate-spin" : "icon-sm"}
-                aria-hidden="true"
-            />
-            <span>{loading ? "刷新中…" : "刷新"}</span>
-        </Button>
+        <AdminRefreshButton
+            loading={loading}
+            onRefresh={() => void loadOverview()}
+            iconClassName={loading ? "icon-sm animate-spin" : "icon-sm"}
+        />
     );
 
     if (!overview) {
         return (
             <div className="semantic-section">
-                <AdminPanelHeader
-                    title="概览"
-                    actions={refreshButton}
-                />
+                <AdminPanelHeader title="概览" actions={refreshButton} />
                 {loading
                     ? <LoadingState>正在加载系统概览…</LoadingState>
                     : (
@@ -195,12 +217,32 @@ export function AdminOverview() {
         : 0;
     const { settings } = overview;
 
+    const policyRows: { label: string; value: ReactNode }[] = [
+        {
+            label: "访客注册",
+            value: (
+                <AdminPill
+                    tone={settings.allowRegistration ? "success" : "neutral"}
+                    dot
+                >
+                    {settings.allowRegistration ? "开放注册" : "仅管理员创建"}
+                </AdminPill>
+            ),
+        },
+        { label: "审计保留", value: `${settings.auditRetentionDays} 天` },
+        { label: "默认搜索引擎", value: ENGINE_LABELS[settings.defaultEngine] },
+        { label: "默认主题", value: THEME_LABELS[settings.defaultTheme] },
+        {
+            label: "搜索打开方式",
+            value: settings.defaultSearchTarget === "new"
+                ? "新标签页"
+                : "当前标签页",
+        },
+    ];
+
     return (
         <div className="semantic-section">
-            <AdminPanelHeader
-                title="概览"
-                actions={refreshButton}
-            />
+            <AdminPanelHeader title="概览" actions={refreshButton} />
             {error && (
                 <StatusBanner tone="error" density="compact">
                     {error}
@@ -208,25 +250,19 @@ export function AdminOverview() {
             )}
 
             <div className="admin-kpi-grid">
-                <article className="admin-kpi-card">
-                    <div className="admin-kpi-head">
-                        <div className="admin-kpi-title-group">
-                            <span
-                                className="admin-kpi-icon"
-                                data-tone="accent"
-                                aria-hidden="true"
-                            >
-                                <Users size="1em" className="icon-sm" />
-                            </span>
-                            <span className="admin-kpi-label">注册用户</span>
-                        </div>
+                <KpiCard
+                    icon={Users}
+                    iconTone="accent"
+                    label="注册用户"
+                    action={
                         <DrillLink
                             to={routes.admin("users")}
                             replace
                             label="管理"
                             accessibleLabel="管理用户"
                         />
-                    </div>
+                    }
+                >
                     <div className="admin-kpi-value">{overview.totalUsers}</div>
                     <div className="admin-kpi-footer">
                         <div className="admin-kpi-bar" aria-hidden="true">
@@ -248,21 +284,9 @@ export function AdminOverview() {
                             {overview.disabledUsers}
                         </div>
                     </div>
-                </article>
+                </KpiCard>
 
-                <article className="admin-kpi-card">
-                    <div className="admin-kpi-head">
-                        <div className="admin-kpi-title-group">
-                            <span
-                                className="admin-kpi-icon"
-                                data-tone="neutral"
-                                aria-hidden="true"
-                            >
-                                <Layers size="1em" className="icon-sm" />
-                            </span>
-                            <span className="admin-kpi-label">工作区内容</span>
-                        </div>
-                    </div>
+                <KpiCard icon={Layers} iconTone="neutral" label="工作区内容">
                     <div className="admin-kpi-dual">
                         <div className="admin-kpi-dual-item">
                             <span className="admin-kpi-dual-value">
@@ -281,26 +305,20 @@ export function AdminOverview() {
                             <span className="admin-kpi-dual-label">笔记</span>
                         </div>
                     </div>
-                </article>
+                </KpiCard>
 
-                <article className="admin-kpi-card">
-                    <div className="admin-kpi-head">
-                        <div className="admin-kpi-title-group">
-                            <span
-                                className="admin-kpi-icon"
-                                data-tone="accent"
-                                aria-hidden="true"
-                            >
-                                <Sparkles size="1em" className="icon-sm" />
-                            </span>
-                            <span className="admin-kpi-label">AI 服务</span>
-                        </div>
+                <KpiCard
+                    icon={Sparkles}
+                    iconTone="accent"
+                    label="AI 服务"
+                    action={
                         <DrillLink
                             to={routes.settings("ai")}
                             label="配置"
                             accessibleLabel="配置 AI 服务商"
                         />
-                    </div>
+                    }
+                >
                     <div className="admin-kpi-value-row">
                         <span className="admin-kpi-value">
                             {overview.totalAiProviders}
@@ -310,34 +328,28 @@ export function AdminOverview() {
                     <div className="admin-kpi-sub">
                         已配置 {overview.totalAiModels} 个模型
                     </div>
-                </article>
+                </KpiCard>
 
-                <article className="admin-kpi-card">
-                    <div className="admin-kpi-head">
-                        <div className="admin-kpi-title-group">
-                            <span
-                                className="admin-kpi-icon"
-                                data-tone="neutral"
-                                aria-hidden="true"
-                            >
-                                <FileClock size="1em" className="icon-sm" />
-                            </span>
-                            <span className="admin-kpi-label">审计日志</span>
-                        </div>
+                <KpiCard
+                    icon={FileClock}
+                    iconTone="neutral"
+                    label="审计日志"
+                    action={
                         <DrillLink
                             to={routes.admin("audit")}
                             replace
                             label="查看"
                             accessibleLabel="查看审计日志"
                         />
-                    </div>
+                    }
+                >
                     <div className="admin-kpi-value">
                         {overview.totalAuditLogs}
                     </div>
                     <div className="admin-kpi-sub">
                         保留 {settings.auditRetentionDays} 天
                     </div>
-                </article>
+                </KpiCard>
             </div>
 
             <div className="admin-overview-split">
@@ -384,25 +396,24 @@ export function AdminOverview() {
                                         log.targetId,
                                         log.metadata,
                                     );
-                                    const tone = activityTone(
-                                        log.action,
-                                        action.danger,
-                                    );
                                     return (
                                         <li
                                             key={log.id}
                                             className="admin-activity-item"
                                         >
                                             <div className="admin-activity-main">
-                                                <span
-                                                    className="admin-pill"
-                                                    data-tone={tone}
+                                                <AdminPill
+                                                    tone={activityTone(
+                                                        log.action,
+                                                        action.danger,
+                                                    )}
                                                 >
                                                     {action.label}
-                                                </span>
+                                                </AdminPill>
                                                 <div className="admin-activity-meta">
                                                     <span className="admin-activity-actor">
-                                                        {formatActor(log)}
+                                                        {formatAuditActor(log)
+                                                            .label}
                                                     </span>
                                                     <span
                                                         className="admin-activity-arrow"
@@ -416,8 +427,9 @@ export function AdminOverview() {
                                                 </div>
                                             </div>
                                             <time className="admin-activity-time">
-                                                {formatRecentTime(
+                                                {formatAdminTime(
                                                     log.createdAt,
+                                                    "recent",
                                                 )}
                                             </time>
                                         </li>
@@ -443,88 +455,35 @@ export function AdminOverview() {
                     </header>
 
                     <dl className="admin-policy-list">
-                        <div className="admin-policy-row">
-                            <dt className="admin-policy-label">访客注册</dt>
-                            <dd className="admin-policy-value">
-                                <span
-                                    className="admin-pill"
-                                    data-tone={settings.allowRegistration
-                                        ? "success"
-                                        : "neutral"}
-                                >
-                                    <span
-                                        className="admin-pill-dot"
-                                        aria-hidden="true"
-                                    />
-                                    {settings.allowRegistration
-                                        ? "开放注册"
-                                        : "仅管理员创建"}
-                                </span>
-                            </dd>
-                        </div>
-                        <div className="admin-policy-row">
-                            <dt className="admin-policy-label">审计保留</dt>
-                            <dd className="admin-policy-value">
-                                {settings.auditRetentionDays} 天
-                            </dd>
-                        </div>
-                        <div className="admin-policy-row">
-                            <dt className="admin-policy-label">默认搜索引擎</dt>
-                            <dd className="admin-policy-value">
-                                {ENGINE_LABELS[settings.defaultEngine]}
-                            </dd>
-                        </div>
-                        <div className="admin-policy-row">
-                            <dt className="admin-policy-label">默认主题</dt>
-                            <dd className="admin-policy-value">
-                                {THEME_LABELS[settings.defaultTheme]}
-                            </dd>
-                        </div>
-                        <div className="admin-policy-row">
-                            <dt className="admin-policy-label">搜索打开方式</dt>
-                            <dd className="admin-policy-value">
-                                {settings.defaultSearchTarget === "new"
-                                    ? "新标签页"
-                                    : "当前标签页"}
-                            </dd>
-                        </div>
+                        {policyRows.map(({ label, value }) => (
+                            <div key={label} className="admin-policy-row">
+                                <dt className="admin-policy-label">{label}</dt>
+                                <dd className="admin-policy-value">{value}</dd>
+                            </div>
+                        ))}
                     </dl>
 
                     <footer className="admin-policy-footer">
-                        <Link
-                            to={routes.admin("users")}
-                            replace
-                            className="admin-shortcut-link"
-                        >
-                            <Users
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>用户管理</span>
-                            <ChevronRight
-                                size="1em"
-                                className="icon-sm admin-shortcut-chevron"
-                                aria-hidden="true"
-                            />
-                        </Link>
-                        <Link
-                            to={routes.admin("backup")}
-                            replace
-                            className="admin-shortcut-link"
-                        >
-                            <HardDriveDownload
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>备份与还原</span>
-                            <ChevronRight
-                                size="1em"
-                                className="icon-sm admin-shortcut-chevron"
-                                aria-hidden="true"
-                            />
-                        </Link>
+                        {POLICY_SHORTCUTS.map(({ to, icon: Icon, label }) => (
+                            <Link
+                                key={to}
+                                to={to}
+                                replace
+                                className="admin-shortcut-link"
+                            >
+                                <Icon
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>{label}</span>
+                                <ChevronRight
+                                    size="1em"
+                                    className="icon-sm admin-shortcut-chevron"
+                                    aria-hidden="true"
+                                />
+                            </Link>
+                        ))}
                     </footer>
                 </section>
             </div>
