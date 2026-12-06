@@ -1,41 +1,23 @@
-import { useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import type { DocumentNotebookDto } from "@shared/documents.ts";
 import {
     type DocumentNotebookNode,
     documentNotebookTree,
 } from "./document-notebooks.ts";
 import { api, json } from "../../lib/api.ts";
-import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "../../components/ui/select.tsx";
-import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "../../components/ui/dialog.tsx";
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "../../components/ui/alert-dialog.tsx";
 import {
     FormField,
     FormFields,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
+import {
+    errorText,
+    NotebookSelect,
+    WorkspaceConfirmDialog,
+    WorkspaceFormDialog,
+} from "./workspace-dialogs.tsx";
+
 export interface DocumentNotebookOperationsProps {
     notebooks: DocumentNotebookDto[];
     onChanged: () => void;
@@ -45,6 +27,17 @@ export interface DocumentNotebookOperationsProps {
     onNotebookCreated?: (parentId: string | null) => void;
 }
 
+type NotebookModal =
+    | { kind: "create"; name: string; parentId: string }
+    | { kind: "rename"; target: DocumentNotebookDto; name: string }
+    | { kind: "move"; target: DocumentNotebookDto; parentId: string }
+    | { kind: "delete"; target: DocumentNotebookDto };
+
+const isValidName = (name: string) => {
+    const trimmed = name.trim();
+    return trimmed.length > 0 && trimmed.length <= 100;
+};
+
 /** Notebook management shared by every tree entry point: operations plus their dialogs. */
 export function useDocumentNotebookOperations({
     notebooks,
@@ -52,164 +45,108 @@ export function useDocumentNotebookOperations({
     onNotebookDeleted,
     onNotebookCreated,
 }: DocumentNotebookOperationsProps) {
-    // Dialog state
-    const [createOpen, setCreateOpen] = useState(false);
-    const [createName, setCreateName] = useState("");
-    const [createParentId, setCreateParentId] = useState("");
-    const [createError, setCreateError] = useState<string | null>(null);
-    const [isCreating, setIsCreating] = useState(false);
-
-    const [renameTarget, setRenameTarget] = useState<
-        DocumentNotebookDto | null
-    >(null);
-    const [renameName, setRenameName] = useState("");
-    const [renameError, setRenameError] = useState<string | null>(null);
-    const [isRenaming, setIsRenaming] = useState(false);
-
-    const [moveTarget, setMoveTarget] = useState<DocumentNotebookDto | null>(
-        null,
-    );
-    const [moveParentId, setMoveParentId] = useState("");
-    const [moveError, setMoveError] = useState<string | null>(null);
-    const [isMoving, setIsMoving] = useState(false);
-
-    const [deleteTarget, setDeleteTarget] = useState<
-        DocumentNotebookDto | null
-    >(null);
-    const [deleteError, setDeleteError] = useState<string | null>(null);
-    const [isDeleting, setIsDeleting] = useState(false);
-
+    const [modal, setModal] = useState<NotebookModal | null>(null);
+    const [pending, setPending] = useState(false);
+    const [modalError, setModalError] = useState<string | null>(null);
     const [reorderingId, setReorderingId] = useState<string | null>(null);
     const [reorderError, setReorderError] = useState<string | null>(null);
 
-    const isPending = isCreating || isRenaming || isMoving || isDeleting ||
-        reorderingId !== null;
-
+    const isPending = pending || reorderingId !== null;
     // Notebooks are at most two levels deep; the tree owns order and labels.
     const { roots: rootNotebooks } = useMemo(
         () => documentNotebookTree(notebooks),
         [notebooks],
     );
 
-    // Create action
-    const handleCreateSubmit = async (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        const trimmed = createName.trim();
-        if (!trimmed || trimmed.length > 100 || isCreating) return;
+    const openModal = (next: NotebookModal) => {
+        setModalError(null);
+        setModal(next);
+    };
+    const closeModal = (open: boolean) => {
+        if (!open && !pending) setModal(null);
+    };
 
-        setIsCreating(true);
-        setCreateError(null);
+    const runModalAction = async (
+        fallback: string,
+        action: () => Promise<void>,
+        afterSuccess?: () => void,
+    ) => {
+        if (pending) return;
+        setPending(true);
+        setModalError(null);
         try {
-            await api(
-                "/api/document-notebooks",
-                json("POST", {
-                    name: trimmed,
-                    parentId: createParentId ? createParentId : null,
-                }),
-            );
-            setCreateOpen(false);
-            setCreateName("");
-            setCreateParentId("");
+            await action();
+            setModal(null);
             onChanged();
-            onNotebookCreated?.(createParentId ? createParentId : null);
+            afterSuccess?.();
         } catch (err) {
-            setCreateError(
-                err instanceof Error ? err.message : "创建笔记本失败",
-            );
+            setModalError(errorText(err, fallback));
         } finally {
-            setIsCreating(false);
+            setPending(false);
         }
     };
 
-    // Rename action
-    const handleRenameSubmit = async (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        if (!renameTarget) return;
-        const trimmed = renameName.trim();
-        if (!trimmed || trimmed.length > 100 || isRenaming) return;
-
-        setIsRenaming(true);
-        setRenameError(null);
-        try {
-            await api(
-                `/api/document-notebooks/${renameTarget.id}`,
-                json("PATCH", { name: trimmed }),
+    const handleFormSubmit = (event: FormEvent) => {
+        event.preventDefault();
+        if (!modal || pending) return;
+        if (modal.kind === "create") {
+            if (!isValidName(modal.name)) return;
+            const parentId = modal.parentId || null;
+            void runModalAction(
+                "创建笔记本失败",
+                () =>
+                    api(
+                        "/api/document-notebooks",
+                        json("POST", { name: modal.name.trim(), parentId }),
+                    ),
+                () => onNotebookCreated?.(parentId),
             );
-            setRenameTarget(null);
-            onChanged();
-        } catch (err) {
-            setRenameError(
-                err instanceof Error ? err.message : "重命名笔记本失败",
+        } else if (modal.kind === "rename") {
+            if (!isValidName(modal.name)) return;
+            void runModalAction(
+                "重命名笔记本失败",
+                () =>
+                    api(
+                        `/api/document-notebooks/${modal.target.id}`,
+                        json("PATCH", { name: modal.name.trim() }),
+                    ),
             );
-        } finally {
-            setIsRenaming(false);
+        } else if (modal.kind === "move") {
+            void runModalAction(
+                "移动笔记本失败",
+                () =>
+                    api(
+                        `/api/document-notebooks/${modal.target.id}/move`,
+                        json("POST", { parentId: modal.parentId || null }),
+                    ),
+            );
         }
     };
 
-    // Move action
-    const handleMoveSubmit = async (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        if (!moveTarget || isMoving) return;
-
-        setIsMoving(true);
-        setMoveError(null);
-        try {
-            await api(
-                `/api/document-notebooks/${moveTarget.id}/move`,
-                json("POST", {
-                    parentId: moveParentId ? moveParentId : null,
-                }),
-            );
-            setMoveTarget(null);
-            onChanged();
-        } catch (err) {
-            setMoveError(
-                err instanceof Error ? err.message : "移动笔记本失败",
-            );
-        } finally {
-            setIsMoving(false);
-        }
-    };
-
-    // Delete action
     const handleDeleteConfirm = async () => {
-        if (!deleteTarget || isDeleting) return;
-
-        setIsDeleting(true);
-        setDeleteError(null);
-        try {
-            await api(`/api/document-notebooks/${deleteTarget.id}`, {
-                method: "DELETE",
-            });
-            setDeleteTarget(null);
-            onChanged();
-            onNotebookDeleted?.(deleteTarget.id);
-        } catch (err) {
-            setDeleteError(
-                err instanceof Error ? err.message : "删除笔记本失败",
-            );
-        } finally {
-            setIsDeleting(false);
-        }
+        if (modal?.kind !== "delete") return;
+        const { id } = modal.target;
+        await runModalAction(
+            "删除笔记本失败",
+            () => api(`/api/document-notebooks/${id}`, { method: "DELETE" }),
+            () => onNotebookDeleted?.(id),
+        );
     };
 
-    // Reorder action (Up / Down)
     const handleReorder = async (
         item: DocumentNotebookNode,
         direction: "up" | "down",
     ) => {
-        if (reorderingId !== null || isPending) return;
-
+        if (isPending) return;
         const { siblings, siblingIndex } = item;
-        const targetIndex = direction === "up"
-            ? siblingIndex - 1
-            : siblingIndex + 1;
+        const targetIndex = siblingIndex + (direction === "up" ? -1 : 1);
         if (targetIndex < 0 || targetIndex >= siblings.length) return;
 
         const newIds = siblings.map((s) => s.id);
-        const temp = newIds[targetIndex];
-        newIds[targetIndex] = newIds[siblingIndex];
-        newIds[siblingIndex] = temp;
+        [newIds[targetIndex], newIds[siblingIndex]] = [
+            newIds[siblingIndex],
+            newIds[targetIndex],
+        ];
 
         setReorderingId(item.notebook.id);
         setReorderError(null);
@@ -223,33 +160,19 @@ export function useDocumentNotebookOperations({
             );
             onChanged();
         } catch (err) {
-            setReorderError(
-                err instanceof Error ? err.message : "笔记本排序失败",
-            );
+            setReorderError(errorText(err, "笔记本排序失败"));
         } finally {
             setReorderingId(null);
         }
     };
 
-    // Valid parent options for Move dialog:
-    // Only root notebooks, excluding self. If moveTarget has children, it cannot become a child at all.
+    const moveTarget = modal?.kind === "move" ? modal.target : null;
+    const moveTargetHasChildren = moveTarget !== null &&
+        notebooks.some((n) => n.parentId === moveTarget.id);
     const availableMoveParents = useMemo(() => {
-        if (!moveTarget) return [];
-        const hasChildren = notebooks.some((n) => n.parentId === moveTarget.id);
-        if (hasChildren) return [];
+        if (!moveTarget || moveTargetHasChildren) return [];
         return rootNotebooks.filter((r) => r.id !== moveTarget.id);
-    }, [moveTarget, notebooks, rootNotebooks]);
-
-    const moveTargetHasChildren = moveTarget
-        ? notebooks.some((n) => n.parentId === moveTarget.id)
-        : false;
-
-    const openCreate = (parentId: string) => {
-        setCreateName("");
-        setCreateParentId(parentId);
-        setCreateError(null);
-        setCreateOpen(true);
-    };
+    }, [moveTarget, moveTargetHasChildren, rootNotebooks]);
 
     const dialogs = (
         <>
@@ -259,55 +182,147 @@ export function useDocumentNotebookOperations({
                 </StatusBanner>
             )}
 
-            <CreateNotebookDialog
-                open={createOpen}
-                name={createName}
-                error={createError}
-                pending={isCreating}
-                roots={rootNotebooks}
-                parentId={createParentId}
-                onName={setCreateName}
-                onParent={setCreateParentId}
-                onSubmit={handleCreateSubmit}
-                onOpenChange={(open) => {
-                    if (!open && !isCreating) setCreateOpen(false);
-                }}
-            />
+            <WorkspaceFormDialog
+                open={modal?.kind === "create"}
+                onOpenChange={closeModal}
+                title={modal?.kind === "create" && modal.parentId
+                    ? "新建子笔记本"
+                    : "新建笔记本"}
+                error={modal?.kind === "create" ? modalError : null}
+                pending={pending}
+                submitLabel="创建"
+                pendingLabel="创建中…"
+                submitDisabled={modal?.kind !== "create" ||
+                    !isValidName(modal.name)}
+                onSubmit={handleFormSubmit}
+            >
+                <FormFields>
+                    <FormField
+                        label="笔记本名称"
+                        labelFor="create-notebook-name"
+                    >
+                        <Input
+                            id="create-notebook-name"
+                            autoFocus
+                            value={modal?.kind === "create" ? modal.name : ""}
+                            onChange={(e) =>
+                                setModal((cur) =>
+                                    cur?.kind === "create"
+                                        ? { ...cur, name: e.target.value }
+                                        : cur
+                                )}
+                            disabled={pending}
+                            maxLength={100}
+                        />
+                    </FormField>
+                    <FormField
+                        label="上级笔记本"
+                        labelFor="create-notebook-parent"
+                    >
+                        <NotebookSelect
+                            id="create-notebook-parent"
+                            ariaLabel="上级笔记本"
+                            emptyLabel="无（顶层）"
+                            notebooks={rootNotebooks}
+                            value={modal?.kind === "create"
+                                ? modal.parentId
+                                : ""}
+                            disabled={pending}
+                            onValueChange={(parentId) =>
+                                setModal((cur) => cur?.kind === "create"
+                                    ? { ...cur, parentId }
+                                    : cur
+                                )}
+                        />
+                    </FormField>
+                </FormFields>
+            </WorkspaceFormDialog>
 
-            <RenameNotebookDialog
-                target={renameTarget}
-                name={renameName}
-                error={renameError}
-                pending={isRenaming}
-                onName={setRenameName}
-                onSubmit={handleRenameSubmit}
-                onOpenChange={(open) => {
-                    if (!open && !isRenaming) setRenameTarget(null);
-                }}
-            />
+            <WorkspaceFormDialog
+                open={modal?.kind === "rename"}
+                onOpenChange={closeModal}
+                title="重命名笔记本"
+                error={modal?.kind === "rename" ? modalError : null}
+                pending={pending}
+                submitLabel="保存"
+                pendingLabel="保存中…"
+                submitDisabled={modal?.kind !== "rename" ||
+                    !isValidName(modal.name)}
+                onSubmit={handleFormSubmit}
+            >
+                <FormField label="笔记本名称" labelFor="rename-notebook-name">
+                    <Input
+                        id="rename-notebook-name"
+                        autoFocus
+                        value={modal?.kind === "rename" ? modal.name : ""}
+                        onChange={(e) =>
+                            setModal((cur) =>
+                                cur?.kind === "rename"
+                                    ? { ...cur, name: e.target.value }
+                                    : cur
+                            )}
+                        disabled={pending}
+                        maxLength={100}
+                    />
+                </FormField>
+            </WorkspaceFormDialog>
 
-            <MoveNotebookDialog
-                target={moveTarget}
-                parentId={moveParentId}
-                parents={availableMoveParents}
-                hasChildren={moveTargetHasChildren}
-                error={moveError}
-                pending={isMoving}
-                onParent={setMoveParentId}
-                onSubmit={handleMoveSubmit}
-                onOpenChange={(open) => {
-                    if (!open && !isMoving) setMoveTarget(null);
-                }}
-            />
+            <WorkspaceFormDialog
+                open={modal?.kind === "move"}
+                onOpenChange={closeModal}
+                title="移动笔记本"
+                error={modal?.kind === "move" ? modalError : null}
+                pending={pending}
+                submitLabel="移动"
+                pendingLabel="移动中…"
+                submitDisabled={moveTargetHasChildren}
+                onSubmit={handleFormSubmit}
+            >
+                <FormField
+                    label="上级笔记本"
+                    labelFor={moveTargetHasChildren
+                        ? undefined
+                        : "move-notebook-parent"}
+                    hint={moveTargetHasChildren
+                        ? "包含子笔记本时，无法移至其他笔记本下。"
+                        : undefined}
+                >
+                    {!moveTargetHasChildren && (
+                        <NotebookSelect
+                            id="move-notebook-parent"
+                            ariaLabel="上级笔记本"
+                            emptyLabel="无（顶层）"
+                            notebooks={availableMoveParents}
+                            value={modal?.kind === "move" ? modal.parentId : ""}
+                            disabled={pending}
+                            onValueChange={(parentId) =>
+                                setModal((cur) =>
+                                    cur?.kind === "move"
+                                        ? { ...cur, parentId }
+                                        : cur
+                                )}
+                        />
+                    )}
+                </FormField>
+            </WorkspaceFormDialog>
 
-            <DeleteNotebookDialog
-                target={deleteTarget}
-                error={deleteError}
-                pending={isDeleting}
+            <WorkspaceConfirmDialog
+                open={modal?.kind === "delete"}
+                onOpenChange={closeModal}
+                title="删除笔记本"
+                description={
+                    <>
+                        删除后，“{modal?.kind === "delete"
+                            ? modal.target.name
+                            : undefined}”中的笔记和子笔记本将移至顶层，不会被删除。
+                    </>
+                }
+                error={modal?.kind === "delete" ? modalError : null}
+                pending={pending}
+                confirmLabel="确认删除"
+                pendingLabel="删除中…"
+                agentConfirm="删除该笔记本并将其中笔记移入回收站"
                 onConfirm={handleDeleteConfirm}
-                onOpenChange={(open) => {
-                    if (!open && !isDeleting) setDeleteTarget(null);
-                }}
             />
         </>
     );
@@ -315,374 +330,19 @@ export function useDocumentNotebookOperations({
     return {
         isPending,
         dialogs,
-        createNotebook: openCreate,
-        rename: (notebook: DocumentNotebookDto) => {
-            setRenameTarget(notebook);
-            setRenameName(notebook.name);
-            setRenameError(null);
-        },
-        move: (notebook: DocumentNotebookDto) => {
-            setMoveTarget(notebook);
-            setMoveParentId(notebook.parentId ?? "");
-            setMoveError(null);
-        },
-        remove: (notebook: DocumentNotebookDto) => {
-            setDeleteTarget(notebook);
-            setDeleteError(null);
-        },
+        createNotebook: (parentId: string) =>
+            openModal({ kind: "create", name: "", parentId }),
+        rename: (target: DocumentNotebookDto) =>
+            openModal({ kind: "rename", target, name: target.name }),
+        move: (target: DocumentNotebookDto) =>
+            openModal({
+                kind: "move",
+                target,
+                parentId: target.parentId ?? "",
+            }),
+        remove: (target: DocumentNotebookDto) =>
+            openModal({ kind: "delete", target }),
         reorder: (node: DocumentNotebookNode, direction: "up" | "down") =>
             void handleReorder(node, direction),
     };
-}
-
-function CreateNotebookDialog(
-    {
-        open,
-        name,
-        error,
-        pending,
-        roots,
-        parentId,
-        onName,
-        onParent,
-        onSubmit,
-        onOpenChange,
-    }: {
-        open: boolean;
-        name: string;
-        error: string | null;
-        pending: boolean;
-        roots: DocumentNotebookDto[];
-        parentId: string;
-        onName: (value: string) => void;
-        onParent: (value: string) => void;
-        onSubmit: (event: React.SyntheticEvent) => void;
-        onOpenChange: (open: boolean) => void;
-    },
-) {
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>
-                        {parentId ? "新建子笔记本" : "新建笔记本"}
-                    </DialogTitle>
-                </DialogHeader>
-                <form onSubmit={onSubmit} className="documents-dialog-form">
-                    <FormFields>
-                        <FormField
-                            label="笔记本名称"
-                            labelFor="create-notebook-name"
-                        >
-                            <Input
-                                id="create-notebook-name"
-                                autoFocus
-                                value={name}
-                                onChange={(e) => onName(e.target.value)}
-                                disabled={pending}
-                                maxLength={100}
-                            />
-                        </FormField>
-
-                        <FormField
-                            label="上级笔记本"
-                            labelFor="create-notebook-parent"
-                        >
-                            <Select
-                                items={[
-                                    { value: "", label: "无（顶层）" },
-                                    ...roots.map((root) => ({
-                                        value: root.id,
-                                        label: root.name,
-                                    })),
-                                ]}
-                                value={parentId}
-                                onValueChange={(next) => {
-                                    if (next !== null) onParent(next);
-                                }}
-                                disabled={pending}
-                            >
-                                <SelectTrigger
-                                    id="create-notebook-parent"
-                                    aria-label="上级笔记本"
-                                >
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="">
-                                        无（顶层）
-                                    </SelectItem>
-                                    {roots.map((root) => (
-                                        <SelectItem
-                                            key={root.id}
-                                            value={root.id}
-                                        >
-                                            {root.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </FormField>
-                    </FormFields>
-
-                    {error && (
-                        <StatusBanner tone="error" density="compact">
-                            {error}
-                        </StatusBanner>
-                    )}
-
-                    <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            disabled={pending}
-                            onClick={() => onOpenChange(false)}
-                        >
-                            取消
-                        </Button>
-                        <Button
-                            type="submit"
-                            variant="default"
-                            disabled={pending || !name.trim() ||
-                                name.trim().length > 100}
-                        >
-                            {pending ? "创建中…" : "创建"}
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-function RenameNotebookDialog(
-    {
-        target,
-        name,
-        error,
-        pending,
-        onName,
-        onSubmit,
-        onOpenChange,
-    }: {
-        target: DocumentNotebookDto | null;
-        name: string;
-        error: string | null;
-        pending: boolean;
-        onName: (value: string) => void;
-        onSubmit: (event: React.SyntheticEvent) => void;
-        onOpenChange: (open: boolean) => void;
-    },
-) {
-    return (
-        <Dialog open={target !== null} onOpenChange={onOpenChange}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>重命名笔记本</DialogTitle>
-                </DialogHeader>
-                <form onSubmit={onSubmit} className="documents-dialog-form">
-                    <FormField
-                        label="笔记本名称"
-                        labelFor="rename-notebook-name"
-                    >
-                        <Input
-                            id="rename-notebook-name"
-                            autoFocus
-                            value={name}
-                            onChange={(e) => onName(e.target.value)}
-                            disabled={pending}
-                            maxLength={100}
-                        />
-                    </FormField>
-
-                    {error && (
-                        <StatusBanner tone="error" density="compact">
-                            {error}
-                        </StatusBanner>
-                    )}
-
-                    <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            disabled={pending}
-                            onClick={() => onOpenChange(false)}
-                        >
-                            取消
-                        </Button>
-                        <Button
-                            type="submit"
-                            variant="default"
-                            disabled={pending || !name.trim() ||
-                                name.trim().length > 100}
-                        >
-                            {pending ? "保存中…" : "保存"}
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-function MoveNotebookDialog(
-    {
-        target,
-        parentId,
-        parents,
-        hasChildren,
-        error,
-        pending,
-        onParent,
-        onSubmit,
-        onOpenChange,
-    }: {
-        target: DocumentNotebookDto | null;
-        parentId: string;
-        parents: DocumentNotebookDto[];
-        hasChildren: boolean;
-        error: string | null;
-        pending: boolean;
-        onParent: (value: string) => void;
-        onSubmit: (event: React.SyntheticEvent) => void;
-        onOpenChange: (open: boolean) => void;
-    },
-) {
-    return (
-        <Dialog open={target !== null} onOpenChange={onOpenChange}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>移动笔记本</DialogTitle>
-                </DialogHeader>
-                <form onSubmit={onSubmit} className="documents-dialog-form">
-                    <FormField
-                        label="上级笔记本"
-                        labelFor={hasChildren
-                            ? undefined
-                            : "move-notebook-parent"}
-                        hint={hasChildren
-                            ? "包含子笔记本时，无法移至其他笔记本下。"
-                            : undefined}
-                    >
-                        {!hasChildren && (
-                            <Select
-                                items={[
-                                    { value: "", label: "无（顶层）" },
-                                    ...parents.map((root) => ({
-                                        value: root.id,
-                                        label: root.name,
-                                    })),
-                                ]}
-                                value={parentId}
-                                onValueChange={(next) => {
-                                    if (next !== null) onParent(next);
-                                }}
-                                disabled={pending}
-                            >
-                                <SelectTrigger
-                                    id="move-notebook-parent"
-                                    aria-label="上级笔记本"
-                                >
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="">
-                                        无（顶层）
-                                    </SelectItem>
-                                    {parents.map((root) => (
-                                        <SelectItem
-                                            key={root.id}
-                                            value={root.id}
-                                        >
-                                            {root.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                    </FormField>
-
-                    {error && (
-                        <StatusBanner tone="error" density="compact">
-                            {error}
-                        </StatusBanner>
-                    )}
-
-                    <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            disabled={pending}
-                            onClick={() => onOpenChange(false)}
-                        >
-                            取消
-                        </Button>
-                        <Button
-                            type="submit"
-                            variant="default"
-                            disabled={pending || hasChildren}
-                        >
-                            {pending ? "移动中…" : "移动"}
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-function DeleteNotebookDialog(
-    {
-        target,
-        error,
-        pending,
-        onConfirm,
-        onOpenChange,
-    }: {
-        target: DocumentNotebookDto | null;
-        error: string | null;
-        pending: boolean;
-        onConfirm: () => Promise<void>;
-        onOpenChange: (open: boolean) => void;
-    },
-) {
-    return (
-        <AlertDialog open={target !== null} onOpenChange={onOpenChange}>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>删除笔记本</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        删除后，“{target
-                            ?.name}”中的笔记和子笔记本将移至顶层，不会被删除。
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-
-                {error && (
-                    <StatusBanner tone="error" density="compact">
-                        {error}
-                    </StatusBanner>
-                )}
-
-                <AlertDialogFooter>
-                    <AlertDialogCancel
-                        disabled={pending}
-                        onClick={() => onOpenChange(false)}
-                    >
-                        取消
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                        variant="destructive"
-                        disabled={pending}
-                        data-agent-confirm="删除该笔记本并将其中笔记移入回收站"
-                        onClick={(e) => {
-                            e.preventDefault();
-                            void onConfirm();
-                        }}
-                    >
-                        {pending ? "删除中…" : "确认删除"}
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    );
 }

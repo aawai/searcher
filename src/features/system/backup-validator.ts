@@ -29,18 +29,64 @@ export interface BackupValidationResult {
 
 const UUID_REGEX =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WALLPAPER_PREFIX = "/api/wallpaper/";
+
+function assertOwnedWallpaperRef(
+    wallpaperMap: Map<string, ValidatedWallpaperRecord>,
+    userId: string,
+    rawRef: string,
+    label: string,
+): void {
+    if (!rawRef.startsWith(WALLPAPER_PREFIX)) return;
+    const refId = rawRef.slice(WALLPAPER_PREFIX.length);
+    if (!UUID_REGEX.test(refId)) {
+        throw new BackupValidationError(
+            `${label}引用的壁纸 ID 格式非法: ${refId}`,
+        );
+    }
+    const wallpaper = wallpaperMap.get(refId);
+    if (!wallpaper) {
+        throw new BackupValidationError(
+            `${label}引用的本地壁纸不存在: ${refId}`,
+        );
+    }
+    if (wallpaper.userId !== userId) {
+        throw new BackupValidationError(
+            `${label}引用的本地壁纸不属于该用户: ${refId}`,
+        );
+    }
+}
+
+function validateJsonWallpaperColumn(
+    db: DatabaseSync,
+    column: "wallpaper_compositions" | "wallpaper_presentations",
+    label: string,
+    wallpaperMap: Map<string, ValidatedWallpaperRecord>,
+): void {
+    const rows = db
+        .prepare(
+            `SELECT user_id AS userId, ${column} AS rawJson FROM preferences WHERE ${column} IS NOT NULL`,
+        )
+        .all() as Array<{ userId: string; rawJson: string | null }>;
+
+    for (const row of rows) {
+        if (!row.rawJson) continue;
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(row.rawJson);
+        } catch {
+            throw new BackupValidationError(`${label}配置不是合法的 JSON`);
+        }
+        if (typeof parsed === "object" && parsed !== null) {
+            for (const key of Object.keys(parsed)) {
+                assertOwnedWallpaperRef(wallpaperMap, row.userId, key, label);
+            }
+        }
+    }
+}
 
 /**
- * - Root manifest schema & asset counts
- * - Wallpaper manifest schema & record fields
- * - Support old manifest missing focal center (default 0.5, 0.5)
- * - Validate new focal coordinates 0..1
- * - Every record has a corresponding payload file
- * - No extra/unmanifested payload files in assets/wallpapers
- * - Payload file size matches record.size
- * - Payload magic bytes match record.contentType
- * - Per-user quota does not exceed limit (MAX_USER_WALLPAPERS)
- * - User preferences local wallpaper references (/api/wallpaper/:id) exist in manifest AND are owned by that user
+ * Validates backup manifest, wallpaper payloads, per-user quotas, and preference ownership references.
  */
 export function validateBackupConsistency(
     ctx: BackupValidationContext,
@@ -82,7 +128,6 @@ export function validateBackupConsistency(
         } catch {
             throw new BackupValidationError("壁纸清单文件损坏或格式无效");
         }
-
         if (!Array.isArray(parsed)) {
             throw new BackupValidationError("壁纸清单格式非法：预期为数组");
         }
@@ -94,54 +139,34 @@ export function validateBackupConsistency(
                     "壁纸清单包含非法记录或字段缺失",
                 );
             }
-
             if (wallpaperMap.has(record.id)) {
                 throw new BackupValidationError(
                     `壁纸清单包含重复的壁纸 ID: ${record.id}`,
                 );
             }
-
             wallpaperMap.set(record.id, record);
         }
-    } else {
-        if (wallpaperFiles.length > 0) {
-            throw new BackupValidationError(
-                "壁纸目录包含资源文件但缺少 manifest.json 清单",
-            );
-        }
+    } else if (wallpaperFiles.length > 0) {
+        throw new BackupValidationError(
+            "壁纸目录包含资源文件但缺少 manifest.json 清单",
+        );
     }
 
-    // 3. Payload presence check
-    for (const [id] of wallpaperMap) {
-        const payloadPath = `assets/wallpapers/${id}.bin`;
-        if (!files[payloadPath]) {
-            throw new BackupValidationError(
-                `壁纸记录 ${id} 对应的资源文件不存在: ${payloadPath}`,
-            );
-        }
-    }
-
-    // 4. No extra payload files
-    for (const path of wallpaperFiles) {
-        if (path === wallpaperManifestPath) continue;
-        const match = /^assets\/wallpapers\/([0-9a-fA-F-]+)\.bin$/.exec(path);
-        if (!match || !wallpaperMap.has(match[1])) {
-            throw new BackupValidationError(
-                `备份壁纸目录包含清单外的多余文件: ${path}`,
-            );
-        }
-    }
-
-    // 5. Payload size and magic bytes consistency
+    // 3. Payload presence, size, magic bytes, and per-user quota checks
+    const userCounts = new Map<string, number>();
     for (const record of wallpaperMap.values()) {
         const payloadPath = `assets/wallpapers/${record.id}.bin`;
         const bytes = files[payloadPath];
+        if (!bytes) {
+            throw new BackupValidationError(
+                `壁纸记录 ${record.id} 对应的资源文件不存在: ${payloadPath}`,
+            );
+        }
         if (bytes.length !== record.size) {
             throw new BackupValidationError(
                 `壁纸 ${record.id} 实际大小（${bytes.length}）与清单声明大小（${record.size}）不一致`,
             );
         }
-
         const raster = validateRasterMagicBytes(bytes);
         if (!raster.valid) {
             throw new BackupValidationError(
@@ -153,11 +178,6 @@ export function validateBackupConsistency(
                 `壁纸 ${record.id} 实际内容类型（${raster.contentType}）与清单声明（${record.contentType}）不一致`,
             );
         }
-    }
-
-    // 6. Per-user quota check
-    const userCounts = new Map<string, number>();
-    for (const record of wallpaperMap.values()) {
         const count = (userCounts.get(record.userId) ?? 0) + 1;
         userCounts.set(record.userId, count);
         if (count > MAX_USER_WALLPAPERS) {
@@ -167,23 +187,32 @@ export function validateBackupConsistency(
         }
     }
 
-    // 7. Preference local references exist AND owned check
+    // 4. No extra unmanifested payload files
+    for (const path of wallpaperFiles) {
+        if (path === wallpaperManifestPath) continue;
+        const match = /^assets\/wallpapers\/([0-9a-fA-F-]+)\.bin$/.exec(path);
+        if (!match || !wallpaperMap.has(match[1])) {
+            throw new BackupValidationError(
+                `备份壁纸目录包含清单外的多余文件: ${path}`,
+            );
+        }
+    }
+
+    // 5. Preference local references exist AND owned check
     const tableExists = db
         .prepare(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='preferences'",
         )
         .all();
     if (tableExists.length > 0) {
-        // Check background_image and dark_background_image columns
-        const prefCols = db
-            .prepare("PRAGMA table_info(preferences)")
-            .all() as Array<{ name: string }>;
-        const hasDarkBgCol = prefCols.some(
-            (c) => c.name === "dark_background_image",
+        const prefCols = new Set(
+            (db.prepare("PRAGMA table_info(preferences)").all() as Array<
+                { name: string }
+            >).map((c) => c.name),
         );
         const prefRows = db
             .prepare(
-                hasDarkBgCol
+                prefCols.has("dark_background_image")
                     ? "SELECT user_id AS userId, background_image AS backgroundImage, dark_background_image AS darkBackgroundImage FROM preferences WHERE background_image IS NOT NULL OR dark_background_image IS NOT NULL"
                     : "SELECT user_id AS userId, background_image AS backgroundImage, NULL AS darkBackgroundImage FROM preferences WHERE background_image IS NOT NULL",
             )
@@ -194,144 +223,38 @@ export function validateBackupConsistency(
             }>;
 
         for (const row of prefRows) {
-            for (
-                const imageRef of [
-                    row.backgroundImage,
-                    row.darkBackgroundImage,
-                ]
-            ) {
-                if (!imageRef) continue;
-                if (imageRef.startsWith("/api/wallpaper/")) {
-                    const refId = imageRef.slice("/api/wallpaper/".length);
-                    if (!UUID_REGEX.test(refId)) {
-                        throw new BackupValidationError(
-                            `用户偏好引用的壁纸 ID 格式非法: ${refId}`,
-                        );
-                    }
-                    const wallpaper = wallpaperMap.get(refId);
-                    if (!wallpaper) {
-                        throw new BackupValidationError(
-                            `用户偏好引用的本地壁纸不存在: ${refId}`,
-                        );
-                    }
-                    if (wallpaper.userId !== row.userId) {
-                        throw new BackupValidationError(
-                            `用户偏好引用的本地壁纸不属于该用户: ${refId}`,
-                        );
-                    }
-                }
-            }
-        }
-
-        // Check wallpaper_compositions column if present
-        const colCheck = db
-            .prepare("PRAGMA table_info(preferences)")
-            .all() as Array<{ name: string }>;
-        const hasCompositionsCol = colCheck.some(
-            (c) => c.name === "wallpaper_compositions",
-        );
-        if (hasCompositionsCol) {
-            const compRows = db
-                .prepare(
-                    "SELECT user_id AS userId, wallpaper_compositions AS compositions FROM preferences WHERE wallpaper_compositions IS NOT NULL",
-                )
-                .all() as Array<
-                    { userId: string; compositions: string | null }
-                >;
-
-            for (const r of compRows) {
-                if (!r.compositions) continue;
-                try {
-                    const parsed = JSON.parse(r.compositions);
-                    if (typeof parsed === "object" && parsed !== null) {
-                        for (const key of Object.keys(parsed)) {
-                            if (key.startsWith("/api/wallpaper/")) {
-                                const refId = key.slice(
-                                    "/api/wallpaper/".length,
-                                );
-                                if (!UUID_REGEX.test(refId)) {
-                                    throw new BackupValidationError(
-                                        `偏好构图引用的壁纸 ID 格式非法: ${refId}`,
-                                    );
-                                }
-                                const wallpaper = wallpaperMap.get(refId);
-                                if (!wallpaper) {
-                                    throw new BackupValidationError(
-                                        `偏好构图引用的本地壁纸不存在: ${refId}`,
-                                    );
-                                }
-                                if (wallpaper.userId !== r.userId) {
-                                    throw new BackupValidationError(
-                                        `偏好构图引用的本地壁纸不属于该用户: ${refId}`,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                } catch (e) {
-                    if (e instanceof BackupValidationError) throw e;
-                    throw new BackupValidationError(
-                        "偏好构图配置不是合法的 JSON",
+            for (const ref of [row.backgroundImage, row.darkBackgroundImage]) {
+                if (ref) {
+                    assertOwnedWallpaperRef(
+                        wallpaperMap,
+                        row.userId,
+                        ref,
+                        "用户偏好",
                     );
                 }
             }
         }
 
-        // Check wallpaper_presentations column if present
-        const hasPresentationsCol = colCheck.some(
-            (c) => c.name === "wallpaper_presentations",
-        );
-        if (hasPresentationsCol) {
-            const presRows = db
-                .prepare(
-                    "SELECT user_id AS userId, wallpaper_presentations AS presentations FROM preferences WHERE wallpaper_presentations IS NOT NULL",
-                )
-                .all() as Array<
-                    { userId: string; presentations: string | null }
-                >;
-
-            for (const r of presRows) {
-                if (!r.presentations) continue;
-                try {
-                    const parsed = JSON.parse(r.presentations);
-                    if (typeof parsed === "object" && parsed !== null) {
-                        for (const key of Object.keys(parsed)) {
-                            if (key.startsWith("/api/wallpaper/")) {
-                                const refId = key.slice(
-                                    "/api/wallpaper/".length,
-                                );
-                                if (!UUID_REGEX.test(refId)) {
-                                    throw new BackupValidationError(
-                                        `偏好展示引用的壁纸 ID 格式非法: ${refId}`,
-                                    );
-                                }
-                                const wallpaper = wallpaperMap.get(refId);
-                                if (!wallpaper) {
-                                    throw new BackupValidationError(
-                                        `偏好展示引用的本地壁纸不存在: ${refId}`,
-                                    );
-                                }
-                                if (wallpaper.userId !== r.userId) {
-                                    throw new BackupValidationError(
-                                        `偏好展示引用的本地壁纸不属于该用户: ${refId}`,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                } catch (e) {
-                    if (e instanceof BackupValidationError) throw e;
-                    throw new BackupValidationError(
-                        "偏好展示配置不是合法的 JSON",
-                    );
-                }
-            }
+        if (prefCols.has("wallpaper_compositions")) {
+            validateJsonWallpaperColumn(
+                db,
+                "wallpaper_compositions",
+                "偏好构图",
+                wallpaperMap,
+            );
+        }
+        if (prefCols.has("wallpaper_presentations")) {
+            validateJsonWallpaperColumn(
+                db,
+                "wallpaper_presentations",
+                "偏好展示",
+                wallpaperMap,
+            );
         }
     }
 
-    // 8. Root manifest assets.wallpapersCount check
+    // 6. Root manifest assets.wallpapersCount check
     if (
-        manifest.assets &&
         typeof manifest.assets.wallpapersCount === "number" &&
         manifest.assets.wallpapersCount !== wallpaperMap.size
     ) {
@@ -340,8 +263,5 @@ export function validateBackupConsistency(
         );
     }
 
-    return {
-        valid: true,
-        wallpapers: Array.from(wallpaperMap.values()),
-    };
+    return { valid: true, wallpapers: Array.from(wallpaperMap.values()) };
 }

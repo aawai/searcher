@@ -118,20 +118,17 @@ export function WallpaperSurface({
         const img = new Image();
         img.decoding = "async";
         img.src = wallpaperUrl;
-        if (img.complete && img.naturalWidth > 0) {
+        const decodeAndCommit = () => {
             if (typeof img.decode === "function") {
                 void img.decode().then(commit, commit);
             } else {
                 commit();
             }
+        };
+        if (img.complete && img.naturalWidth > 0) {
+            decodeAndCommit();
         } else {
-            img.onload = () => {
-                if (typeof img.decode === "function") {
-                    void img.decode().then(commit, commit);
-                } else {
-                    commit();
-                }
-            };
+            img.onload = decodeAndCommit;
             img.onerror = commit;
         }
         return () => {

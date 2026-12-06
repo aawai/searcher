@@ -1,4 +1,5 @@
 import { drawAtmosphericStage } from "./atmosphere.ts";
+import { createBounds, expandBounds } from "./physics.ts";
 import { drawRockBase } from "./strokes.ts";
 import type {
     BotanicalOrnament,
@@ -49,14 +50,34 @@ function defaultCreateSurface(
     ) {
         return null;
     }
-    const w = Math.max(1, Math.ceil(pixelWidth));
-    const h = Math.max(1, Math.ceil(pixelHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
+    canvas.width = Math.max(1, Math.ceil(pixelWidth));
+    canvas.height = Math.max(1, Math.ceil(pixelHeight));
     const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    return { canvas, ctx };
+    return ctx ? { canvas, ctx } : null;
+}
+
+function createTightSprite(
+    cache: BotanicalRenderCache,
+    rawMinX: number,
+    rawMinY: number,
+    rawMaxX: number,
+    rawMaxY: number,
+    draw: (ctx: CanvasRenderingContext2D) => void,
+): TightSpriteCache | null {
+    const minX = Math.floor(rawMinX);
+    const minY = Math.floor(rawMinY);
+    const logicalW = Math.max(2, Math.ceil(rawMaxX - minX));
+    const logicalH = Math.max(2, Math.ceil(rawMaxY - minY));
+    const surf = cache.createSurface(
+        Math.ceil(logicalW * cache.dpr),
+        Math.ceil(logicalH * cache.dpr),
+    );
+    if (!surf) return null;
+    surf.ctx.setTransform(cache.dpr, 0, 0, cache.dpr, 0, 0);
+    surf.ctx.translate(-minX, -minY);
+    draw(surf.ctx);
+    return { canvas: surf.canvas, minX, minY, logicalW, logicalH };
 }
 
 export function createBotanicalRenderCache(
@@ -219,48 +240,28 @@ export function drawCachedRocks(
 ): boolean {
     if (scene.rocks.length === 0 || rawProgress < 0.999) return false;
     if (!cache.rocksCache) {
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
+        const b = createBounds();
         for (const rock of scene.rocks) {
-            for (const pt of rock.points) {
-                if (pt.x < minX) minX = pt.x;
-                if (pt.x > maxX) maxX = pt.x;
-                if (pt.y < minY) minY = pt.y;
-                if (pt.y > maxY) maxY = pt.y;
-            }
+            for (const pt of rock.points) expandBounds(b, pt.x, pt.y);
             for (const m of rock.mossDots) {
-                const r = Math.max(m.rx, m.ry);
-                if (m.x - r < minX) minX = m.x - r;
-                if (m.x + r > maxX) maxX = m.x + r;
-                if (m.y - r < minY) minY = m.y - r;
-                if (m.y + r > maxY) maxY = m.y + r;
+                expandBounds(b, m.x, m.y, Math.max(m.rx, m.ry));
             }
         }
-        if (!Number.isFinite(minX)) return false;
+        if (!Number.isFinite(b.minX)) return false;
         const pad = Math.ceil(28 * scene.scale);
-        const rx = Math.floor(minX - pad);
-        const ry = Math.floor(minY - pad);
-        const logicalW = Math.max(2, Math.ceil(maxX + pad - rx));
-        const logicalH = Math.max(2, Math.ceil(maxY + pad - ry));
-        const surf = cache.createSurface(
-            Math.ceil(logicalW * cache.dpr),
-            Math.ceil(logicalH * cache.dpr),
+        cache.rocksCache = createTightSprite(
+            cache,
+            b.minX - pad,
+            b.minY - pad,
+            b.maxX + pad,
+            b.maxY + pad,
+            (sctx) => {
+                for (const rock of scene.rocks) {
+                    drawRockBase(sctx, rock, 1, scene.scale, palette);
+                }
+            },
         );
-        if (!surf) return false;
-        surf.ctx.setTransform(cache.dpr, 0, 0, cache.dpr, 0, 0);
-        surf.ctx.translate(-rx, -ry);
-        for (const rock of scene.rocks) {
-            drawRockBase(surf.ctx, rock, 1, scene.scale, palette);
-        }
-        cache.rocksCache = {
-            canvas: surf.canvas,
-            minX: rx,
-            minY: ry,
-            logicalW,
-            logicalH,
-        };
+        if (!cache.rocksCache) return false;
     }
     const rc = cache.rocksCache;
     ctx.drawImage(rc.canvas, rc.minX, rc.minY, rc.logicalW, rc.logicalH);
@@ -283,25 +284,18 @@ export function drawCachedOrnament(
     let sprite = cache.ornaments.get(o);
     if (!sprite) {
         const b = computeOrnamentLocalBounds(o);
-        const minX = Math.floor(b.minX);
-        const minY = Math.floor(b.minY);
-        const logicalW = Math.max(2, Math.ceil(b.maxX - minX));
-        const logicalH = Math.max(2, Math.ceil(b.maxY - minY));
-        const surf = cache.createSurface(
-            Math.ceil(logicalW * cache.dpr),
-            Math.ceil(logicalH * cache.dpr),
+        const created = createTightSprite(
+            cache,
+            b.minX,
+            b.minY,
+            b.maxX,
+            b.maxY,
+            (sctx) => {
+                scene.module.drawOrnament(sctx, o, 0, 0, 0, 1, palette, layerA);
+            },
         );
-        if (!surf) return false;
-        surf.ctx.setTransform(cache.dpr, 0, 0, cache.dpr, 0, 0);
-        surf.ctx.translate(-minX, -minY);
-        scene.module.drawOrnament(surf.ctx, o, 0, 0, 0, 1, palette, layerA);
-        sprite = {
-            canvas: surf.canvas,
-            minX,
-            minY,
-            logicalW,
-            logicalH,
-        };
+        if (!created) return false;
+        sprite = created;
         cache.ornaments.set(o, sprite);
     }
     ctx.save();

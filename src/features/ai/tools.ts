@@ -38,27 +38,21 @@ export interface ToolDefinition {
     };
 }
 
+const TOOL_NAME_MAP: Record<string, CanonicalToolName> = {
+    lookup_documents: "documents",
+    read_document: "documents",
+    documents: "documents",
+    lookup_apps: "apps",
+    apps: "apps",
+    web_search: "webSearch",
+    fetch_webpage: "webSearch",
+    webSearch: "webSearch",
+};
+
 export function resolveCanonicalToolName(
     callName: string,
 ): CanonicalToolName | null {
-    if (
-        callName === "lookup_documents" ||
-        callName === "read_document" ||
-        callName === "documents"
-    ) {
-        return "documents";
-    }
-    if (callName === "lookup_apps" || callName === "apps") {
-        return "apps";
-    }
-    if (
-        callName === "web_search" ||
-        callName === "fetch_webpage" ||
-        callName === "webSearch"
-    ) {
-        return "webSearch";
-    }
-    return null;
+    return TOOL_NAME_MAP[callName] ?? null;
 }
 
 export function isValidHttpUrl(rawUrl: string | undefined): rawUrl is string {
@@ -92,6 +86,26 @@ export function getAiCapabilities(): AiCapabilitiesDto {
     };
 }
 
+function fnTool(
+    name: string,
+    description: string,
+    properties: Record<string, unknown>,
+    required?: string[],
+): ToolDefinition {
+    return {
+        type: "function",
+        function: {
+            name,
+            description,
+            parameters: {
+                type: "object",
+                properties,
+                ...(required ? { required } : {}),
+            },
+        },
+    };
+}
+
 export function buildToolDefinitions(
     tools?: ToolsConfig,
     supportsTools = true,
@@ -99,215 +113,101 @@ export function buildToolDefinitions(
     if (!supportsTools || !tools) return [];
 
     const defs: ToolDefinition[] = [];
-
     if (tools.documents) {
-        defs.push({
-            type: "function",
-            function: {
-                name: "lookup_documents",
-                description:
-                    "Search all the user's notes, including short home-fixed papers and long-form documents. Returns compact previews (id, title, snippet, preview, charCount, truncated, updatedAt). If a note is truncated or you need more detail, call read_document with its id. Read-only; searches only the current user's undeleted notes.",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        query: {
-                            type: "string",
-                            description:
-                                "Search keywords for any of the user's notes",
-                        },
+        defs.push(
+            fnTool(
+                "lookup_documents",
+                "Search all the user's notes, including short home-fixed papers and long-form documents. Returns compact previews (id, title, snippet, preview, charCount, truncated, updatedAt). If a note is truncated or you need more detail, call read_document with its id. Read-only; searches only the current user's undeleted notes.",
+                {
+                    query: {
+                        type: "string",
+                        description:
+                            "Search keywords for any of the user's notes",
                     },
-                    required: ["query"],
                 },
-            },
-        });
-        defs.push({
-            type: "function",
-            function: {
-                name: "read_document",
-                description:
-                    "Read a single user note by documentId in character-range pages. Use this after lookup_documents when a note preview is truncated or you need the full text. Read-only; accesses only the current user's undeleted notes.",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        documentId: {
-                            type: "string",
-                            description: "The ID of the note to read",
-                        },
-                        offset: {
-                            type: "integer",
-                            description:
-                                "Zero-based character offset to start reading from (default 0)",
-                        },
-                        maxChars: {
-                            type: "integer",
-                            description:
-                                "Maximum number of characters to return (default 4000, max 12000)",
-                        },
+                ["query"],
+            ),
+            fnTool(
+                "read_document",
+                "Read a single user note by documentId in character-range pages. Use this after lookup_documents when a note preview is truncated or you need the full text. Read-only; accesses only the current user's undeleted notes.",
+                {
+                    documentId: {
+                        type: "string",
+                        description: "The ID of the note to read",
                     },
-                    required: ["documentId"],
+                    offset: {
+                        type: "integer",
+                        description:
+                            "Zero-based character offset to start reading from (default 0)",
+                    },
+                    maxChars: {
+                        type: "integer",
+                        description:
+                            "Maximum number of characters to return (default 4000, max 12000)",
+                    },
                 },
-            },
-        });
+                ["documentId"],
+            ),
+        );
     }
 
     if (tools.apps) {
-        defs.push({
-            type: "function",
-            function: {
-                name: "lookup_apps",
-                description:
-                    "Search or list user's saved web applications and shortcuts (read-only)",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        query: {
-                            type: "string",
-                            description:
-                                "Optional search query to filter apps by name or URL",
-                        },
+        defs.push(
+            fnTool(
+                "lookup_apps",
+                "Search or list user's saved web applications and shortcuts (read-only)",
+                {
+                    query: {
+                        type: "string",
+                        description:
+                            "Optional search query to filter apps by name or URL",
                     },
                 },
-            },
-        });
+            ),
+        );
     }
 
     if (tools.webSearch && isWebSearchEnabled()) {
-        defs.push({
-            type: "function",
-            function: {
-                name: "web_search",
-                description:
-                    "Search the web using SearXNG for current or external information (read-only)",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        query: {
-                            type: "string",
-                            description: "The web search query string",
-                        },
+        defs.push(
+            fnTool(
+                "web_search",
+                "Search the web using SearXNG for current or external information (read-only)",
+                {
+                    query: {
+                        type: "string",
+                        description: "The web search query string",
                     },
-                    required: ["query"],
                 },
-            },
-        });
-        defs.push({
-            type: "function",
-            function: {
-                name: "fetch_webpage",
-                description:
-                    "Fetch and extract readable plain text from a public HTTP/HTTPS webpage URL (read-only, truncated to 6000 characters). Use after web_search when snippets are insufficient.",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        url: {
-                            type: "string",
-                            description:
-                                "The public HTTP or HTTPS webpage URL to read",
-                        },
+                ["query"],
+            ),
+            fnTool(
+                "fetch_webpage",
+                "Fetch and extract readable plain text from a public HTTP/HTTPS webpage URL (read-only, truncated to 6000 characters). Use after web_search when snippets are insufficient.",
+                {
+                    url: {
+                        type: "string",
+                        description:
+                            "The public HTTP or HTTPS webpage URL to read",
                     },
-                    required: ["url"],
                 },
-            },
-        });
+                ["url"],
+            ),
+        );
     }
 
     return defs;
 }
 
-const ENGLISH_STOP_WORDS = new Set([
-    "a",
-    "an",
-    "the",
-    "is",
-    "are",
-    "was",
-    "were",
-    "be",
-    "been",
-    "what",
-    "how",
-    "where",
-    "when",
-    "who",
-    "why",
-    "which",
-    "my",
-    "your",
-    "our",
-    "in",
-    "on",
-    "at",
-    "of",
-    "to",
-    "for",
-    "from",
-    "by",
-    "and",
-    "or",
-    "with",
-    "about",
-    "find",
-    "search",
-    "show",
-    "me",
-    "please",
-    "note",
-    "notes",
-    "doc",
-    "docs",
-    "document",
-    "documents",
-    "can",
-    "you",
-    "do",
-    "does",
-    "did",
-    "this",
-    "that",
-]);
+const ENGLISH_STOP_WORDS = new Set(
+    "a an the is are was were be been what how where when who why which my your our in on at of to for from by and or with about find search show me please note notes doc docs document documents can you do does did this that"
+        .split(" "),
+);
 
 const CJK_STOP_PHRASE_PATTERN =
     /请问|帮我|告诉我|有没有|在哪里|在哪|哪里|怎么|如何|什么|哪些|关于|我的|一下|笔记|文档|里面|内容|查询|查找|搜索|找到|[的了吗呢啊吧嘛呀哦]/g;
 
 const CJK_EDGE_STOP_CHARS = new Set([
-    "我",
-    "你",
-    "他",
-    "它",
-    "这",
-    "那",
-    "在",
-    "是",
-    "有",
-    "和",
-    "与",
-    "或",
-    "请",
-    "问",
-    "查",
-    "找",
-    "看",
-    "写",
-    "做",
-    "用",
-    "给",
-    "把",
-    "被",
-    "让",
-    "从",
-    "到",
-    "很",
-    "都",
-    "也",
-    "还",
-    "就",
-    "要",
-    "会",
-    "能",
-    "里",
-    "中",
-    "上",
-    "下",
+    ..."我你他它在是有和与或请问查找看写做用给把被让从到很都也还就要会能里中上下",
 ]);
 
 function trimCjkEdgeStopChars(chunk: string): string {
@@ -487,6 +387,19 @@ async function searchDocumentsWithFallback(
         .map((entry) => entry.item);
 }
 
+function toolError(
+    toolName: CanonicalToolName,
+    error: string,
+): ToolExecutionResult {
+    return { toolName, result: null, error };
+}
+
+const TOOL_LABELS: Record<CanonicalToolName, string> = {
+    documents: "搜索笔记",
+    apps: "搜索应用",
+    webSearch: "联网搜索",
+};
+
 export async function executeToolCall(
     callName: string,
     args: Record<string, unknown>,
@@ -494,110 +407,81 @@ export async function executeToolCall(
 ): Promise<ToolExecutionResult> {
     const canonicalName = resolveCanonicalToolName(callName);
     if (!canonicalName) {
-        return {
-            toolName: "documents",
-            result: null,
-            error: `不支持的工具调用：${callName}`,
-        };
+        return toolError("documents", `不支持的工具调用：${callName}`);
     }
 
-    const toolLabels: Record<CanonicalToolName, string> = {
-        documents: "搜索笔记",
-        apps: "搜索应用",
-        webSearch: "联网搜索",
-    };
-
-    if (canonicalName === "documents") {
-        if (!ctx.allowedTools?.documents) {
-            return {
-                toolName: canonicalName,
-                result: null,
-                error: `“${toolLabels[canonicalName]}”工具未在当前对话中启用`,
-            };
-        }
-    } else if (ctx.allowedTools) {
-        const isOptedIn = canonicalName === "apps"
-            ? Boolean(ctx.allowedTools.apps)
-            : Boolean(ctx.allowedTools.webSearch);
-        if (!isOptedIn) {
-            return {
-                toolName: canonicalName,
-                result: null,
-                error: `“${toolLabels[canonicalName]}”工具未在当前对话中启用`,
-            };
-        }
+    const isOptedIn = canonicalName === "documents"
+        ? Boolean(ctx.allowedTools?.documents)
+        : !ctx.allowedTools || Boolean(ctx.allowedTools[canonicalName]);
+    if (!isOptedIn) {
+        return toolError(
+            canonicalName,
+            `“${TOOL_LABELS[canonicalName]}”工具未在当前对话中启用`,
+        );
     }
 
     try {
-        if (callName === "read_document") {
+        if (canonicalName === "documents") {
             const documentsService = new DocumentsService(ctx.store);
-            const documentId = typeof args.documentId === "string"
-                ? args.documentId.trim()
-                : "";
-            if (!documentId) {
+            if (callName === "read_document") {
+                const documentId = typeof args.documentId === "string"
+                    ? args.documentId.trim()
+                    : "";
+                if (!documentId) {
+                    return toolError("documents", "缺少有效的笔记 ID");
+                }
+
+                const rawOffset = typeof args.offset === "number" &&
+                        Number.isFinite(args.offset)
+                    ? Math.floor(args.offset)
+                    : 0;
+                const rawMaxChars = typeof args.maxChars === "number" &&
+                        Number.isFinite(args.maxChars)
+                    ? Math.floor(args.maxChars)
+                    : READ_DOCUMENT_DEFAULT_MAX_CHARS;
+
+                const document = await documentsService.get(
+                    ctx.userId,
+                    documentId,
+                );
+                const totalChars = document.body.length;
+                const safeOffset = Math.min(Math.max(0, rawOffset), totalChars);
+                const safeMaxChars = Math.min(
+                    READ_DOCUMENT_MAX_CHARS,
+                    Math.max(1, rawMaxChars),
+                );
+                const content = document.body.slice(
+                    safeOffset,
+                    safeOffset + safeMaxChars,
+                );
+                const nextOffset = safeOffset + content.length;
+
+                const readResult: ReadDocumentResult = {
+                    id: document.id,
+                    title: document.displayTitle,
+                    content,
+                    offset: safeOffset,
+                    nextOffset,
+                    totalChars,
+                    hasMore: nextOffset < totalChars,
+                };
                 return {
                     toolName: "documents",
-                    result: null,
-                    error: "缺少有效的笔记 ID",
+                    result: readResult,
+                    sources: [{
+                        type: "document",
+                        documentId: document.id,
+                        title: document.displayTitle,
+                        snippet: content.slice(0, 200),
+                    }],
                 };
             }
 
-            const rawOffset = typeof args.offset === "number" &&
-                    Number.isFinite(args.offset)
-                ? Math.floor(args.offset)
-                : 0;
-            const rawMaxChars = typeof args.maxChars === "number" &&
-                    Number.isFinite(args.maxChars)
-                ? Math.floor(args.maxChars)
-                : READ_DOCUMENT_DEFAULT_MAX_CHARS;
-
-            const document = await documentsService.get(ctx.userId, documentId);
-            const totalChars = document.body.length;
-            const safeOffset = Math.min(Math.max(0, rawOffset), totalChars);
-            const safeMaxChars = Math.min(
-                READ_DOCUMENT_MAX_CHARS,
-                Math.max(1, rawMaxChars),
-            );
-            const content = document.body.slice(
-                safeOffset,
-                safeOffset + safeMaxChars,
-            );
-            const nextOffset = safeOffset + content.length;
-            const hasMore = nextOffset < totalChars;
-
-            const readResult: ReadDocumentResult = {
-                id: document.id,
-                title: document.displayTitle,
-                content,
-                offset: safeOffset,
-                nextOffset,
-                totalChars,
-                hasMore,
-            };
-
-            return {
-                toolName: "documents",
-                result: readResult,
-                sources: [{
-                    type: "document",
-                    documentId: document.id,
-                    title: document.displayTitle,
-                    snippet: content.slice(0, 200),
-                }],
-            };
-        }
-
-        if (canonicalName === "documents") {
-            const documentsService = new DocumentsService(ctx.store);
             const query = typeof args.query === "string"
                 ? args.query.trim()
                 : "";
             if (!query) {
-                return {
-                    toolName: "documents",
-                    result: [],
-                    sources: [],
-                };
+                return { toolName: "documents", result: [], sources: [] };
             }
 
             const matchedItems = await searchDocumentsWithFallback(
@@ -626,7 +510,6 @@ export async function executeToolCall(
                 );
                 const preview = document.body.slice(0, allowedPreview);
                 const charCount = document.body.length;
-                const truncated = preview.length < charCount;
                 remainingBudget = Math.max(
                     0,
                     remainingBudget - (overhead + preview.length),
@@ -638,7 +521,7 @@ export async function executeToolCall(
                     snippet,
                     preview,
                     charCount,
-                    truncated,
+                    truncated: preview.length < charCount,
                     updatedAt: document.updatedAt,
                 });
                 sources.push({
@@ -649,18 +532,14 @@ export async function executeToolCall(
                 });
             }
 
-            return {
-                toolName: "documents",
-                result: results,
-                sources,
-            };
+            return { toolName: "documents", result: results, sources };
         }
 
         if (canonicalName === "apps") {
-            const bookmarksService = new BookmarksService(ctx.store);
-            const apps = await bookmarksService.listWebApps(ctx.userId, {
-                includeDeleted: false,
-            });
+            const apps = await new BookmarksService(ctx.store).listWebApps(
+                ctx.userId,
+                { includeDeleted: false },
+            );
             const query = typeof args.query === "string"
                 ? args.query.trim().toLowerCase()
                 : "";
@@ -670,64 +549,50 @@ export async function executeToolCall(
                     a.url.toLowerCase().includes(query)
                 )
                 : apps;
-            const summary = filtered.slice(0, 20).map((a) => ({
-                id: a.id,
-                name: a.name,
-                url: a.url,
-            }));
-            return { toolName: "apps", result: summary };
-        }
-
-        if (callName === "fetch_webpage") {
-            const searxngBase = ctx.searxngUrl ?? Deno.env.get("SEARXNG_URL");
-            if (!isValidHttpUrl(searxngBase)) {
-                return {
-                    toolName: "webSearch",
-                    result: null,
-                    error: "当前服务器未配置或未启用联网搜索服务",
-                };
-            }
-
-            const url = typeof args.url === "string" ? args.url.trim() : "";
-            if (!url) {
-                return {
-                    toolName: "webSearch",
-                    result: null,
-                    error: "缺少有效的网页 URL",
-                };
-            }
-
-            const fetched = await fetchWebpage(url, {
-                signal: ctx.signal,
-                fetchFn: ctx.fetchFn,
-                allowDnsLookup: ctx.allowDnsLookup,
-            });
-
             return {
-                toolName: "webSearch",
-                result: {
-                    url: fetched.url,
-                    title: fetched.title,
-                    content: fetched.content,
-                    charCount: fetched.charCount,
-                    truncated: fetched.truncated,
-                },
-                sources: [{
-                    type: "web",
-                    title: fetched.title,
-                    url: fetched.url,
-                    snippet: fetched.content.slice(0, 200),
-                }],
+                toolName: "apps",
+                result: filtered.slice(0, 20).map(({ id, name, url }) => ({
+                    id,
+                    name,
+                    url,
+                })),
             };
         }
 
         if (canonicalName === "webSearch") {
             const searxngBase = ctx.searxngUrl ?? Deno.env.get("SEARXNG_URL");
             if (!isValidHttpUrl(searxngBase)) {
+                return toolError(
+                    "webSearch",
+                    "当前服务器未配置或未启用联网搜索服务",
+                );
+            }
+
+            if (callName === "fetch_webpage") {
+                const url = typeof args.url === "string" ? args.url.trim() : "";
+                if (!url) {
+                    return toolError("webSearch", "缺少有效的网页 URL");
+                }
+                const fetched = await fetchWebpage(url, {
+                    signal: ctx.signal,
+                    fetchFn: ctx.fetchFn,
+                    allowDnsLookup: ctx.allowDnsLookup,
+                });
                 return {
                     toolName: "webSearch",
-                    result: null,
-                    error: "当前服务器未配置或未启用联网搜索服务",
+                    result: {
+                        url: fetched.url,
+                        title: fetched.title,
+                        content: fetched.content,
+                        charCount: fetched.charCount,
+                        truncated: fetched.truncated,
+                    },
+                    sources: [{
+                        type: "web",
+                        title: fetched.title,
+                        url: fetched.url,
+                        snippet: fetched.content.slice(0, 200),
+                    }],
                 };
             }
 
@@ -735,19 +600,14 @@ export async function executeToolCall(
                 ? args.query.trim()
                 : "";
             if (!query) {
-                return {
-                    toolName: "webSearch",
-                    result: [],
-                    sources: [],
-                };
+                return { toolName: "webSearch", result: [], sources: [] };
             }
 
             const searchUrl = new URL("/search", searxngBase.trim());
             searchUrl.searchParams.set("q", query);
             searchUrl.searchParams.set("format", "json");
 
-            const fetchImpl = ctx.fetchFn ?? fetch;
-            const resp = await fetchImpl(searchUrl.toString(), {
+            const resp = await (ctx.fetchFn ?? fetch)(searchUrl.toString(), {
                 method: "GET",
                 headers: {
                     "Accept": "application/json",
@@ -755,22 +615,20 @@ export async function executeToolCall(
                 },
                 signal: ctx.signal,
             });
-
             if (!resp.ok) {
-                return {
-                    toolName: "webSearch",
-                    result: null,
-                    error: `联网搜索请求失败（状态码 ${resp.status}）`,
-                };
+                return toolError(
+                    "webSearch",
+                    `联网搜索请求失败（状态码 ${resp.status}）`,
+                );
             }
 
             const data = await resp.json();
-            const rawResults = Array.isArray(data.results) ? data.results : [];
-            const results: Array<
-                { title: string; url: string; content: string }
-            > = rawResults
+            const rawResults: unknown[] = Array.isArray(data.results)
+                ? data.results
+                : [];
+            const results = rawResults
                 .slice(0, 8)
-                .map((item: unknown) => {
+                .map((item) => {
                     const record = item && typeof item === "object"
                         ? (item as Record<string, unknown>)
                         : {};
@@ -786,35 +644,21 @@ export async function executeToolCall(
                             : "",
                     };
                 })
-                .filter((r: { title: string; url: string; content: string }) =>
-                    r.url.length > 0
-                );
+                .filter((r) => r.url.length > 0);
 
-            const sources: SourceCitation[] = results.map((
-                r: { title: string; url: string; content: string },
-            ) => ({
+            const sources: SourceCitation[] = results.map((r) => ({
                 title: r.title,
                 url: r.url,
                 snippet: r.content.slice(0, 200),
             }));
-
-            return {
-                toolName: "webSearch",
-                result: results,
-                sources,
-            };
+            return { toolName: "webSearch", result: results, sources };
         }
 
-        return {
-            toolName: canonicalName,
-            result: null,
-            error: "不支持的工具调用",
-        };
+        return toolError(canonicalName, "不支持的工具调用");
     } catch (err: unknown) {
-        return {
-            toolName: canonicalName,
-            result: null,
-            error: err instanceof Error ? err.message : String(err),
-        };
+        return toolError(
+            canonicalName,
+            err instanceof Error ? err.message : String(err),
+        );
     }
 }

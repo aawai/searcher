@@ -4,6 +4,7 @@ import type {
     ConversationFullData,
     SourceCitation,
 } from "../ask/types.ts";
+import { makeAiMessage } from "../ask/test-helpers.ts";
 import { deriveInlineAnswer, orderSources } from "./inline-answer.ts";
 
 const web = (url: string, title = url): SourceCitation => ({ url, title });
@@ -13,36 +14,26 @@ const doc = (documentId: string, title = documentId): SourceCitation => ({
     title,
 });
 
-function message(
-    patch: Partial<AskMessageDto> & Pick<AskMessageDto, "id" | "role">,
-): AskMessageDto {
-    return {
-        conversationId: "c-1",
-        parentMessageId: null,
-        content: "",
-        providerId: null,
-        modelId: null,
-        status: "complete",
-        variantGroupId: null,
-        inputTokens: null,
-        outputTokens: null,
-        createdAt: 1,
-        ...patch,
-    };
-}
-
 function conversation(
     assistant: Partial<AskMessageDto> | null,
 ): ConversationFullData {
-    const messages = [
-        message({ id: "u-1", role: "user", content: "我的计划是什么" }),
+    const messages: AskMessageDto[] = [
+        makeAiMessage({
+            id: "u-1",
+            role: "user",
+            content: "我的计划是什么",
+            parts: undefined,
+            createdAt: 1,
+        }),
     ];
     if (assistant) {
         messages.push(
-            message({
+            makeAiMessage({
                 id: "a-1",
                 role: "assistant",
                 parentMessageId: "u-1",
+                content: "",
+                parts: undefined,
                 createdAt: 2,
                 ...assistant,
             }),
@@ -63,7 +54,7 @@ function conversation(
     };
 }
 
-Deno.test("sources: personal notes come before web sources, order otherwise kept", () => {
+Deno.test("orderSources puts personal notes before web sources and deduplicates first-win", () => {
     assertEquals(
         orderSources([
             web("https://a.example"),
@@ -78,9 +69,6 @@ Deno.test("sources: personal notes come before web sources, order otherwise kept
             web("https://b.example"),
         ],
     );
-});
-
-Deno.test("sources: the same note or URL is listed once, first occurrence wins", () => {
     assertEquals(
         orderSources([
             web("https://a.example", "first"),
@@ -92,7 +80,7 @@ Deno.test("sources: the same note or URL is listed once, first occurrence wins",
     );
 });
 
-Deno.test("answer view: nothing has arrived yet is pending, with the question", () => {
+Deno.test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, and error states", () => {
     assertEquals(
         deriveInlineAnswer({
             question: "我的计划",
@@ -109,10 +97,8 @@ Deno.test("answer view: nothing has arrived yet is pending, with the question", 
             failureReason: undefined,
         },
     );
-});
 
-Deno.test("answer view: a streaming assistant message keeps growing text and ordered sources", () => {
-    const view = deriveInlineAnswer({
+    const streaming = deriveInlineAnswer({
         question: "我的计划是什么",
         conversation: conversation({
             status: "streaming",
@@ -126,55 +112,51 @@ Deno.test("answer view: a streaming assistant message keeps growing text and ord
         isStreaming: true,
         error: null,
     });
-    assertEquals(view.status, "streaming");
-    assertEquals(view.answer, "根据你的笔记");
-    assertEquals(view.conversationId, "c-1");
-    assertEquals(view.sources, [doc("d1"), web("https://w.example")]);
-});
+    assertEquals(
+        [streaming.status, streaming.answer, streaming.conversationId],
+        ["streaming", "根据你的笔记", "c-1"],
+    );
+    assertEquals(streaming.sources, [doc("d1"), web("https://w.example")]);
 
-Deno.test("answer view: terminal statuses map one to one, failure reason is sanitized", () => {
-    const status = (patch: Partial<AskMessageDto>, isStreaming = false) =>
-        deriveInlineAnswer({
-            question: "q",
-            conversation: conversation(patch),
-            isStreaming,
-            error: null,
-        });
-    assertEquals(status({ status: "complete", content: "好" }).status, "done");
-    assertEquals(status({ status: "interrupted" }).status, "interrupted");
-    const failed = status({ status: "failed", failureReason: "boom" });
+    const derive = (
+        conv: ConversationFullData | null,
+        isStreaming = false,
+        error: string | null = null,
+    ) => deriveInlineAnswer({
+        question: "q",
+        conversation: conv,
+        isStreaming,
+        error,
+    });
+
+    assertEquals(
+        derive(conversation({ status: "complete", content: "好" })).status,
+        "done",
+    );
+    assertEquals(
+        derive(conversation({ status: "interrupted" })).status,
+        "interrupted",
+    );
+    assertEquals(
+        derive(conversation({ status: "streaming", content: "半" })).status,
+        "interrupted",
+    );
+
+    const failed = derive(
+        conversation({ status: "failed", failureReason: "boom" }),
+    );
     assertEquals(failed.status, "failed");
     assertEquals(typeof failed.failureReason, "string");
-});
 
-Deno.test("answer view: a persisted streaming status settles only once the stream ended", () => {
-    const view = deriveInlineAnswer({
-        question: "q",
-        conversation: conversation({ status: "streaming", content: "半" }),
-        isStreaming: false,
-        error: null,
-    });
-    assertEquals(view.status, "interrupted");
-});
+    const preMessageErr = derive(null, false, "请求失败 (HTTP 500)");
+    assertEquals([preMessageErr.status, preMessageErr.conversationId], [
+        "failed",
+        null,
+    ]);
 
-Deno.test("answer view: a request error before any message is a failure", () => {
-    const view = deriveInlineAnswer({
-        question: "q",
-        conversation: null,
-        isStreaming: false,
-        error: "请求失败 (HTTP 500)",
-    });
-    assertEquals(view.status, "failed");
-    assertEquals(view.conversationId, null);
-});
-
-Deno.test("answer view: the user message alone is still pending while streaming", () => {
-    const view = deriveInlineAnswer({
-        question: "q",
-        conversation: conversation(null),
-        isStreaming: true,
-        error: null,
-    });
-    assertEquals(view.status, "pending");
-    assertEquals(view.conversationId, "c-1");
+    const userOnly = derive(conversation(null), true);
+    assertEquals([userOnly.status, userOnly.conversationId], [
+        "pending",
+        "c-1",
+    ]);
 });

@@ -1,8 +1,4 @@
-import {
-    Popover,
-    PopoverContent,
-    PopoverTitle,
-} from "@ui-sdk/react/popover";
+import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import {
     type FormEvent,
     type RefObject,
@@ -57,17 +53,20 @@ export const EDITOR_AI_PRESETS: readonly EditorAiPreset[] = [
     {
         id: "polish",
         label: "润色",
-        instruction: "请在不改变原意的前提下润色以下文字，使其表达更自然、流畅、专业，直接输出修改后的正文。",
+        instruction:
+            "请在不改变原意的前提下润色以下文字，使其表达更自然、流畅、专业，直接输出修改后的正文。",
     },
     {
         id: "expand",
         label: "扩写",
-        instruction: "请在保持原有逻辑和语气的前提下适度扩写以下内容，补充细节与清晰度，直接输出扩写后的正文。",
+        instruction:
+            "请在保持原有逻辑和语气的前提下适度扩写以下内容，补充细节与清晰度，直接输出扩写后的正文。",
     },
     {
         id: "translate",
         label: "翻译",
-        instruction: "请将以下内容在中英文之间互译（中文译为地道英文，英文或其他语言译为流畅中文），直接输出译文。",
+        instruction:
+            "请将以下内容在中英文之间互译（中文译为地道英文，英文或其他语言译为流畅中文），直接输出译文。",
     },
 ];
 
@@ -85,11 +84,15 @@ export interface EditorAiContext {
     noteBody: string;
 }
 
+export type StreamFetchFn = (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+) => Promise<Response>;
+
 export function pickDefaultAiModel(
     models: readonly AiModelDto[],
 ): AiModelDto | null {
-    if (models.length === 0) return null;
-    return models.find((m) => m.isDefault) ?? models[0];
+    return models.find((m) => m.isDefault) ?? models[0] ?? null;
 }
 
 export function buildEditorAiPrompt(
@@ -99,30 +102,30 @@ export function buildEditorAiPrompt(
 ): string {
     const cleanInstruction = instruction.trim();
     const hasSelection = context.selectedText.trim().length > 0;
-    const rawSource = hasSelection
-        ? context.selectedText.trim()
-        : context.noteBody.trim();
+    const rawSource = (hasSelection ? context.selectedText : context.noteBody)
+        .trim();
+    const title = context.noteTitle || "无标题笔记";
+    if (!rawSource) {
+        return `${cleanInstruction}\n\n（当前笔记暂无正文，标题：${title}）`;
+    }
     const truncated = rawSource.length > maxContextChars;
     const source = truncated ? rawSource.slice(0, maxContextChars) : rawSource;
-
-    const scopeLabel = hasSelection
-        ? "选区文本"
-        : `当前笔记「${context.noteTitle || "无标题笔记"}」`;
+    const scopeLabel = hasSelection ? "选区文本" : `当前笔记「${title}」`;
     const suffix = truncated
         ? `\n[内容已截断，仅包含前 ${maxContextChars} 字符]`
         : "";
-
-    if (!source) {
-        return `${cleanInstruction}\n\n（当前笔记暂无正文，标题：${context.noteTitle || "无标题笔记"}）`;
-    }
-
     return `${cleanInstruction}\n\n以下是${scopeLabel}：\n\n${source}${suffix}`;
 }
 
-export type StreamFetchFn = (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-) => Promise<Response>;
+function extractSseError(data: unknown): string {
+    if (typeof data === "string") return data;
+    if (data && typeof data === "object") {
+        const record = data as Record<string, unknown>;
+        if (typeof record.message === "string") return record.message;
+        if (typeof record.error === "string") return record.error;
+    }
+    return "AI 生成失败，请重试。";
+}
 
 function releaseTemporaryConversation(
     conversationId: string,
@@ -130,15 +133,15 @@ function releaseTemporaryConversation(
     fetchFn: StreamFetchFn,
 ): void {
     try {
-        const headers: Record<string, string> = {};
-        if (leaseId) {
-            headers["X-Searcher-Temporary-Lease"] = leaseId;
-        }
         void fetchFn(
-            `/api/ai/conversations/${encodeURIComponent(conversationId)}/temporary`,
+            `/api/ai/conversations/${
+                encodeURIComponent(conversationId)
+            }/temporary`,
             {
                 method: "DELETE",
-                headers,
+                headers: leaseId
+                    ? { "X-Searcher-Temporary-Lease": leaseId }
+                    : {},
                 credentials: "same-origin",
                 keepalive: true,
             },
@@ -146,6 +149,14 @@ function releaseTemporaryConversation(
     } catch {
         // Best-effort cleanup; server lease expiry handles fallback.
     }
+}
+
+function useResolvedAiModels(
+    signedIn: boolean,
+    modelsOverride?: readonly AiModelDto[],
+): readonly AiModelDto[] {
+    const fetched = useAiModels(signedIn && modelsOverride === undefined);
+    return modelsOverride ?? fetched;
 }
 
 export interface EditorAiAssistTriggerProps {
@@ -156,9 +167,7 @@ export interface EditorAiAssistTriggerProps {
     modelsOverride?: readonly AiModelDto[];
 }
 
-/**
- * Lightweight header button shown only when at least one usable AI model exists.
- */
+/** Lightweight header button shown only when at least one usable AI model exists. */
 export function EditorAiAssistTrigger({
     buttonRef,
     signedIn,
@@ -166,11 +175,7 @@ export function EditorAiAssistTrigger({
     onOpen,
     modelsOverride,
 }: EditorAiAssistTriggerProps) {
-    const fetchedModels = useAiModels(
-        signedIn && modelsOverride === undefined,
-    );
-    const models = modelsOverride ?? fetchedModels;
-
+    const models = useResolvedAiModels(signedIn, modelsOverride);
     if (models.length === 0) return null;
 
     return (
@@ -225,12 +230,9 @@ export function EditorAiAssistPanel({
     onAppendToEnd,
     onReplaceSelection,
 }: EditorAiAssistPanelProps) {
-    const fetchedModels = useAiModels(
-        signedIn && modelsOverride === undefined,
+    const activeModel = pickDefaultAiModel(
+        useResolvedAiModels(signedIn, modelsOverride),
     );
-    const models = modelsOverride ?? fetchedModels;
-    const activeModel = pickDefaultAiModel(models);
-
     const [customInstruction, setCustomInstruction] = useState("");
     const [output, setOutput] = useState("");
     const [isStreaming, setIsStreaming] = useState(false);
@@ -240,10 +242,9 @@ export function EditorAiAssistPanel({
 
     const inputId = useId();
     const abortRef = useRef<AbortController | null>(null);
-    const tempLeaseRef = useRef<{
-        conversationId: string;
-        leaseId?: string;
-    } | null>(null);
+    const tempLeaseRef = useRef<
+        { conversationId: string; leaseId?: string } | null
+    >(null);
 
     const cleanupTempConversation = useCallback(() => {
         const current = tempLeaseRef.current;
@@ -275,11 +276,9 @@ export function EditorAiAssistPanel({
 
     useEscapeLayer(open, handleClose, "overlay");
 
-    useEffect(() => {
-        return () => {
-            abortRef.current?.abort();
-            cleanupTempConversation();
-        };
+    useEffect(() => () => {
+        abortRef.current?.abort();
+        cleanupTempConversation();
     }, [cleanupTempConversation]);
 
     const hasSelection = context.selectedText.trim().length > 0;
@@ -304,8 +303,6 @@ export function EditorAiAssistPanel({
             setCopied(false);
             setActiveLabel(label);
 
-            const prompt = buildEditorAiPrompt(trimmed, context);
-
             try {
                 const response = await fetchFn("/api/ai/chat/stream", {
                     method: "POST",
@@ -315,7 +312,7 @@ export function EditorAiAssistPanel({
                     body: JSON.stringify({
                         providerId: activeModel.providerId,
                         modelId: activeModel.modelId,
-                        message: prompt,
+                        message: buildEditorAiPrompt(trimmed, context),
                         historyEnabled: false,
                         systemInstruction: EDITOR_AI_SYSTEM_INSTRUCTION,
                     }),
@@ -330,16 +327,12 @@ export function EditorAiAssistPanel({
                         };
                         message = errJson.error?.message ?? errJson.message ??
                             message;
-                    } catch {
-                        // Use default HTTP error message
-                    }
+                    } catch { /* keep HTTP status fallback */ }
                     throw new Error(message);
                 }
 
                 const reader = response.body?.getReader();
-                if (!reader) {
-                    throw new Error("未收到流式响应内容");
-                }
+                if (!reader) throw new Error("未收到流式响应内容");
 
                 const decoder = new TextDecoder();
                 let buffer = "";
@@ -350,32 +343,30 @@ export function EditorAiAssistPanel({
                     if (done) break;
                     buffer += decoder.decode(value, { stream: true });
 
-                    let boundary = buffer.indexOf("\n\n");
-                    while (boundary !== -1) {
-                        const block = buffer.slice(0, boundary);
+                    for (
+                        let boundary = buffer.indexOf("\n\n");
+                        boundary !== -1;
+                        boundary = buffer.indexOf("\n\n")
+                    ) {
+                        const parsed = parseSseBlock(buffer.slice(0, boundary));
                         buffer = buffer.slice(boundary + 2);
-                        boundary = buffer.indexOf("\n\n");
-
-                        const parsed = parseSseBlock(block);
                         if (!parsed || !parsed.ok) continue;
 
                         if (
-                            parsed.event === "meta" &&
-                            parsed.data &&
+                            parsed.event === "meta" && parsed.data &&
                             typeof parsed.data === "object"
                         ) {
-                            const metaObj = parsed.data as {
+                            const meta = parsed.data as {
                                 conversationId?: unknown;
                                 temporaryLease?: { id?: unknown };
                             };
-                            if (typeof metaObj.conversationId === "string") {
+                            if (typeof meta.conversationId === "string") {
                                 tempLeaseRef.current = {
-                                    conversationId: metaObj.conversationId,
-                                    leaseId:
-                                        typeof metaObj.temporaryLease?.id ===
-                                                "string"
-                                            ? metaObj.temporaryLease.id
-                                            : undefined,
+                                    conversationId: meta.conversationId,
+                                    leaseId: typeof meta.temporaryLease?.id ===
+                                            "string"
+                                        ? meta.temporaryLease.id
+                                        : undefined,
                                 };
                             }
                         } else if (
@@ -385,41 +376,18 @@ export function EditorAiAssistPanel({
                             accumulated += parsed.data;
                             setOutput(accumulated);
                         } else if (parsed.event === "error") {
-                            let msg = "AI 生成失败，请重试。";
-                            if (typeof parsed.data === "string") {
-                                msg = parsed.data;
-                            } else if (
-                                parsed.data &&
-                                typeof parsed.data === "object"
-                            ) {
-                                const errData = parsed.data as Record<
-                                    string,
-                                    unknown
-                                >;
-                                if (typeof errData.message === "string") {
-                                    msg = errData.message;
-                                } else if (typeof errData.error === "string") {
-                                    msg = errData.error;
-                                }
-                            }
-                            setError(msg);
+                            setError(extractSseError(parsed.data));
                         }
                     }
                 }
             } catch (err: unknown) {
-                if (
-                    err instanceof Error && err.name === "AbortError"
-                ) {
-                    // User cancelled generation; preserve partial output.
-                } else {
+                if (!(err instanceof Error && err.name === "AbortError")) {
                     setError(
                         err instanceof Error ? err.message : "AI 生成失败",
                     );
                 }
             } finally {
-                if (abortRef.current === controller) {
-                    abortRef.current = null;
-                }
+                if (abortRef.current === controller) abortRef.current = null;
                 setIsStreaming(false);
                 cleanupTempConversation();
             }
@@ -429,8 +397,9 @@ export function EditorAiAssistPanel({
 
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
-        if (!customInstruction.trim() || isStreaming) return;
-        void runInstruction(customInstruction, "自定义指令");
+        if (customInstruction.trim() && !isStreaming) {
+            void runInstruction(customInstruction, "自定义指令");
+        }
     };
 
     const handleCopy = async () => {
@@ -444,35 +413,30 @@ export function EditorAiAssistPanel({
         }
     };
 
-    const handleAppend = () => {
+    const applyOutput = (apply: (text: string) => void) => {
         if (!output || isStreaming) return;
-        onAppendToEnd(output);
-        handleClose();
-    };
-
-    const handleReplace = () => {
-        if (!output || isStreaming || !hasSelection) return;
-        onReplaceSelection(output);
+        apply(output);
         handleClose();
     };
 
     if (!activeModel) return null;
+
+    const CopyIcon = copied ? Check : Copy;
 
     return (
         <Popover
             open={open}
             modal={false}
             onOpenChange={(nextOpen, details) => {
-                if (!nextOpen) {
-                    if (
-                        details.reason === "outside-press" ||
-                        details.reason === "focus-out"
-                    ) {
-                        details.cancel();
-                        return;
-                    }
-                    handleClose();
+                if (nextOpen) return;
+                if (
+                    details.reason === "outside-press" ||
+                    details.reason === "focus-out"
+                ) {
+                    details.cancel();
+                    return;
                 }
+                handleClose();
             }}
         >
             <PopoverContent
@@ -514,162 +478,152 @@ export function EditorAiAssistPanel({
                     </Button>
                 </div>
 
-            <div
-                className="editor-ai-assist__presets"
-                role="group"
-                aria-label="快捷写作指令"
-            >
-                {EDITOR_AI_PRESETS.map((preset) => (
-                    <Button
-                        key={preset.id}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="editor-ai-assist__preset-btn"
-                        disabled={isStreaming}
-                        onClick={() =>
-                            void runInstruction(
-                                preset.instruction,
-                                preset.label,
-                            )}
-                    >
-                        {preset.label}
-                    </Button>
-                ))}
-            </div>
-
-            <form
-                className="editor-ai-assist__custom-form"
-                onSubmit={handleCustomSubmit}
-            >
-                <label className="sr-only" htmlFor={inputId}>
-                    自定义 AI 指令
-                </label>
-                <Input
-                    id={inputId}
-                    type="text"
-                    value={customInstruction}
-                    onChange={(e) => setCustomInstruction(e.target.value)}
-                    placeholder="输入自定义指令，如「改成要点列表」…"
-                    className="editor-ai-assist__custom-input"
-                    disabled={isStreaming}
-                />
-                {isStreaming
-                    ? (
+                <div
+                    className="editor-ai-assist__presets"
+                    role="group"
+                    aria-label="快捷写作指令"
+                >
+                    {EDITOR_AI_PRESETS.map((preset) => (
                         <Button
+                            key={preset.id}
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={stopStream}
-                            aria-label="停止生成"
+                            className="editor-ai-assist__preset-btn"
+                            disabled={isStreaming}
+                            onClick={() =>
+                                void runInstruction(
+                                    preset.instruction,
+                                    preset.label,
+                                )}
                         >
-                            <Square
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>停止</span>
+                            {preset.label}
                         </Button>
-                    )
-                    : (
-                        <Button
-                            type="submit"
-                            variant="default"
-                            size="sm"
-                            disabled={!customInstruction.trim()}
-                        >
-                            生成
-                        </Button>
-                    )}
-            </form>
-
-            {error && (
-                <div className="editor-ai-assist__error" role="alert">
-                    <AlertCircle
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
-                    <span>{error}</span>
+                    ))}
                 </div>
-            )}
 
-            {(isStreaming || output.length > 0) && (
-                <div className="editor-ai-assist__preview-wrap">
-                    <div className="editor-ai-assist__status" role="status">
-                        <span>
-                            {isStreaming
-                                ? `正在${activeLabel ?? "生成"}…`
-                                : `${activeLabel ?? "生成"}完成`}
-                        </span>
-                        <span>{activeModel.displayName}</span>
-                    </div>
-                    <div
-                        className="editor-ai-assist__preview"
-                        aria-label="AI 生成结果预览"
-                    >
-                        {output || "正在思考…"}
-                    </div>
-                </div>
-            )}
-
-            {output.length > 0 && (
-                <div className="editor-ai-assist__actions">
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void handleCopy()}
-                    >
-                        {copied
-                            ? (
-                                <Check
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )
-                            : (
-                                <Copy
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )}
-                        <span>{copied ? "已复制" : "复制"}</span>
-                    </Button>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
+                <form
+                    className="editor-ai-assist__custom-form"
+                    onSubmit={handleCustomSubmit}
+                >
+                    <label className="sr-only" htmlFor={inputId}>
+                        自定义 AI 指令
+                    </label>
+                    <Input
+                        id={inputId}
+                        type="text"
+                        value={customInstruction}
+                        onChange={(e) => setCustomInstruction(e.target.value)}
+                        placeholder="输入自定义指令，如「改成要点列表」…"
+                        className="editor-ai-assist__custom-input"
                         disabled={isStreaming}
-                        onClick={handleAppend}
-                    >
-                        <CornerDownLeft
+                    />
+                    {isStreaming
+                        ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={stopStream}
+                                aria-label="停止生成"
+                            >
+                                <Square
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>停止</span>
+                            </Button>
+                        )
+                        : (
+                            <Button
+                                type="submit"
+                                variant="default"
+                                size="sm"
+                                disabled={!customInstruction.trim()}
+                            >
+                                生成
+                            </Button>
+                        )}
+                </form>
+
+                {error && (
+                    <div className="editor-ai-assist__error" role="alert">
+                        <AlertCircle
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        <span>插入末尾</span>
-                    </Button>
-                    {hasSelection && (
+                        <span>{error}</span>
+                    </div>
+                )}
+
+                {(isStreaming || output.length > 0) && (
+                    <div className="editor-ai-assist__preview-wrap">
+                        <div className="editor-ai-assist__status" role="status">
+                            <span>
+                                {isStreaming
+                                    ? `正在${activeLabel ?? "生成"}…`
+                                    : `${activeLabel ?? "生成"}完成`}
+                            </span>
+                            <span>{activeModel.displayName}</span>
+                        </div>
+                        <div
+                            className="editor-ai-assist__preview"
+                            aria-label="AI 生成结果预览"
+                        >
+                            {output || "正在思考…"}
+                        </div>
+                    </div>
+                )}
+
+                {output.length > 0 && (
+                    <div className="editor-ai-assist__actions">
                         <Button
                             type="button"
-                            variant="default"
+                            variant="ghost"
                             size="sm"
-                            disabled={isStreaming}
-                            onClick={handleReplace}
+                            onClick={() => void handleCopy()}
                         >
-                            <Replace
+                            <CopyIcon
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>替换选区</span>
+                            <span>{copied ? "已复制" : "复制"}</span>
                         </Button>
-                    )}
-                </div>
-            )}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isStreaming}
+                            onClick={() => applyOutput(onAppendToEnd)}
+                        >
+                            <CornerDownLeft
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>插入末尾</span>
+                        </Button>
+                        {hasSelection && (
+                            <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                disabled={isStreaming}
+                                onClick={() => applyOutput(onReplaceSelection)}
+                            >
+                                <Replace
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>替换选区</span>
+                            </Button>
+                        )}
+                    </div>
+                )}
             </PopoverContent>
         </Popover>
     );

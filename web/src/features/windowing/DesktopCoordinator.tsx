@@ -47,6 +47,7 @@ import {
 } from "./window-context.tsx";
 import { DEFAULT_WINDOW_WIDTHS } from "./window-geometry.ts";
 import {
+    applyWindowLeave,
     locationUrl,
     type PendingWindowAction,
     resolveWindowLocation,
@@ -168,7 +169,6 @@ function WindowSession(
     stateRef.current = state;
     const locationRef = useRef(location);
     locationRef.current = location;
-    const previousLocation = useRef(location);
     const pending = useRef<PendingWindowAction | null>(null);
     const focusDesktop = useRef<DesktopFocus>(null);
     const closeGuards = useRef(new Map<WindowId, CloseGuard>());
@@ -181,8 +181,6 @@ function WindowSession(
     const askEntries = useRef(new Map<string, { from: string; to: string }>());
 
     useLayoutEffect(() => {
-        const previous = previousLocation.current;
-        previousLocation.current = location;
         const action = pending.current;
         if (action && action.sourceKey !== location.key) pending.current = null;
         const askEntry = navigationType === "POP" &&
@@ -258,13 +256,7 @@ function WindowSession(
             if (windowForLocation(locationRef.current) !== id) {
                 setState((previous) => ({
                     ...previous,
-                    windows: kind === "close"
-                        ? previous.windows.filter((window) => window.id !== id)
-                        : previous.windows.map((window) =>
-                            window.id === id
-                                ? { ...window, status: "minimized" as const }
-                                : window
-                        ),
+                    windows: applyWindowLeave(previous.windows, id, kind),
                 }));
                 return;
             }
@@ -321,55 +313,41 @@ function WindowSession(
      * window is in the background only updates that window's local address:
      * it must not change the page address or take the focus.
      */
-    const windowNavigation = useMemo(() => {
-        const make =
-            (id: WindowId): NavigateFunction =>
-            (to: To | number, options?: NavigateOptions) => {
-                if (typeof to === "number") return navigate(to);
-                const record = stateRef.current.windows.find((window) =>
-                    window.id === id
-                );
-                if (
-                    id !== "ai" || !record || !options?.replace ||
-                    windowForLocation(locationRef.current) === id
-                ) return navigate(to, options);
-                const target = typeof to === "string" ? parsePath(to) : to;
-                const next: Location = {
-                    ...record.location,
-                    pathname: target.pathname ?? record.location.pathname,
-                    search: target.search ?? "",
-                    hash: target.hash ?? "",
-                    state: options.state ?? null,
-                };
-                if (windowForLocation(next) !== id) {
-                    return navigate(to, options);
-                }
-                const key = record.location.key;
-                askEntries.current.set(key, {
-                    from: askEntries.current.get(key)?.from ??
-                        locationUrl(record.location),
-                    to: locationUrl(next),
-                });
-                setState((current) => ({
-                    ...current,
-                    windows: current.windows.map((window) =>
-                        window.id === id
-                            ? { ...window, location: next }
-                            : window
-                    ),
-                }));
+    const aiNavigate = useCallback<NavigateFunction>(
+        (to: To | number, options?: NavigateOptions) => {
+            if (typeof to === "number") return navigate(to);
+            const record = stateRef.current.windows.find((w) => w.id === "ai");
+            if (
+                !record || !options?.replace ||
+                windowForLocation(locationRef.current) === "ai"
+            ) return navigate(to, options);
+            const target = typeof to === "string" ? parsePath(to) : to;
+            const next: Location = {
+                ...record.location,
+                pathname: target.pathname ?? record.location.pathname,
+                search: target.search ?? "",
+                hash: target.hash ?? "",
+                state: options.state ?? null,
             };
-        return {
-            apps: make("apps"),
-            notes: make("notes"),
-            ai: make("ai"),
-            settings: make("settings"),
-            trash: make("trash"),
-        } satisfies Record<WindowId, NavigateFunction>;
-    }, [navigate]);
+            if (windowForLocation(next) !== "ai") return navigate(to, options);
+            const key = record.location.key;
+            askEntries.current.set(key, {
+                from: askEntries.current.get(key)?.from ??
+                    locationUrl(record.location),
+                to: locationUrl(next),
+            });
+            setState((current) => ({
+                ...current,
+                windows: current.windows.map((w) =>
+                    w.id === "ai" ? { ...w, location: next } : w
+                ),
+            }));
+        },
+        [navigate],
+    );
     const navigateWindow = useCallback(
-        (id: WindowId) => windowNavigation[id],
-        [windowNavigation],
+        (id: WindowId) => (id === "ai" ? aiNavigate : navigate),
+        [aiNavigate, navigate],
     );
     const registerDesktopFocus = useCallback(
         (target: () => HTMLElement | null) => {
@@ -537,6 +515,41 @@ function ActiveDesktopStage(
                         narrow: widths[id] < BREAKPOINTS.medium,
                         active: Boolean(active),
                     };
+                    const content = isLibraryWindow(id)
+                        ? (
+                            <div
+                                ref={mounts[`${id}:content`]}
+                                className="window-frame__slot"
+                            />
+                        )
+                        : (
+                            <RouteErrorBoundary
+                                locationKey={id === "ai"
+                                    ? id
+                                    : localHost.location.pathname}
+                            >
+                                <Suspense fallback={<RouteLoadingFallback />}>
+                                    {id === "trash"
+                                        ? <TrashContent host={localHost} />
+                                        : id === "ai"
+                                        ? (
+                                            <AskContent
+                                                host={localHost}
+                                                routeId={askConversationId(
+                                                    localHost.location.pathname,
+                                                ) ?? undefined}
+                                                aiModels={aiModels}
+                                                aiModelsLoaded={aiModelsLoaded}
+                                            />
+                                        )
+                                        : (
+                                            <SettingsWindowContent
+                                                host={localHost}
+                                            />
+                                        )}
+                                </Suspense>
+                            </RouteErrorBoundary>
+                        );
                     return (
                         <WindowFrame
                             key={id}
@@ -558,48 +571,7 @@ function ActiveDesktopStage(
                                 ? mounts[`${id}:toolbar`]
                                 : undefined}
                         >
-                            {isLibraryWindow(id)
-                                ? (
-                                    <div
-                                        ref={mounts[`${id}:content`]}
-                                        className="window-frame__slot"
-                                    />
-                                )
-                                : (
-                                    <RouteErrorBoundary
-                                        locationKey={id === "ai"
-                                            ? id
-                                            : localHost.location.pathname}
-                                    >
-                                        <Suspense
-                                            fallback={<RouteLoadingFallback />}
-                                        >
-                                            {id === "trash"
-                                                ? (
-                                                    <TrashContent
-                                                        host={localHost}
-                                                    />
-                                                )
-                                                : id === "ai"
-                                                ? (
-                                                    <AskContent
-                                                        host={localHost}
-                                                        routeId={askConversationId(
-                                                            localHost.location
-                                                                .pathname,
-                                                        ) ?? undefined}
-                                                        aiModels={aiModels}
-                                                        aiModelsLoaded={aiModelsLoaded}
-                                                    />
-                                                )
-                                                : (
-                                                    <SettingsWindowContent
-                                                        host={localHost}
-                                                    />
-                                                )}
-                                        </Suspense>
-                                    </RouteErrorBoundary>
-                                )}
+                            {content}
                         </WindowFrame>
                     );
                 })}

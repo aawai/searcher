@@ -3,10 +3,23 @@ export interface DevicePreferenceStorage {
     setItem(key: string, value: string): void;
 }
 
+export interface DevicePreferences {
+    toolbarCollapsed: boolean | null;
+    outlineOpen: boolean;
+}
+
 export const SIDEBAR_WIDTH = { min: 180, max: 400, default: 240 } as const;
 export const OUTLINE_WIDTH = { min: 180, max: 400, default: 260 } as const;
 
 type WidthLimits = { min: number; max: number; default: number };
+
+export function deviceStorage(): Storage | null {
+    try {
+        return globalThis.localStorage;
+    } catch {
+        return null;
+    }
+}
 
 export function effectivePaneWidth(
     savedWidth: number,
@@ -20,6 +33,22 @@ export function effectivePaneWidth(
         Math.max(limits.min, hostWidth - contentMinWidth),
     );
 }
+
+export function maxPaneWidth(
+    hostWidth: number,
+    contentMinWidth: number,
+    limits: WidthLimits,
+): number {
+    return hostWidth > 0
+        ? Math.max(
+            limits.min,
+            Math.min(limits.max, hostWidth - contentMinWidth),
+        )
+        : limits.max;
+}
+
+const preferenceKey = (userId: string, preference: string): string =>
+    `document:device:${encodeURIComponent(userId)}:${preference}`;
 
 function readWidth(
     storage: DevicePreferenceStorage | null,
@@ -57,54 +86,13 @@ function writeWidth(
     }
 }
 
-export function readSidebarWidth(
-    storage: DevicePreferenceStorage | null,
-    userId: string,
-): number {
-    return readWidth(storage, userId, "sidebarWidth", SIDEBAR_WIDTH);
-}
-
-export function writeSidebarWidth(
-    storage: DevicePreferenceStorage | null,
-    userId: string,
-    value: number,
-): void {
-    writeWidth(storage, userId, "sidebarWidth", value, SIDEBAR_WIDTH);
-}
-
-export function readOutlineWidth(
-    storage: DevicePreferenceStorage | null,
-    userId: string,
-): number {
-    return readWidth(storage, userId, "outlineWidth", OUTLINE_WIDTH);
-}
-
-export function writeOutlineWidth(
-    storage: DevicePreferenceStorage | null,
-    userId: string,
-    value: number,
-): void {
-    writeWidth(storage, userId, "outlineWidth", value, OUTLINE_WIDTH);
-}
-
-export interface DevicePreferences {
-    toolbarCollapsed: boolean | null;
-    outlineOpen: boolean;
-}
-
-function preferenceKey(userId: string, preference: string): string {
-    return `document:device:${encodeURIComponent(userId)}:${preference}`;
-}
-
 function readBoolean(
     storage: DevicePreferenceStorage | null,
     key: string,
 ): boolean | null {
     try {
         const value = storage?.getItem(key);
-        if (value === "true") return true;
-        if (value === "false") return false;
-        return null;
+        return value === "true" ? true : value === "false" ? false : null;
     } catch {
         return null;
     }
@@ -122,55 +110,62 @@ function writeBoolean(
     }
 }
 
-export function readDevicePreferences(
+export const readSidebarWidth = (
     storage: DevicePreferenceStorage | null,
     userId: string,
-): DevicePreferences {
-    return {
-        toolbarCollapsed: readBoolean(
-            storage,
-            preferenceKey(userId, "toolbar"),
-        ),
-        outlineOpen: readBoolean(storage, preferenceKey(userId, "outline")) ??
-            false,
-    };
-}
+): number => readWidth(storage, userId, "sidebarWidth", SIDEBAR_WIDTH);
 
-export function writeToolbarCollapsed(
+export const writeSidebarWidth = (
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+    value: number,
+): void => writeWidth(storage, userId, "sidebarWidth", value, SIDEBAR_WIDTH);
+
+export const readOutlineWidth = (
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+): number => readWidth(storage, userId, "outlineWidth", OUTLINE_WIDTH);
+
+export const writeOutlineWidth = (
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+    value: number,
+): void => writeWidth(storage, userId, "outlineWidth", value, OUTLINE_WIDTH);
+
+export const readDevicePreferences = (
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+): DevicePreferences => ({
+    toolbarCollapsed: readBoolean(storage, preferenceKey(userId, "toolbar")),
+    outlineOpen: readBoolean(storage, preferenceKey(userId, "outline")) ??
+        false,
+});
+
+export const writeToolbarCollapsed = (
     storage: DevicePreferenceStorage | null,
     userId: string,
     collapsed: boolean,
-): void {
-    writeBoolean(storage, preferenceKey(userId, "toolbar"), collapsed);
-}
+): void => writeBoolean(storage, preferenceKey(userId, "toolbar"), collapsed);
 
-export function writeOutlineOpen(
+export const writeOutlineOpen = (
     storage: DevicePreferenceStorage | null,
     userId: string,
     open: boolean,
-): void {
-    writeBoolean(storage, preferenceKey(userId, "outline"), open);
-}
+): void => writeBoolean(storage, preferenceKey(userId, "outline"), open);
 
-export function readSidebarCollapsed(
+export const readSidebarCollapsed = (
     storage: DevicePreferenceStorage | null,
     userId: string,
-): boolean {
-    return readBoolean(storage, preferenceKey(userId, "sidebar")) ?? false;
-}
+): boolean => readBoolean(storage, preferenceKey(userId, "sidebar")) ?? false;
 
-export function writeSidebarCollapsed(
+export const writeSidebarCollapsed = (
     storage: DevicePreferenceStorage | null,
     userId: string,
     collapsed: boolean,
-): void {
-    writeBoolean(storage, preferenceKey(userId, "sidebar"), collapsed);
-}
+): void => writeBoolean(storage, preferenceKey(userId, "sidebar"), collapsed);
 
-export function resolveToolbarCollapsed(
+export const resolveToolbarCollapsed = (
     preference: boolean | null,
     width: number,
     coarsePointer: boolean,
-): boolean {
-    return preference ?? (width < 768 || coarsePointer);
-}
+): boolean => preference ?? (width < 768 || coarsePointer);

@@ -60,6 +60,17 @@ export function failResponse<T = unknown>(
     return c.json<FailEnvelope<T>, ErrorStatusCode>(body, code);
 }
 
+export function sseResponse(stream: ReadableStream<Uint8Array>): Response {
+    return new Response(stream, {
+        headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    });
+}
+
 export async function responseMiddleware(c: Context, next: Next) {
     c.success = function <T = unknown>(
         data?: T,

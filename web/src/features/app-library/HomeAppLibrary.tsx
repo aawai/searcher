@@ -1,8 +1,6 @@
 import {
     forwardRef,
-    lazy,
     type ReactNode,
-    Suspense,
     useCallback,
     useEffect,
     useImperativeHandle,
@@ -12,13 +10,12 @@ import {
     useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { Check, FolderPlus, LayoutGrid, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { arrayMove } from "@dnd-kit/sortable";
 import { Button } from "../../components/ui/button.tsx";
 import {
     ContextMenu,
     ContextMenuContent,
-    ContextMenuItem,
     ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
 import { runSharedElementTransition } from "../../lib/shared-element.ts";
@@ -42,19 +39,15 @@ import {
     mergeVisibleOrder,
     pinnedRootTiles,
 } from "../../components/searcher/launcherTiles.ts";
-const LazyFolderNameDialog = lazy(() =>
-    import("./FolderNameDialog.tsx").then((m) => ({
-        default: m.FolderNameDialog,
-    }))
-);
-const LazyFolderDeleteDialog = lazy(() =>
-    import("./FolderNameDialog.tsx").then((m) => ({
-        default: m.FolderDeleteDialog,
-    }))
-);
 import { useGridColumns, WebAppLauncher } from "./WebAppLauncher.tsx";
 import { LibraryPopup } from "./LibraryPopup.tsx";
-import type { LibraryTileActions } from "./LibraryTiles.tsx";
+import {
+    buildLibraryTileActions,
+    FolderDialogs,
+    LibraryBlankMenuItems,
+    LibraryManagingBar,
+    type LibraryTileActions,
+} from "./LibraryTiles.tsx";
 import type { ExtendedWebApp, WebAppGroup } from "./library-types.ts";
 import { pixels, shouldRelayout } from "./library-viewport.ts";
 import type {
@@ -395,25 +388,18 @@ export const HomeAppLibrary = forwardRef<
         "host",
     );
 
-    const tileActions: LibraryTileActions = {
-        onOpen: onOpenApp,
-        onEdit: (app) => onEditApp(app),
-        onChangeIcon: (app) => onEditApp(app, true),
-        onMove: (app, groupId) => void actions.moveApp(app, groupId),
-        onDelete: onDeleteApp,
-        onToggleManaging: () => onManagingChange(!managing),
-        onSetHomeFixed: (app, isHomeFixed) =>
-            void actions.setAppHomeFixed(app, isHomeFixed),
-        onSetGroupHomeFixed: (group, isHomeFixed) =>
-            void actions.setGroupHomeFixed(group, isHomeFixed),
+    const tileActions = buildLibraryTileActions({
+        actions,
         homeSurface: "home",
         showAppLabels,
+        onOpen: onOpenApp,
+        onEditApp,
+        onDelete: onDeleteApp,
+        onToggleManaging: () => onManagingChange(!managing),
         onOpenFolder: (group) => push({ type: "folder", id: group.id }),
         onRenameFolder: setRenaming,
         onDeleteFolder: setDeleting,
-        onFolderSizeChange: (group, size) =>
-            void actions.changeGroupSize(group, size),
-    };
+    });
 
     function applyRootOrder(ids: string[]) {
         const next = ids.flatMap((id) => {
@@ -515,34 +501,31 @@ export const HomeAppLibrary = forwardRef<
     );
     const errorBanners = (
         <>
-            {library.layoutError && (
-                <StatusBanner tone="error" density="compact">
-                    <span>布局保存失败：{library.layoutError}</span>
+            {[
+                {
+                    label: "布局保存失败",
+                    text: library.layoutError,
+                    dismiss: library.dismissLayoutError,
+                },
+                {
+                    label: "操作失败",
+                    text: library.actionError,
+                    dismiss: library.dismissActionError,
+                },
+            ].filter((item) => item.text).map((item) => (
+                <StatusBanner key={item.label} tone="error" density="compact">
+                    <span>{item.label}：{item.text}</span>
                     <ActionGroup>
                         <Button
                             variant="ghost"
                             size="sm"
-                            onClick={library.dismissLayoutError}
+                            onClick={item.dismiss}
                         >
                             关闭
                         </Button>
                     </ActionGroup>
                 </StatusBanner>
-            )}
-            {library.actionError && (
-                <StatusBanner tone="error" density="compact">
-                    <span>操作失败：{library.actionError}</span>
-                    <ActionGroup>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={library.dismissActionError}
-                        >
-                            关闭
-                        </Button>
-                    </ActionGroup>
-                </StatusBanner>
-            )}
+            ))}
         </>
     );
 
@@ -563,31 +546,12 @@ export const HomeAppLibrary = forwardRef<
                                 aria-label="应用库空白区域"
                             >
                                 {managing && (
-                                    <div
-                                        className="home-managing-bar"
-                                        role="status"
-                                        aria-live="polite"
-                                    >
-                                        <span className="home-managing-text">
-                                            整理中
-                                        </span>
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={library.iconBusy}
-                                            onClick={library.backfillIcons}
-                                        >
-                                            补全图标
-                                        </Button>
-                                        <Button
-                                            size="sm"
-                                            variant="default"
-                                            onClick={() =>
-                                                onManagingChange(false)}
-                                        >
-                                            完成
-                                        </Button>
-                                    </div>
+                                    <LibraryManagingBar
+                                        classPrefix="home"
+                                        iconBusy={library.iconBusy}
+                                        onBackfillIcons={library.backfillIcons}
+                                        onDone={() => onManagingChange(false)}
+                                    />
                                 )}
                                 {managing && library.iconProgress && (
                                     <p
@@ -612,12 +576,15 @@ export const HomeAppLibrary = forwardRef<
                                     {...homeHandlers}
                                 />
                             </ContextMenuTrigger>
-                            <BlankMenu
-                                managing={managing}
-                                onCreateFolder={() => setCreatingFolder(true)}
-                                onToggleManaging={() =>
-                                    onManagingChange(!managing)}
-                            />
+                            <ContextMenuContent aria-label="应用库空白区域操作">
+                                <LibraryBlankMenuItems
+                                    managing={managing}
+                                    onCreateFolder={() =>
+                                        setCreatingFolder(true)}
+                                    onToggleManaging={() =>
+                                        onManagingChange(!managing)}
+                                />
+                            </ContextMenuContent>
                         </ContextMenu>
                     )}
                 </div>
@@ -626,80 +593,21 @@ export const HomeAppLibrary = forwardRef<
                 <div className="launcher-library">{errorBanners}</div>
             )}
             {renderLayer(0)}
-            {creatingFolder && (
-                <Suspense fallback={null}>
-                    <LazyFolderNameDialog
-                        open={creatingFolder}
-                        onOpenChange={setCreatingFolder}
-                        mode="create"
-                        onSubmit={(name) =>
-                            actions.createGroup(name, { isHomeFixed: true })}
-                    />
-                </Suspense>
-            )}
-            {renaming && (
-                <Suspense fallback={null}>
-                    <LazyFolderNameDialog
-                        open={Boolean(renaming)}
-                        onOpenChange={(open) => {
-                            if (!open) setRenaming(null);
-                        }}
-                        mode="rename"
-                        initialName={renaming.name}
-                        onSubmit={async (name) => {
-                            await actions.renameGroup(renaming, name);
-                        }}
-                    />
-                </Suspense>
-            )}
-            {deleting && (
-                <Suspense fallback={null}>
-                    <LazyFolderDeleteDialog
-                        group={deleting}
-                        open={Boolean(deleting)}
-                        onOpenChange={(open) => {
-                            if (!open) setDeleting(null);
-                        }}
-                        onConfirm={actions.deleteGroup}
-                    />
-                </Suspense>
-            )}
+            <FolderDialogs
+                creating={creatingFolder}
+                onCreatingChange={setCreatingFolder}
+                renaming={renaming}
+                onCloseRename={() => setRenaming(null)}
+                deleting={deleting}
+                onCloseDelete={() => setDeleting(null)}
+                onCreate={(name) =>
+                    actions.createGroup(name, { isHomeFixed: true })}
+                onRename={actions.renameGroup}
+                onDelete={actions.deleteGroup}
+            />
         </>
     );
 });
-
-function BlankMenu({ managing, onCreateFolder, onToggleManaging }: {
-    managing: boolean;
-    onCreateFolder: () => void;
-    onToggleManaging: () => void;
-}) {
-    return (
-        <ContextMenuContent aria-label="应用库空白区域操作">
-            <ContextMenuItem disabled={managing} onClick={onCreateFolder}>
-                <FolderPlus size="1em" className="icon-sm" aria-hidden="true" />
-                <span>新建文件夹</span>
-            </ContextMenuItem>
-            <ContextMenuItem onClick={onToggleManaging}>
-                {managing
-                    ? (
-                        <Check
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                    )
-                    : (
-                        <LayoutGrid
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                    )}
-                <span>{managing ? "完成整理" : "整理布局"}</span>
-            </ContextMenuItem>
-        </ContextMenuContent>
-    );
-}
 
 function FolderLayer({
     layer,

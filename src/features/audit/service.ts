@@ -39,7 +39,6 @@ export interface ListAuditOptions {
     actorUserId?: string;
 }
 
-
 function likeLiteral(column: SQLiteColumn, pattern: string): SQL {
     return sql`${column} LIKE ${pattern} ESCAPE '\\'`;
 }
@@ -175,16 +174,15 @@ export class AuditService {
                 ? and(...conditions)
                 : undefined;
 
-            const countQuery = db
+            const [countRow] = await db
                 .select({ count: sql<number>`count(*)` })
                 .from(auditLogs)
-                .leftJoin(users, eq(auditLogs.actorUserId, users.id));
-            const countRows = whereClause
-                ? await countQuery.where(whereClause).all()
-                : await countQuery.all();
-            const total = countRows[0]?.count ?? 0;
+                .leftJoin(users, eq(auditLogs.actorUserId, users.id))
+                .where(whereClause)
+                .all();
+            const total = countRow?.count ?? 0;
 
-            const baseQuery = db
+            const rows = await db
                 .select({
                     id: auditLogs.id,
                     actorUserId: auditLogs.actorUserId,
@@ -197,20 +195,12 @@ export class AuditService {
                     createdAt: auditLogs.createdAt,
                 })
                 .from(auditLogs)
-                .leftJoin(users, eq(auditLogs.actorUserId, users.id));
-
-            const rows = whereClause
-                ? await baseQuery
-                    .where(whereClause)
-                    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
-                    .limit(limit)
-                    .offset(offset)
-                    .all()
-                : await baseQuery
-                    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
-                    .limit(limit)
-                    .offset(offset)
-                    .all();
+                .leftJoin(users, eq(auditLogs.actorUserId, users.id))
+                .where(whereClause)
+                .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+                .limit(limit)
+                .offset(offset)
+                .all();
 
             return {
                 items: rows.map((r) => ({

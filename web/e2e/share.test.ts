@@ -1,31 +1,29 @@
 import { assert, assertEquals } from "@std/assert";
-import { type Browser, type Page } from "playwright";
-import { chromium } from "./helpers/browser.ts";
+import type { Page } from "playwright";
 import { documents } from "../../src/db/schema.ts";
 import {
+    apiRequest,
     loginAndVisit,
+    openE2eHarness,
     type ProductionAppInstance,
-    startProductionApp,
 } from "./helpers/production-app.ts";
 
-type Note = {
+interface Note {
     id: string;
     title: string | null;
     body: string;
     isHomeFixed: boolean;
     isFavorite: boolean;
-};
+}
 
-async function activeNotes(page: Page, origin: string): Promise<Note[]> {
-    const response = await page.request.get(
-        `${origin}/api/documents?limit=50`,
+async function activeNotes(page: Page): Promise<Note[]> {
+    const { items } = await apiRequest<{ items: { id: string }[] }>(
+        page,
+        "/api/documents?limit=50",
     );
-    const ids = ((await response.json()).data.items as { id: string }[])
-        .map((item) => item.id);
-    return await Promise.all(ids.map(async (id) => {
-        const detail = await page.request.get(`${origin}/api/documents/${id}`);
-        return (await detail.json()).data as Note;
-    }));
+    return await Promise.all(
+        items.map(({ id }) => apiRequest<Note>(page, `/api/documents/${id}`)),
+    );
 }
 
 async function storedNoteCount(app: ProductionAppInstance): Promise<number> {
@@ -33,36 +31,27 @@ async function storedNoteCount(app: ProductionAppInstance): Promise<number> {
         .length;
 }
 
-function shareUrl(origin: string, fields: Record<string, string>): string {
-    return `${origin}/share?${new URLSearchParams(fields)}`;
-}
+const shareUrl = (origin: string, fields: Record<string, string>) =>
+    `${origin}/share?${new URLSearchParams(fields)}`;
 
 Deno.test("share target records the shared page as a note #238", async (t) => {
-    const app = await startProductionApp();
-    const user = await app.seedAskFixtureUser({
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser({
         username: "share_target",
         password: "Share-target-pass-238!",
     });
-    let browser: Browser | undefined;
-    try {
-        browser = await chromium.launch({
-            handleSIGTERM: false,
-            headless: true,
-            args: ["--no-sandbox"],
-        });
 
-        await t.step("signed in: the note appears with 撤销", async () => {
-            const context = await browser!.newContext();
-            const page = await context.newPage();
-            await loginAndVisit(page, app.origin, "/", user);
-            await page.goto(shareUrl(app.origin, {
+    await t.step("signed in: the note appears with 撤销", async () => {
+        await harness.withPage({}, async (page) => {
+            await loginAndVisit(page, harness.origin, "/", user);
+            await page.goto(shareUrl(harness.origin, {
                 title: "Example Domain",
                 text: "Worth reading",
                 url: "https://example.com/a",
             }));
             await page.getByText("已记录笔记“Example Domain”").waitFor();
-            assertEquals(page.url(), app.origin + "/");
-            const [note] = await activeNotes(page, app.origin);
+            assertEquals(page.url(), harness.origin + "/");
+            const [note] = await activeNotes(page);
             assertEquals(note.title, "Example Domain");
             assertEquals(note.body, "https://example.com/a\n\nWorth reading");
             assertEquals(note.isHomeFixed, false);
@@ -70,62 +59,60 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
 
             // The share was consumed: a reload records nothing again.
             await page.reload();
-            await page.locator("main").waitFor({ state: "visible" });
+            await page.locator("main").waitFor();
             await page.getByText("已记录笔记").waitFor({ state: "detached" });
-            assertEquals((await activeNotes(page, app.origin)).length, 1);
+            assertEquals((await activeNotes(page)).length, 1);
 
-            await page.goto(shareUrl(app.origin, {
+            await page.goto(shareUrl(harness.origin, {
                 title: "Second share",
                 url: "https://example.com/b",
             }));
-            await page.getByText("已记录笔记“Second share”").waitFor();
+            const secondToast = page.getByText("已记录笔记“Second share”");
+            await secondToast.waitFor();
             await page.getByRole("button", { name: "撤销", exact: true })
                 .click();
-            await page.getByText("已记录笔记“Second share”").waitFor({
-                state: "detached",
-            });
-            const remaining = await activeNotes(page, app.origin);
-            assertEquals(remaining.map((item) => item.title), [
-                "Example Domain",
-            ]);
-            await context.close();
+            await secondToast.waitFor({ state: "detached" });
+            assertEquals(
+                (await activeNotes(page)).map((item) => item.title),
+                ["Example Domain"],
+            );
         });
+    });
 
-        await t.step(
-            "guest: nothing reaches the server until sign-in, then it is recorded",
-            async () => {
-                const before = await storedNoteCount(app);
-                const context = await browser!.newContext();
-                const page = await context.newPage();
+    await t.step(
+        "guest: nothing reaches the server until sign-in, then it is recorded",
+        async () => {
+            const before = await storedNoteCount(harness.app);
+            await harness.withPage({}, async (page) => {
                 const leaks: string[] = [];
-                page.on("request", (request) => {
+                page.on("request", (req) => {
                     const sent = [
-                        request.url(),
-                        request.postData() ?? "",
-                        request.headers()["referer"] ?? "",
+                        req.url(),
+                        req.postData() ?? "",
+                        req.headers()["referer"] ?? "",
                     ].join(" ");
                     if (
                         sent.includes("guest-secret-238") &&
-                        new URL(request.url()).pathname !== "/share"
-                    ) leaks.push(`${request.method()} ${request.url()}`);
+                        new URL(req.url()).pathname !== "/share"
+                    ) leaks.push(`${req.method()} ${req.url()}`);
                 });
-                await page.goto(shareUrl(app.origin, {
+                await page.goto(shareUrl(harness.origin, {
                     title: "Guest share",
                     text: "guest-secret-238",
                     url: "https://example.com/g",
                 }));
-                await page.waitForURL(`${app.origin}/login?next=%2Fshare`);
+                await page.waitForURL(`${harness.origin}/login?next=%2Fshare`);
                 await page.locator("#auth-username").waitFor();
-                assertEquals(await storedNoteCount(app), before);
+                assertEquals(await storedNoteCount(harness.app), before);
 
                 await page.locator("#auth-username").fill(user.username);
                 await page.locator("#auth-password").fill(user.password);
                 await page.locator('form button[type="submit"]').click();
                 await page.getByText("已记录笔记“Guest share”").waitFor();
-                assertEquals(page.url(), app.origin + "/");
-                const note = (await activeNotes(page, app.origin)).find((
-                    item,
-                ) => item.title === "Guest share");
+                assertEquals(page.url(), harness.origin + "/");
+                const note = (await activeNotes(page)).find((item) =>
+                    item.title === "Guest share"
+                );
                 assert(note, "guest share recorded after sign-in");
                 assertEquals(
                     note.body,
@@ -143,11 +130,7 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
                     await page.evaluate(() => sessionStorage.length),
                     0,
                 );
-                await context.close();
-            },
-        );
-    } finally {
-        if (browser) await browser.close();
-        await app.close();
-    }
+            });
+        },
+    );
 });

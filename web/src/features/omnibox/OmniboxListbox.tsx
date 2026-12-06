@@ -47,7 +47,21 @@ export interface OmniboxListboxView {
     engine: EngineId;
 }
 
-function CommandIcon({ command }: { command: SearchQuickCommand }) {
+const COMMAND_ID_ICONS: Record<string, typeof Settings> = {
+    wallpaper: Image,
+    trash: Trash2,
+    shortcuts: Keyboard,
+};
+
+export function QuickCommandIcon({
+    command,
+    className,
+    ariaHidden,
+}: {
+    command: SearchQuickCommand;
+    className: string;
+    ariaHidden?: boolean;
+}) {
     const { target } = command;
     if (target.type === "engine") {
         return <EngineIcon id={target.engine} className="icon-md" />;
@@ -60,35 +74,32 @@ function CommandIcon({ command }: { command: SearchQuickCommand }) {
         ? NotebookPen
         : target.type === "apps"
         ? AppWindow
-        : command.id === "wallpaper"
-        ? Image
-        : command.id === "trash"
-        ? Trash2
-        : command.id === "shortcuts"
-        ? Keyboard
-        : Settings;
-    return <Icon size="1em" className="icon-md suggestion-icon" />;
+        : COMMAND_ID_ICONS[command.id] ?? Settings;
+    return <Icon size="1em" className={className} aria-hidden={ariaHidden} />;
 }
 
+const SIMPLE_ITEM_ICONS = {
+    ai: Sparkles,
+    document: FileText,
+    folder: Folder,
+    history: History,
+    online: Search,
+} as const;
+
 function ItemIcon({ item }: { item: OmniboxItem }) {
-    switch (item.kind) {
-        case "ai":
-            return <Sparkles size="1em" className="icon-md suggestion-icon" />;
-        case "document":
-            return <FileText size="1em" className="icon-md suggestion-icon" />;
-        case "folder":
-            return <Folder size="1em" className="icon-md suggestion-icon" />;
-        case "app":
-            return (
-                <WebAppGlyph app={item.app} className="suggestion-app-icon" />
-            );
-        case "history":
-            return <History size="1em" className="icon-md suggestion-icon" />;
-        case "online":
-            return <Search size="1em" className="icon-md suggestion-icon" />;
-        case "command":
-            return <CommandIcon command={item.command} />;
+    if (item.kind === "app") {
+        return <WebAppGlyph app={item.app} className="suggestion-app-icon" />;
     }
+    if (item.kind === "command") {
+        return (
+            <QuickCommandIcon
+                command={item.command}
+                className="icon-md suggestion-icon"
+            />
+        );
+    }
+    const Icon = SIMPLE_ITEM_ICONS[item.kind];
+    return <Icon size="1em" className="icon-md suggestion-icon" />;
 }
 
 function itemLabel(item: OmniboxItem): string {
@@ -109,6 +120,15 @@ function itemLabel(item: OmniboxItem): string {
     }
 }
 
+const COMMAND_BADGES: Record<SearchQuickCommand["target"]["type"], string> = {
+    engine: "搜索引擎",
+    mode: "AI",
+    theme: "主题",
+    library: "前往",
+    apps: "前往",
+    route: "前往",
+};
+
 function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
     switch (item.kind) {
         case "ai":
@@ -121,8 +141,7 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
             return item.app.url.replace(/^https?:\/\//, "").replace(
                 /\/$/,
                 "",
-            ) ||
-                "网站";
+            ) || "网站";
         case "history":
             return "历史";
         case "online":
@@ -131,18 +150,7 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
                     ?.label ?? item.engine)
                 : null;
         case "command":
-            switch (item.command.target.type) {
-                case "engine":
-                    return "搜索引擎";
-                case "mode":
-                    return "AI";
-                case "theme":
-                    return "主题";
-                case "library":
-                case "apps":
-                case "route":
-                    return "前往";
-            }
+            return COMMAND_BADGES[item.command.target.type];
     }
 }
 

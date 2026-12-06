@@ -76,6 +76,29 @@ export function validateReasoningEffort(
     }
 }
 
+function findSupportedEffort(
+    candidates: readonly (ReasoningEffort | undefined)[],
+    supportedLevels: readonly ReasoningEffort[],
+): ReasoningEffort | undefined {
+    return candidates.find((effort) =>
+        effort !== undefined && supportedLevels.includes(effort)
+    );
+}
+
+function assertStrictReasoningSampling(config: {
+    temperature?: number;
+    topP?: number;
+}): void {
+    if (config.temperature !== undefined) {
+        throw new ReasoningValidationError("当前模型不支持自定义温度参数");
+    }
+    if (config.topP !== undefined) {
+        throw new ReasoningValidationError(
+            "当前模型不支持自定义采样阈值（Top-P）",
+        );
+    }
+}
+
 /**
  * Resolve effective reasoning effort for a generation request following priority order:
  * 1. Explicit request effort
@@ -113,31 +136,12 @@ export function resolveEffectiveReasoningEffort(params: {
         return explicitEffort;
     }
 
-    if (
-        userDefaultEffort !== undefined &&
-        capability.status === "supported" &&
-        supportedLevels.includes(userDefaultEffort)
-    ) {
-        return userDefaultEffort;
-    }
+    if (capability.status !== "supported") return undefined;
 
-    if (
-        globalDefaultEffort !== undefined &&
-        capability.status === "supported" &&
-        supportedLevels.includes(globalDefaultEffort)
-    ) {
-        return globalDefaultEffort;
-    }
-
-    if (
-        capability.status === "supported" &&
-        capability.defaultLevel !== undefined &&
-        supportedLevels.includes(capability.defaultLevel)
-    ) {
-        return capability.defaultLevel;
-    }
-
-    return undefined;
+    return findSupportedEffort(
+        [userDefaultEffort, globalDefaultEffort, capability.defaultLevel],
+        supportedLevels,
+    );
 }
 
 /**
@@ -151,34 +155,21 @@ export function normalizeReasoningEffortOnModelSwitch(
     globalDefaultEffort?: ReasoningEffort,
     targetTransport?: ReasoningTransport,
 ): ReasoningEffort | undefined {
-    if (targetCapability.status !== "supported") {
-        return undefined;
-    }
+    if (targetCapability.status !== "supported") return undefined;
 
     const supportedLevels = targetTransport
         ? getTransportSupportedLevels(targetTransport, targetCapability)
         : targetCapability.levels;
 
-    if (currentEffort && supportedLevels.includes(currentEffort)) {
-        return currentEffort;
-    }
-
-    if (userDefaultEffort && supportedLevels.includes(userDefaultEffort)) {
-        return userDefaultEffort;
-    }
-
-    if (globalDefaultEffort && supportedLevels.includes(globalDefaultEffort)) {
-        return globalDefaultEffort;
-    }
-
-    if (
-        targetCapability.defaultLevel &&
-        supportedLevels.includes(targetCapability.defaultLevel)
-    ) {
-        return targetCapability.defaultLevel;
-    }
-
-    return undefined;
+    return findSupportedEffort(
+        [
+            currentEffort,
+            userDefaultEffort,
+            globalDefaultEffort,
+            targetCapability.defaultLevel,
+        ],
+        supportedLevels,
+    );
 }
 
 /**
@@ -187,24 +178,14 @@ export function normalizeReasoningEffortOnModelSwitch(
  * Strict reasoning models reject custom temperature/topP from request, and suppress them from defaults.
  */
 export function resolveEffectiveGenerationConfig(params: {
-    requestConfig: {
-        reasoningEffort?: ReasoningEffort;
-        temperature?: number;
-        topP?: number;
-        maxTokens?: number;
-    };
+    requestConfig: GenerationConfig;
     userDefaults?: AiGenerationDefaultsDto;
     modelId: string;
     modelDbId?: string;
     capability: ReasoningCapability;
     transport?: ReasoningTransport;
     isReasoningStrict?: boolean;
-}): {
-    reasoningEffort?: ReasoningEffort;
-    temperature?: number;
-    topP?: number;
-    maxTokens?: number;
-} {
+}): GenerationConfig {
     const {
         requestConfig,
         userDefaults,
@@ -219,7 +200,7 @@ export function resolveEffectiveGenerationConfig(params: {
         (modelDbId ? userDefaults?.models?.[modelDbId] : undefined);
     const globalUserDefault = userDefaults?.default;
 
-    const effectiveEffort = resolveEffectiveReasoningEffort({
+    const reasoningEffort = resolveEffectiveReasoningEffort({
         explicitEffort: requestConfig.reasoningEffort,
         userDefaultEffort: modelUserDefault?.reasoningEffort,
         globalDefaultEffort: globalUserDefault?.reasoningEffort,
@@ -227,39 +208,23 @@ export function resolveEffectiveGenerationConfig(params: {
         transport,
         modelId,
     });
-
-    if (isReasoningStrict) {
-        if (requestConfig.temperature !== undefined) {
-            throw new ReasoningValidationError("当前模型不支持自定义温度参数");
-        }
-        if (requestConfig.topP !== undefined) {
-            throw new ReasoningValidationError(
-                "当前模型不支持自定义采样阈值（Top-P）",
-            );
-        }
-        const maxTokens = requestConfig.maxTokens ??
-            modelUserDefault?.maxTokens ??
-            globalUserDefault?.maxTokens;
-        return {
-            reasoningEffort: effectiveEffort,
-            maxTokens,
-        };
-    }
-
-    const temperature = requestConfig.temperature ??
-        modelUserDefault?.temperature ??
-        globalUserDefault?.temperature;
-    const topP = requestConfig.topP ??
-        modelUserDefault?.topP ??
-        globalUserDefault?.topP;
     const maxTokens = requestConfig.maxTokens ??
         modelUserDefault?.maxTokens ??
         globalUserDefault?.maxTokens;
 
+    if (isReasoningStrict) {
+        assertStrictReasoningSampling(requestConfig);
+        return { reasoningEffort, maxTokens };
+    }
+
     return {
-        reasoningEffort: effectiveEffort,
-        temperature,
-        topP,
+        reasoningEffort,
+        temperature: requestConfig.temperature ??
+            modelUserDefault?.temperature ??
+            globalUserDefault?.temperature,
+        topP: requestConfig.topP ??
+            modelUserDefault?.topP ??
+            globalUserDefault?.topP,
         maxTokens,
     };
 }
@@ -280,25 +245,22 @@ export function resolveModelSwitchGenerationConfig(params: {
     const globalDefault = userDefaults?.default;
 
     const reasoningEffort = targetModel.supportsReasoning
-        ? [
-            currentConfig?.reasoningEffort,
-            modelDefault?.reasoningEffort,
-            globalDefault?.reasoningEffort,
-            targetModel.defaultReasoningEffort ?? undefined,
-        ]
-            .find((effort) =>
-                effort !== undefined &&
-                targetModel.reasoningEfforts.includes(effort)
-            )
+        ? findSupportedEffort(
+            [
+                currentConfig?.reasoningEffort,
+                modelDefault?.reasoningEffort,
+                globalDefault?.reasoningEffort,
+                targetModel.defaultReasoningEffort ?? undefined,
+            ],
+            targetModel.reasoningEfforts,
+        )
         : undefined;
+    const maxTokens = modelDefault?.maxTokens ??
+        currentConfig?.maxTokens ??
+        globalDefault?.maxTokens;
 
     if (targetModel.isReasoningStrict) {
-        return {
-            reasoningEffort,
-            maxTokens: modelDefault?.maxTokens ??
-                currentConfig?.maxTokens ??
-                globalDefault?.maxTokens,
-        };
+        return { reasoningEffort, maxTokens };
     }
 
     return {
@@ -309,9 +271,7 @@ export function resolveModelSwitchGenerationConfig(params: {
         topP: modelDefault?.topP ??
             currentConfig?.topP ??
             globalDefault?.topP,
-        maxTokens: modelDefault?.maxTokens ??
-            currentConfig?.maxTokens ??
-            globalDefault?.maxTokens,
+        maxTokens,
     };
 }
 
@@ -386,14 +346,7 @@ export function buildProviderGenerationParams(
     // Strict reasoning models (e.g. o1/o3) strictly forbid temperature/top_p.
     // Explicit values must throw 4xx rather than being silently stripped.
     if (options?.isReasoningStrict) {
-        if (config.temperature !== undefined) {
-            throw new ReasoningValidationError("当前模型不支持自定义温度参数");
-        }
-        if (config.topP !== undefined) {
-            throw new ReasoningValidationError(
-                "当前模型不支持自定义采样阈值（Top-P）",
-            );
-        }
+        assertStrictReasoningSampling(config);
     }
 
     const result: Record<string, unknown> = {};

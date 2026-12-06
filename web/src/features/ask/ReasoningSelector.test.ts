@@ -3,19 +3,12 @@ import { resolveEffectiveReasoningLevel } from "./ReasoningSelector.tsx";
 import type { AiModelDto } from "../../../../src/features/ai/types.ts";
 import { REASONING_EFFORT_LABELS } from "./types.ts";
 
+type Effort = "none" | "auto" | "low" | "medium" | "high" | "xhigh" | "max";
+
 function makeModel(
     supportsReasoning: boolean,
-    reasoningEfforts:
-        ("none" | "auto" | "low" | "medium" | "high" | "xhigh" | "max")[] = [],
-    defaultReasoningEffort:
-        | "none"
-        | "auto"
-        | "low"
-        | "medium"
-        | "high"
-        | "xhigh"
-        | "max"
-        | null = null,
+    reasoningEfforts: Effort[] = [],
+    defaultReasoningEffort: Effort | null = null,
 ): AiModelDto {
     return {
         id: "m-1",
@@ -38,41 +31,24 @@ function makeModel(
     };
 }
 
-Deno.test("ReasoningSelector: returns undefined if model does not support reasoning", () => {
-    const model = makeModel(false);
-    const resolved = resolveEffectiveReasoningLevel(model, "high", "medium");
-    assertEquals(resolved, undefined);
-});
-
-Deno.test("ReasoningSelector: preserves currentChoice if supported by new model", () => {
-    const model = makeModel(true, ["low", "medium", "high"]);
-    const resolved = resolveEffectiveReasoningLevel(model, "high", "low");
-    assertEquals(resolved, "high");
-});
-
-Deno.test("ReasoningSelector: falls back to user preference if currentChoice is unsupported", () => {
-    const model = makeModel(true, ["low", "medium"]);
-    // Current choice was "xhigh", which is unsupported by this model
-    const resolved = resolveEffectiveReasoningLevel(model, "xhigh", "medium");
-    assertEquals(resolved, "medium");
-});
-
-Deno.test("ReasoningSelector: falls back to model default if user preference is unsupported", () => {
-    const model = makeModel(true, ["low", "medium"], "low");
-    const resolved = resolveEffectiveReasoningLevel(model, "xhigh", "high");
-    assertEquals(resolved, "low");
-});
-
-Deno.test("ReasoningSelector: falls back to undefined if all fallbacks fail", () => {
-    const model = makeModel(true, ["low"], null);
-    const resolved = resolveEffectiveReasoningLevel(model, "xhigh", "high");
-    assertEquals(resolved, undefined);
-});
-
-Deno.test("ReasoningSelector: distinct deepest levels retain their values", () => {
-    const model = makeModel(true, ["xhigh", "max"]);
+Deno.test("ReasoningSelector: resolves effort with capability, user preference, model default, and deepest-level labels", () => {
+    const cases: Array<
+        [AiModelDto, Effort, Effort | undefined, Effort | undefined]
+    > = [
+        [makeModel(false), "high", "medium", undefined],
+        [makeModel(true, ["low", "medium", "high"]), "high", "low", "high"],
+        [makeModel(true, ["low", "medium"]), "xhigh", "medium", "medium"],
+        [makeModel(true, ["low", "medium"], "low"), "xhigh", "high", "low"],
+        [makeModel(true, ["low"], null), "xhigh", "high", undefined],
+        [makeModel(true, ["xhigh", "max"]), "xhigh", undefined, "xhigh"],
+        [makeModel(true, ["xhigh", "max"]), "max", undefined, "max"],
+    ];
+    for (const [model, choice, pref, expected] of cases) {
+        assertEquals(
+            resolveEffectiveReasoningLevel(model, choice, pref),
+            expected,
+        );
+    }
     assertEquals(REASONING_EFFORT_LABELS.xhigh, "极高");
     assertEquals(REASONING_EFFORT_LABELS.max, "最高");
-    assertEquals(resolveEffectiveReasoningLevel(model, "xhigh"), "xhigh");
-    assertEquals(resolveEffectiveReasoningLevel(model, "max"), "max");
 });

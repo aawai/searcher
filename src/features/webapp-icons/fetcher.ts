@@ -75,32 +75,21 @@ export function extractCandidateIconsFromHtml(
     const manifestLinks: string[] = [];
     const linkIcons: CandidateIcon[] = [];
 
+    const readAttr = (tag: string, name: string): string | undefined => {
+        const m = new RegExp(
+            `${name}\\s*=\\s*(?:'([^']*)'|"([^"]*)"|([^\\s>]+))`,
+            "i",
+        ).exec(tag);
+        return m ? (m[1] || m[2] || m[3] || "").trim() : undefined;
+    };
+
     while ((match = linkRegex.exec(html)) !== null) {
         const tag = match[1];
-        const relMatch = /rel\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s>]+))/i.exec(
-            tag,
-        );
-        const hrefMatch = /href\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s>]+))/i.exec(
-            tag,
-        );
-        const sizesMatch = /sizes\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s>]+))/i
-            .exec(tag);
-        const typeMatch = /type\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s>]+))/i
-            .exec(tag);
-
-        if (!relMatch || !hrefMatch) continue;
-        const rel = (relMatch[1] || relMatch[2] || relMatch[3] || "")
-            .toLowerCase().trim();
-        const href = (hrefMatch[1] || hrefMatch[2] || hrefMatch[3] || "")
-            .trim();
-        const sizes = sizesMatch
-            ? (sizesMatch[1] || sizesMatch[2] || sizesMatch[3] || "").trim()
-            : undefined;
-        const contentType = typeMatch
-            ? (typeMatch[1] || typeMatch[2] || typeMatch[3] || "").trim()
-            : undefined;
-
-        if (!href) continue;
+        const rel = readAttr(tag, "rel")?.toLowerCase();
+        const href = readAttr(tag, "href");
+        if (!rel || !href) continue;
+        const sizes = readAttr(tag, "sizes");
+        const contentType = readAttr(tag, "type");
 
         let absoluteUrl: string;
         try {

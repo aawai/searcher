@@ -1,50 +1,36 @@
 import { assertEquals } from "@std/assert";
 import { validateAttachmentFile } from "./attachment-utils.ts";
 
-Deno.test("attachment-utils: rejects image if vision not supported", () => {
-    const file = new File(["dummy content"], "test.png", { type: "image/png" });
-    const result = validateAttachmentFile(file, 0, false);
-    assertEquals(result.valid, false);
-    if (!result.valid) {
-        assertEquals(result.reason.includes("不支持图片"), true);
-    }
-});
-
-Deno.test("attachment-utils: accepts image if vision is supported and under 5MiB", () => {
-    const file = new File(["dummy content"], "test.png", { type: "image/png" });
-    const result = validateAttachmentFile(file, 0, true);
-    assertEquals(result.valid, true);
-    if (result.valid) {
-        assertEquals(result.type, "image");
-    }
-});
-
-Deno.test("attachment-utils: rejects image if over 5MiB", () => {
-    const bigBlob = new Uint8Array(5 * 1024 * 1024 + 10);
-    const file = new File([bigBlob], "big.png", { type: "image/png" });
-    const result = validateAttachmentFile(file, 0, true);
-    assertEquals(result.valid, false);
-    if (!result.valid) {
-        assertEquals(result.reason.includes("5 MB"), true);
-    }
-});
-
-Deno.test("attachment-utils: accepts text documents under 1MiB", () => {
-    const file = new File(["# Title\nHello"], "notes.md", {
+Deno.test("attachment-utils: validates vision capability, size caps, text types, and 4-file limit", () => {
+    const img = new File(["dummy content"], "test.png", { type: "image/png" });
+    const bigImg = new File([new Uint8Array(5 * 1024 * 1024 + 10)], "big.png", {
+        type: "image/png",
+    });
+    const md = new File(["# Title\nHello"], "notes.md", {
         type: "text/markdown",
     });
-    const result = validateAttachmentFile(file, 0, false);
-    assertEquals(result.valid, true);
-    if (result.valid) {
-        assertEquals(result.type, "text");
-    }
-});
+    const txt = new File(["hello"], "file.txt", { type: "text/plain" });
 
-Deno.test("attachment-utils: rejects when max files reached", () => {
-    const file = new File(["hello"], "file.txt", { type: "text/plain" });
-    const result = validateAttachmentFile(file, 4, true);
-    assertEquals(result.valid, false);
-    if (!result.valid) {
-        assertEquals(result.reason.includes("最多只能添加 4 个附件"), true);
+    const validCases: Array<[File, number, boolean, "image" | "text"]> = [
+        [img, 0, true, "image"],
+        [md, 0, false, "text"],
+    ];
+    for (const [file, count, vision, expectedType] of validCases) {
+        const res = validateAttachmentFile(file, count, vision);
+        assertEquals(res.valid, true);
+        if (res.valid) assertEquals(res.type, expectedType);
+    }
+
+    const invalidCases: Array<[File, number, boolean, string]> = [
+        [img, 0, false, "不支持图片"],
+        [bigImg, 0, true, "5 MB"],
+        [txt, 4, true, "最多只能添加 4 个附件"],
+    ];
+    for (const [file, count, vision, expectedReason] of invalidCases) {
+        const res = validateAttachmentFile(file, count, vision);
+        assertEquals(res.valid, false);
+        if (!res.valid) {
+            assertEquals(res.reason.includes(expectedReason), true);
+        }
     }
 });

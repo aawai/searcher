@@ -103,14 +103,7 @@
     min-width: 0;
 }
 
-.user-avatar-root {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-}
-
+.user-avatar-root,
 .user-avatar-fallback {
     display: inline-flex;
     align-items: center;

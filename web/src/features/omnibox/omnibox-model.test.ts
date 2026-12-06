@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
+import { makeDocumentDto } from "../../testing/helpers.ts";
 import { SEARCH_QUICK_COMMANDS } from "../shortcuts/shortcut-catalog.ts";
 import {
     buildOmniboxGroups,
@@ -13,27 +14,21 @@ import {
 
 const signedIn = { aiAvailable: true, signedIn: true };
 const guest = { aiAvailable: false, signedIn: false };
-const resolve = (
-    raw: string,
-    context = signedIn,
-) => resolveOmniboxQuery({
-    raw,
-    engine: "bing",
-    context,
-});
+const resolve = (raw: string, context = signedIn) =>
+    resolveOmniboxQuery({ raw, engine: "bing", context });
 
-const note = (id: string, displayTitle: string) => ({
-    id,
-    title: displayTitle,
-    displayTitle,
-    snippet: "",
-    notebookId: null,
-    isFavorite: false,
-    isHomeFixed: false,
-    homeSortOrder: 0,
-    createdAt: 1,
-    updatedAt: 1,
-});
+const note = (id: string, displayTitle: string) => {
+    const { body: _b, version: _v, ...rest } = makeDocumentDto({
+        id,
+        title: displayTitle,
+        displayTitle,
+        snippet: "",
+        createdAt: 1,
+        updatedAt: 1,
+    });
+    return rest;
+};
+
 const personal: PersonalSearchDto = {
     query: "灵感",
     documents: [note("d1", "灵感一"), note("d2", "灵感二")],
@@ -47,6 +42,7 @@ const personal: PersonalSearchDto = {
         openMode: "global",
     }],
 };
+
 const data = (patch: Partial<OmniboxData> = {}): OmniboxData => ({
     aiAvailable: true,
     personalAllowed: true,
@@ -57,19 +53,17 @@ const data = (patch: Partial<OmniboxData> = {}): OmniboxData => ({
     online: [],
     ...patch,
 });
+
 const groupIds = (
     raw: string,
     patch: Partial<OmniboxData> = {},
     context = signedIn,
 ) => buildOmniboxGroups(
     resolve(raw, context),
-    data({
-        aiAvailable: context.aiAvailable,
-        ...patch,
-    }),
-).map((group) => group.id);
+    data({ aiAvailable: context.aiAvailable, ...patch }),
+).map((g) => g.id);
 
-Deno.test("query resolution: empty, prefixes and plain text", () => {
+Deno.test("query resolution: empty, prefixes, commands and plain text", () => {
     assertEquals(resolve("   "), { kind: "idle" });
     assertEquals(resolve("rust"), {
         kind: "search",
@@ -88,92 +82,98 @@ Deno.test("query resolution: empty, prefixes and plain text", () => {
     assertEquals(resolve("/dark foo").kind, "search");
     assertEquals(resolve("/zzz").kind, "search");
     const commands = resolve("/b");
-    assertEquals(commands.kind, "commands");
     assertEquals(
         commands.kind === "commands" && commands.commands.map((c) => c.id),
         ["bing", "baidu"],
     );
 });
 
-Deno.test("groups follow AI / 我的 / 应用 / 网页 / 命令 order and drop empty ones", () => {
+Deno.test("groups ordering, access isolation, folders/apps ordering, web dedupe, and engine prefix", () => {
+    const webOnline = [{ text: "灵感网页" }];
     assertEquals(
-        groupIds("灵感", {
-            history: ["灵感历史"],
-            online: [{ text: "灵感网页" }],
-        }),
-        ["ai", "mine", "apps", "web"],
+        groupIds("灵感", { history: ["灵感历史"], online: webOnline }),
+        [
+            "ai",
+            "mine",
+            "apps",
+            "web",
+        ],
     );
     assertEquals(groupIds("灵感", { personal: null }), ["ai"]);
     assertEquals(groupIds("/"), ["commands"]);
-});
-
-Deno.test("guests and AI-less accounts: no AI row, guests have no personal groups", () => {
     assertEquals(
         groupIds("灵感", {
             personalAllowed: false,
             personal: null,
-            online: [{ text: "灵感网页" }],
+            online: webOnline,
         }, guest),
         ["web"],
     );
     assertEquals(
-        groupIds("灵感", {
+        groupIds("灵感", { aiAvailable: false, online: webOnline }, {
             aiAvailable: false,
-            online: [{ text: "灵感网页" }],
-        }, { aiAvailable: false, signedIn: true }),
+            signedIn: true,
+        }),
         ["mine", "apps", "web"],
     );
-    const guestCommands = buildOmniboxGroups(
-        resolve("/", guest),
-        data({ aiAvailable: false, personalAllowed: false }),
-    );
-    const ids = flattenOmniboxGroups(guestCommands).flatMap((item) =>
-        item.kind === "command" ? [item.command.id] : []
-    );
-    assertEquals(ids.includes("ai"), false);
-    assertEquals(ids.includes("trash"), false);
-    assertEquals(ids.includes("theme-dark"), true);
-});
-
-Deno.test("a 401 (personalAllowed false) removes documents, apps and folders together", () => {
     assertEquals(
         groupIds("灵感", {
             personalAllowed: false,
             folders: [{ id: "f", name: "灵感夹" }],
-            online: [{ text: "灵感网页" }],
+            online: webOnline,
         }),
         ["ai", "web"],
     );
-});
+    assertEquals(
+        groupIds("/g 灵感", {
+            history: ["灵感记录"],
+            online: [{ text: "灵感网" }],
+        }),
+        ["web"],
+    );
 
-Deno.test("应用 group lists matching folders before personal apps; documents keep server order", () => {
+    const guestIds = flattenOmniboxGroups(
+        buildOmniboxGroups(
+            resolve("/", guest),
+            data({ aiAvailable: false, personalAllowed: false }),
+        ),
+    ).flatMap((i) => i.kind === "command" ? [i.command.id] : []);
+    assertEquals(
+        [
+            guestIds.includes("ai"),
+            guestIds.includes("trash"),
+            guestIds.includes("theme-dark"),
+        ],
+        [false, false, true],
+    );
+
     const groups = buildOmniboxGroups(
         resolve("灵感"),
         data({
             folders: [{ id: "f", name: "灵感夹" }, { id: "g", name: "x" }],
         }),
     );
-    const mine = groups.find((group) => group.id === "mine")!;
     assertEquals(
-        mine.items.map((item) => item.kind === "document" && item.document.id),
+        groups.find((g) => g.id === "mine")!.items.map((i) =>
+            i.kind === "document" && i.document.id
+        ),
         ["d1", "d2"],
     );
-    const apps = groups.find((group) => group.id === "apps")!;
-    assertEquals(apps.items.map((item) => item.kind), ["folder", "app"]);
-});
+    assertEquals(
+        groups.find((g) => g.id === "apps")!.items.map((i) => i.kind),
+        ["folder", "app"],
+    );
 
-Deno.test("网页 group: history first (max 3), then online, 6 total, deduplicated", () => {
     const online = Array.from({ length: 8 }, (_, i) => ({ text: `rust ${i}` }));
-    const groups = buildOmniboxGroups(
+    const web = buildOmniboxGroups(
         resolve("rust"),
         data({
             personal: null,
             history: ["rust a", "RUST B", "rust c", "rust d", "unrelated"],
             online: [{ text: "Rust A" }, ...online],
         }),
-    );
-    const web = groups.find((group) => group.id === "web")!;
-    assertEquals(web.items.map((item) => item.kind), [
+    ).find((g) => g.id === "web")!;
+    assertEquals(web.items.map((i) => i.kind), [
         "history",
         "history",
         "history",
@@ -182,20 +182,12 @@ Deno.test("网页 group: history first (max 3), then online, 6 total, deduplicat
         "online",
     ]);
     assertEquals(
-        web.items.map((item) => "text" in item ? item.text : ""),
+        web.items.map((i) => "text" in i ? i.text : ""),
         ["rust a", "RUST B", "rust c", "rust 0", "rust 1", "rust 2"],
     );
 });
 
-Deno.test("engine prefix lists only web results for the stripped query", () => {
-    const groups = buildOmniboxGroups(
-        resolve("/g 灵感"),
-        data({ history: ["灵感记录"], online: [{ text: "灵感网" }] }),
-    );
-    assertEquals(groups.map((group) => group.id), ["web"]);
-});
-
-Deno.test("Enter with nothing selected is always a default-engine search (no routing)", () => {
+Deno.test("defaultSubmitAction: default-engine search, explicit prefixes, and /ai availability", () => {
     for (
         const raw of [
             "github",
@@ -220,9 +212,6 @@ Deno.test("Enter with nothing selected is always a default-engine search (no rou
         text: "rust",
         newTab: true,
     });
-});
-
-Deno.test("explicit prefixes with a query: engine prefix searches that engine, /ai asks AI", () => {
     assertEquals(defaultSubmitAction("/g rust", false), {
         type: "search",
         text: "rust",
@@ -233,9 +222,6 @@ Deno.test("explicit prefixes with a query: engine prefix searches that engine, /
         type: "ask-ai",
         text: "hi there",
     });
-});
-
-Deno.test("/ai without a usable model is just text: a literal default-engine search", () => {
     assertEquals(defaultSubmitAction("/AI  hi there", false, false), {
         type: "search",
         text: "/AI  hi there",
@@ -243,15 +229,15 @@ Deno.test("/ai without a usable model is just text: a literal default-engine sea
     });
 });
 
-Deno.test("selected items map to their own actions", () => {
+Deno.test("selected item actions and unique omniboxItemKey", () => {
     const search = resolve("灵感");
-    const groups = buildOmniboxGroups(
-        search,
-        data({ history: ["灵感历史"], online: [{ text: "灵感网页" }] }),
+    const items = flattenOmniboxGroups(
+        buildOmniboxGroups(
+            search,
+            data({ history: ["灵感历史"], online: [{ text: "灵感网页" }] }),
+        ),
     );
-    const items = flattenOmniboxGroups(groups);
-    const actions = items.map((item) => itemAction(item, search, true));
-    assertEquals(actions, [
+    assertEquals(items.map((item) => itemAction(item, search, true)), [
         { type: "ask-ai", text: "灵感" },
         { type: "open-document", id: "d1" },
         { type: "open-document", id: "d2" },
@@ -287,6 +273,7 @@ Deno.test("selected items map to their own actions", () => {
         type: "fill",
         text: "/b ",
     });
+
     const theme = resolve("/dark");
     const dark = flattenOmniboxGroups(buildOmniboxGroups(theme, data()))[0];
     assertEquals(dark.kind, "command");
@@ -294,19 +281,14 @@ Deno.test("selected items map to their own actions", () => {
         type: "command",
         command: SEARCH_QUICK_COMMANDS.find((c) => c.id === "theme-dark")!,
     });
-});
 
-Deno.test("item keys are unique across a result list so selection can follow them", () => {
-    const search = resolve("灵感");
-    const items = flattenOmniboxGroups(buildOmniboxGroups(
+    const keys = flattenOmniboxGroups(buildOmniboxGroups(
         search,
         data({
             folders: [{ id: "f", name: "灵感夹" }],
             history: ["灵感"],
             online: [{ text: "灵感网页" }],
         }),
-    ));
-    const keys = items.map(omniboxItemKey);
-    assertEquals(new Set(keys).size, keys.length);
-    assertEquals(keys[0], "ai");
+    )).map(omniboxItemKey);
+    assertEquals([new Set(keys).size, keys[0]], [keys.length, "ai"]);
 });

@@ -1,10 +1,10 @@
 import { assert, assertEquals } from "@std/assert";
-import { Window } from "happy-dom";
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import { TextSelection } from "@milkdown/prose/state";
 import type { MilkdownPlugin } from "@milkdown/ctx";
 
+import { withHappyDomRoot } from "../../testing/helpers.ts";
 import type {
     MarkdownEditorEvent,
     MarkdownEditorHandle,
@@ -23,213 +23,147 @@ import {
 } from "./document-pagination.ts";
 import { DEFAULT_PAPER_SETTINGS, paperMetrics, PX_PER_MM } from "./paper.ts";
 
-interface TestDomEnvironment {
-    root: HTMLElement;
-    viewport: HTMLElement;
-    cleanup: () => void;
-}
-
-function createTestDomEnvironment(): TestDomEnvironment {
-    const window = new Window({ url: "https://localhost:3000" });
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    const originalNavigator = globalThis.navigator;
-    const originalRaf = globalThis.requestAnimationFrame;
-    const originalCaf = globalThis.cancelAnimationFrame;
-
-    Reflect.set(globalThis, "window", window);
-    Reflect.set(globalThis, "document", window.document);
-    Reflect.set(globalThis, "navigator", window.navigator);
-    Reflect.set(
-        globalThis,
-        "requestAnimationFrame",
-        window.requestAnimationFrame.bind(window),
-    );
-    Reflect.set(
-        globalThis,
-        "cancelAnimationFrame",
-        window.cancelAnimationFrame.bind(window),
-    );
-
-    const viewport = window.document.createElement("div");
-    const root = window.document.createElement("div");
-    viewport.appendChild(root);
-    window.document.body.appendChild(viewport);
-
-    const restore = (key: string, value: unknown) => {
-        if (value !== undefined) {
-            Reflect.set(globalThis, key, value);
-        } else {
-            Reflect.deleteProperty(globalThis, key);
-        }
-    };
-
-    return {
-        root: root as unknown as HTMLElement,
-        viewport: viewport as unknown as HTMLElement,
-        cleanup: () => {
-            try {
-                window.close();
-            } finally {
-                restore("window", originalWindow);
-                restore("document", originalDocument);
-                restore("navigator", originalNavigator);
-                restore("requestAnimationFrame", originalRaf);
-                restore("cancelAnimationFrame", originalCaf);
-            }
-        },
-    };
-}
-
-interface SnapshotWaiter {
-    readonly onLayout: (snapshot: PaginationSnapshot) => void;
-    waitForNextSnapshot(): Promise<PaginationSnapshot>;
-}
-
-function createSnapshotWaiter(): SnapshotWaiter {
+function createSnapshotWaiter() {
     let nextResolver: ((snapshot: PaginationSnapshot) => void) | null = null;
-
-    const onLayout = (snapshot: PaginationSnapshot) => {
-        if (nextResolver) {
+    return {
+        onLayout: (snapshot: PaginationSnapshot) => {
+            if (!nextResolver) return;
             const resolve = nextResolver;
             nextResolver = null;
             resolve(snapshot);
-        }
+        },
+        waitForNextSnapshot(): Promise<PaginationSnapshot> {
+            const { promise, resolve } = Promise.withResolvers<
+                PaginationSnapshot
+            >();
+            nextResolver = resolve;
+            return promise;
+        },
     };
-
-    const waitForNextSnapshot = (): Promise<PaginationSnapshot> => {
-        const { promise, resolve } = Promise.withResolvers<
-            PaginationSnapshot
-        >();
-        nextResolver = resolve;
-        return promise;
-    };
-
-    return { onLayout, waitForNextSnapshot };
 }
 
 function stripPositions(node: unknown): unknown {
     if (!node || typeof node !== "object") return node;
     const record = node as Record<string, unknown>;
     const { position: _pos, ...rest } = record;
-    if ("children" in record && Array.isArray(record.children)) {
-        return {
-            ...rest,
-            children: record.children.map(stripPositions),
-        };
-    }
-    return rest;
+    return "children" in record && Array.isArray(record.children)
+        ? { ...rest, children: record.children.map(stripPositions) }
+        : rest;
 }
 
 const mdastProcessor = remark().use(remarkGfm);
 
-interface TestPaginationEditor {
-    readonly editor: MarkdownEditorHandle;
+interface TestPaginationCtx {
+    root: HTMLElement;
+    viewport: HTMLElement;
+    editor: MarkdownEditorHandle;
     setMode(mode: PaginationMode): void;
     insertPageBreak(): boolean;
     destroy(): Promise<void>;
 }
 
-/**
- * Wires the production pagination owner and document extensions into a
- * Markdown editor, mirroring DocumentEditor's composition.
- */
-async function createTestPaginationEditor(
-    root: HTMLElement,
-    viewport: HTMLElement,
-    onChange: (event: MarkdownEditorEvent) => void,
-    onLayout: (snapshot: PaginationSnapshot) => void,
+function withPaginationEditor<T>(
     initialMarkdown: string,
-): Promise<TestPaginationEditor> {
-    const pagination = createDocumentPagination(root, viewport, {
-        paper: DEFAULT_PAPER_SETTINGS,
-        onLayout,
-        initialMode: "page",
-    });
-    const plugins: MilkdownPlugin[] = [
-        ...remarkPageBreakPlugin,
-        pagebreakNode,
-        trailingPageBreakNormalizerPlugin,
-        pagination.plugin,
-    ];
-    const editor = await createMarkdownEditor(
-        root,
-        initialMarkdown,
-        onChange,
-        { plugins },
-    );
-    pagination.attach(editor);
+    fn: (ctx: TestPaginationCtx) => Promise<T> | T,
+    opts?: {
+        onChange?: (event: MarkdownEditorEvent) => void;
+        onLayout?: (snapshot: PaginationSnapshot) => void;
+    },
+): Promise<T> {
+    return withHappyDomRoot(async ({ document }) => {
+        const viewport = document.createElement("div");
+        const root = document.createElement("div");
+        viewport.appendChild(root);
+        document.body.appendChild(viewport);
 
-    return {
-        editor,
-        setMode(mode: PaginationMode): void {
-            pagination.setMode(mode);
-        },
-        insertPageBreak(): boolean {
-            if (editor.view.composing) return false;
-            insertDocumentPageBreak(editor);
-            return true;
-        },
-        destroy: async (): Promise<void> => {
+        const pagination = createDocumentPagination(root, viewport, {
+            paper: DEFAULT_PAPER_SETTINGS,
+            onLayout: opts?.onLayout ?? (() => {}),
+            initialMode: "page",
+        });
+        const plugins: MilkdownPlugin[] = [
+            ...remarkPageBreakPlugin,
+            pagebreakNode,
+            trailingPageBreakNormalizerPlugin,
+            pagination.plugin,
+        ];
+        const editor = await createMarkdownEditor(
+            root,
+            initialMarkdown,
+            opts?.onChange ?? (() => {}),
+            { plugins },
+        );
+        pagination.attach(editor);
+
+        let destroyed = false;
+        const destroy = async (): Promise<void> => {
+            if (destroyed) return;
+            destroyed = true;
             pagination.destroy();
             await editor.destroy();
-        },
-    };
+        };
+
+        try {
+            return await fn({
+                root,
+                viewport,
+                editor,
+                setMode: (mode) => pagination.setMode(mode),
+                insertPageBreak: () => {
+                    if (editor.view.composing) return false;
+                    insertDocumentPageBreak(editor);
+                    return true;
+                },
+                destroy,
+            });
+        } finally {
+            await destroy();
+        }
+    }, { url: "https://localhost:3000", raf: true });
 }
 
-Deno.test("trailing PageBreak normalization yields an editable blank page without synthetic bytes", async () => {
-    const env = createTestDomEnvironment();
-    try {
-        const events: MarkdownEditorEvent[] = [];
-        const pagination = await createTestPaginationEditor(
-            env.root,
-            env.viewport,
-            (e) => events.push(e),
-            () => {},
-            "正文内容结束。\n\n<!-- pagebreak -->",
-        );
+Deno.test("trailing PageBreak normalization yields an editable blank page without synthetic bytes", () => {
+    const events: MarkdownEditorEvent[] = [];
+    return withPaginationEditor(
+        "正文内容结束。\n\n<!-- pagebreak -->",
+        ({ editor }) => {
+            const doc = editor.view.state.doc;
+            assertEquals(doc.childCount, 3);
+            assertEquals(
+                [0, 1, 2].map((i) => doc.child(i).type.name),
+                ["paragraph", "pagebreak", "paragraph"],
+            );
+            assertEquals(
+                events.filter((e) => e.origin === "user").length,
+                0,
+                "Initial mount and normalization must not emit user-origin change events",
+            );
+            assertEquals(
+                editor.getMarkdown(),
+                "正文内容结束。\n\n<!-- pagebreak -->\n",
+            );
 
-        const doc = pagination.editor.view.state.doc;
-        assertEquals(doc.childCount, 3);
-        assertEquals(doc.child(0).type.name, "paragraph");
-        assertEquals(doc.child(1).type.name, "pagebreak");
-        assertEquals(doc.child(2).type.name, "paragraph");
+            editor.view.dispatch(
+                editor.view.state.tr.setSelection(
+                    TextSelection.create(doc, doc.content.size - 1),
+                ),
+            );
+            editor.view.dispatch(
+                editor.view.state.tr.insertText("第二页新段落"),
+            );
+            assertEquals(
+                editor.getMarkdown(),
+                "正文内容结束。\n\n<!-- pagebreak -->\n\n第二页新段落\n",
+            );
 
-        assertEquals(
-            events.filter((e) => e.origin === "user").length,
-            0,
-            "Initial mount and normalization must not emit user-origin change events",
-        );
-
-        assertEquals(
-            pagination.editor.getMarkdown(),
-            "正文内容结束。\n\n<!-- pagebreak -->\n",
-        );
-
-        const trailingParagraphPos = doc.content.size - 1;
-        pagination.editor.view.dispatch(
-            pagination.editor.view.state.tr.setSelection(
-                TextSelection.create(doc, trailingParagraphPos),
-            ),
-        );
-        pagination.editor.view.dispatch(
-            pagination.editor.view.state.tr.insertText("第二页新段落"),
-        );
-        assertEquals(
-            pagination.editor.getMarkdown(),
-            "正文内容结束。\n\n<!-- pagebreak -->\n\n第二页新段落\n",
-        );
-
-        pagination.editor.undo();
-        assertEquals(
-            pagination.editor.getMarkdown(),
-            "正文内容结束。\n\n<!-- pagebreak -->\n",
-        );
-
-        await pagination.destroy();
-    } finally {
-        env.cleanup();
-    }
+            editor.undo();
+            assertEquals(
+                editor.getMarkdown(),
+                "正文内容结束。\n\n<!-- pagebreak -->\n",
+            );
+        },
+        { onChange: (e) => events.push(e) },
+    );
 });
 
 Deno.test("start, consecutive, and end PageBreaks round-trip to an equal AST", async (t) => {
@@ -250,86 +184,61 @@ Deno.test("start, consecutive, and end PageBreaks round-trip to an equal AST", a
     ];
 
     for (const fixture of fixtures) {
-        await t.step(fixture.name, async () => {
-            const env = createTestDomEnvironment();
-            try {
-                const pagination = await createTestPaginationEditor(
-                    env.root,
-                    env.viewport,
-                    () => {},
-                    () => {},
-                    fixture.input,
-                );
-
-                assertEquals(
-                    stripPositions(
-                        mdastProcessor.parse(pagination.editor.getMarkdown()),
-                    ),
-                    stripPositions(mdastProcessor.parse(fixture.input)),
-                    `AST equivalence failed for ${fixture.name}`,
-                );
-
-                await pagination.destroy();
-            } finally {
-                env.cleanup();
-            }
-        });
+        await t.step(
+            fixture.name,
+            () =>
+                withPaginationEditor(fixture.input, ({ editor }) => {
+                    assertEquals(
+                        stripPositions(
+                            mdastProcessor.parse(editor.getMarkdown()),
+                        ),
+                        stripPositions(mdastProcessor.parse(fixture.input)),
+                        `AST equivalence failed for ${fixture.name}`,
+                    );
+                }),
+        );
     }
 });
 
-Deno.test("setMode toggles page chrome without replacing the editor document", async () => {
-    const env = createTestDomEnvironment();
-    try {
-        const waiter = createSnapshotWaiter();
-        const pagination = await createTestPaginationEditor(
-            env.root,
-            env.viewport,
-            () => {},
-            waiter.onLayout,
-            "段落 1\n\n<!-- pagebreak -->\n\n段落 2",
-        );
+Deno.test("setMode toggles page chrome without replacing the editor document", () => {
+    const waiter = createSnapshotWaiter();
+    return withPaginationEditor(
+        "段落 1\n\n<!-- pagebreak -->\n\n段落 2",
+        async ({ root, viewport, editor, setMode }) => {
+            const initialDoc = editor.view.state.doc;
+            assertEquals(root.getAttribute("data-mode"), "page");
+            assertEquals(viewport.getAttribute("data-mode"), "page");
 
-        const initialDoc = pagination.editor.view.state.doc;
-        assertEquals(env.root.getAttribute("data-mode"), "page");
-        assertEquals(env.viewport.getAttribute("data-mode"), "page");
+            const sheetsContainer = viewport.querySelector(
+                ".pagination-sheets",
+            ) as HTMLElement | null;
+            assert(
+                sheetsContainer !== null,
+                "Paper sheets container must exist",
+            );
+            assertEquals(sheetsContainer.style.display, "block");
 
-        const sheetsContainer = env.viewport.querySelector(
-            ".pagination-sheets",
-        ) as HTMLElement | null;
-        assert(sheetsContainer !== null, "Paper sheets container must exist");
-        assertEquals(sheetsContainer.style.display, "block");
+            const firstSheet = sheetsContainer.children[0] as HTMLElement;
+            assertEquals(firstSheet.getAttribute("data-pagination-page"), "1");
+            assertEquals(firstSheet.getAttribute("aria-hidden"), "true");
 
-        const firstSheet = sheetsContainer.children[0] as HTMLElement;
-        assertEquals(firstSheet.getAttribute("data-pagination-page"), "1");
-        assertEquals(firstSheet.getAttribute("aria-hidden"), "true");
+            const continuousSnapshot = waiter.waitForNextSnapshot();
+            setMode("continuous");
+            assertEquals((await continuousSnapshot).mode, "continuous");
+            assertEquals(root.getAttribute("data-mode"), "continuous");
+            assertEquals(viewport.getAttribute("data-mode"), "continuous");
+            assertEquals(sheetsContainer.style.display, "none");
+            assertEquals(editor.view.state.doc, initialDoc);
 
-        const continuousSnapshot = waiter.waitForNextSnapshot();
-        pagination.setMode("continuous");
-        assertEquals((await continuousSnapshot).mode, "continuous");
-        assertEquals(env.root.getAttribute("data-mode"), "continuous");
-        assertEquals(env.viewport.getAttribute("data-mode"), "continuous");
-        assertEquals(sheetsContainer.style.display, "none");
-        assertEquals(
-            pagination.editor.view.state.doc,
-            initialDoc,
-            "EditorState doc must NOT be re-parsed or replaced when toggling mode",
-        );
-
-        const pageSnapshot = waiter.waitForNextSnapshot();
-        pagination.setMode("page");
-        assertEquals((await pageSnapshot).mode, "page");
-        assertEquals(env.root.getAttribute("data-mode"), "page");
-        assertEquals(sheetsContainer.style.display, "block");
-        assertEquals(
-            pagination.editor.view.state.doc,
-            initialDoc,
-            "EditorState doc remains identical after returning to page mode",
-        );
-
-        await pagination.destroy();
-    } finally {
-        env.cleanup();
-    }
+            const pageSnapshot = waiter.waitForNextSnapshot();
+            setMode("page");
+            assertEquals((await pageSnapshot).mode, "page");
+            assertEquals(root.getAttribute("data-mode"), "page");
+            assertEquals(sheetsContainer.style.display, "block");
+            assertEquals(editor.view.state.doc, initialDoc);
+        },
+        { onLayout: waiter.onLayout },
+    );
 });
 
 Deno.test("paperMetrics maps A4 and Letter in both orientations to physical CSS pixels", () => {
@@ -340,35 +249,18 @@ Deno.test("paperMetrics maps A4 and Letter in both orientations to physical CSS 
         marginBottomMm: 20,
         marginLeftMm: 20,
     };
-
-    const a4p = paperMetrics(
-        { paperSize: "a4", orientation: "portrait", ...margins },
-        gap,
-    );
-    assertEquals(Math.round(a4p.width), Math.round(210 * PX_PER_MM));
-    assertEquals(Math.round(a4p.height), Math.round(297 * PX_PER_MM));
-    assertEquals(a4p.pitch, a4p.height + gap);
-
-    const a4l = paperMetrics(
-        { paperSize: "a4", orientation: "landscape", ...margins },
-        gap,
-    );
-    assertEquals(Math.round(a4l.width), Math.round(297 * PX_PER_MM));
-    assertEquals(Math.round(a4l.height), Math.round(210 * PX_PER_MM));
-
-    const letterP = paperMetrics(
-        { paperSize: "letter", orientation: "portrait", ...margins },
-        gap,
-    );
-    assertEquals(Math.round(letterP.width), Math.round(215.9 * PX_PER_MM));
-    assertEquals(Math.round(letterP.height), Math.round(279.4 * PX_PER_MM));
-
-    const letterL = paperMetrics(
-        { paperSize: "letter", orientation: "landscape", ...margins },
-        gap,
-    );
-    assertEquals(Math.round(letterL.width), Math.round(279.4 * PX_PER_MM));
-    assertEquals(Math.round(letterL.height), Math.round(215.9 * PX_PER_MM));
+    const cases = [
+        ["a4", "portrait", 210, 297],
+        ["a4", "landscape", 297, 210],
+        ["letter", "portrait", 215.9, 279.4],
+        ["letter", "landscape", 279.4, 215.9],
+    ] as const;
+    for (const [paperSize, orientation, wMm, hMm] of cases) {
+        const m = paperMetrics({ paperSize, orientation, ...margins }, gap);
+        assertEquals(Math.round(m.width), Math.round(wMm * PX_PER_MM));
+        assertEquals(Math.round(m.height), Math.round(hMm * PX_PER_MM));
+        assertEquals(m.pitch, m.height + gap);
+    }
 });
 
 Deno.test("paperMetrics keeps content area positive at 5mm and 50mm margins", () => {
@@ -381,41 +273,19 @@ Deno.test("paperMetrics keeps content area positive at 5mm and 50mm margins", ()
             marginBottomMm: mm,
             marginLeftMm: mm,
         });
-        assert(
-            metrics.contentWidth > 0,
-            `Content width must be positive at ${mm}mm margins`,
-        );
-        assert(
-            metrics.contentHeight > 0,
-            `Content height must be positive at ${mm}mm margins`,
-        );
+        assert(metrics.contentWidth > 0);
+        assert(metrics.contentHeight > 0);
     }
 });
 
-Deno.test("insertPageBreak writes a pagebreak marker and destroy removes the sheets", async () => {
-    const env = createTestDomEnvironment();
-    try {
-        const pagination = await createTestPaginationEditor(
-            env.root,
-            env.viewport,
-            () => {},
-            () => {},
-            "第一部分内容",
-        );
+Deno.test("insertPageBreak writes a pagebreak marker and destroy removes the sheets", () =>
+    withPaginationEditor(
+        "第一部分内容",
+        async ({ editor, viewport, insertPageBreak, destroy }) => {
+            assertEquals(insertPageBreak(), true);
+            assert(editor.getMarkdown().includes("<!-- pagebreak -->"));
 
-        assertEquals(pagination.insertPageBreak(), true);
-        assert(
-            pagination.editor.getMarkdown().includes("<!-- pagebreak -->"),
-            "Markdown must contain the inserted pagebreak marker",
-        );
-
-        await pagination.destroy();
-        assertEquals(
-            env.viewport.querySelector(".pagination-sheets"),
-            null,
-            "Sheets container must be removed from DOM on destroy",
-        );
-    } finally {
-        env.cleanup();
-    }
-});
+            await destroy();
+            assertEquals(viewport.querySelector(".pagination-sheets"), null);
+        },
+    ));

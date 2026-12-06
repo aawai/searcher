@@ -11,6 +11,7 @@ import type {
     BotanicalPhotoStyle,
     ConcreteBotanicalSpecies,
     Rgb,
+    TintRole,
 } from "./types.ts";
 
 export function resolveDiurnalWindScale(localHour?: number): number {
@@ -55,8 +56,9 @@ function parseCssColorToRgb(
 ): Rgb {
     const trimmed = value.trim();
     if (/^light-dark\(/i.test(trimmed) && trimmed.endsWith(")")) {
-        const inner = trimmed.slice(trimmed.indexOf("(") + 1, -1);
-        const parts = splitTopLevelComma(inner);
+        const parts = splitTopLevelComma(
+            trimmed.slice(trimmed.indexOf("(") + 1, -1),
+        );
         if (parts) {
             return parseCssColorToRgb(
                 isDark ? parts[1] : parts[0],
@@ -154,12 +156,71 @@ function blendOklabRgb(
     const w = clamp(themeWeight, 0, 1);
     const a = c1 * Math.cos(r1) * (1 - w) + c2 * Math.cos(r2) * w;
     const b = c1 * Math.sin(r1) * (1 - w) + c2 * Math.sin(r2) * w;
-    const c = clamp(Math.hypot(a, b), minC, maxC);
-    const h = Math.hypot(a, b) < 1e-6
+    const mag = Math.hypot(a, b);
+    const h = mag < 1e-6
         ? h1
         : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
-    return oklchToSrgb(clamp(targetL, 0.2, 0.92), c, h);
+    return oklchToSrgb(clamp(targetL, 0.2, 0.92), clamp(mag, minC, maxC), h);
 }
+
+type ChannelHarmony = readonly [
+    darkL: number | null, // null => keep theme accL
+    lightL: number | null,
+    c: number,
+    h: number,
+    weight: number,
+    minC: number,
+    maxC: number,
+];
+
+const SPECIES_NEUTRAL_HUES: Readonly<
+    Record<ConcreteBotanicalSpecies, readonly [number, number]>
+> = {
+    plum: [18, 138],
+    ginkgo: [80, 118],
+    eucalyptus: [164, 195],
+    maple: [29, 72],
+    fern: [134, 88],
+};
+
+// 植物博物本色基因融合：保留品种自然生命色相并与系统强调色雅致共生
+const SPECIES_HARMONY: Readonly<
+    Record<
+        ConcreteBotanicalSpecies,
+        readonly [ChannelHarmony, ChannelHarmony]
+    >
+> = {
+    plum: [
+        [0.71, 0.54, 0.145, 18, 0.18, 0.075, 0.138],
+        [0.74, 0.58, 0.056, 145, 0.32, 0.032, 0.076],
+    ],
+    ginkgo: [
+        [0.77, 0.62, 0.138, 80, 0.26, 0.095, 0.145],
+        [0.72, 0.56, 0.075, 118, 0.28, 0.045, 0.095],
+    ],
+    eucalyptus: [
+        [0.74, 0.55, 0.090, 164, 0.16, 0.048, 0.095],
+        [0.72, 0.58, 0.058, 195, 0.20, 0.032, 0.072],
+    ],
+    maple: [
+        [0.68, 0.52, 0.158, 29, 0.42, 0.095, 0.165],
+        [0.75, 0.60, 0.108, 72, 0.32, 0.055, 0.120],
+    ],
+    fern: [
+        [null, null, 0.082, 128, 0.65, 0.045, 0.155],
+        [0.72, 0.56, 0.062, 142, 0.38, 0.034, 0.088],
+    ],
+};
+
+const INK_GRADE_ALPHA: Readonly<
+    Record<"jiao" | "nong" | "zhong" | "dan" | "qing", number>
+> = {
+    jiao: 0.96,
+    nong: 0.82,
+    zhong: 0.54,
+    dan: 0.28,
+    qing: 0.13,
+};
 
 export interface BotanicalBackdropAdaptation {
     readonly isDark: boolean;
@@ -249,14 +310,12 @@ export function buildBotanicalPalette(
         subC = 0.024;
         subL = isDark ? 0.70 : 0.56;
     } else if (isWarmHue) {
-        // Warm pigments (cinnabar/ochre/amber) pair with mineral ochre-gold or muted celadon
         subH = accH >= 315 ? (accH + 34) % 360 : (accH - 26 + 360) % 360;
         subC = clamp(accC * 0.64, 0.025, 0.115);
         subL = isDark
             ? clamp(accL - 0.04, 0.62, 0.78)
             : clamp(accL + 0.05, 0.48, 0.66);
     } else {
-        // Cool pigments (azurite/malachite/violet) pair with warm ochre/gamboge
         subH = (accH + 34) % 360;
         subC = clamp(accC * 0.58, 0.025, 0.105);
         subL = isDark
@@ -265,120 +324,27 @@ export function buildBotanicalPalette(
     }
     let subRgb = oklchToSrgb(subL, subC, subH);
 
-    // 植物博物本色基因融合：保留品种自然生命色相并与系统强调色雅致共生
     if (species) {
         if (isNeutralAccent) {
-            const neutralHueMap: Record<
-                ConcreteBotanicalSpecies,
-                [number, number]
-            > = {
-                plum: [18, 138],
-                ginkgo: [80, 118],
-                eucalyptus: [164, 195],
-                maple: [29, 72],
-                fern: [134, 88],
-            };
-            const [ah, sh] = neutralHueMap[species];
+            const [ah, sh] = SPECIES_NEUTRAL_HUES[species];
             accRgb = oklchToSrgb(accL, 0.024, ah);
             subRgb = oklchToSrgb(subL, 0.024, sh);
-        } else if (species === "plum") {
-            // 暖/绯/金珀色域保持原味，青/蓝/绿冷色域则保护为宋画「宫粉胭脂梅 × 绿萼青玉」
-            if (accH > 88 && accH < 312) {
-                const plumL = isDark ? 0.71 : 0.54;
-                const calyxL = isDark ? 0.74 : 0.58;
-                accRgb = blendOklabRgb(
-                    oklchToSrgb(plumL, 0.145, 18),
-                    accRgb,
-                    0.18,
-                    0.075,
-                    0.138,
-                    plumL,
+        } else if (species !== "plum" || (accH > 88 && accH < 312)) {
+            const [accHrm, subHrm] = SPECIES_HARMONY[species];
+            const blend = (cfg: ChannelHarmony, cur: Rgb): Rgb => {
+                const [darkL, lightL, c, h, weight, minC, maxC] = cfg;
+                const L = (isDark ? darkL : lightL) ?? accL;
+                return blendOklabRgb(
+                    oklchToSrgb(L, c, h),
+                    cur,
+                    weight,
+                    minC,
+                    maxC,
+                    L,
                 );
-                subRgb = blendOklabRgb(
-                    oklchToSrgb(calyxL, 0.056, 145),
-                    subRgb,
-                    0.32,
-                    0.032,
-                    0.076,
-                    calyxL,
-                );
-            }
-        } else if (species === "ginkgo") {
-            const goldL = isDark ? 0.77 : 0.62;
-            const jadeL = isDark ? 0.72 : 0.56;
-            accRgb = blendOklabRgb(
-                oklchToSrgb(goldL, 0.138, 80),
-                accRgb,
-                0.26,
-                0.095,
-                0.145,
-                goldL,
-            );
-            subRgb = blendOklabRgb(
-                oklchToSrgb(jadeL, 0.075, 118),
-                subRgb,
-                0.28,
-                0.045,
-                0.095,
-                jadeL,
-            );
-        } else if (species === "eucalyptus") {
-            const celadonL = isDark ? 0.74 : 0.55;
-            const mistL = isDark ? 0.72 : 0.58;
-            accRgb = blendOklabRgb(
-                oklchToSrgb(celadonL, 0.090, 164),
-                accRgb,
-                0.16,
-                0.048,
-                0.095,
-                celadonL,
-            );
-            subRgb = blendOklabRgb(
-                oklchToSrgb(mistL, 0.058, 195),
-                subRgb,
-                0.20,
-                0.032,
-                0.072,
-                mistL,
-            );
-        } else if (species === "maple") {
-            const crimsonL = isDark ? 0.68 : 0.52;
-            const amberL = isDark ? 0.75 : 0.60;
-            accRgb = blendOklabRgb(
-                oklchToSrgb(crimsonL, 0.158, 29),
-                accRgb,
-                0.42,
-                0.095,
-                0.165,
-                crimsonL,
-            );
-            subRgb = blendOklabRgb(
-                oklchToSrgb(amberL, 0.108, 72),
-                subRgb,
-                0.32,
-                0.055,
-                0.120,
-                amberL,
-            );
-        } else {
-            // fern: 苍苔石绿伴色与主题色温和呼应
-            const fernL = isDark ? 0.72 : 0.56;
-            accRgb = blendOklabRgb(
-                oklchToSrgb(accL, 0.082, 128),
-                accRgb,
-                0.65,
-                0.045,
-                0.155,
-                accL,
-            );
-            subRgb = blendOklabRgb(
-                oklchToSrgb(fernL, 0.062, 142),
-                subRgb,
-                0.38,
-                0.034,
-                0.088,
-                fernL,
-            );
+            };
+            accRgb = blend(accHrm, accRgb);
+            subRgb = blend(subHrm, subRgb);
         }
     }
 
@@ -433,60 +399,43 @@ export function buildBotanicalPalette(
     const accFill = (isDark ? 0.32 : 0.28) * harmony * washAtten;
     const subA = clamp((isDark ? 0.68 : 0.66) * harmony * lineBoost, 0, 1);
     const subFill = (isDark ? 0.24 : 0.22) * harmony * washAtten;
-
     const accWash = (isDark ? 0.44 : 0.42) * harmony * washAtten;
     const subWash = (isDark ? 0.33 : 0.30) * harmony * washAtten;
     const inkWash = (isDark ? 0.22 : 0.24) * harmony * washAtten;
 
-    const gradeMap: Record<"jiao" | "nong" | "zhong" | "dan" | "qing", number> =
-        {
-            jiao: 0.96,
-            nong: 0.82,
-            zhong: 0.54,
-            dan: 0.28,
-            qing: 0.13,
-        };
+    const tintFn = (
+        inkRgb: Rgb,
+        accAlpha: number,
+        subAlpha: number,
+        inkAlpha: number,
+    ) =>
+    (tint: TintRole, a = 1): string =>
+        tint === "accent"
+            ? rgba(accRgb, accAlpha * a)
+            : tint === "sub"
+            ? rgba(subRgb, subAlpha * a)
+            : rgba(inkRgb, inkAlpha * a);
 
     return {
         isDark,
         overPhoto,
         photoStyle,
         solidSurface,
-        stroke: (tint, a = 1) => {
-            if (tint === "accent") return rgba(accRgb, accA * a);
-            if (tint === "sub") return rgba(subRgb, subA * a);
-            return rgba(inkStrokeRgb, strokeA * a);
-        },
-        vein: (tint, a = 1) => {
-            if (tint === "accent") return rgba(accRgb, accA * 0.56 * a);
-            if (tint === "sub") return rgba(subRgb, subA * 0.56 * a);
-            return rgba(inkStrokeRgb, veinA * a);
-        },
-        fill: (tint, a = 1) => {
-            if (tint === "accent") return rgba(accRgb, accFill * a);
-            if (tint === "sub") return rgba(subRgb, subFill * a);
-            return rgba(inkWashRgb, fillA * a);
-        },
-        wash: (tint, a = 1) => {
-            if (tint === "accent") return rgba(accRgb, accWash * a);
-            if (tint === "sub") return rgba(subRgb, subWash * a);
-            return rgba(inkWashRgb, inkWash * a);
-        },
-        waterline: (tint, a = 1) => {
-            if (tint === "accent") {
-                return rgba(accRgb, clamp(accA * 0.72 * a, 0, 1));
-            }
-            if (tint === "sub") {
-                return rgba(subRgb, clamp(subA * 0.68 * a, 0, 1));
-            }
-            return rgba(inkStrokeRgb, clamp(strokeA * 0.58 * a, 0, 1));
-        },
-        inkGrade: (grade, a = 1) => {
-            const rgb = grade === "dan" || grade === "qing"
-                ? inkWashRgb
-                : inkStrokeRgb;
-            return rgba(rgb, gradeMap[grade] * harmony * a);
-        },
+        stroke: tintFn(inkStrokeRgb, accA, subA, strokeA),
+        vein: tintFn(inkStrokeRgb, accA * 0.56, subA * 0.56, veinA),
+        fill: tintFn(inkWashRgb, accFill, subFill, fillA),
+        wash: tintFn(inkWashRgb, accWash, subWash, inkWash),
+        waterline: tintFn(
+            inkStrokeRgb,
+            accA * 0.72,
+            subA * 0.68,
+            strokeA * 0.58,
+        ),
+        inkGrade: (grade, a = 1) =>
+            rgba(
+                grade === "dan" || grade === "qing" ? inkWashRgb : inkStrokeRgb,
+                INK_GRADE_ALPHA[grade] * harmony * a,
+            ),
         goldDust: (a = 1) => rgba(goldDustRgb, harmony * a),
         highlight: (a = 1) => rgba(highlightRgb, 0.74 * a),
         luminous: (a = 1) => rgba(luminousRgb, clamp(a, 0, 1)),

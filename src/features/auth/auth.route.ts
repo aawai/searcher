@@ -1,12 +1,13 @@
+import type { Context } from "hono";
 import * as v from "@valibot/valibot";
-import { json, param, validator } from "@internal/validator/hono.ts";
+import { jsonFields, param, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { eq } from "drizzle-orm";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
-import { preferences, sessions, userAvatars, users } from "../../db/schema.ts";
+import { sessions, userAvatars, users } from "../../db/schema.ts";
 import { getClientIp, InMemoryRateLimiter } from "./security.ts";
-import { parseCookie } from "./middleware.ts";
+import { resolveOptionalSessionUser } from "./middleware.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import {
     AUTH_CREDENTIAL_RULES,
@@ -21,21 +22,22 @@ const usernameLengthMessage =
     `用户名须为 ${usernameRules.minLength}–${usernameRules.maxLength} 位字母、数字或下划线`;
 const passwordLengthMessage =
     `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
-const usernameSchema = v.pipe(
+
+export const usernameSchema = v.pipe(
     v.string("用户名必须是字符串"),
     v.trim(),
     v.toLowerCase(),
     v.regex(usernamePattern, usernameLengthMessage),
 );
 
-const validEmailSchema = v.pipe(
-    v.string("邮箱必须是字符串"),
-    v.trim(),
-    v.toLowerCase(),
-    v.email("邮箱格式不正确"),
+export const emailSchema = v.optional(
+    v.pipe(
+        v.string("邮箱必须是字符串"),
+        v.trim(),
+        v.toLowerCase(),
+        v.email("邮箱格式不正确"),
+    ),
 );
-
-const emailSchema = v.optional(validEmailSchema);
 
 const accountEmailSchema = v.optional(
     v.nullable(
@@ -51,14 +53,14 @@ const accountEmailSchema = v.optional(
     ),
 );
 
-const displayNameSchema = v.pipe(
+export const displayNameSchema = v.pipe(
     v.string("显示名称必须是字符串"),
     v.trim(),
     v.minLength(1, "显示名称长度为 1–40 个字符"),
     v.maxLength(40, "显示名称长度为 1–40 个字符"),
 );
 
-const passwordSchema = v.pipe(
+export const passwordSchema = v.pipe(
     v.string("密码必须是字符串"),
     v.minLength(passwordRules.minLength, passwordLengthMessage),
     v.maxLength(passwordRules.maxLength, passwordLengthMessage),
@@ -69,15 +71,25 @@ const loginIdentifierSchema = v.pipe(
     v.trim(),
     v.toLowerCase(),
 );
-
-const loginPasswordSchema = v.pipe(
-    v.string("密码必须是字符串"),
-);
-
+const loginPasswordSchema = v.string("密码必须是字符串");
 const rememberMeSchema = v.optional(
     v.boolean("保持登录选项格式无效"),
     false,
 );
+
+function checkRateLimit(
+    c: Context<AppEnv>,
+    limiter: InMemoryRateLimiter,
+    key: string,
+): Response | null {
+    const result = limiter.consume(key);
+    if (!result.ok) {
+        c.header("Retry-After", String(result.retryAfter));
+        return failResponse(c, 429, "请求过于频繁，请稍后重试");
+    }
+    return null;
+}
+
 export function registerAuthRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
@@ -86,19 +98,44 @@ export function registerAuthRoutes(
     const now = deps.now ?? (() => Date.now());
     const settingsStore = deps.settings ?? new SystemSettingsStore();
 
+    const clearSessionCookie = (c: Context<AppEnv>) => {
+        c.header(
+            "Set-Cookie",
+            auth.buildClearSessionCookieHeader(
+                c.req.header("origin"),
+                c.req.header("host"),
+            ),
+        );
+    };
+
+    const setSessionCookie = (
+        c: Context<AppEnv>,
+        token: string,
+        maxAgeSeconds: number,
+    ) => {
+        c.header(
+            "Set-Cookie",
+            auth.buildSessionCookieHeader(
+                token,
+                maxAgeSeconds,
+                c.req.header("origin"),
+                c.req.header("host"),
+            ),
+        );
+    };
+
     // 0. PUBLIC GET /api/auth/register (Query registration availability)
     routes.public.get("/api/auth/register", async (c) => {
         const settings = await settingsStore.get();
         return c.success({ allowRegistration: settings.allowRegistration });
     });
-    // Rate limiters:
-    // Auth endpoints by socket IP: 30 per 15 minutes
+
+    // Rate limiters: IP (30 / 15m) and normalized login identifier (10 / 15m)
     const ipLimiter = new InMemoryRateLimiter({
         windowMs: 15 * 60 * 1000,
         maxRequests: 30,
         now,
     });
-    // Login by normalized username: 10 per 15 minutes
     const loginUserLimiter = new InMemoryRateLimiter({
         windowMs: 15 * 60 * 1000,
         maxRequests: 10,
@@ -108,172 +145,86 @@ export function registerAuthRoutes(
     // 1. PUBLIC POST /api/auth/register
     routes.public.post(
         "/api/auth/register",
-        validator({
-            username: json(usernameSchema),
-            email: json(emailSchema),
-            displayName: json(displayNameSchema),
-            password: json(passwordSchema),
-        }),
+        validator(jsonFields({
+            username: usernameSchema,
+            email: emailSchema,
+            displayName: displayNameSchema,
+            password: passwordSchema,
+        })),
         async (c, data) => {
             const ip = getClientIp(c);
-            const ipCheck = ipLimiter.consume(`ip:${ip}`);
-            if (!ipCheck.ok) {
-                c.header("Retry-After", String(ipCheck.retryAfter));
-                return failResponse(c, 429, "请求过于频繁，请稍后重试");
-            }
+            const limited = checkRateLimit(c, ipLimiter, `ip:${ip}`);
+            if (limited) return limited;
 
             const settings = await settingsStore.get();
             if (!settings.allowRegistration) {
                 return failResponse(c, 403, "开放注册已关闭");
             }
-            const currentTime = now();
-            const passwordHash = await auth.hashPassword(data.password);
-            const userId = crypto.randomUUID();
-            const normalizedEmail = data.email && data.email.length > 0
-                ? data.email
-                : null;
 
-            const registerResult = await store.run(async (db) => {
-                return await db.transaction(async (tx) => {
-                    const existingUser = await tx
-                        .select({
-                            id: users.id,
-                            username: users.username,
-                            email: users.email,
-                        })
-                        .from(users)
-                        .where(eq(users.username, data.username))
-                        .limit(1)
-                        .all();
-
-                    if (existingUser.length > 0) {
-                        return {
-                            conflict: true,
-                            reason: "用户名已存在" as const,
-                            user: null,
-                        };
-                    }
-
-                    if (normalizedEmail) {
-                        const existingEmail = await tx
-                            .select({ id: users.id })
-                            .from(users)
-                            .where(eq(users.email, normalizedEmail))
-                            .limit(1)
-                            .all();
-                        if (existingEmail.length > 0) {
-                            return {
-                                conflict: true,
-                                reason: "邮箱已被注册" as const,
-                                user: null,
-                            };
-                        }
-                    }
-
-                    await tx.insert(users).values({
-                        id: userId,
-                        username: data.username,
-                        email: normalizedEmail,
-                        displayName: data.displayName,
-                        passwordHash,
-                        role: "user",
-                        disabled: false,
-                        mustChangePassword: false,
-                        authVersion: 1,
-                        createdAt: currentTime,
-                        updatedAt: currentTime,
-                    });
-
-                    await tx.insert(preferences).values({
-                        userId,
-                        defaultEngine: settings.defaultEngine,
-                        theme: settings.defaultTheme,
-                        searchTarget: settings.defaultSearchTarget,
-                    });
-
-                    return {
-                        conflict: false,
-                        user: {
-                            id: userId,
-                            username: data.username,
-                            email: normalizedEmail ?? undefined,
-                            displayName: data.displayName,
-                            role: "user" as const,
-                            avatarUrl: null,
-                            mustChangePassword: false,
-                        },
-                    };
-                });
+            const result = await auth.createUserAccount({
+                ...data,
+                settings,
+                now: now(),
             });
-
-            if (registerResult.conflict || !registerResult.user) {
-                return failResponse(
-                    c,
-                    409,
-                    registerResult.reason ?? "用户名已存在",
-                );
+            if (result.conflict) {
+                return failResponse(c, 409, result.reason);
             }
 
-            const userAgent = c.req.header("user-agent") ?? undefined;
-            const session = await auth.createSession(userId, 1, {
+            const { user } = result;
+            const session = await auth.createSession(user.id, 1, {
                 rememberMe: false,
-                userAgent,
+                userAgent: c.req.header("user-agent") ?? undefined,
                 ip,
             });
-            c.header(
-                "Set-Cookie",
-                auth.buildSessionCookieHeader(
-                    session.token,
-                    session.maxAgeSeconds,
-                    c.req.header("origin"),
-                    c.req.header("host"),
-                ),
-            );
+            setSessionCookie(c, session.token, session.maxAgeSeconds);
 
-            return c.success({ user: registerResult.user });
+            return c.success({
+                user: {
+                    id: user.id,
+                    username: user.username,
+                    email: user.email,
+                    displayName: user.displayName,
+                    role: user.role,
+                    avatarUrl: user.avatarUrl,
+                    mustChangePassword: user.mustChangePassword,
+                },
+            });
         },
     );
 
     // 2. PUBLIC POST /api/auth/login
     routes.public.post(
         "/api/auth/login",
-        validator({
-            username: json(v.optional(loginIdentifierSchema)),
-            account: json(v.optional(loginIdentifierSchema)),
-            email: json(v.optional(loginIdentifierSchema)),
-            password: json(loginPasswordSchema),
-            rememberMe: json(rememberMeSchema),
-        }),
+        validator(jsonFields({
+            username: v.optional(loginIdentifierSchema),
+            account: v.optional(loginIdentifierSchema),
+            email: v.optional(loginIdentifierSchema),
+            password: loginPasswordSchema,
+            rememberMe: rememberMeSchema,
+        })),
         async (c, data) => {
             const ip = getClientIp(c);
-            const ipCheck = ipLimiter.consume(`ip:${ip}`);
-            if (!ipCheck.ok) {
-                c.header("Retry-After", String(ipCheck.retryAfter));
-                return failResponse(c, 429, "请求过于频繁，请稍后重试");
-            }
+            const ipLimited = checkRateLimit(c, ipLimiter, `ip:${ip}`);
+            if (ipLimited) return ipLimited;
 
             const identifier = data.account || data.username || data.email;
             if (!identifier) {
                 return failResponse(c, 400, "请输入用户名或邮箱");
             }
 
-            const userCheck = loginUserLimiter.consume(`user:${identifier}`);
-            if (!userCheck.ok) {
-                c.header("Retry-After", String(userCheck.retryAfter));
-                return failResponse(c, 429, "请求过于频繁，请稍后重试");
-            }
+            const userLimited = checkRateLimit(
+                c,
+                loginUserLimiter,
+                `user:${identifier}`,
+            );
+            if (userLimited) return userLimited;
 
             const foundRow = await store.run(async (db) => {
-                const isEmail = identifier.includes("@");
-                const condition = isEmail
+                const condition = identifier.includes("@")
                     ? eq(users.email, identifier)
                     : eq(users.username, identifier);
-
                 const rows = await db
-                    .select({
-                        user: users,
-                        avatarId: userAvatars.avatarId,
-                    })
+                    .select({ user: users, avatarId: userAvatars.avatarId })
                     .from(users)
                     .leftJoin(userAvatars, eq(users.id, userAvatars.userId))
                     .where(condition)
@@ -283,17 +234,14 @@ export function registerAuthRoutes(
             });
             const foundUser = foundRow?.user ?? null;
 
-            let isValidPassword = false;
-            if (foundUser) {
-                isValidPassword = await auth.verifyPassword(
-                    data.password,
-                    foundUser.passwordHash,
-                );
-            } else {
-                // Timing protection: verify against dummy hash
-                const dummyHash = await auth.getDummyHash();
-                await auth.verifyPassword(data.password, dummyHash);
-            }
+            // Timing protection: always run PBKDF2 verify even for unknown accounts
+            const hashToVerify = foundUser
+                ? foundUser.passwordHash
+                : await auth.getDummyHash();
+            const isValidPassword = await auth.verifyPassword(
+                data.password,
+                hashToVerify,
+            );
 
             if (
                 !foundUser || !isValidPassword || foundUser.disabled ||
@@ -306,26 +254,16 @@ export function registerAuthRoutes(
                 );
             }
 
-            const rememberMe = data.rememberMe ?? false;
-            const userAgent = c.req.header("user-agent") ?? undefined;
             const session = await auth.createSession(
                 foundUser.id,
                 foundUser.authVersion,
                 {
-                    rememberMe,
-                    userAgent,
+                    rememberMe: data.rememberMe ?? false,
+                    userAgent: c.req.header("user-agent") ?? undefined,
                     ip,
                 },
             );
-            c.header(
-                "Set-Cookie",
-                auth.buildSessionCookieHeader(
-                    session.token,
-                    session.maxAgeSeconds,
-                    c.req.header("origin"),
-                    c.req.header("host"),
-                ),
-            );
+            setSessionCookie(c, session.token, session.maxAgeSeconds);
 
             return c.success({
                 user: {
@@ -345,67 +283,42 @@ export function registerAuthRoutes(
 
     // 3. PUBLIC GET /api/auth/session (probe without 401 noise for guests)
     routes.public.get("/api/auth/session", async (c) => {
-        const cookieName = auth.getSessionCookieName(
-            c.req.header("origin"),
-            c.req.header("host"),
-        );
-        const token = parseCookie(c.req.header("cookie"), cookieName);
-        if (!token) {
-            return c.success({ user: null });
-        }
-        const sessionUser = await auth.authenticateSessionToken(token, {
-            updateActivity: false,
-        });
-        if (!sessionUser) {
-            return c.success({ user: null });
-        }
-
-        return c.success({ user: sessionUser });
+        const user = await resolveOptionalSessionUser(c, auth);
+        return c.success({ user });
     });
 
     // 4. PROTECTED GET /api/auth/me
-    routes.get("/api/auth/me", (c) => {
-        const sessionUser = c.get("user");
-        return c.success({ user: sessionUser });
-    });
+    routes.get("/api/auth/me", (c) => c.success({ user: c.get("user") }));
 
-    // 4. PROTECTED POST /api/auth/logout
+    // 5. PROTECTED POST /api/auth/logout
     routes.post("/api/auth/logout", async (c) => {
         const token = c.get("sessionToken");
-        if (token) {
-            await auth.revokeSession(token);
-        }
-        c.header(
-            "Set-Cookie",
-            auth.buildClearSessionCookieHeader(
-                c.req.header("origin"),
-                c.req.header("host"),
-            ),
-        );
+        if (token) await auth.revokeSession(token);
+        clearSessionCookie(c);
         // Omit "storage" so offline document drafts (IndexedDB) and guest appearance preferences (localStorage) survive logout.
         c.header("Clear-Site-Data", '"cookies", "cache"');
         return c.success(undefined);
     });
 
-    // 5. PROTECTED GET /api/auth/devices (Spec §14: device list)
+    // 6. PROTECTED GET /api/auth/devices
     routes.get("/api/auth/devices", async (c) => {
-        const user = c.get("user");
-        const currentToken = c.get("sessionToken");
-        const devices = await auth.listUserSessions(user.id, currentToken);
+        const devices = await auth.listUserSessions(
+            c.get("user").id,
+            c.get("sessionToken"),
+        );
         return c.success({ devices });
     });
 
-    // 6. PROTECTED POST /api/auth/devices/revoke-others (Spec §14: logout other devices)
+    // 7. PROTECTED POST /api/auth/devices/revoke-others
     routes.post("/api/auth/devices/revoke-others", async (c) => {
-        const user = c.get("user");
         const currentToken = c.get("sessionToken");
         if (currentToken) {
-            await auth.revokeOtherUserSessions(user.id, currentToken);
+            await auth.revokeOtherUserSessions(c.get("user").id, currentToken);
         }
         return c.success(undefined);
     });
 
-    // 7. PROTECTED DELETE /api/auth/devices/:id (Spec §14: logout specific device)
+    // 8. PROTECTED DELETE /api/auth/devices/:id
     routes.delete(
         "/api/auth/devices/:id",
         validator({
@@ -417,45 +330,32 @@ export function registerAuthRoutes(
             ),
         }),
         async (c, data) => {
-            const user = c.get("user");
-            const targetSessionId = data.id;
-            const currentToken = c.get("sessionToken");
-
             const revoked = await auth.revokeUserSessionById(
-                user.id,
-                targetSessionId,
+                c.get("user").id,
+                data.id,
             );
-            if (!revoked) {
-                return failResponse(c, 404, "登录设备不存在");
-            }
+            if (!revoked) return failResponse(c, 404, "登录设备不存在");
 
-            // If revoked the current session, also clear cookie
+            const currentToken = c.get("sessionToken");
             if (
                 currentToken &&
-                (await auth.hashToken(currentToken)).startsWith(targetSessionId)
+                (await auth.hashToken(currentToken)).startsWith(data.id)
             ) {
-                c.header(
-                    "Set-Cookie",
-                    auth.buildClearSessionCookieHeader(
-                        c.req.header("origin"),
-                        c.req.header("host"),
-                    ),
-                );
+                clearSessionCookie(c);
             }
             return c.success(undefined);
         },
     );
 
-    // 8. PROTECTED PATCH /api/account
+    // 9. PROTECTED PATCH /api/account
     routes.patch(
         "/api/account",
-        validator({
-            displayName: json(v.optional(displayNameSchema)),
-            email: json(accountEmailSchema),
-        }),
+        validator(jsonFields({
+            displayName: v.optional(displayNameSchema),
+            email: accountEmailSchema,
+        })),
         async (c, data) => {
             const user = c.get("user");
-            const currentTime = now();
             const normalizedEmail = data.email === undefined
                 ? undefined
                 : (data.email === null || data.email === ""
@@ -480,7 +380,7 @@ export function registerAuthRoutes(
                     }
 
                     const updatePayload: Record<string, unknown> = {
-                        updatedAt: currentTime,
+                        updatedAt: now(),
                     };
                     if (data.displayName !== undefined) {
                         updatePayload.displayName = data.displayName;
@@ -494,7 +394,7 @@ export function registerAuthRoutes(
                         .set(updatePayload)
                         .where(eq(users.id, user.id));
 
-                    const rows = await tx
+                    const [row] = await tx
                         .select({
                             id: users.id,
                             username: users.username,
@@ -509,7 +409,7 @@ export function registerAuthRoutes(
                         .limit(1)
                         .all();
 
-                    return { conflict: false, user: rows[0] };
+                    return { conflict: false, user: row };
                 });
             });
 
@@ -517,34 +417,31 @@ export function registerAuthRoutes(
                 return failResponse(c, 409, "邮箱已被使用");
             }
 
+            const u = updateResult.user;
             return c.success({
                 user: {
-                    id: updateResult.user.id,
-                    username: updateResult.user.username,
-                    email: updateResult.user.email ?? undefined,
-                    displayName: updateResult.user.displayName,
-                    role: updateResult.user.role,
-                    avatarUrl: updateResult.user.avatarId
-                        ? avatarDisplayUrl(updateResult.user.avatarId)
-                        : null,
+                    id: u.id,
+                    username: u.username,
+                    email: u.email ?? undefined,
+                    displayName: u.displayName,
+                    role: u.role,
+                    avatarUrl: u.avatarId ? avatarDisplayUrl(u.avatarId) : null,
                 },
             });
         },
     );
 
-    // 6. PROTECTED PUT /api/account/password
+    // 10. PROTECTED PUT /api/account/password
     routes.put(
         "/api/account/password",
-        validator({
-            currentPassword: json(loginPasswordSchema),
-            newPassword: json(passwordSchema),
-        }),
+        validator(jsonFields({
+            currentPassword: loginPasswordSchema,
+            newPassword: passwordSchema,
+        })),
         async (c, data) => {
             const user = c.get("user");
-            const currentTime = now();
-
             const currentRecord = await store.run(async (db) => {
-                const rows = await db
+                const [row] = await db
                     .select({
                         passwordHash: users.passwordHash,
                         authVersion: users.authVersion,
@@ -553,25 +450,25 @@ export function registerAuthRoutes(
                     .where(eq(users.id, user.id))
                     .limit(1)
                     .all();
-                return rows[0] ?? null;
+                return row ?? null;
             });
 
             if (!currentRecord) {
                 return failResponse(c, 401, "未登录或登录已失效");
             }
-
-            const isMatch = await auth.verifyPassword(
-                data.currentPassword,
-                currentRecord.passwordHash,
-            );
-            if (!isMatch) {
+            if (
+                !await auth.verifyPassword(
+                    data.currentPassword,
+                    currentRecord.passwordHash,
+                )
+            ) {
                 return failResponse(c, 400, "原密码不正确");
             }
 
             // Hash new password outside queue
             const newPasswordHash = await auth.hashPassword(data.newPassword);
+            const currentTime = now();
 
-            // In transaction, re-check auth version, update password, increment authVersion and delete sessions
             const updateSuccess = await store.run(async (db) => {
                 return await db.transaction(async (tx) => {
                     const [current] = await tx
@@ -587,8 +484,6 @@ export function registerAuthRoutes(
                     if (!current || current.disabled) {
                         return { ok: false, reason: "invalid" as const };
                     }
-
-                    // Optimistic concurrency check: ensure authVersion hasn't changed during password hashing
                     if (current.authVersion !== currentRecord.authVersion) {
                         return { ok: false, reason: "conflict" as const };
                     }
@@ -602,33 +497,24 @@ export function registerAuthRoutes(
                             updatedAt: currentTime,
                         })
                         .where(eq(users.id, user.id));
-
                     await tx.delete(sessions).where(
                         eq(sessions.userId, user.id),
                     );
-
                     return { ok: true } as const;
                 });
             });
 
             if (!updateSuccess.ok) {
-                if (updateSuccess.reason === "conflict") {
-                    return failResponse(
+                return updateSuccess.reason === "conflict"
+                    ? failResponse(
                         c,
                         409,
                         "账户密码已在其他设备更新，请重新登录",
-                    );
-                }
-                return failResponse(c, 401, "未登录或登录已失效");
+                    )
+                    : failResponse(c, 401, "未登录或登录已失效");
             }
 
-            c.header(
-                "Set-Cookie",
-                auth.buildClearSessionCookieHeader(
-                    c.req.header("origin"),
-                    c.req.header("host"),
-                ),
-            );
+            clearSessionCookie(c);
             return c.success(undefined);
         },
     );

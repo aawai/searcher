@@ -1,4 +1,5 @@
 import { assertEquals } from "@std/assert";
+import { makeDocumentDto } from "../../testing/helpers.ts";
 import {
     type HomeNoteItem,
     needsNoteRefresh,
@@ -6,64 +7,47 @@ import {
     sortNotes,
 } from "./home-notes.ts";
 
-function note(
+const note = (
     id: string,
     homeSortOrder: number,
     overrides: Partial<HomeNoteItem> = {},
-): HomeNoteItem {
-    return {
+): HomeNoteItem =>
+    makeDocumentDto({
         id,
         title: null,
         displayTitle: id,
         snippet: "",
         notebookId: "notebook",
-        isFavorite: false,
         isHomeFixed: true,
         homeSortOrder,
         createdAt: 1,
         updatedAt: 1,
         body: "",
-        version: 1,
         ...overrides,
-    };
-}
+    });
 
-Deno.test("home notes sort by homeSortOrder then createdAt then id", () => {
+Deno.test("home notes: sortNotes, needsNoteRefresh, and setNote version guards", () => {
     const input = [
         note("beta", 2, { createdAt: 20 }),
         note("alpha", 2, { createdAt: 20 }),
         note("first", 1, { createdAt: 30 }),
         note("unpinned", 0, { isHomeFixed: false }),
     ];
-
-    assertEquals(sortNotes(input).map((item) => item.id), [
-        "first",
-        "alpha",
-        "beta",
-    ]);
-    assertEquals(input.map((item) => item.id), [
+    assertEquals(sortNotes(input).map((i) => i.id), ["first", "alpha", "beta"]);
+    assertEquals(input.map((i) => i.id), [
         "beta",
         "alpha",
         "first",
         "unpinned",
     ]);
-});
 
-Deno.test("refresh is required for unknown notes and moved versions only", () => {
     const current = note("a", 1, { version: 3 });
-
     assertEquals(needsNoteRefresh(undefined, 1), true);
     assertEquals(needsNoteRefresh(current, 3), false);
     assertEquals(needsNoteRefresh(current, 4), true);
-});
 
-Deno.test("setNote removes on null and keeps the newer local version on stale input", () => {
     const notes = [note("a", 1, { version: 2 }), note("b", 2)];
-
-    assertEquals(
-        setNote(notes, "a", null).map((item) => item.id),
-        ["b"],
-    );
+    assertEquals(setNote(notes, "a", null).map((i) => i.id), ["b"]);
     assertEquals(
         setNote(notes, "a", note("a", 1, { version: 1 }))[0].version,
         2,
@@ -73,7 +57,7 @@ Deno.test("setNote removes on null and keeps the newer local version on stale in
         3,
     );
     assertEquals(
-        setNote(notes, "c", note("c", 0)).map((item) => item.id),
+        setNote(notes, "c", note("c", 0)).map((i) => i.id),
         ["c", "a", "b"],
     );
 });

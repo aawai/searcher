@@ -166,21 +166,12 @@ export function useLogoSession(options: LogoSessionOptions) {
         setBusy(false);
     }
 
-    // Keep reference icon synced with non-AI icon updates (e.g. website fetch or upload),
-    // while preserving the original reference icon when the user applies an AI result.
     useEffect(() => {
         if (!currentIconAssetId || !currentIconPreviewUrl) {
-            if (currentIconSource === "default") {
-                setReferenceIcon(null);
-            }
+            if (currentIconSource === "default") setReferenceIcon(null);
             return;
         }
-        if (currentIconSource !== "ai") {
-            setReferenceIcon({
-                assetId: currentIconAssetId,
-                previewUrl: currentIconPreviewUrl,
-            });
-        } else if (!referenceIcon) {
+        if (currentIconSource !== "ai" || !referenceIcon) {
             setReferenceIcon({
                 assetId: currentIconAssetId,
                 previewUrl: currentIconPreviewUrl,
@@ -335,7 +326,17 @@ export function useLogoSession(options: LogoSessionOptions) {
         setConfirmOpen(true);
     }
 
-    async function executeGenerate(snapshot: ConfirmedRequestSnapshot) {
+    async function runLogoTask(
+        before: () => void,
+        task: (check: {
+            isCurrentRun: () => boolean;
+            isActive: () => boolean;
+        }) => Promise<void>,
+        options?: {
+            requireEnabledOnError?: boolean;
+            onErrorCleanup?: () => void;
+        },
+    ) {
         const key = sessionKey;
         if (busyRun.current || !isCurrent(key)) return;
         const operation = {
@@ -343,56 +344,21 @@ export function useLogoSession(options: LogoSessionOptions) {
             version: ++operationVersion.current,
             iconEpoch: latest.current.iconEpoch,
         };
+        const isCurrentRun = () =>
+            isCurrent(key) && busyRun.current === operation;
+        const isActive = (requireEnabled = true) =>
+            isCurrentRun() &&
+            latest.current.iconEpoch === operation.iconEpoch &&
+            (!requireEnabled || latest.current.enabled);
         busyRun.current = operation;
         setBusy(true);
-        setCandidates([]);
-        setSelectedCandidateIndex(null);
+        before();
         try {
-            const body: {
-                providerId: string;
-                modelId: string;
-                imageProtocol: ImageProtocol;
-                siteName: string;
-                style: LogoStyle;
-                count: number;
-                siteDomain?: string;
-                description?: string;
-                referenceIconAssetId?: string;
-                customPrompt?: string;
-            } = {
-                providerId: snapshot.providerId,
-                modelId: snapshot.modelId,
-                imageProtocol: snapshot.imageProtocol,
-                siteName: snapshot.siteName,
-                style: snapshot.style,
-                count: snapshot.count,
-            };
-            if (snapshot.siteDomain) {
-                body.siteDomain = snapshot.siteDomain;
-            }
-            if (snapshot.description) {
-                body.description = snapshot.description;
-            }
-            if (snapshot.referenceIcon?.assetId) {
-                body.referenceIconAssetId = snapshot.referenceIcon.assetId;
-            }
-            if (snapshot.customPrompt) {
-                body.customPrompt = snapshot.customPrompt;
-            }
-
-            const result = await request<{ images: Candidate[] }>(
-                "/api/ai/logo-candidates",
-                json("POST", body),
-            );
-            if (!isCurrent(key) || busyRun.current !== operation) return;
-            setCandidates(result.images);
+            await task({ isCurrentRun, isActive: () => isActive(true) });
         } catch (error) {
-            if (
-                !isCurrent(key) || busyRun.current !== operation ||
-                latest.current.iconEpoch !== operation.iconEpoch ||
-                !latest.current.enabled
-            ) return;
+            if (!isActive(options?.requireEnabledOnError ?? true)) return;
             onError(error instanceof Error ? error.message : String(error));
+            options?.onErrorCleanup?.();
         } finally {
             if (busyRun.current === operation) {
                 busyRun.current = null;
@@ -401,50 +367,66 @@ export function useLogoSession(options: LogoSessionOptions) {
         }
     }
 
+    async function executeGenerate(snapshot: ConfirmedRequestSnapshot) {
+        await runLogoTask(
+            () => {
+                setCandidates([]);
+                setSelectedCandidateIndex(null);
+            },
+            async ({ isCurrentRun }) => {
+                const body = {
+                    providerId: snapshot.providerId,
+                    modelId: snapshot.modelId,
+                    imageProtocol: snapshot.imageProtocol,
+                    siteName: snapshot.siteName,
+                    style: snapshot.style,
+                    count: snapshot.count,
+                    ...(snapshot.siteDomain
+                        ? { siteDomain: snapshot.siteDomain }
+                        : {}),
+                    ...(snapshot.description
+                        ? { description: snapshot.description }
+                        : {}),
+                    ...(snapshot.referenceIcon?.assetId
+                        ? {
+                            referenceIconAssetId:
+                                snapshot.referenceIcon.assetId,
+                        }
+                        : {}),
+                    ...(snapshot.customPrompt
+                        ? { customPrompt: snapshot.customPrompt }
+                        : {}),
+                };
+                const result = await request<{ images: Candidate[] }>(
+                    "/api/ai/logo-candidates",
+                    json("POST", body),
+                );
+                if (isCurrentRun()) setCandidates(result.images);
+            },
+        );
+    }
+
     async function choose(candidate: Candidate, index: number) {
-        const key = sessionKey;
-        if (busyRun.current || !isCurrent(key)) return;
-        const operation = {
-            key,
-            version: ++operationVersion.current,
-            iconEpoch: latest.current.iconEpoch,
-        };
-        busyRun.current = operation;
-        setBusy(true);
-        setSelectedCandidateIndex(index);
-        try {
-            const blob = await (await fetch(candidate.dataUrl)).blob();
-            if (
-                !isCurrent(key) || busyRun.current !== operation ||
-                latest.current.iconEpoch !== operation.iconEpoch ||
-                !latest.current.enabled
-            ) return;
-            const form = new FormData();
-            form.append("icon", blob, "generated-icon.webp");
-            form.append("fullBleed", "1");
-            const asset = await request<{ id: string; url: string }>(
-                "/api/webapp-icons/upload",
-                { method: "POST", body: form },
-            );
-            if (
-                !isCurrent(key) || busyRun.current !== operation ||
-                latest.current.iconEpoch !== operation.iconEpoch ||
-                !latest.current.enabled
-            ) return;
-            latest.current.onSelect(asset);
-        } catch (error) {
-            if (
-                !isCurrent(key) || busyRun.current !== operation ||
-                latest.current.iconEpoch !== operation.iconEpoch
-            ) return;
-            onError(error instanceof Error ? error.message : String(error));
-            setSelectedCandidateIndex(null);
-        } finally {
-            if (busyRun.current === operation) {
-                busyRun.current = null;
-                if (isCurrent(key)) setBusy(false);
-            }
-        }
+        await runLogoTask(
+            () => setSelectedCandidateIndex(index),
+            async ({ isActive }) => {
+                const blob = await (await fetch(candidate.dataUrl)).blob();
+                if (!isActive()) return;
+                const form = new FormData();
+                form.append("icon", blob, "generated-icon.webp");
+                form.append("fullBleed", "1");
+                const asset = await request<{ id: string; url: string }>(
+                    "/api/webapp-icons/upload",
+                    { method: "POST", body: form },
+                );
+                if (!isActive()) return;
+                latest.current.onSelect(asset);
+            },
+            {
+                requireEnabledOnError: false,
+                onErrorCleanup: () => setSelectedCandidateIndex(null),
+            },
+        );
     }
 
     return {

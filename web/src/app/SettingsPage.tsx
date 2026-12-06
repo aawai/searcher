@@ -38,16 +38,6 @@ import {
     SettingsRow,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "../components/ui/alert-dialog.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
     DropdownMenu,
@@ -94,6 +84,7 @@ import { AiSettings } from "./AiSettings.tsx";
 import { NotFoundContent } from "./NotFoundPage.tsx";
 import { routes, type SettingsTab, settingsTab } from "./routes.ts";
 import { SettingsShell } from "./SettingsShell.tsx";
+import { ConfirmAlertDialog } from "./shared-ui.tsx";
 import "./settings.css";
 import { type Appearance, useAppState } from "./state.tsx";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
@@ -104,6 +95,15 @@ const GLASS_CHOICES = [
     ["regular", "磨砂"],
     ["clear", "通透"],
 ] as const satisfies readonly (readonly [GlassIntensity, string])[];
+
+const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
+    Record<DarkWallpaperMode, string>
+> = {
+    follow: "与浅色共用壁纸",
+    ambient: "柔和流光暗底",
+    canvas: "纯色暗底",
+    custom: "浅色与深色分别设置",
+};
 
 const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
 
@@ -149,23 +149,26 @@ function useDismissibleCardHover() {
     };
 }
 
-function Choices<T extends string>(
-    { title, description, value, values, control, select }: {
-        title: string;
-        description?: ReactNode;
-        value: string;
-        values: readonly (readonly [T, string])[];
-        control: "select" | "segmented";
-        select: (v: T) => void;
-    },
-) {
-    let input: ReactNode;
-    if (control === "select") {
-        const items = values.map(([id, label]) => ({ value: id, label }));
-        input = (
+function Choices<T extends string>({
+    title,
+    description,
+    value,
+    values,
+    control,
+    select,
+}: {
+    title: string;
+    description?: ReactNode;
+    value: string;
+    values: readonly (readonly [T, string])[];
+    control: "select" | "segmented";
+    select: (v: T) => void;
+}) {
+    const input = control === "select"
+        ? (
             <div className="settings-choice-select">
                 <Select
-                    items={items}
+                    items={values.map(([id, label]) => ({ value: id, label }))}
                     value={value as T}
                     onValueChange={(next) => {
                         if (next !== null) select(next as T);
@@ -183,9 +186,8 @@ function Choices<T extends string>(
                     </SelectContent>
                 </Select>
             </div>
-        );
-    } else {
-        input = (
+        )
+        : (
             <RadioGroup
                 variant="segmented"
                 value={value}
@@ -199,12 +201,90 @@ function Choices<T extends string>(
                 ))}
             </RadioGroup>
         );
-    }
     return (
         <SettingsRow title={title} description={description}>
             {input}
         </SettingsRow>
     );
+}
+
+function SwitchRow({
+    title,
+    description,
+    checked,
+    onCheckedChange,
+    ariaLabel,
+    testId,
+}: {
+    title: string;
+    description?: ReactNode;
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+    ariaLabel?: string;
+    testId?: string;
+}) {
+    return (
+        <SettingsRow title={title} description={description}>
+            <Switch
+                checked={checked}
+                onCheckedChange={onCheckedChange}
+                aria-label={ariaLabel ?? title}
+                data-testid={testId}
+            />
+        </SettingsRow>
+    );
+}
+
+function NavSettingsRow({
+    title,
+    to,
+    Link,
+}: {
+    title: string;
+    to: string;
+    Link: PageHost["Link"];
+}) {
+    return (
+        <SettingsRow title={title}>
+            <Button
+                variant="ghost"
+                aria-label={`打开${title}`}
+                render={<Link to={to} viewTransition />}
+            >
+                打开
+                <ChevronRight
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
+            </Button>
+        </SettingsRow>
+    );
+}
+
+function getBotanicalSceneNote(
+    scene: BotanicalSpecies | null,
+): string | undefined {
+    if (!scene) return undefined;
+    if (scene !== "auto") return BOTANICAL_SPECIES_NOTES[scene];
+    const todayKey = formatLocalDateKey(new Date());
+    const todayTerm = resolveSolarTerm(todayKey).term;
+    const todaySpecies = resolveBotanicalSpecies("auto", todayKey);
+    return `${BOTANICAL_SPECIES_NOTES.auto}（今日：${
+        BOTANICAL_SPECIES_LABELS[todaySpecies]
+    } · ${todayTerm}）`;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+            typeof reader.result === "string"
+                ? resolve(reader.result)
+                : reject(new Error("读取本地壁纸文件失败"));
+        reader.onerror = () => reject(new Error("读取本地壁纸文件失败"));
+        reader.readAsDataURL(file);
+    });
 }
 
 function toastErrorMessage(error: unknown, fallback: string): string {
@@ -213,6 +293,168 @@ function toastErrorMessage(error: unknown, fallback: string): string {
         return error.message;
     }
     return fallback;
+}
+
+function WallpaperHistoryCard({
+    record,
+    index,
+    isLight,
+    isDark,
+    isCustomDarkMode,
+    activeSlot,
+    hoverDismissed,
+    hoverHandlers,
+    onPreview,
+    onSetCurrent,
+    onDelete,
+}: {
+    record: WallpaperHistoryRecord;
+    index: number;
+    isLight: boolean;
+    isDark: boolean;
+    isCustomDarkMode: boolean;
+    activeSlot: "light" | "dark";
+    hoverDismissed: boolean;
+    hoverHandlers: {
+        onPointerEnter: (event: ReactPointerEvent) => void;
+        onPointerLeave: () => void;
+    };
+    onPreview: () => void;
+    onSetCurrent: (slot?: "light" | "dark") => void;
+    onDelete: () => void;
+}) {
+    const isCurrent = isCustomDarkMode ? (isLight || isDark) : isLight;
+    const badgeText = isCustomDarkMode
+        ? (isLight && isDark
+            ? "浅色与深色"
+            : isLight
+            ? "浅色使用中"
+            : "深色使用中")
+        : "当前壁纸";
+
+    const slotMenuItems: {
+        key: string;
+        disabled?: boolean;
+        onClick?: () => void;
+        testId: string;
+        label: string;
+    }[] = isCustomDarkMode
+        ? [
+            {
+                key: "light",
+                disabled: isLight,
+                onClick: () => onSetCurrent("light"),
+                testId: activeSlot === "light"
+                    ? "wallpaper-menu-set-current"
+                    : "wallpaper-menu-set-light",
+                label: isLight ? "浅色正在使用" : "设为浅色壁纸",
+            },
+            {
+                key: "dark",
+                disabled: isDark,
+                onClick: () => onSetCurrent("dark"),
+                testId: activeSlot === "dark"
+                    ? "wallpaper-menu-set-current"
+                    : "wallpaper-menu-set-dark",
+                label: isDark ? "深色正在使用" : "设为深色壁纸",
+            },
+        ]
+        : [{
+            key: "current",
+            disabled: isLight,
+            onClick: isLight ? undefined : () => onSetCurrent(),
+            testId: "wallpaper-menu-set-current",
+            label: isLight ? "正在使用" : "设为当前壁纸",
+        }];
+
+    return (
+        <div
+            className="wallpaper-card"
+            data-current={isCurrent ? "true" : undefined}
+            data-hover-dismissed={hoverDismissed || undefined}
+            {...hoverHandlers}
+            data-testid={`wallpaper-history-item-${record.id}`}
+        >
+            <button
+                type="button"
+                className="wallpaper-card__main"
+                onClick={onPreview}
+                aria-label={`预览与调整构图：壁纸 ${index + 1}${
+                    isCurrent ? `（${badgeText}）` : ""
+                }`}
+                data-testid={`wallpaper-card-preview-btn-${record.id}`}
+            >
+                <img
+                    className="wallpaper-card__thumbnail"
+                    src={record.url}
+                    alt={`壁纸 ${index + 1}`}
+                    width={160}
+                    height={160}
+                    loading="lazy"
+                />
+            </button>
+            {isCurrent && (
+                <div
+                    className="wallpaper-card__current-badge"
+                    data-testid="wallpaper-current-badge"
+                >
+                    <Check size="1em" className="icon-sm shrink-0" />
+                    <span>{badgeText}</span>
+                </div>
+            )}
+            <div className="wallpaper-card__actions">
+                <DropdownMenu>
+                    <DropdownMenuTrigger
+                        className="wallpaper-card__menu-trigger"
+                        aria-label={`壁纸操作菜单：壁纸 ${index + 1}`}
+                        data-testid={`wallpaper-menu-trigger-${record.id}`}
+                    >
+                        <MoreHorizontal size="1em" className="icon-md" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                        {slotMenuItems.map((item) => (
+                            <DropdownMenuItem
+                                key={item.key}
+                                disabled={item.disabled}
+                                onClick={item.onClick}
+                                data-testid={item.testId}
+                            >
+                                <Check
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>{item.label}</span>
+                            </DropdownMenuItem>
+                        ))}
+                        <DropdownMenuItem
+                            onClick={onPreview}
+                            data-testid="wallpaper-menu-adjust-focal"
+                        >
+                            <Crop
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>调整构图</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            variant="destructive"
+                            onClick={onDelete}
+                            data-testid="wallpaper-menu-delete"
+                        >
+                            <Trash2
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>删除</span>
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </div>
+        </div>
+    );
 }
 
 export interface SettingsPanelProps {
@@ -282,20 +524,10 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     const slotPatch = (
         nextUrl: string,
         presentations?: Record<string, WallpaperPresentation>,
-    ): Partial<Appearance> =>
-        activeSlot === "dark"
-            ? {
-                darkWallpaper: nextUrl,
-                ...(presentations
-                    ? { wallpaperPresentations: presentations }
-                    : {}),
-            }
-            : {
-                wallpaper: nextUrl,
-                ...(presentations
-                    ? { wallpaperPresentations: presentations }
-                    : {}),
-            };
+    ): Partial<Appearance> => ({
+        [activeSlot === "dark" ? "darkWallpaper" : "wallpaper"]: nextUrl,
+        ...(presentations ? { wallpaperPresentations: presentations } : {}),
+    });
     const currentWallpaperSource = parseWallpaperSource(slotWallpaper);
     const hasImageWallpaper = Boolean(slotWallpaper);
     const hasBotanicalScene = appearance.botanicalScene !== null;
@@ -330,11 +562,13 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     );
     const tab = tabProp ?? settingsTab(location.pathname);
 
+    const isStillActive = () => mounted.current && authSession.isCurrent();
+
     const showToast = (
         message: string,
         tone: "success" | "error" = "success",
     ) => {
-        if (!mounted.current || !authSession.isCurrent()) return;
+        if (!isStillActive()) return;
         clearTimeout(toastTimerRef.current);
         setToast({ message, tone });
         toastTimerRef.current = setTimeout(() => {
@@ -349,18 +583,14 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         setToast(null);
     }, [tab]);
 
-    useEffect(() => {
-        return () => {
-            clearTimeout(toastTimerRef.current);
-        };
-    }, []);
+    useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
     useEffect(() => {
-        if (parseWallpaperSource(slotWallpaper)?.type === "remote") {
-            setWallpaperDraft(slotWallpaper);
-        } else {
-            setWallpaperDraft("");
-        }
+        setWallpaperDraft(
+            parseWallpaperSource(slotWallpaper)?.type === "remote"
+                ? slotWallpaper
+                : "",
+        );
         setDraftError(null);
     }, [slotWallpaper]);
 
@@ -383,34 +613,60 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             lightness: stageAccent?.darkTone.lightness ?? null,
         })
         : undefined;
-    const currentPresentation = useMemo<WallpaperPresentation>(() => {
-        if (stageSource) {
-            return wallpaperPresentation(
-                stageSource,
-                appearance.wallpaperPresentations,
-            );
-        }
-        return DEFAULT_WALLPAPER_PRESENTATION;
-    }, [
-        stageSource,
-        appearance.wallpaperPresentations,
-    ]);
+    const currentPresentation = useMemo<WallpaperPresentation>(
+        () =>
+            stageSource
+                ? wallpaperPresentation(
+                    stageSource,
+                    appearance.wallpaperPresentations,
+                )
+                : DEFAULT_WALLPAPER_PRESENTATION,
+        [stageSource, appearance.wallpaperPresentations],
+    );
 
     useEffect(() => {
         setWallpaperHistory([]);
         if (!user) return;
         let cancelled = false;
-        void api<WallpaperHistoryRecord[]>("/api/wallpaper").then((records) => {
-            if (!cancelled) {
-                setWallpaperHistory(records.slice(0, 5));
-            }
-        }).catch(() => {
-            // Gracefully tolerate network failure
-        });
+        void api<WallpaperHistoryRecord[]>("/api/wallpaper")
+            .then((records) => {
+                if (!cancelled) setWallpaperHistory(records.slice(0, 5));
+            })
+            .catch(() => {
+                // Gracefully tolerate network failure
+            });
         return () => {
             cancelled = true;
         };
     }, [authSession, user?.id]);
+
+    async function runAppearanceAction(
+        patch: Partial<Appearance>,
+        successMessage: string,
+        errorFallback: string,
+    ) {
+        try {
+            await setAppearance(patch);
+            showToast(successMessage, "success");
+        } catch (error) {
+            showToast(toastErrorMessage(error, errorFallback), "error");
+        }
+    }
+
+    async function syncUploadedWallpaperAsset(
+        url: string,
+        init: RequestInit,
+    ): Promise<{ uploaded: boolean; active: boolean }> {
+        const parsed = parseWallpaperSource(url);
+        if (!user || parsed?.type !== "uploaded") {
+            return { uploaded: false, active: true };
+        }
+        await settleAppearanceSync();
+        if (!isStillActive()) return { uploaded: true, active: false };
+        const uuid = parsed.value.replace("/api/wallpaper/", "");
+        await api(`/api/wallpaper/${uuid}`, init);
+        return { uploaded: true, active: isStillActive() };
+    }
 
     async function handleWallpaperUpload(file: File) {
         if (file.size > 5 * 1024 * 1024) {
@@ -423,57 +679,35 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             let id: string;
             if (user) {
                 await settleAppearanceSync();
-                if (!mounted.current || !authSession.isCurrent()) return;
+                if (!isStillActive()) return;
                 const form = new FormData();
                 form.append("image", file);
                 const res = await api<{ url: string; id?: string }>(
                     "/api/wallpaper",
-                    {
-                        method: "POST",
-                        body: form,
-                    },
+                    { method: "POST", body: form },
                 );
                 url = res.url;
                 id = res.id ?? res.url.replace("/api/wallpaper/", "");
             } else {
-                url = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () =>
-                        typeof reader.result === "string"
-                            ? resolve(reader.result)
-                            : reject(new Error("读取本地壁纸文件失败"));
-                    reader.onerror = () =>
-                        reject(new Error("读取本地壁纸文件失败"));
-                    reader.readAsDataURL(file);
-                });
+                url = await readFileAsDataUrl(file);
                 id = "guest-" + Date.now();
             }
-            if (!mounted.current || !authSession.isCurrent()) return;
-            const newRecord: WallpaperHistoryRecord = {
-                id,
-                url,
-                focalX: 0.5,
-                focalY: 0.5,
-            };
+            if (!isStillActive()) return;
             const existingPres = wallpaperPresentation(
                 url,
                 appearance.wallpaperPresentations,
             );
-            const nextPres: WallpaperPresentation = {
-                ...existingPres,
-                composition: { focalX: 0.5, focalY: 0.5 },
-            };
             const nextRecords = touchWallpaperPresentation(
                 { ...appearance.wallpaperPresentations },
                 url,
-                nextPres,
+                { ...existingPres, composition: { focalX: 0.5, focalY: 0.5 } },
                 protectedSlots,
             );
             await setAppearance(slotPatch(url, nextRecords));
-            if (!mounted.current || !authSession.isCurrent()) return;
+            if (!isStillActive()) return;
             setWallpaperHistory((current) =>
                 [
-                    newRecord,
+                    { id, url, focalX: 0.5, focalY: 0.5 },
                     ...current.filter((item) =>
                         item.id !== id && item.url !== url
                     ),
@@ -492,9 +726,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
 
     async function handleApplyDraft() {
         const trimmed = wallpaperDraft.trim();
-        if (!trimmed || trimmed === slotWallpaper || isApplyingDraft) {
-            return;
-        }
+        if (!trimmed || trimmed === slotWallpaper || isApplyingDraft) return;
         const parsed = parseWallpaperSource(trimmed);
         if (!parsed || parsed.type !== "remote") {
             setDraftError("请输入有效的 HTTPS 图片链接");
@@ -521,116 +753,84 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     async function handleToggleBotanicalScene(enabled: boolean) {
         const nextScene = enabled ? lastBotanicalSpecies : null;
         if (nextScene === appearance.botanicalScene) return;
-        try {
-            await setAppearance({ botanicalScene: nextScene });
-            showToast(enabled ? "已启用内置插画" : "已停用内置插画", "success");
-        } catch (error) {
-            showToast(
-                toastErrorMessage(error, "切换内置插画失败，请重试"),
-                "error",
-            );
-        }
+        await runAppearanceAction(
+            { botanicalScene: nextScene },
+            enabled ? "已启用内置插画" : "已停用内置插画",
+            "切换内置插画失败，请重试",
+        );
     }
 
     async function handleSelectBotanicalScene(species: BotanicalSpecies) {
         setLastBotanicalSpecies(species);
         if (species === appearance.botanicalScene) return;
-        try {
-            await setAppearance({ botanicalScene: species });
-            showToast("已切换插画枝型", "success");
-        } catch (error) {
-            showToast(
-                toastErrorMessage(error, "设置内置插画失败，请重试"),
-                "error",
-            );
-        }
+        await runAppearanceAction(
+            { botanicalScene: species },
+            "已切换插画枝型",
+            "设置内置插画失败，请重试",
+        );
     }
 
-    async function handleClearCurrentWallpaper() {
-        try {
-            await setAppearance(slotPatch(""));
-            showToast("已停用当前壁纸", "success");
-        } catch (error) {
-            showToast(
-                toastErrorMessage(error, "停用壁纸失败，请重试"),
-                "error",
-            );
-        }
-    }
-
-    async function handleSetCurrentFromHistory(
+    function handleSetCurrentFromHistory(
         record: WallpaperHistoryRecord,
         targetSlot: "light" | "dark" = activeSlot,
     ) {
-        try {
-            await setAppearance(
-                targetSlot === "dark"
-                    ? buildDarkWallpaperSelectionPatch(
-                        record,
-                        appearance.wallpaperPresentations,
-                        [appearance.wallpaper],
-                    )
-                    : buildWallpaperSelectionPatch(
-                        record,
-                        appearance.wallpaperPresentations,
-                        [appearance.darkWallpaper],
-                    ),
-            );
-            showToast("已设为当前壁纸", "success");
-        } catch (error) {
-            showToast(
-                toastErrorMessage(error, "切换壁纸失败，请重试"),
-                "error",
-            );
-        }
+        return runAppearanceAction(
+            targetSlot === "dark"
+                ? buildDarkWallpaperSelectionPatch(
+                    record,
+                    appearance.wallpaperPresentations,
+                    [appearance.wallpaper],
+                )
+                : buildWallpaperSelectionPatch(
+                    record,
+                    appearance.wallpaperPresentations,
+                    [appearance.darkWallpaper],
+                ),
+            "已设为当前壁纸",
+            "切换壁纸失败，请重试",
+        );
     }
 
-    async function handleSaveComposition(focal: WallpaperComposition) {
+    async function persistComposition(
+        focal: WallpaperComposition,
+        setAsCurrent: boolean,
+    ) {
         if (!compositionTarget) return;
         const target = compositionTarget;
         try {
-            const parsed = parseWallpaperSource(target.url);
-            const isUploadedAsset = user && parsed?.type === "uploaded";
             const targetPres = wallpaperPresentation(
                 target.url,
                 appearance.wallpaperPresentations,
             );
-            const nextPres: WallpaperPresentation = {
-                ...targetPres,
-                composition: focal,
-            };
             const nextRecords = touchWallpaperPresentation(
                 { ...appearance.wallpaperPresentations },
                 target.url,
-                nextPres,
+                { ...targetPres, composition: focal },
                 protectedSlots,
             );
-            if (isUploadedAsset) {
-                await settleAppearanceSync();
-                if (!mounted.current || !authSession.isCurrent()) return;
-                const uuid = parsed.value.replace("/api/wallpaper/", "");
-                await api(`/api/wallpaper/${uuid}`, {
+            const { uploaded, active } = await syncUploadedWallpaperAsset(
+                target.url,
+                {
                     method: "PATCH",
                     body: JSON.stringify({
                         focalX: focal.focalX,
                         focalY: focal.focalY,
                     }),
                     headers: { "Content-Type": "application/json" },
-                });
-                if (!mounted.current || !authSession.isCurrent()) return;
-                await setAppearance(
-                    { wallpaperPresentations: nextRecords },
-                    { sync: false },
-                );
+                },
+            );
+            if (!active) return;
+            if (setAsCurrent) {
+                await setAppearance(slotPatch(target.url, nextRecords));
             } else {
                 const isCurrent = appearance.wallpaper === target.url ||
                     appearance.darkWallpaper === target.url;
                 await setAppearance(
                     { wallpaperPresentations: nextRecords },
-                    { sync: isCurrent },
+                    { sync: !uploaded && isCurrent },
                 );
             }
-            if (!mounted.current || !authSession.isCurrent()) return;
+            if (!isStillActive()) return;
             setWallpaperHistory((prev) =>
                 prev.map((item) =>
                     item.id === target.id
@@ -642,70 +842,21 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         : item
                 )
             );
-            showToast("构图已保存", "success");
+            showToast(
+                setAsCurrent ? "已设为当前壁纸并保存构图" : "构图已保存",
+                "success",
+            );
         } catch (error) {
             showToast(
-                toastErrorMessage(error, "保存构图失败，请重试"),
+                toastErrorMessage(
+                    error,
+                    setAsCurrent
+                        ? "设置壁纸失败，请重试"
+                        : "保存构图失败，请重试",
+                ),
                 "error",
             );
             throw error; // Rethrow so composition dialog stays open
-        }
-    }
-
-    async function handleSetCurrentWithFocal(focal: WallpaperComposition) {
-        if (!compositionTarget) return;
-        const target = compositionTarget;
-        try {
-            const parsed = parseWallpaperSource(target.url);
-            const isUploadedAsset = user && parsed?.type === "uploaded";
-            if (isUploadedAsset) {
-                await settleAppearanceSync();
-                if (!mounted.current || !authSession.isCurrent()) return;
-                const uuid = parsed.value.replace("/api/wallpaper/", "");
-                await api(`/api/wallpaper/${uuid}`, {
-                    method: "PATCH",
-                    body: JSON.stringify({
-                        focalX: focal.focalX,
-                        focalY: focal.focalY,
-                    }),
-                    headers: { "Content-Type": "application/json" },
-                });
-                if (!mounted.current || !authSession.isCurrent()) return;
-            }
-            const targetPres = wallpaperPresentation(
-                target.url,
-                appearance.wallpaperPresentations,
-            );
-            const nextPres: WallpaperPresentation = {
-                ...targetPres,
-                composition: focal,
-            };
-            const nextRecords = touchWallpaperPresentation(
-                { ...appearance.wallpaperPresentations },
-                target.url,
-                nextPres,
-                protectedSlots,
-            );
-            await setAppearance(slotPatch(target.url, nextRecords));
-            if (!mounted.current || !authSession.isCurrent()) return;
-            setWallpaperHistory((prev) =>
-                prev.map((item) =>
-                    item.id === target.id
-                        ? {
-                            ...item,
-                            focalX: focal.focalX,
-                            focalY: focal.focalY,
-                        }
-                        : item
-                )
-            );
-            showToast("已设为当前壁纸并保存构图", "success");
-        } catch (error) {
-            showToast(
-                toastErrorMessage(error, "设置壁纸失败，请重试"),
-                "error",
-            );
-            throw error; // Rethrow so dialog stays open
         }
     }
 
@@ -717,36 +868,26 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             const isLightCurrent = appearance.wallpaper === target.url;
             const isDarkCurrent = appearance.darkWallpaper === target.url;
             const isCurrent = isLightCurrent || isDarkCurrent;
-            const parsed = parseWallpaperSource(target.url);
-            if (user && parsed?.type === "uploaded") {
-                await settleAppearanceSync();
-                if (!mounted.current || !authSession.isCurrent()) return;
-                const uuid = parsed.value.replace("/api/wallpaper/", "");
-                await api(`/api/wallpaper/${uuid}`, { method: "DELETE" });
-            }
-            if (!mounted.current || !authSession.isCurrent()) return;
+            const { active } = await syncUploadedWallpaperAsset(target.url, {
+                method: "DELETE",
+            });
+            if (!active) return;
             const nextRecords = purgeWallpaperPresentation(
                 { ...appearance.wallpaperPresentations },
                 target.url,
             );
-            if (isCurrent) {
-                await setAppearance(
-                    {
-                        ...(isLightCurrent ? { wallpaper: "" } : {}),
-                        ...(isDarkCurrent ? { darkWallpaper: "" } : {}),
-                        wallpaperPresentations: nextRecords,
-                    },
-                    { sync: false },
-                );
-                showToast("壁纸已删除，已恢复默认背景");
-            } else {
-                await setAppearance(
-                    { wallpaperPresentations: nextRecords },
-                    { sync: false },
-                );
-                showToast("壁纸已删除");
-            }
-            if (!mounted.current || !authSession.isCurrent()) return;
+            await setAppearance(
+                {
+                    ...(isLightCurrent ? { wallpaper: "" } : {}),
+                    ...(isDarkCurrent ? { darkWallpaper: "" } : {}),
+                    wallpaperPresentations: nextRecords,
+                },
+                { sync: false },
+            );
+            showToast(
+                isCurrent ? "壁纸已删除，已恢复默认背景" : "壁纸已删除",
+            );
+            if (!isStillActive()) return;
             setWallpaperHistory((prev) =>
                 prev.filter((item) => item.id !== target.id)
             );
@@ -779,6 +920,15 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             />
         );
     }
+
+    const deleteTargetIsCurrent = Boolean(
+        deleteTarget &&
+            (appearance.wallpaper === deleteTarget.url ||
+                appearance.darkWallpaper === deleteTarget.url),
+    );
+    const showCurrentBackdrop = Boolean(stageSource) || hasBotanicalScene ||
+        (resolvedScheme === "dark" &&
+            appearance.darkWallpaperMode !== "follow");
 
     return (
         <>
@@ -861,75 +1011,52 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     </SettingsGroup>
                     <SettingsGroup title="首页">
                         {user && (
-                            <SettingsRow title="在首页显示应用">
-                                <Switch
-                                    checked={appearance.showHomeApps}
-                                    onCheckedChange={(checked) =>
-                                        set("showHomeApps", checked)}
-                                    aria-label="在首页显示应用"
-                                />
-                            </SettingsRow>
+                            <SwitchRow
+                                title="在首页显示应用"
+                                checked={appearance.showHomeApps}
+                                onCheckedChange={(v) => set("showHomeApps", v)}
+                            />
                         )}
                         {user && appearance.showHomeApps && (
-                            <SettingsRow title="显示应用底板">
-                                <Switch
-                                    checked={appearance.showHomeAppPlate}
-                                    onCheckedChange={(checked) =>
-                                        set(
-                                            "showHomeAppPlate",
-                                            checked,
-                                        )}
-                                    aria-label="显示应用底板"
-                                />
-                            </SettingsRow>
+                            <SwitchRow
+                                title="显示应用底板"
+                                checked={appearance.showHomeAppPlate}
+                                onCheckedChange={(v) =>
+                                    set("showHomeAppPlate", v)}
+                            />
                         )}
                         {user && (
-                            <SettingsRow title="显示应用名称">
-                                <Switch
-                                    checked={appearance.showAppLabels}
-                                    onCheckedChange={(checked) =>
-                                        set("showAppLabels", checked)}
-                                    aria-label="显示应用名称"
-                                />
-                            </SettingsRow>
+                            <SwitchRow
+                                title="显示应用名称"
+                                checked={appearance.showAppLabels}
+                                onCheckedChange={(v) => set("showAppLabels", v)}
+                            />
                         )}
-                        <SettingsRow title="显示日期">
-                            <Switch
-                                checked={appearance.showHomeDate}
-                                onCheckedChange={(checked) =>
-                                    set("showHomeDate", checked)}
-                                aria-label="显示日期"
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="显示时间">
-                            <Switch
-                                checked={appearance.showHomeTime}
-                                onCheckedChange={(checked) =>
-                                    set("showHomeTime", checked)}
-                                aria-label="显示时间"
-                            />
-                        </SettingsRow>
+                        <SwitchRow
+                            title="显示日期"
+                            checked={appearance.showHomeDate}
+                            onCheckedChange={(v) => set("showHomeDate", v)}
+                        />
+                        <SwitchRow
+                            title="显示时间"
+                            checked={appearance.showHomeTime}
+                            onCheckedChange={(v) => set("showHomeTime", v)}
+                        />
                         {user && (
-                            <SettingsRow
+                            <SwitchRow
                                 title="显示“继续”"
                                 description="最近笔记、AI 对话与待办"
-                            >
-                                <Switch
-                                    checked={appearance.showHomeContinue}
-                                    onCheckedChange={(checked) =>
-                                        set("showHomeContinue", checked)}
-                                    aria-label="显示“继续”"
-                                />
-                            </SettingsRow>
-                        )}
-                        <SettingsRow title="窄屏默认收起今日概览">
-                            <Switch
-                                checked={appearance.homeMastheadCollapsed}
-                                onCheckedChange={(checked) =>
-                                    set("homeMastheadCollapsed", checked)}
-                                aria-label="窄屏默认收起今日概览"
+                                checked={appearance.showHomeContinue}
+                                onCheckedChange={(v) =>
+                                    set("showHomeContinue", v)}
                             />
-                        </SettingsRow>
+                        )}
+                        <SwitchRow
+                            title="窄屏默认收起今日概览"
+                            checked={appearance.homeMastheadCollapsed}
+                            onCheckedChange={(v) =>
+                                set("homeMastheadCollapsed", v)}
+                        />
                     </SettingsGroup>
                     <SettingsGroup
                         title="壁纸"
@@ -944,14 +1071,9 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     >
                         <SettingsRow
                             title="深色模式壁纸"
-                            description={appearance.darkWallpaperMode ===
-                                    "follow"
-                                ? "与浅色共用壁纸"
-                                : appearance.darkWallpaperMode === "ambient"
-                                ? "柔和流光暗底"
-                                : appearance.darkWallpaperMode === "canvas"
-                                ? "纯色暗底"
-                                : "浅色与深色分别设置"}
+                            description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
+                                appearance.darkWallpaperMode
+                            ]}
                         >
                             <RadioGroup
                                 variant="segmented"
@@ -1020,12 +1142,9 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     accept="image/png,image/jpeg,image/webp,image/avif"
                                     data-testid="wallpaper-file-input"
                                     onChange={(e) => {
-                                        const file = e.target
-                                            .files?.[0];
+                                        const file = e.target.files?.[0];
                                         if (file) {
-                                            void handleWallpaperUpload(
-                                                file,
-                                            );
+                                            void handleWallpaperUpload(file);
                                         }
                                         e.target.value = "";
                                     }}
@@ -1035,8 +1154,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     variant="outline"
                                     size="icon"
                                     onClick={() =>
-                                        fileInputRef.current
-                                            ?.click()}
+                                        fileInputRef.current?.click()}
                                     disabled={uploadingWallpaper}
                                     title={user
                                         ? "上传本地图片"
@@ -1046,10 +1164,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         : "选择本地图片"}
                                     data-testid="wallpaper-upload-btn"
                                 >
-                                    <Upload
-                                        size="1em"
-                                        className="icon-md"
-                                    />
+                                    <Upload size="1em" className="icon-md" />
                                 </Button>
                                 <Input
                                     id="wallpaper-input"
@@ -1064,19 +1179,15 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         : "图片链接（HTTPS）"}
                                     value={wallpaperDraft}
                                     onChange={(e) => {
-                                        setWallpaperDraft(
-                                            e.target.value,
-                                        );
+                                        setWallpaperDraft(e.target.value);
                                         setDraftError(null);
                                     }}
                                     onKeyDown={(e) => {
-                                        if (e.key === "Enter") {
-                                            if (
-                                                e.nativeEvent.isComposing ||
-                                                e.keyCode === 229
-                                            ) {
-                                                return;
-                                            }
+                                        if (
+                                            e.key === "Enter" &&
+                                            !e.nativeEvent.isComposing &&
+                                            e.keyCode !== 229
+                                        ) {
                                             e.preventDefault();
                                             void handleApplyDraft();
                                         }
@@ -1087,11 +1198,8 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     variant="outline"
                                     onClick={() => void handleApplyDraft()}
                                     disabled={isApplyingDraft ||
-                                        !wallpaperDraft
-                                            .trim() ||
-                                        wallpaperDraft
-                                                .trim() ===
-                                            slotWallpaper}
+                                        !wallpaperDraft.trim() ||
+                                        wallpaperDraft.trim() === slotWallpaper}
                                     data-testid="wallpaper-apply-btn"
                                 >
                                     应用
@@ -1107,128 +1215,100 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 )}
                             </div>
                         </SettingsRow>
-                        <SettingsRow
+                        <SwitchRow
                             title="内置插画"
                             description="每日植物墨线，可与壁纸叠加"
-                        >
-                            <Switch
-                                checked={hasBotanicalScene}
-                                onCheckedChange={(checked) =>
-                                    void handleToggleBotanicalScene(
-                                        checked,
-                                    )}
-                                aria-label="启用内置插画"
-                                data-testid="wallpaper-scene-switch"
-                            />
-                        </SettingsRow>
-                        {hasBotanicalScene && (() => {
-                            const todayKey = formatLocalDateKey(new Date());
-                            const todayTerm = resolveSolarTerm(todayKey).term;
-                            const todaySpecies = resolveBotanicalSpecies(
-                                "auto",
-                                todayKey,
-                            );
-                            const note = appearance.botanicalScene === "auto"
-                                ? `${BOTANICAL_SPECIES_NOTES.auto}（今日：${
-                                    BOTANICAL_SPECIES_LABELS[todaySpecies]
-                                } · ${todayTerm}）`
-                                : appearance.botanicalScene
-                                ? BOTANICAL_SPECIES_NOTES[
-                                    appearance.botanicalScene
-                                ]
-                                : undefined;
-                            return (
-                                <SettingsRow
-                                    title="插画枝型"
-                                    description={note}
-                                    className="settings-row--vertical"
-                                >
-                                    <BotanicalSceneChoices
-                                        className="settings-botanical-group"
-                                        value={appearance.botanicalScene}
-                                        onValueChange={(next) =>
-                                            void handleSelectBotanicalScene(
-                                                next,
-                                            )}
-                                        testId="wallpaper-scene-group"
-                                        itemTestIdPrefix="wallpaper-scene"
-                                    />
-                                </SettingsRow>
-                            );
-                        })()}
-                        {(Boolean(stageSource) || hasBotanicalScene ||
-                            (resolvedScheme === "dark" &&
-                                appearance.darkWallpaperMode !== "follow")) &&
-                            (
-                                <>
-                                    <SettingsRow
-                                        title="当前背景"
-                                        className="settings-row--vertical"
+                            checked={hasBotanicalScene}
+                            onCheckedChange={(checked) =>
+                                void handleToggleBotanicalScene(checked)}
+                            ariaLabel="启用内置插画"
+                            testId="wallpaper-scene-switch"
+                        />
+                        {hasBotanicalScene && (
+                            <SettingsRow
+                                title="插画枝型"
+                                description={getBotanicalSceneNote(
+                                    appearance.botanicalScene,
+                                )}
+                                className="settings-row--vertical"
+                            >
+                                <BotanicalSceneChoices
+                                    className="settings-botanical-group"
+                                    value={appearance.botanicalScene}
+                                    onValueChange={(next) =>
+                                        void handleSelectBotanicalScene(next)}
+                                    testId="wallpaper-scene-group"
+                                    itemTestIdPrefix="wallpaper-scene"
+                                />
+                            </SettingsRow>
+                        )}
+                        {showCurrentBackdrop && (
+                            <SettingsRow
+                                title="当前背景"
+                                className="settings-row--vertical"
+                            >
+                                <div className="wallpaper-current">
+                                    <div
+                                        className="wallpaper-stage"
+                                        data-testid="wallpaper-stage"
+                                        data-theme={isCustomDarkMode
+                                            ? activeSlot
+                                            : undefined}
+                                        data-wallpaper-polarity={stagePolarity}
                                     >
-                                        <div className="wallpaper-current">
-                                            <div
-                                                className="wallpaper-stage"
-                                                data-testid="wallpaper-stage"
-                                                data-theme={isCustomDarkMode
-                                                    ? activeSlot
-                                                    : undefined}
-                                                data-wallpaper-polarity={stagePolarity}
+                                        <WallpaperSurface
+                                            source={stageSource}
+                                            mode={stageMode}
+                                            backdropPolarity={stagePolarity}
+                                            botanicalScene={appearance
+                                                .botanicalScene}
+                                            presentation={currentPresentation}
+                                            embedded
+                                            testId="wallpaper-current-preview"
+                                        />
+                                        <WallpaperStageContextPreview />
+                                    </div>
+                                    {hasImageWallpaper && (
+                                        <ActionGroup>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                onClick={() => {
+                                                    const focal =
+                                                        wallpaperPresentation(
+                                                            slotWallpaper,
+                                                            appearance
+                                                                .wallpaperPresentations,
+                                                        ).composition;
+                                                    setCompositionTarget({
+                                                        id: "current",
+                                                        url: slotWallpaper,
+                                                        ...focal,
+                                                    });
+                                                }}
+                                                data-testid="wallpaper-current-adjust-focal-btn"
                                             >
-                                                <WallpaperSurface
-                                                    source={stageSource}
-                                                    mode={stageMode}
-                                                    backdropPolarity={stagePolarity}
-                                                    botanicalScene={appearance
-                                                        .botanicalScene}
-                                                    presentation={currentPresentation}
-                                                    embedded
-                                                    testId="wallpaper-current-preview"
-                                                />
-                                                <WallpaperStageContextPreview />
-                                            </div>
-                                            {hasImageWallpaper && (
-                                                <ActionGroup>
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        onClick={() => {
-                                                            const slotPres =
-                                                                wallpaperPresentation(
-                                                                    slotWallpaper,
-                                                                    appearance
-                                                                        .wallpaperPresentations,
-                                                                );
-                                                            const focal =
-                                                                slotPres
-                                                                    .composition;
-                                                            setCompositionTarget(
-                                                                {
-                                                                    id: "current",
-                                                                    url: slotWallpaper,
-                                                                    ...focal,
-                                                                },
-                                                            );
-                                                        }}
-                                                        data-testid="wallpaper-current-adjust-focal-btn"
-                                                    >
-                                                        调整构图
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        variant="ghost"
-                                                        onClick={() =>
-                                                            void handleClearCurrentWallpaper()}
-                                                        aria-label="停用当前壁纸"
-                                                        data-testid="wallpaper-clear-btn"
-                                                    >
-                                                        停用壁纸
-                                                    </Button>
-                                                </ActionGroup>
-                                            )}
-                                        </div>
-                                    </SettingsRow>
-                                </>
-                            )}
+                                                调整构图
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    void runAppearanceAction(
+                                                        slotPatch(""),
+                                                        "已停用当前壁纸",
+                                                        "停用壁纸失败，请重试",
+                                                    )}
+                                                aria-label="停用当前壁纸"
+                                                data-testid="wallpaper-clear-btn"
+                                            >
+                                                停用壁纸
+                                            </Button>
+                                        </ActionGroup>
+                                    )}
+                                </div>
+                            </SettingsRow>
+                        )}
                     </SettingsGroup>
                     {wallpaperHistory.length > 0 && (
                         <SettingsGroup
@@ -1244,228 +1324,33 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 {...focusContainer}
                             >
                                 <div className="wallpaper-history__grid">
-                                    {wallpaperHistory.map(
-                                        (record, index) => {
-                                            const isLight =
-                                                appearance.wallpaper ===
-                                                    record.url;
-                                            const isDark =
-                                                appearance.darkWallpaper ===
-                                                    record.url;
-                                            const isCurrent = isCustomDarkMode
-                                                ? (isLight || isDark)
-                                                : isLight;
-                                            const badgeText = isCustomDarkMode
-                                                ? (isLight && isDark
-                                                    ? "浅色与深色"
-                                                    : isLight
-                                                    ? "浅色使用中"
-                                                    : "深色使用中")
-                                                : "当前壁纸";
-                                            return (
-                                                <div
-                                                    key={record
-                                                        .id}
-                                                    className="wallpaper-card"
-                                                    data-current={isCurrent
-                                                        ? "true"
-                                                        : undefined}
-                                                    data-hover-dismissed={cardHover
-                                                        .isDismissed(
-                                                            record.id,
-                                                        ) ||
-                                                        undefined}
-                                                    {...cardHover.handlers(
-                                                        record.id,
-                                                    )}
-                                                    data-testid={`wallpaper-history-item-${record.id}`}
-                                                >
-                                                    <button
-                                                        type="button"
-                                                        className="wallpaper-card__main"
-                                                        onClick={() =>
-                                                            setCompositionTarget(
-                                                                record,
-                                                            )}
-                                                        aria-label={`预览与调整构图：壁纸 ${
-                                                            index +
-                                                            1
-                                                        }${
-                                                            isCurrent
-                                                                ? `（${badgeText}）`
-                                                                : ""
-                                                        }`}
-                                                        data-testid={`wallpaper-card-preview-btn-${record.id}`}
-                                                    >
-                                                        <img
-                                                            className="wallpaper-card__thumbnail"
-                                                            src={record
-                                                                .url}
-                                                            alt={`壁纸 ${
-                                                                index +
-                                                                1
-                                                            }`}
-                                                            width={160}
-                                                            height={160}
-                                                            loading="lazy"
-                                                        />
-                                                    </button>
-                                                    {isCurrent &&
-                                                        (
-                                                            <div
-                                                                className="wallpaper-card__current-badge"
-                                                                data-testid="wallpaper-current-badge"
-                                                            >
-                                                                <Check
-                                                                    size="1em"
-                                                                    className="icon-sm shrink-0"
-                                                                />
-                                                                <span>
-                                                                    {badgeText}
-                                                                </span>
-                                                            </div>
-                                                        )}
-                                                    <div className="wallpaper-card__actions">
-                                                        <DropdownMenu>
-                                                            <DropdownMenuTrigger
-                                                                className="wallpaper-card__menu-trigger"
-                                                                aria-label={`壁纸操作菜单：壁纸 ${
-                                                                    index +
-                                                                    1
-                                                                }`}
-                                                                data-testid={`wallpaper-menu-trigger-${record.id}`}
-                                                            >
-                                                                <MoreHorizontal
-                                                                    size="1em"
-                                                                    className="icon-md"
-                                                                />
-                                                            </DropdownMenuTrigger>
-                                                            <DropdownMenuContent>
-                                                                {isCustomDarkMode
-                                                                    ? (
-                                                                        <>
-                                                                            <DropdownMenuItem
-                                                                                disabled={isLight}
-                                                                                onClick={() =>
-                                                                                    void handleSetCurrentFromHistory(
-                                                                                        record,
-                                                                                        "light",
-                                                                                    )}
-                                                                                data-testid={activeSlot ===
-                                                                                        "light"
-                                                                                    ? "wallpaper-menu-set-current"
-                                                                                    : "wallpaper-menu-set-light"}
-                                                                            >
-                                                                                <Check
-                                                                                    size="1em"
-                                                                                    className="icon-sm"
-                                                                                    aria-hidden="true"
-                                                                                />
-                                                                                <span>
-                                                                                    {isLight
-                                                                                        ? "浅色正在使用"
-                                                                                        : "设为浅色壁纸"}
-                                                                                </span>
-                                                                            </DropdownMenuItem>
-                                                                            <DropdownMenuItem
-                                                                                disabled={isDark}
-                                                                                onClick={() =>
-                                                                                    void handleSetCurrentFromHistory(
-                                                                                        record,
-                                                                                        "dark",
-                                                                                    )}
-                                                                                data-testid={activeSlot ===
-                                                                                        "dark"
-                                                                                    ? "wallpaper-menu-set-current"
-                                                                                    : "wallpaper-menu-set-dark"}
-                                                                            >
-                                                                                <Check
-                                                                                    size="1em"
-                                                                                    className="icon-sm"
-                                                                                    aria-hidden="true"
-                                                                                />
-                                                                                <span>
-                                                                                    {isDark
-                                                                                        ? "深色正在使用"
-                                                                                        : "设为深色壁纸"}
-                                                                                </span>
-                                                                            </DropdownMenuItem>
-                                                                        </>
-                                                                    )
-                                                                    : isLight
-                                                                    ? (
-                                                                        <DropdownMenuItem
-                                                                            disabled
-                                                                            data-testid="wallpaper-menu-set-current"
-                                                                        >
-                                                                            <Check
-                                                                                size="1em"
-                                                                                className="icon-sm"
-                                                                                aria-hidden="true"
-                                                                            />
-                                                                            <span>
-                                                                                正在使用
-                                                                            </span>
-                                                                        </DropdownMenuItem>
-                                                                    )
-                                                                    : (
-                                                                        <DropdownMenuItem
-                                                                            onClick={() =>
-                                                                                void handleSetCurrentFromHistory(
-                                                                                    record,
-                                                                                )}
-                                                                            data-testid="wallpaper-menu-set-current"
-                                                                        >
-                                                                            <Check
-                                                                                size="1em"
-                                                                                className="icon-sm"
-                                                                                aria-hidden="true"
-                                                                            />
-                                                                            <span>
-                                                                                设为当前壁纸
-                                                                            </span>
-                                                                        </DropdownMenuItem>
-                                                                    )}
-                                                                <DropdownMenuItem
-                                                                    onClick={() =>
-                                                                        setCompositionTarget(
-                                                                            record,
-                                                                        )}
-                                                                    data-testid="wallpaper-menu-adjust-focal"
-                                                                >
-                                                                    <Crop
-                                                                        size="1em"
-                                                                        className="icon-sm"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                    <span>
-                                                                        调整构图
-                                                                    </span>
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    variant="destructive"
-                                                                    onClick={() =>
-                                                                        setDeleteTarget(
-                                                                            record,
-                                                                        )}
-                                                                    data-testid="wallpaper-menu-delete"
-                                                                >
-                                                                    <Trash2
-                                                                        size="1em"
-                                                                        className="icon-sm"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                    <span>
-                                                                        删除
-                                                                    </span>
-                                                                </DropdownMenuItem>
-                                                            </DropdownMenuContent>
-                                                        </DropdownMenu>
-                                                    </div>
-                                                </div>
-                                            );
-                                        },
-                                    )}
+                                    {wallpaperHistory.map((record, index) => (
+                                        <WallpaperHistoryCard
+                                            key={record.id}
+                                            record={record}
+                                            index={index}
+                                            isLight={appearance.wallpaper ===
+                                                record.url}
+                                            isDark={appearance.darkWallpaper ===
+                                                record.url}
+                                            isCustomDarkMode={isCustomDarkMode}
+                                            activeSlot={activeSlot}
+                                            hoverDismissed={cardHover
+                                                .isDismissed(record.id)}
+                                            hoverHandlers={cardHover.handlers(
+                                                record.id,
+                                            )}
+                                            onPreview={() =>
+                                                setCompositionTarget(record)}
+                                            onSetCurrent={(slot) =>
+                                                void handleSetCurrentFromHistory(
+                                                    record,
+                                                    slot,
+                                                )}
+                                            onDelete={() =>
+                                                setDeleteTarget(record)}
+                                        />
+                                    ))}
                                 </div>
                             </div>
                         </SettingsGroup>
@@ -1476,25 +1361,11 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 <>
                     {user && (
                         <SettingsGroup>
-                            <SettingsRow title="AI 问答">
-                                <Button
-                                    variant="ghost"
-                                    aria-label="打开 AI 问答"
-                                    render={
-                                        <Link
-                                            to={routes.ask}
-                                            viewTransition
-                                        />
-                                    }
-                                >
-                                    打开
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-                            </SettingsRow>
+                            <NavSettingsRow
+                                title="AI 问答"
+                                to={routes.ask}
+                                Link={Link}
+                            />
                         </SettingsGroup>
                     )}
                     <AiSettings host={host} />
@@ -1519,87 +1390,31 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 onNotify={showToast}
                             />
                             <SettingsGroup title="数据管理">
-                                <SettingsRow title="回收站">
-                                    <Button
-                                        variant="ghost"
-                                        aria-label="打开回收站"
-                                        render={
-                                            <Link
-                                                to={routes.trash}
-                                                viewTransition
-                                            />
-                                        }
-                                    >
-                                        打开
-                                        <ChevronRight
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </SettingsRow>
+                                <NavSettingsRow
+                                    title="回收站"
+                                    to={routes.trash}
+                                    Link={Link}
+                                />
                             </SettingsGroup>
                         </>
                     )}
                     {isAdmin && (
                         <SettingsGroup title="管理员工具">
-                            <SettingsRow title="管理后台">
-                                <Button
-                                    variant="ghost"
-                                    aria-label="打开管理后台"
-                                    render={
-                                        <Link
-                                            to={routes.admin()}
-                                            viewTransition
-                                        />
-                                    }
-                                >
-                                    打开
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-                            </SettingsRow>
-                            <SettingsRow title="备份与还原">
-                                <Button
-                                    variant="ghost"
-                                    aria-label="打开备份与还原"
-                                    render={
-                                        <Link
-                                            to={routes.admin("backup")}
-                                            viewTransition
-                                        />
-                                    }
-                                >
-                                    打开
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-                            </SettingsRow>
-                            <SettingsRow title="设计实验室">
-                                <Button
-                                    variant="ghost"
-                                    aria-label="打开设计实验室"
-                                    render={
-                                        <Link
-                                            to={routes.designLab}
-                                            viewTransition
-                                        />
-                                    }
-                                >
-                                    打开
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-                            </SettingsRow>
+                            <NavSettingsRow
+                                title="管理后台"
+                                to={routes.admin()}
+                                Link={Link}
+                            />
+                            <NavSettingsRow
+                                title="备份与还原"
+                                to={routes.admin("backup")}
+                                Link={Link}
+                            />
+                            <NavSettingsRow
+                                title="设计实验室"
+                                to={routes.designLab}
+                                Link={Link}
+                            />
                         </SettingsGroup>
                     )}
                 </>
@@ -1626,55 +1441,26 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 isCurrent={compositionTarget
                     ? slotWallpaper === compositionTarget.url
                     : false}
-                onSaveComposition={handleSaveComposition}
-                onSetAsCurrent={handleSetCurrentWithFocal}
+                onSaveComposition={(focal) => persistComposition(focal, false)}
+                onSetAsCurrent={(focal) => persistComposition(focal, true)}
             />
-            <AlertDialog
+            <ConfirmAlertDialog
                 open={host.active && deleteTarget !== null}
                 onOpenChange={(open) => {
-                    if (!open && !isDeleting) setDeleteTarget(null);
+                    if (!open) setDeleteTarget(null);
                 }}
-            >
-                <AlertDialogContent data-testid="wallpaper-delete-dialog">
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            {deleteTarget &&
-                                    (appearance.wallpaper ===
-                                            deleteTarget.url ||
-                                        appearance.darkWallpaper ===
-                                            deleteTarget.url)
-                                ? "删除当前壁纸？"
-                                : "删除壁纸？"}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {deleteTarget &&
-                                    (appearance.wallpaper ===
-                                            deleteTarget.url ||
-                                        appearance.darkWallpaper ===
-                                            deleteTarget.url)
-                                ? "该图片正在使用。删除后将恢复默认背景，图片也会从最近上传中永久删除。"
-                                : "删除后将从最近上传中永久移除，无法恢复。"}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel
-                            disabled={isDeleting}
-                            data-testid="wallpaper-delete-cancel-btn"
-                        >
-                            取消
-                        </AlertDialogCancel>
-                        <AlertDialogAction
-                            variant="destructive"
-                            disabled={isDeleting}
-                            data-agent-confirm="永久删除这张壁纸图片，无法恢复"
-                            onClick={handleConfirmDelete}
-                            data-testid="wallpaper-delete-confirm-btn"
-                        >
-                            删除
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+                contentTestId="wallpaper-delete-dialog"
+                title={deleteTargetIsCurrent ? "删除当前壁纸？" : "删除壁纸？"}
+                description={deleteTargetIsCurrent
+                    ? "该图片正在使用。删除后将恢复默认背景，图片也会从最近上传中永久删除。"
+                    : "删除后将从最近上传中永久移除，无法恢复。"}
+                cancelTestId="wallpaper-delete-cancel-btn"
+                confirmLabel="删除"
+                confirmTestId="wallpaper-delete-confirm-btn"
+                agentConfirm="永久删除这张壁纸图片，无法恢复"
+                busy={isDeleting}
+                onConfirm={handleConfirmDelete}
+            />
             <StatusBanner
                 tone={toast?.tone ?? "success"}
                 presentation="floating"

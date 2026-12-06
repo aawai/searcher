@@ -1,10 +1,22 @@
-import { clamp, easeOutCubic, lerp, sampleBranch } from "../physics.ts";
-import { strokeGongbiOutline, strokeWaterline } from "../strokes.ts";
+import {
+    branchIndex,
+    branchTime,
+    clamp,
+    easeOutCubic,
+    evalDewOrnamentTipLocal,
+    lerp,
+    sampleBranch,
+} from "../physics.ts";
+import {
+    drawLeafStem,
+    fillRadialWash,
+    strokeGongbiOutline,
+    strokeWaterline,
+} from "../strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
     BotanicalRewardAnchor,
-    BotanicalScene,
     BotanicalSceneGenContext,
     BotanicalSpeciesModule,
     BotanicalVisitorAnchor,
@@ -12,7 +24,6 @@ import type {
     EucalyptusOrnament,
     FireflySeed,
     TintRole,
-    WorldSample,
 } from "../types.ts";
 
 function drawEucalyptusLeaf(
@@ -32,19 +43,17 @@ function drawEucalyptusLeaf(
 
     const rx = o.rx;
     const ry = o.ry;
-    const stem = o.stemLen * stemP;
 
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(stem, 0);
-    ctx.strokeStyle = pal.stroke("ink", 0.72 * layerA);
-    ctx.lineWidth = o.ghost ? 0.65 : 0.95;
-    ctx.lineCap = "round";
-    ctx.stroke();
+    drawLeafStem(
+        ctx,
+        o.stemLen * stemP,
+        pal,
+        0.72 * layerA,
+        o.ghost ? 0.65 : 0.95,
+    );
 
     if (washP <= 0.01) {
         ctx.restore();
@@ -80,22 +89,22 @@ function drawEucalyptusLeaf(
     };
 
     // Mokuhanga watercolor wash with translucent edge + capillary waterline
-    const cx = rx * 0.66;
     const cy = o.profile ? -ry * 0.24 : -ry * 0.08;
-    const grad = ctx.createRadialGradient(
-        cx,
+    traceLeaf();
+    fillRadialWash(
+        ctx,
+        rx * 0.66,
         cy,
         Math.max(1, ry * 0.12),
         rx * 0.84,
         0,
         Math.max(2, rx * 1.12),
+        [
+            [0, pal.wash(o.tint, 1.34 * washP * layerA)],
+            [0.58, pal.fill(o.tint, 1.10 * washP * layerA)],
+            [1, pal.fill(o.tint, 0.32 * washP * layerA)],
+        ],
     );
-    grad.addColorStop(0, pal.wash(o.tint, 1.34 * washP * layerA));
-    grad.addColorStop(0.58, pal.fill(o.tint, 1.10 * washP * layerA));
-    grad.addColorStop(1, pal.fill(o.tint, 0.32 * washP * layerA));
-    traceLeaf();
-    ctx.fillStyle = grad;
-    ctx.fill();
     if (!o.ghost && washP > 0.35) {
         strokeWaterline(ctx, o.tint, pal, 1, 0.56 * washP * layerA, rx * 1.4);
         traceLeaf();
@@ -103,45 +112,44 @@ function drawEucalyptusLeaf(
     }
 
     if (!o.ghost) {
-        const coreGrad = ctx.createRadialGradient(
+        traceLeaf();
+        fillRadialWash(
+            ctx,
             rx * 0.56,
             cy * 1.2,
             0.5,
             rx * 0.68,
             cy * 0.5,
             Math.max(2, rx * 0.72),
+            [
+                [0, pal.wash(o.tint, 0.85 * washP * layerA)],
+                [0.6, pal.fill(o.tint, 0.45 * washP * layerA)],
+                [1, pal.fill(o.tint, 0)],
+            ],
         );
-        coreGrad.addColorStop(0, pal.wash(o.tint, 0.85 * washP * layerA));
-        coreGrad.addColorStop(0.6, pal.fill(o.tint, 0.45 * washP * layerA));
-        coreGrad.addColorStop(1, pal.fill(o.tint, 0));
-        traceLeaf();
-        ctx.fillStyle = coreGrad;
-        ctx.fill();
 
         // 尤加利银霜云母粉白微晕与伴色侧翼轻染
-        const frostGrad = ctx.createRadialGradient(
+        traceLeaf();
+        fillRadialWash(
+            ctx,
             rx * 0.82,
             cy * 0.4,
             0.5,
             rx * 0.90,
             0,
             Math.max(2, rx * 0.85),
+            [
+                [0, pal.luminous((pal.isDark ? 0.14 : 0.26) * washP * layerA)],
+                [
+                    0.65,
+                    pal.wash(
+                        o.tint === "sub" ? "accent" : "sub",
+                        0.20 * washP * layerA,
+                    ),
+                ],
+                [1, pal.luminous(0)],
+            ],
         );
-        frostGrad.addColorStop(
-            0,
-            pal.luminous((pal.isDark ? 0.14 : 0.26) * washP * layerA),
-        );
-        frostGrad.addColorStop(
-            0.65,
-            pal.wash(
-                o.tint === "sub" ? "accent" : "sub",
-                0.20 * washP * layerA,
-            ),
-        );
-        frostGrad.addColorStop(1, pal.luminous(0));
-        traceLeaf();
-        ctx.fillStyle = frostGrad;
-        ctx.fill();
     }
 
     // Crisp calligraphic midrib only
@@ -166,6 +174,13 @@ function drawEucalyptusLeaf(
     ctx.restore();
 }
 
+function pushEucalyptus(
+    ornaments: BotanicalOrnament[],
+    opts: Omit<EucalyptusOrnament, "kind" | "push" | "vel">,
+): void {
+    ornaments.push({ kind: "eucalyptus", ...opts, push: 0, vel: 0 });
+}
+
 export const eucalyptusSpecies: BotanicalSpeciesModule = {
     species: "eucalyptus",
 
@@ -175,14 +190,12 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         echoScale: number,
     ): void {
         const { S, rand, ornaments } = gen;
-        const us = [0.34, 0.56, 0.76, 0.95];
-        us.forEach((u, i) => {
-            const idx = Math.round(u * (echo.points.length - 1));
+        [0.34, 0.56, 0.76, 0.95].forEach((u, i) => {
+            const idx = branchIndex(echo, u);
             const sz = lerp(23, 12, i / 3) * S * echoScale;
             for (const side of [-1, 1] as const) {
                 if (i === 3 && side === -1) continue;
-                ornaments.push({
-                    kind: "eucalyptus",
+                pushEucalyptus(ornaments, {
                     ghost: true,
                     branch: echo,
                     idx,
@@ -192,11 +205,9 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                     stemLen: 5 * S * echoScale,
                     tint: i === 2 && side === 1 ? "sub" : "ink",
                     profile: i === 1 && side === -1,
-                    t0: lerp(echo.t0, echo.t1, u) + 0.04,
-                    t1: lerp(echo.t0, echo.t1, u) + 0.28,
+                    t0: branchTime(echo, u, 0.04),
+                    t1: branchTime(echo, u, 0.28),
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             }
         });
@@ -271,31 +282,22 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         configs.forEach((cfg, ci) => {
             const len = cfg.len * S;
             const p0 = isNarrow
-                ? {
-                    x: rootX + 4 * S,
-                    y: rootY + (ci === 0 ? -18 : 6) * S,
-                }
-                : {
-                    x: rootX - cfg.rx * S,
-                    y: rootY + 12 * S,
-                };
+                ? { x: rootX + 4 * S, y: rootY + (ci === 0 ? -18 : 6) * S }
+                : { x: rootX - cfg.rx * S, y: rootY + 12 * S };
             const p3 = {
                 x: w - cfg.tx * S * rand(0.95, 1.05),
                 y: (isNarrow ? rootY : h) - len * cfg.ty,
             };
-            const p1 = {
-                x: p0.x - (isNarrow ? rand(28, 48) : rand(45, 80)) * S,
-                y: p0.y - len * 0.45,
-            };
-            const p2 = {
-                x: p3.x + (isNarrow ? rand(75, 110) : rand(125, 180)) * S,
-                y: p3.y - (isNarrow ? rand(10, 24) : rand(16, 42)) * S,
-            };
-
             const stem = sampleBranch(
                 p0,
-                p1,
-                p2,
+                {
+                    x: p0.x - (isNarrow ? rand(28, 48) : rand(45, 80)) * S,
+                    y: p0.y - len * 0.45,
+                },
+                {
+                    x: p3.x + (isNarrow ? rand(75, 110) : rand(125, 180)) * S,
+                    y: p3.y - (isNarrow ? rand(10, 24) : rand(16, 42)) * S,
+                },
                 p3,
                 {
                     steps: 44,
@@ -313,23 +315,16 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             branches.push(stem);
 
             for (let i = 1; i <= cfg.count; i++) {
-                const rawT = i / cfg.count;
-                const easedT = 1 - Math.pow(1 - rawT, 1.32);
+                const easedT = 1 - Math.pow(1 - i / cfg.count, 1.32);
                 const u = lerp(0.18, 0.94, easedT);
-                const idx = Math.round(u * (stem.points.length - 1));
+                const idx = branchIndex(stem, u);
                 const env = Math.sin(u * Math.PI * 0.82 + 0.25);
                 const sz = lerp(29, 12.5, Math.pow(u, 1.15)) * S *
-                    eucLeafScale *
-                    (0.86 + env * 0.24);
+                    eucLeafScale * (0.86 + env * 0.24);
 
                 for (const side of [-1, 1] as const) {
                     if (i === 1 && side === 1) continue;
-                    const jIdx = clamp(
-                        idx + (side > 0 ? 0 : -2),
-                        2,
-                        stem.points.length - 1,
-                    );
-                    const ts = lerp(stem.t0, stem.t1, u) + 0.03;
+                    const ts = branchTime(stem, u, 0.03);
                     const tint: TintRole =
                         (i === cfg.count - 1 && side === 1) ||
                             (ci === 1 && i === 4 && side === -1)
@@ -337,29 +332,29 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                             : i % 3 === 0 && side === 1
                             ? "sub"
                             : "ink";
-                    const isProfile = (i + (side > 0 ? 1 : 0)) % 3 === 0;
-                    ornaments.push({
-                        kind: "eucalyptus",
+                    const profile = (i + (side > 0 ? 1 : 0)) % 3 === 0;
+                    pushEucalyptus(ornaments, {
                         ghost: cfg.ghost,
                         branch: stem,
-                        idx: jIdx,
+                        idx: clamp(
+                            idx + (side > 0 ? 0 : -2),
+                            2,
+                            stem.points.length - 1,
+                        ),
                         angleOffset: side * rand(0.68, 1.08),
                         rx: sz * rand(0.90, 1.10),
                         ry: sz *
-                            (isProfile ? rand(0.42, 0.54) : rand(0.78, 0.96)),
+                            (profile ? rand(0.42, 0.54) : rand(0.78, 0.96)),
                         stemLen: rand(5, 9) * S * eucLeafScale,
                         tint,
-                        profile: isProfile,
+                        profile,
                         t0: ts,
                         t1: ts + 0.30,
                         phase: rand(0, 6.28),
-                        push: 0,
-                        vel: 0,
                     });
                 }
             }
-            ornaments.push({
-                kind: "eucalyptus",
+            pushEucalyptus(ornaments, {
                 ghost: cfg.ghost,
                 branch: stem,
                 idx: stem.points.length - 1,
@@ -372,8 +367,6 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                 t0: stem.t1,
                 t1: stem.t1 + 0.28,
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         });
     },
@@ -387,8 +380,6 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
         const { S, branches, ornaments } = gen;
-        let visitorAnchor: BotanicalVisitorAnchor | null = null;
-        let rewardAnchor: BotanicalRewardAnchor | null = null;
         const eucOrn =
             ornaments.find((o): o is EucalyptusOrnament =>
                 o.kind === "eucalyptus" && !o.ghost && !o.profile
@@ -397,40 +388,35 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             );
         const perchBranch = eucOrn?.branch ?? fgBranches[0] ?? branches[0];
         const perchIdx = eucOrn?.idx ??
-            Math.max(1, Math.round((perchBranch.points.length - 1) * 0.65));
+            Math.max(1, branchIndex(perchBranch, 0.65));
         const ang = (perchBranch.points[perchIdx]?.angle ?? -1.4) +
             (eucOrn?.angleOffset ?? 0.7);
-        const lx = eucOrn ? eucOrn.stemLen + eucOrn.rx * 1.66 : 32 * S;
-        const ly = eucOrn && eucOrn.profile ? -eucOrn.ry * 0.18 : 0;
-        visitorAnchor = {
-            kind: "dew-or-firefly",
-            branch: perchBranch,
-            idx: perchIdx,
-            tipOffsetX: lx * Math.cos(ang) - ly * Math.sin(ang),
-            tipOffsetY: lx * Math.sin(ang) + ly * Math.cos(ang),
-            ornament: eucOrn,
-            fireflies,
-        };
+        const localTip = eucOrn
+            ? evalDewOrnamentTipLocal(eucOrn)
+            : { x: 32 * S, y: 0 };
         const mainBranch = fgBranches[0] ?? branches[0];
-        rewardAnchor = {
-            kind: "eucalyptus",
-            branch: mainBranch,
-            idx: Math.max(1, mainBranch.points.length - 1),
-            budIndices: [],
+        return {
+            visitorAnchor: {
+                kind: "dew-or-firefly",
+                branch: perchBranch,
+                idx: perchIdx,
+                tipOffsetX: localTip.x * Math.cos(ang) -
+                    localTip.y * Math.sin(ang),
+                tipOffsetY: localTip.x * Math.sin(ang) +
+                    localTip.y * Math.cos(ang),
+                ornament: eucOrn,
+                fireflies,
+            },
+            rewardAnchor: {
+                kind: "eucalyptus",
+                branch: mainBranch,
+                idx: Math.max(1, mainBranch.points.length - 1),
+                budIndices: [],
+            },
         };
-        return { visitorAnchor, rewardAnchor };
     },
 
-    drawOrnament(
-        ctx: CanvasRenderingContext2D,
-        o: BotanicalOrnament,
-        wx: number,
-        wy: number,
-        angle: number,
-        op: number,
-        pal: BotanicalPalette,
-        layerA: number,
-    ): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
         if (o.kind !== "eucalyptus") return;
         drawEucalyptusLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
     },
@@ -440,14 +426,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         ctx.ellipse(0, 0, size * 0.88, size * 0.54, 0, 0, Math.PI * 2);
     },
 
-    drawReward(
-        ctx: CanvasRenderingContext2D,
-        scene: BotanicalScene,
-        _reward: BotanicalRewardAnchor,
-        tipPt: WorldSample,
-        bloomP: number,
-        pal: BotanicalPalette,
-    ): void {
+    drawReward(ctx, scene, _reward, tipPt, bloomP, pal): void {
         const s = scene.scale;
         const rays = 14;
         const rLen = 16 * s * bloomP;

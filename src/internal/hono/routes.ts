@@ -65,138 +65,54 @@ type MiddlewareValidatorHandlerList<
     HandlerData<T, E>,
 ];
 
+interface RouteMethod<Self, E extends Env> {
+    (path: Route, handler: Handler<E>): Self;
+    <T>(
+        path: Route,
+        validator: AsyncValidatorFn<T>,
+        handler: HandlerData<T, E>,
+    ): Self;
+    <T>(
+        path: Route,
+        ...handlers: MiddlewareValidatorHandlerList<T, E>
+    ): Self;
+    (path: Route, ...handlers: MiddlewareHandlerList<E>): Self;
+}
+
 export class RouteRegistrar<E extends Env = DefaultVariables> {
+    readonly all: RouteMethod<this, E>;
+    readonly get: RouteMethod<this, E>;
+    readonly post: RouteMethod<this, E>;
+    readonly put: RouteMethod<this, E>;
+    readonly delete: RouteMethod<this, E>;
+    readonly patch: RouteMethod<this, E>;
+
     constructor(
         private readonly registrations: RouteRegistration<E>[],
         private readonly access: Access,
         private readonly isSealed: () => boolean,
-    ) {}
-
-    all(path: Route, handler: Handler<E>): this;
-    all<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    all<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    all(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    all(path: Route, ...handlers: unknown[]): this {
-        this.#add("ALL", path, handlers);
-        return this;
+    ) {
+        this.all = this.#method("ALL");
+        this.get = this.#method("GET");
+        this.post = this.#method("POST");
+        this.put = this.#method("PUT");
+        this.delete = this.#method("DELETE");
+        this.patch = this.#method("PATCH");
     }
 
-    get(path: Route, handler: Handler<E>): this;
-    get<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    get<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    get(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    get(path: Route, ...handlers: unknown[]): this {
-        this.#add("GET", path, handlers);
-        return this;
-    }
-
-    post(path: Route, handler: Handler<E>): this;
-    post<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    post<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    post(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    post(path: Route, ...handlers: unknown[]): this {
-        this.#add("POST", path, handlers);
-        return this;
-    }
-
-    put(path: Route, handler: Handler<E>): this;
-    put<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    put<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    put(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    put(path: Route, ...handlers: unknown[]): this {
-        this.#add("PUT", path, handlers);
-        return this;
-    }
-
-    delete(path: Route, handler: Handler<E>): this;
-    delete<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    delete<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    delete(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    delete(path: Route, ...handlers: unknown[]): this {
-        this.#add("DELETE", path, handlers);
-        return this;
-    }
-
-    patch(path: Route, handler: Handler<E>): this;
-    patch<T>(
-        path: Route,
-        validator: AsyncValidatorFn<T>,
-        handler: HandlerData<T, E>,
-    ): this;
-    patch<T>(
-        path: Route,
-        ...handlers: MiddlewareValidatorHandlerList<T, E>
-    ): this;
-    patch(
-        path: Route,
-        ...handlers: MiddlewareHandlerList<E>
-    ): this;
-    patch(path: Route, ...handlers: unknown[]): this {
-        this.#add("PATCH", path, handlers);
-        return this;
-    }
-
-    #add(method: Method, path: Route, handlers: readonly unknown[]): void {
-        if (this.isSealed()) {
-            throw new Error("Routes already mounted");
-        }
-
-        this.registrations.push({
-            method,
-            path,
-            handlers: wrapHandlers<E>(handlers),
-            access: this.access,
-        });
+    #method(method: Method): RouteMethod<this, E> {
+        return ((path: Route, ...handlers: unknown[]): this => {
+            if (this.isSealed()) {
+                throw new Error("Routes already mounted");
+            }
+            this.registrations.push({
+                method,
+                path,
+                handlers: wrapHandlers<E>(handlers),
+                access: this.access,
+            });
+            return this;
+        }) as RouteMethod<this, E>;
     }
 }
 

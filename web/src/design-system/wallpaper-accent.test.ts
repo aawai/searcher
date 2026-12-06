@@ -1,5 +1,17 @@
 import { assert, assertEquals } from "@std/assert";
 import {
+    cascadeTheme,
+    compositeRgb,
+    contrast,
+    declarations,
+    hex,
+    linearizeChannel,
+    parsePercentage,
+    resolveToken,
+    type Rgb,
+    type Scheme,
+} from "./test-helpers.ts";
+import {
     type AccentPalette,
     classifyMastheadBackdrop,
     deriveWallpaperAccent,
@@ -12,69 +24,25 @@ import {
     type WallpaperPixels,
 } from "./wallpaper-accent.ts";
 
-const css = await Deno.readTextFile(new URL("./tokens.css", import.meta.url));
+type Rgba = readonly [number, number, number, number];
 
-type Rgb = readonly [number, number, number];
-type Theme = "light" | "dark";
-
-function declarations(selector: string): Map<string, string> {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const blocks = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g");
-    const result = new Map<string, string>();
-    for (const block of css.matchAll(blocks)) {
-        for (
-            const declaration of block[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)
-        ) result.set(declaration[1], declaration[2].trim());
-    }
-    return result;
-}
-
-function themeTokens(theme: Theme): Map<string, string> {
-    const layers = [declarations(":root")];
-    if (theme === "dark") layers.push(declarations('[data-theme="dark"]'));
-    return new Map(layers.flatMap((layer) => [...layer]));
-}
-
-function hex(value: string): Rgb {
-    const match = value.match(/^#([0-9a-f]{6})$/i);
-    if (!match) throw new Error(`expected #RRGGBB, got ${value}`);
-    const n = parseInt(match[1], 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function luminance([r, g, b]: Rgb): number {
-    const lin = (v: number) => {
-        const s = v / 255;
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    };
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
-
-function contrast(a: Rgb, b: Rgb): number {
-    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-    return (hi + 0.05) / (lo + 0.05);
-}
-
-/** `color-mix(in srgb, accent p%, base)`, as `--accent-soft` is defined. */
-function mix(accent: Rgb, percent: number, base: Rgb): Rgb {
-    const p = percent / 100;
-    return [0, 1, 2].map((i) =>
-        accent[i] * p + base[i] * (1 - p)
-    ) as unknown as Rgb;
-}
-
-function percent(tokens: Map<string, string>, name: string): number {
-    const match = tokens.get(name)?.match(/^(\d+(?:\.\d+)?)%$/);
-    if (!match) throw new Error(`${name} must be a percentage`);
-    return Number(match[1]);
-}
+const mix = (accent: Rgb, pct: number, base: Rgb): Rgb =>
+    compositeRgb(accent, pct / 100, base);
 
 /** The same pairs `web/e2e/accent-contrast.test.ts` checks for the nine presets. */
-function contrastFailures(theme: Theme, palette: AccentPalette): string[] {
-    const tokens = themeTokens(theme);
+function contrastFailures(theme: Scheme, palette: AccentPalette): string[] {
+    const tokens = cascadeTheme({
+        label: theme,
+        scheme: theme,
+        highContrast: false,
+    });
     const surface = hex(tokens.get("--surface")!);
     const accent = hex(palette.accent);
-    const soft = mix(accent, percent(tokens, "--accent-soft-mix"), surface);
+    const soft = mix(
+        accent,
+        parsePercentage(tokens.get("--accent-soft-mix")!),
+        surface,
+    );
     // Balanced readability mask followed by the unchanged masthead veil.
     // Black is the light theme's least favourable wallpaper; dimmed white
     // is the dark theme's least favourable wallpaper.
@@ -84,29 +52,15 @@ function contrastFailures(theme: Theme, palette: AccentPalette): string[] {
     const backdrop = background.map((channel) =>
         channel * veil + (1 - veil) * (channel * 0.24 + wallpaper * 0.76)
     ) as unknown as Rgb;
+    const fg = hex(palette.foreground);
     const checks: [string, Rgb, Rgb, number][] = [
         ["masthead accent text on veil", hex(palette.masthead), backdrop, 4.5],
         ["accent text on surface", accent, surface, 4.5],
-        ["foreground on accent", hex(palette.foreground), accent, 4.5],
-        [
-            "foreground on hover",
-            hex(palette.foreground),
-            hex(palette.hover),
-            4.5,
-        ],
-        [
-            "foreground on active",
-            hex(palette.foreground),
-            hex(palette.active),
-            4.5,
-        ],
+        ["foreground on accent", fg, accent, 4.5],
+        ["foreground on hover", fg, hex(palette.hover), 4.5],
+        ["foreground on active", fg, hex(palette.active), 4.5],
         ["accent text on accent-soft", accent, soft, 4.5],
-        [
-            "focus ring on background",
-            accent,
-            hex(tokens.get("--background")!),
-            3,
-        ],
+        ["focus ring on background", accent, background, 3],
         ["focus ring on surface", accent, surface, 3],
         [
             "focus ring on soft surface",
@@ -129,22 +83,18 @@ function contrastFailures(theme: Theme, palette: AccentPalette): string[] {
  * fixed foreground 4.5:1 on the three fills.
  */
 function highContrastFailures(
-    theme: Theme,
+    theme: Scheme,
     palette: HighContrastAccent,
 ): string[] {
-    const layers = [themeTokens(theme), declarations('[data-contrast="more"]')];
-    if (theme === "dark") {
-        layers.push(declarations('[data-theme="dark"][data-contrast="more"]'));
-    }
-    const tokens = new Map(layers.flatMap((layer) => [...layer]));
+    const tokens = cascadeTheme({
+        label: `${theme}-hc`,
+        scheme: theme,
+        highContrast: true,
+    });
     const foreground = declarations(
         '[data-contrast="more"],\n[data-contrast="more"] [data-accent]',
     ).get("--accent-foreground")!.match(/^light-dark\(([^,]+), ([^)]+)\)$/)!;
-    const color = (name: string) => {
-        const value = tokens.get(name)!;
-        const reference = value.match(/^var\((--[\w-]+)\)$/);
-        return hex(reference ? tokens.get(reference[1])! : value);
-    };
+    const color = (name: string) => hex(resolveToken(tokens, name));
     const accent = hex(palette.accent);
     const checks: [string, Rgb, number][] = [
         ...[
@@ -159,7 +109,7 @@ function highContrastFailures(
             "--accent-soft",
             mix(
                 accent,
-                percent(tokens, "--accent-soft-mix"),
+                parsePercentage(tokens.get("--accent-soft-mix")!),
                 color("--surface"),
             ),
             4.5,
@@ -168,7 +118,7 @@ function highContrastFailures(
             "--accent-subtle",
             mix(
                 accent,
-                percent(tokens, "--accent-subtle-mix"),
+                parsePercentage(tokens.get("--accent-subtle-mix")!),
                 color("--surface-soft"),
             ),
             4.5,
@@ -195,13 +145,30 @@ function highContrastFailures(
     ];
 }
 
-function solid(rgb: Rgb, width = 8, height = 8): WallpaperPixels {
+function makePixels(
+    width: number,
+    height: number,
+    pixelAt: (x: number, y: number, i: number) => Rgba,
+): WallpaperPixels {
     const data = new Uint8ClampedArray(width * height * 4);
-    for (let i = 0; i < width * height; i++) {
-        data.set([...rgb, 255], i * 4);
+    for (let y = 0, i = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, i++) {
+            data.set(pixelAt(x, y, i), i * 4);
+        }
     }
     return { width, height, data };
 }
+
+const solid = (rgb: Rgb, width = 8, height = 8): WallpaperPixels =>
+    makePixels(width, height, () => [...rgb, 255]);
+
+const split = (
+    left: Rgb,
+    right: Rgb,
+    width = 16,
+    height = 8,
+): WallpaperPixels =>
+    makePixels(width, height, (x) => [...(x < width / 2 ? left : right), 255]);
 
 /** Deterministic xorshift noise so "photo" fixtures are stable across runs. */
 function noise(seed: number): () => number {
@@ -217,41 +184,16 @@ function noise(seed: number): () => number {
 /** Sky over grass: hue bands with per-pixel jitter, like a downsampled photo. */
 function landscape(width = 48, height = 32): WallpaperPixels {
     const random = noise(7);
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const sky = y < height * 0.6;
-            const base: Rgb = sky ? [110, 165, 225] : [70, 130, 55];
-            const jitter = (random() - 0.5) * 40;
-            data.set(
-                [...base.map((v) => v + jitter), 255],
-                (y * width + x) * 4,
-            );
-        }
-    }
-    return { width, height, data };
-}
-
-/** Left half `left`, right half `right`. */
-function split(left: Rgb, right: Rgb, width = 16, height = 8): WallpaperPixels {
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            data.set(
-                [...(x < width / 2 ? left : right), 255],
-                (y * width + x) * 4,
-            );
-        }
-    }
-    return { width, height, data };
+    return makePixels(width, height, (_x, y) => {
+        const base: Rgb = y < height * 0.6 ? [110, 165, 225] : [70, 130, 55];
+        const jitter = (random() - 0.5) * 40;
+        return [base[0] + jitter, base[1] + jitter, base[2] + jitter, 255];
+    });
 }
 
 /** OKLCH hue of an sRGB colour, in degrees. */
 function hueOf(value: string): number {
-    const [r, g, b] = hex(value).map((v) => {
-        const s = v / 255;
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    });
+    const [r, g, b] = hex(value).map(linearizeChannel);
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
     const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -290,11 +232,10 @@ const FIXTURES: readonly [string, WallpaperPixels][] = [
 for (const [name, pixels] of FIXTURES) {
     Deno.test(`wallpaper accent ${name}: light and dark palettes hold primary text 4.5:1 and focus ring 3:1`, () => {
         const derived = deriveWallpaperAccent(pixels);
-        const failures = [
+        assertEquals([
             ...contrastFailures("light", derived.light),
             ...contrastFailures("dark", derived.dark),
-        ];
-        assertEquals(failures, []);
+        ], []);
     });
     Deno.test(`wallpaper accent ${name}: high contrast pair holds accent text 7:1 on high contrast surfaces`, () => {
         const { highContrast } = deriveWallpaperAccent(pixels);
@@ -306,9 +247,10 @@ for (const [name, pixels] of FIXTURES) {
 }
 
 Deno.test("wallpaper accent: the same wallpaper always yields the same palette", () => {
-    const first = deriveWallpaperAccent(landscape());
-    const second = deriveWallpaperAccent(landscape());
-    assertEquals(second, first);
+    assertEquals(
+        deriveWallpaperAccent(landscape()),
+        deriveWallpaperAccent(landscape()),
+    );
 });
 
 Deno.test("wallpaper accent: the palette keeps the wallpaper's dominant hue", () => {
@@ -344,79 +286,100 @@ Deno.test("wallpaper accent: the palette keeps the wallpaper's dominant hue", ()
     }
 });
 
-Deno.test("wallpaper accent: a mostly blue sky photo yields a blue accent", () => {
-    const derived = deriveWallpaperAccent(landscape());
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#6ea5e1")) <= 20);
-});
-
-Deno.test("wallpaper accent: centre-grey frame with coloured border still picks the border hue", () => {
-    const width = 40;
-    const height = 40;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const inCenter = x >= width * 0.25 && x < width * 0.75 &&
-                y >= height * 0.25 && y < height * 0.75;
-            data.set(
-                inCenter ? [140, 140, 140, 255] : [40, 110, 210, 255],
-                (y * width + x) * 4,
-            );
-        }
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#286ed2")) <= 20);
-});
-
-Deno.test("wallpaper accent: mostly white wallpaper with small edge red accents picks red", () => {
-    const width = 50;
-    const height = 50;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            // ~4% red accent along the top-right corner; rest is pure white.
-            const isRed = x >= width - 10 && y < 10;
-            data.set(
-                isRed ? [220, 40, 40, 255] : [255, 255, 255, 255],
-                (y * width + x) * 4,
-            );
-        }
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#dc2828")) <= 20);
-});
-
-Deno.test("wallpaper accent: centre soft-weighting favours centre subject over equal-area border", () => {
-    const width = 40;
-    const height = 40;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            // Centre ~50% area (28x28 = 784px) is blue; outer ~50% (816px) is red.
-            const inCenter = x >= 6 && x < 34 && y >= 6 && y < 34;
-            data.set(
-                inCenter ? [35, 90, 215, 255] : [215, 45, 45, 255],
-                (y * width + x) * 4,
-            );
-        }
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#235ad7")) <= 20);
-});
-
-Deno.test("wallpaper accent: large muted slate-blue backdrop resists small saturated red accent", () => {
-    const width = 40;
-    const height = 40;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let i = 0; i < width * height; i++) {
+const HUE_CASES: ReadonlyArray<
+    readonly [string, () => WallpaperPixels, string]
+> = [
+    [
+        "a mostly blue sky photo yields a blue accent",
+        () => landscape(),
+        "#6ea5e1",
+    ],
+    [
+        "centre-grey frame with coloured border still picks the border hue",
+        () =>
+            makePixels(
+                40,
+                40,
+                (x, y) =>
+                    x >= 10 && x < 30 && y >= 10 && y < 30
+                        ? [140, 140, 140, 255]
+                        : [40, 110, 210, 255],
+            ),
+        "#286ed2",
+    ],
+    [
+        "mostly white wallpaper with small edge red accents picks red",
+        // ~4% red accent along the top-right corner; rest is pure white.
+        () =>
+            makePixels(
+                50,
+                50,
+                (x, y) =>
+                    x >= 40 && y < 10
+                        ? [220, 40, 40, 255]
+                        : [255, 255, 255, 255],
+            ),
+        "#dc2828",
+    ],
+    [
+        "centre soft-weighting favours centre subject over equal-area border",
+        // Centre ~50% area (28x28 = 784px) is blue; outer ~50% (816px) is red.
+        () =>
+            makePixels(
+                40,
+                40,
+                (x, y) =>
+                    x >= 6 && x < 34 && y >= 6 && y < 34
+                        ? [35, 90, 215, 255]
+                        : [215, 45, 45, 255],
+            ),
+        "#235ad7",
+    ],
+    [
+        "large muted slate-blue backdrop resists small saturated red accent",
         // 85% muted slate-blue (low chroma ~0.06), 15% saturated red noise.
-        data.set(
-            i % 20 < 3 ? [230, 30, 30, 255] : [115, 130, 155, 255],
-            i * 4,
+        () =>
+            makePixels(
+                40,
+                40,
+                (_x, _y, i) =>
+                    i % 20 < 3 ? [230, 30, 30, 255] : [115, 130, 155, 255],
+            ),
+        "#73829b",
+    ],
+    [
+        "a small saturated subject on grey still sets the hue",
+        // 10% of the frame is orange; the rest is neutral grey.
+        () =>
+            makePixels(
+                20,
+                20,
+                (_x, _y, i) =>
+                    i % 10 === 0 ? [240, 130, 20, 255] : [120, 120, 120, 255],
+            ),
+        "#f08214",
+    ],
+    [
+        "transparent pixels do not vote",
+        // A fully transparent red pixel block must not pull the hue toward red.
+        () =>
+            makePixels(
+                8,
+                8,
+                (_x, _y, i) => i < 40 ? [255, 0, 0, 0] : [30, 160, 60, 255],
+            ),
+        "#1ea03c",
+    ],
+];
+
+for (const [name, buildPixels, expectedHex] of HUE_CASES) {
+    Deno.test(`wallpaper accent: ${name}`, () => {
+        const derived = deriveWallpaperAccent(buildPixels());
+        assert(
+            hueDistance(hueOf(derived.light.accent), hueOf(expectedHex)) <= 20,
         );
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#73829b")) <= 20);
-});
+    });
+}
 
 Deno.test("wallpaper accent: black, white and grey wallpapers yield a neutral accent", () => {
     for (const rgb of [[0, 0, 0], [255, 255, 255], [128, 128, 128]] as const) {
@@ -427,46 +390,14 @@ Deno.test("wallpaper accent: black, white and grey wallpapers yield a neutral ac
     }
 });
 
-Deno.test("wallpaper accent: a small saturated subject on grey still sets the hue", () => {
-    const width = 20;
-    const height = 20;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let i = 0; i < width * height; i++) {
-        // 10% of the frame is orange; the rest is neutral grey.
-        data.set(
-            i % 10 === 0 ? [240, 130, 20, 255] : [120, 120, 120, 255],
-            i * 4,
-        );
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#f08214")) <= 20);
-});
-
-Deno.test("wallpaper accent: transparent pixels do not vote", () => {
-    const pixels = solid([30, 160, 60]);
-    const data = new Uint8ClampedArray(pixels.data);
-    // A fully transparent red pixel block must not pull the hue toward red.
-    for (let i = 0; i < 40; i++) data.set([255, 0, 0, 0], i * 4);
-    const derived = deriveWallpaperAccent({ ...pixels, data });
-    assert(hueDistance(hueOf(derived.light.accent), hueOf("#1ea03c")) <= 20);
-});
-
 Deno.test("wallpaper darkTone: records perceptual lightness and ambient glow pair", () => {
-    const bright = wallpaperDarkTone(solid([250, 250, 250]));
-    const dark = wallpaperDarkTone(solid([18, 20, 24]));
-
-    assert(bright.lightness > 0.9);
-    assert(dark.lightness < 0.25);
+    assert(wallpaperDarkTone(solid([250, 250, 250])).lightness > 0.9);
+    assert(wallpaperDarkTone(solid([18, 20, 24])).lightness < 0.25);
 });
 
 Deno.test("wallpaper darkTone: fully transparent images fall back to balanced defaults and remain deterministic", () => {
-    const empty = {
-        width: 4,
-        height: 4,
-        data: new Uint8ClampedArray(4 * 4 * 4),
-    };
-    const tone = wallpaperDarkTone(empty);
-    assertEquals(tone, {
+    const empty = { width: 4, height: 4, data: new Uint8ClampedArray(64) };
+    assertEquals(wallpaperDarkTone(empty), {
         lightness: 0.5,
         ambientPrimary: "#262d42",
         ambientSecondary: "#1b1d2e",
@@ -478,41 +409,23 @@ Deno.test("wallpaper darkTone: fully transparent images fall back to balanced de
 });
 
 Deno.test("wallpaper darkTone: dual-color wallpaper extracts distinct ambientPrimary and ambientSecondary hues", () => {
-    const width = 12;
-    const height = 8;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const i = (y * width + x) * 4;
-            const left = x < width / 2;
-            data[i] = left ? 225 : 42;
-            data[i + 1] = left ? 58 : 112;
-            data[i + 2] = left ? 82 : 228;
-            data[i + 3] = 255;
-        }
-    }
-    const tone = wallpaperDarkTone({ width, height, data });
+    const tone = wallpaperDarkTone(split([225, 58, 82], [42, 112, 228], 12, 8));
     assert(/^#[0-9a-f]{6}$/.test(tone.ambientPrimary));
     assert(/^#[0-9a-f]{6}$/.test(tone.ambientSecondary));
     assert(tone.ambientPrimary !== tone.ambientSecondary);
 });
 
 Deno.test("wallpaper accent: pale white-backdrop illustration with ~2.5% pastel rose blush extracts rose hue instead of neutral grey", () => {
-    const width = 40;
-    const height = 40;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const i = (y * width + x) * 4;
-            // ~2.5% centered subtle rose blush ([245, 212, 216], OKLCH C ≈ 0.032)
-            const inBlush = x >= 18 && x < 26 && y >= 18 && y < 23;
-            data.set(
-                inBlush ? [245, 212, 216, 255] : [252, 252, 252, 255],
-                i,
-            );
-        }
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
+    // ~2.5% centered subtle rose blush ([245, 212, 216], OKLCH C ≈ 0.032)
+    const pixels = makePixels(
+        40,
+        40,
+        (x, y) =>
+            x >= 18 && x < 26 && y >= 18 && y < 23
+                ? [245, 212, 216, 255]
+                : [252, 252, 252, 255],
+    );
+    const derived = deriveWallpaperAccent(pixels);
     assert(
         derived.seed.chroma > 0,
         `expected pastel blush to avoid neutral collapse, got seed=${
@@ -526,100 +439,66 @@ Deno.test("wallpaper accent: pale white-backdrop illustration with ~2.5% pastel 
 });
 
 Deno.test("topBand: samples top 16% lightness independently from the bottom of the frame", () => {
-    const width = 10;
-    const height = 20;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y++) {
+    const pixels = makePixels(10, 20, (_x, y) => {
         const v = y < 4 ? 248 : 16;
-        for (let x = 0; x < width; x++) {
-            data.set([v, v, v, 255], (y * width + x) * 4);
-        }
-    }
-    const derived = deriveWallpaperAccent({ width, height, data });
+        return [v, v, v, 255];
+    });
+    const derived = deriveWallpaperAccent(pixels);
     assert(derived.topBand.lightness > 0.95);
     assertEquals(derived.topBand.spread, 0);
 });
 
 Deno.test("resolveBackdropPolarity: switches ink polarity across light/dark schemes with hysteresis deadband", () => {
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "dark", lightness: null }),
-        "dark",
-    );
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "light", lightness: null }),
-        "light",
-    );
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "dark", lightness: 0.58 }),
-        "light",
-    );
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "dark", lightness: 0.57 }),
-        "dark",
-    );
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "light", lightness: 0.50 }),
-        "dark",
-    );
-    assertEquals(
-        resolveBackdropPolarity({ scheme: "light", lightness: 0.51 }),
-        "light",
-    );
+    const cases: ReadonlyArray<readonly [Scheme, number | null, Scheme]> = [
+        ["dark", null, "dark"],
+        ["light", null, "light"],
+        ["dark", 0.58, "light"],
+        ["dark", 0.57, "dark"],
+        ["light", 0.50, "dark"],
+        ["light", 0.51, "light"],
+    ];
+    for (const [scheme, lightness, expected] of cases) {
+        assertEquals(resolveBackdropPolarity({ scheme, lightness }), expected);
+    }
 });
 
 Deno.test("resolveMastheadBackdrop & classifyMastheadBackdrop: classifies polarity and clean/textured/contrast tiers", () => {
-    // Missing/unreadable band defaults safely to scheme polarity + textured.
-    assertEquals(
-        resolveMastheadBackdrop({ scheme: "light", band: null }),
-        { polarity: "light", tone: "textured" },
-    );
-    assertEquals(
-        resolveMastheadBackdrop({ scheme: "dark", band: null }),
-        { polarity: "dark", tone: "textured" },
-    );
+    const resolveCases: ReadonlyArray<
+        readonly [Scheme, [number, number] | null, Scheme, string]
+    > = [
+        // Missing/unreadable band defaults safely to scheme polarity + textured.
+        ["light", null, "light", "textured"],
+        ["dark", null, "dark", "textured"],
+        // Bright clean background in dark scheme flips polarity to light + clean (zero dark cushion).
+        ["dark", [0.90, 0.03], "light", "clean"],
+        // Dark night sky in light scheme flips polarity to dark + clean (zero white cushion).
+        ["light", [0.20, 0.05], "dark", "clean"],
+    ];
+    for (const [scheme, band, polarity, tone] of resolveCases) {
+        assertEquals(
+            resolveMastheadBackdrop({
+                scheme,
+                band: band ? { lightness: band[0], spread: band[1] } : null,
+            }),
+            { polarity, tone },
+        );
+    }
 
-    // Bright clean background in dark scheme flips polarity to light + clean (zero dark cushion).
-    assertEquals(
-        resolveMastheadBackdrop({
-            scheme: "dark",
-            band: { lightness: 0.90, spread: 0.03 },
-        }),
-        { polarity: "light", tone: "clean" },
-    );
-
-    // Dark night sky in light scheme flips polarity to dark + clean (zero white cushion).
-    assertEquals(
-        resolveMastheadBackdrop({
-            scheme: "light",
-            band: { lightness: 0.20, spread: 0.05 },
-        }),
-        { polarity: "dark", tone: "clean" },
-    );
-
-    // Mid-tone grey -> textured.
-    assertEquals(
-        classifyMastheadBackdrop({
-            scheme: "light",
-            band: { lightness: 0.65, spread: 0.04 },
-        }),
-        "textured",
-    );
-
-    // Busy high-clutter texture -> contrast.
-    assertEquals(
-        classifyMastheadBackdrop({
-            scheme: "dark",
-            band: { lightness: 0.52, spread: 0.26 },
-        }),
-        "contrast",
-    );
-    assertEquals(
-        classifyMastheadBackdrop({
-            scheme: "light",
-            band: { lightness: 0.60, spread: 0.25 },
-        }),
-        "contrast",
-    );
+    const classifyCases: ReadonlyArray<
+        readonly [Scheme, number, number, string]
+    > = [
+        // Mid-tone grey -> textured.
+        ["light", 0.65, 0.04, "textured"],
+        // Busy high-clutter texture -> contrast.
+        ["dark", 0.52, 0.26, "contrast"],
+        ["light", 0.60, 0.25, "contrast"],
+    ];
+    for (const [scheme, lightness, spread, expected] of classifyCases) {
+        assertEquals(
+            classifyMastheadBackdrop({ scheme, band: { lightness, spread } }),
+            expected,
+        );
+    }
 });
 
 Deno.test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out-of-gamut chroma", () => {
@@ -636,8 +515,7 @@ Deno.test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out
         assert(Math.abs(rg - g) <= 1, `g mismatch: ${rg} vs ${g}`);
         assert(Math.abs(rb - b) <= 1, `b mismatch: ${rb} vs ${b}`);
     }
-    const clamped = oklchToSrgb(0.65, 0.5, 145);
-    for (const ch of clamped) {
+    for (const ch of oklchToSrgb(0.65, 0.5, 145)) {
         assert(Number.isInteger(ch) && ch >= 0 && ch <= 255);
     }
 });

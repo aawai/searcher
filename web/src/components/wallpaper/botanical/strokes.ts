@@ -1,7 +1,9 @@
 import {
     clamp,
     computeBranchWorldPoints,
+    createBounds,
     easeOutCubic,
+    expandBounds,
     lerp,
 } from "./physics.ts";
 import type {
@@ -13,6 +15,61 @@ import type {
     RockStroke,
     TintRole,
 } from "./types.ts";
+
+export type GradientStop = readonly [number, string];
+
+export function fillRadialWash(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    r0: number,
+    x1: number,
+    y1: number,
+    r1: number,
+    stops: readonly GradientStop[],
+): void {
+    const grad = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
+    for (const [offset, color] of stops) {
+        grad.addColorStop(offset, color);
+    }
+    ctx.fillStyle = grad;
+    ctx.fill();
+}
+
+export function traceRibbon(
+    ctx: CanvasRenderingContext2D,
+    upper: readonly Point2D[],
+    lower: readonly Point2D[],
+    beginPath = true,
+): void {
+    if (beginPath) ctx.beginPath();
+    ctx.moveTo(upper[0].x, upper[0].y);
+    for (let i = 1; i < upper.length; i++) {
+        ctx.lineTo(upper[i].x, upper[i].y);
+    }
+    for (let i = lower.length - 1; i >= 0; i--) {
+        ctx.lineTo(lower[i].x, lower[i].y);
+    }
+    ctx.closePath();
+}
+
+export function drawLeafStem(
+    ctx: CanvasRenderingContext2D,
+    stem: number,
+    pal: BotanicalPalette,
+    alpha: number,
+    width: number,
+    curveY = 0,
+): void {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    if (curveY !== 0) ctx.quadraticCurveTo(stem * 0.5, curveY, stem, 0);
+    else ctx.lineTo(stem, 0);
+    ctx.strokeStyle = pal.stroke("ink", alpha);
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.stroke();
+}
 
 export function drawRockBase(
     ctx: CanvasRenderingContext2D,
@@ -27,16 +84,9 @@ export function drawRockBase(
     if (rp <= 0.02 || rock.points.length < 3) return;
     const pts = rock.points;
 
-    let minX = pts[0].x;
-    let maxX = pts[0].x;
-    let minY = pts[0].y;
-    let maxY = pts[0].y;
-    for (let i = 1; i < pts.length; i++) {
-        if (pts[i].x < minX) minX = pts[i].x;
-        if (pts[i].x > maxX) maxX = pts[i].x;
-        if (pts[i].y < minY) minY = pts[i].y;
-        if (pts[i].y > maxY) maxY = pts[i].y;
-    }
+    const bounds = createBounds();
+    for (const pt of pts) expandBounds(bounds, pt.x, pt.y);
+    const { minX, maxX, minY, maxY } = bounds;
 
     const traceSmoothRock = () => {
         ctx.beginPath();
@@ -62,25 +112,20 @@ export function drawRockBase(
         const focalX = lerp(minX, maxX, 0.42);
         const focalY = lerp(minY, maxY, 0.22);
         const rockR = Math.max(8, (maxX - minX) * 0.85);
-        const washGrad = ctx.createRadialGradient(
+        fillRadialWash(
+            ctx,
             focalX,
             focalY,
             Math.max(1, rockR * 0.08),
             focalX,
             lerp(minY, maxY, 0.48),
             rockR,
+            [
+                [0, pal.inkGrade("zhong", (pal.isDark ? 0.26 : 0.36) * rp)],
+                [0.55, pal.wash("sub", (pal.isDark ? 0.16 : 0.24) * rp)],
+                [1, pal.inkGrade("qing", 0)],
+            ],
         );
-        washGrad.addColorStop(
-            0,
-            pal.inkGrade("zhong", (pal.isDark ? 0.26 : 0.36) * rp),
-        );
-        washGrad.addColorStop(
-            0.55,
-            pal.wash("sub", (pal.isDark ? 0.16 : 0.24) * rp),
-        );
-        washGrad.addColorStop(1, pal.inkGrade("qing", 0));
-        ctx.fillStyle = washGrad;
-        ctx.fill();
     }
 
     // 2. 破墨内层石腹体量
@@ -163,24 +208,9 @@ export function drawRockBase(
                 });
             }
         }
-        ctx.beginPath();
-        ctx.moveTo(upper[0].x, upper[0].y);
-        for (let i = 1; i < upper.length; i++) {
-            ctx.lineTo(upper[i].x, upper[i].y);
-        }
-        for (let i = lower.length - 1; i >= 0; i--) {
-            ctx.lineTo(lower[i].x, lower[i].y);
-        }
-        ctx.closePath();
+        traceRibbon(ctx, upper, lower, true);
         if (slitUp.length >= 3) {
-            ctx.moveTo(slitUp[0].x, slitUp[0].y);
-            for (let i = 1; i < slitUp.length; i++) {
-                ctx.lineTo(slitUp[i].x, slitUp[i].y);
-            }
-            for (let i = slitLo.length - 1; i >= 0; i--) {
-                ctx.lineTo(slitLo[i].x, slitLo[i].y);
-            }
-            ctx.closePath();
+            traceRibbon(ctx, slitUp, slitLo, false);
         }
         ctx.fillStyle = pal.inkGrade("nong", (pal.isDark ? 0.38 : 0.62) * rp);
         ctx.fill("evenodd");
@@ -460,14 +490,7 @@ export function drawTaperedBranch(
                 sUp.push({ x: cx - nx * sr, y: cy - ny * sr });
                 sLo.push({ x: cx + nx * sr, y: cy + ny * sr });
             }
-            ctx.moveTo(sUp[0].x, sUp[0].y);
-            for (let i = 1; i < sUp.length; i++) {
-                ctx.lineTo(sUp[i].x, sUp[i].y);
-            }
-            for (let i = sLo.length - 1; i >= 0; i--) {
-                ctx.lineTo(sLo[i].x, sLo[i].y);
-            }
-            ctx.closePath();
+            traceRibbon(ctx, sUp, sLo, false);
         }
     }
 
@@ -495,15 +518,7 @@ export function drawTaperedBranch(
             spineL.push({ x: cx + nx * rHw, y: cy + ny * rHw });
             spineR.push({ x: cx - nx * rHw, y: cy - ny * rHw });
         }
-        ctx.beginPath();
-        ctx.moveTo(spineL[0].x, spineL[0].y);
-        for (let i = 1; i < spineL.length; i++) {
-            ctx.lineTo(spineL[i].x, spineL[i].y);
-        }
-        for (let i = spineR.length - 1; i >= 0; i--) {
-            ctx.lineTo(spineR[i].x, spineR[i].y);
-        }
-        ctx.closePath();
+        traceRibbon(ctx, spineL, spineR, true);
         ctx.fillStyle = pal.inkGrade("jiao", 0.94 * layerA);
         ctx.fill();
     }

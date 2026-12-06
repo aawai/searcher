@@ -15,9 +15,7 @@ function insertParagraphAt(
     if (!paragraphType) return false;
 
     let tr = view.state.tr;
-    if (deleteRange) {
-        tr = tr.delete(deleteRange.from, deleteRange.to);
-    }
+    if (deleteRange) tr = tr.delete(deleteRange.from, deleteRange.to);
     const insertPos = deleteRange ? tr.mapping.map(pos) : pos;
     const $insert = tr.doc.resolve(insertPos);
     if (
@@ -26,14 +24,13 @@ function insertParagraphAt(
             $insert.index(),
             paragraphType,
         )
-    ) {
-        return false;
-    }
+    ) return false;
 
     tr = tr.insert(insertPos, paragraphType.create());
-    tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-    tr = tr.scrollIntoView();
-    view.dispatch(tr);
+    view.dispatch(
+        tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)))
+            .scrollIntoView(),
+    );
     return true;
 }
 
@@ -48,9 +45,8 @@ function handleCodeBlockKeyDown(
         event.key === "Enter" ||
         event.key === "ArrowDown" ||
         event.key === "ArrowUp"
-    ) {
-        syncNativeTextSelection(view);
-    }
+    ) syncNativeTextSelection(view);
+
     const { state } = view;
     const { selection } = state;
     if (!(selection instanceof TextSelection)) return false;
@@ -59,74 +55,44 @@ function handleCodeBlockKeyDown(
     if ($from.parent.type.name !== "code_block") return false;
 
     const mod = event.ctrlKey || event.metaKey;
+    const plain = !event.shiftKey && !mod && !event.altKey;
 
-    // Mod+Enter exits a code block from anywhere inside it.
-    if (event.key === "Enter" && mod && !event.altKey) {
-        return exitCode(state, view.dispatch);
+    if (event.key === "Enter") {
+        if (mod && !event.altKey) return exitCode(state, view.dispatch);
+        if (event.shiftKey && !mod && !event.altKey) {
+            view.dispatch(state.tr.insertText("\n").scrollIntoView());
+            return true;
+        }
+        if (
+            plain && selection.empty &&
+            $from.parentOffset === $from.parent.content.size &&
+            $from.parent.textContent.endsWith("\n")
+        ) {
+            return insertParagraphAt(view, $from.after(), {
+                from: $from.pos - 1,
+                to: $from.pos,
+            });
+        }
+        return false;
     }
 
-    // Shift+Enter always inserts a literal newline inside a code block so
-    // authors can still leave blank lines at the end without exiting.
-    if (event.key === "Enter" && event.shiftKey && !mod && !event.altKey) {
-        view.dispatch(state.tr.insertText("\n").scrollIntoView());
-        return true;
-    }
-
-    // Plain Enter on a trailing empty line at the end of a code block removes
-    // that stray empty line and exits into a new paragraph below.
-    if (
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !mod &&
-        !event.altKey &&
-        selection.empty &&
-        $from.parentOffset === $from.parent.content.size &&
-        $from.parent.textContent.endsWith("\n")
-    ) {
-        return insertParagraphAt(view, $from.after(), {
-            from: $from.pos - 1,
-            to: $from.pos,
-        });
-    }
-
-    // ArrowDown on the last line of a trailing code block creates and enters a
-    // paragraph below it when no following block exists.
+    if (!plain || !selection.empty || $from.depth !== 1) return false;
     if (
         event.key === "ArrowDown" &&
-        !event.shiftKey &&
-        !mod &&
-        !event.altKey &&
-        selection.empty &&
-        $from.depth === 1 &&
         $from.index(0) === state.doc.childCount - 1 &&
         !$from.parent.textContent.slice($from.parentOffset).includes("\n")
-    ) {
-        return insertParagraphAt(view, state.doc.content.size);
-    }
+    ) return insertParagraphAt(view, state.doc.content.size);
 
-    // ArrowUp on the first line of a leading code block creates and enters a
-    // paragraph above it when no preceding block exists.
     if (
         event.key === "ArrowUp" &&
-        !event.shiftKey &&
-        !mod &&
-        !event.altKey &&
-        selection.empty &&
-        $from.depth === 1 &&
         $from.index(0) === 0 &&
         !$from.parent.textContent.slice(0, $from.parentOffset).includes("\n")
-    ) {
-        return insertParagraphAt(view, 0);
-    }
+    ) return insertParagraphAt(view, 0);
 
     return false;
 }
 
-/**
- * Lets authors reliably leave fenced code blocks in rich/continuous mode via
- * double Enter at the end, ArrowDown/ArrowUp at document edges, Mod+Enter, or
- * clicking the empty canvas below a trailing code block.
- */
+/** Lets authors leave fenced code blocks via double Enter, edge arrows, Mod+Enter, or click below. */
 export const codeBlockExitPlugin = $prose(() =>
     new Plugin({
         key: codeBlockExitKey,
@@ -134,26 +100,16 @@ export const codeBlockExitPlugin = $prose(() =>
             handleKeyDown: handleCodeBlockKeyDown,
             handleDOMEvents: {
                 mousedown(view, event) {
-                    const mouseEvent = event as MouseEvent;
-                    if (
-                        mouseEvent.button !== 0 ||
-                        mouseEvent.target !== view.dom
-                    ) {
-                        return false;
-                    }
+                    const e = event as MouseEvent;
                     const { doc } = view.state;
-                    if (doc.lastChild?.type.name !== "code_block") {
-                        return false;
-                    }
                     const lastDom = view.dom.lastElementChild;
-                    if (!lastDom) return false;
                     if (
-                        mouseEvent.clientY <=
-                            lastDom.getBoundingClientRect().bottom
-                    ) {
-                        return false;
-                    }
-                    mouseEvent.preventDefault();
+                        e.button !== 0 || e.target !== view.dom ||
+                        doc.lastChild?.type.name !== "code_block" ||
+                        !lastDom ||
+                        e.clientY <= lastDom.getBoundingClientRect().bottom
+                    ) return false;
+                    e.preventDefault();
                     const inserted = insertParagraphAt(view, doc.content.size);
                     if (inserted) view.focus();
                     return inserted;

@@ -45,16 +45,7 @@ export interface CreateWebAppInput {
     openMode?: WebAppOpenMode;
 }
 
-export interface UpdateWebAppInput {
-    name?: string;
-    url?: string;
-    groupId?: string | null;
-    iconAssetId?: string | null;
-    iconSource?: WebAppIconSource;
-    sortOrder?: number;
-    isHomeFixed?: boolean;
-    openMode?: WebAppOpenMode;
-}
+export type UpdateWebAppInput = Partial<CreateWebAppInput>;
 
 export class WebAppNotFoundError extends Error {
     constructor(message = "应用不存在") {
@@ -86,34 +77,30 @@ export function normalizeWebAppUrl(rawUrl: string): string {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         throw new Error("仅支持HTTP或HTTPS协议");
     }
-
     if (
         (parsed.protocol === "http:" && parsed.port === "80") ||
         (parsed.protocol === "https:" && parsed.port === "443")
     ) {
         parsed.port = "";
     }
-
-    if (parsed.pathname === "") {
-        parsed.pathname = "/";
-    }
-
+    if (parsed.pathname === "") parsed.pathname = "/";
     return parsed.toString();
 }
+
 async function unpinWebAppFromDock(
     db: SearchDatabase,
     userId: string,
     appId: string,
 ): Promise<void> {
-    const rows = await db
+    const [row] = await db
         .select({ dock: preferences.dock })
         .from(preferences)
         .where(eq(preferences.userId, userId))
         .limit(1)
         .all();
-    if (!rows[0] || !rows[0].dock) return;
+    if (!row?.dock) return;
     try {
-        const parsed = JSON.parse(rows[0].dock);
+        const parsed = JSON.parse(row.dock);
         if (
             parsed && Array.isArray(parsed.appIds) &&
             parsed.appIds.includes(appId)
@@ -139,20 +126,79 @@ export class BookmarksService {
 
     private toWebAppDto(row: typeof webapps.$inferSelect): WebAppDto {
         return {
-            id: row.id,
-            userId: row.userId,
-            name: row.name,
-            url: row.url,
-            groupId: row.groupId,
-            iconAssetId: row.iconAssetId,
+            ...row,
             iconSource: row.iconSource as WebAppIconSource,
-            sortOrder: row.sortOrder,
-            isHomeFixed: row.isHomeFixed,
             openMode: row.openMode as WebAppOpenMode,
-            deletedAt: row.deletedAt,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
         };
+    }
+
+    private async requireWebApp(
+        db: SearchDatabase,
+        userId: string,
+        id: string,
+        liveOnly = true,
+    ): Promise<typeof webapps.$inferSelect> {
+        const [row] = await db
+            .select()
+            .from(webapps)
+            .where(and(
+                eq(webapps.id, id),
+                eq(webapps.userId, userId),
+                liveOnly ? isNull(webapps.deletedAt) : undefined,
+            ))
+            .limit(1)
+            .all();
+        if (!row) throw new WebAppNotFoundError();
+        return row;
+    }
+
+    private async requireGroup(
+        db: SearchDatabase,
+        userId: string,
+        id: string,
+    ): Promise<typeof webappGroups.$inferSelect> {
+        const [row] = await db
+            .select()
+            .from(webappGroups)
+            .where(
+                and(eq(webappGroups.id, id), eq(webappGroups.userId, userId)),
+            )
+            .limit(1)
+            .all();
+        if (!row) throw new WebAppGroupNotFoundError();
+        return row;
+    }
+
+    private async nextWebAppSortOrder(
+        db: SearchDatabase,
+        userId: string,
+    ): Promise<number> {
+        const [row] = await db
+            .select({ maxOrder: max(webapps.sortOrder) })
+            .from(webapps)
+            .where(and(eq(webapps.userId, userId), isNull(webapps.deletedAt)))
+            .all();
+        return (row?.maxOrder ?? -1) + 1;
+    }
+
+    private async withImmediateTx<T>(
+        fn: (db: SearchDatabase) => Promise<T>,
+    ): Promise<T> {
+        return await this.store.run(async (db) => {
+            await db.run(sql`BEGIN IMMEDIATE`);
+            try {
+                const result = await fn(db);
+                await db.run(sql`COMMIT`);
+                return result;
+            } catch (error) {
+                try {
+                    await db.run(sql`ROLLBACK`);
+                } catch {
+                    // Ignore rollback error if database already rolled back
+                }
+                throw error;
+            }
+        });
     }
 
     async listWebApps(
@@ -168,23 +214,19 @@ export class BookmarksService {
                 conditions.push(isNull(webapps.deletedAt));
             }
             if (options.groupId !== undefined) {
-                if (options.groupId === null) {
-                    conditions.push(isNull(webapps.groupId));
-                } else {
-                    conditions.push(eq(webapps.groupId, options.groupId));
-                }
+                conditions.push(
+                    options.groupId === null
+                        ? isNull(webapps.groupId)
+                        : eq(webapps.groupId, options.groupId),
+                );
             }
 
             const rows = await db
                 .select()
                 .from(webapps)
                 .where(and(...conditions))
-                .orderBy(
-                    desc(webapps.sortOrder),
-                    desc(webapps.createdAt),
-                )
+                .orderBy(desc(webapps.sortOrder), desc(webapps.createdAt))
                 .all();
-
             return rows.map((r) => this.toWebAppDto(r));
         });
     }
@@ -234,26 +276,9 @@ export class BookmarksService {
     }
 
     async getWebAppById(userId: string, id: string): Promise<WebAppDto> {
-        return await this.store.run(async (db) => {
-            const rows = await db
-                .select()
-                .from(webapps)
-                .where(
-                    and(
-                        eq(webapps.id, id),
-                        eq(webapps.userId, userId),
-                        isNull(webapps.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (rows.length === 0) {
-                throw new WebAppNotFoundError();
-            }
-
-            return this.toWebAppDto(rows[0]);
-        });
+        return await this.store.run(async (db) =>
+            this.toWebAppDto(await this.requireWebApp(db, userId, id))
+        );
     }
 
     async createWebApp(
@@ -261,29 +286,25 @@ export class BookmarksService {
         input: CreateWebAppInput,
     ): Promise<WebAppDto> {
         const normalizedUrl = normalizeWebAppUrl(input.url);
-        const name = input.name.trim();
         const currentTime = this.now();
-        const id = crypto.randomUUID();
+        const row = {
+            id: crypto.randomUUID(),
+            userId,
+            name: input.name.trim(),
+            url: normalizedUrl,
+            groupId: input.groupId ?? null,
+            iconAssetId: input.iconAssetId ?? null,
+            iconSource: input.iconSource ?? "website",
+            sortOrder: input.sortOrder ?? 0,
+            isHomeFixed: input.isHomeFixed ?? false,
+            openMode: input.openMode ?? "global",
+            deletedAt: null,
+            createdAt: currentTime,
+            updatedAt: currentTime,
+        };
 
         return await this.store.run(async (db) => {
-            const row = {
-                id,
-                userId,
-                name,
-                url: normalizedUrl,
-                groupId: input.groupId ?? null,
-                iconAssetId: input.iconAssetId ?? null,
-                iconSource: input.iconSource ?? "website",
-                sortOrder: input.sortOrder ?? 0,
-                isHomeFixed: input.isHomeFixed ?? false,
-                openMode: input.openMode ?? "global",
-                deletedAt: null,
-                createdAt: currentTime,
-                updatedAt: currentTime,
-            };
-
             await db.insert(webapps).values(row).run();
-
             return this.toWebAppDto(row);
         });
     }
@@ -294,111 +315,61 @@ export class BookmarksService {
         input: UpdateWebAppInput,
     ): Promise<WebAppDto> {
         const currentTime = this.now();
-
         return await this.store.run(async (db) => {
-            const existing = await db
-                .select()
-                .from(webapps)
-                .where(
-                    and(
-                        eq(webapps.id, id),
-                        eq(webapps.userId, userId),
-                        isNull(webapps.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (existing.length === 0) {
-                throw new WebAppNotFoundError();
-            }
-
-            const current = existing[0];
-            const nextName = input.name !== undefined
-                ? input.name.trim()
-                : current.name;
-            const nextUrl = input.url !== undefined
-                ? normalizeWebAppUrl(input.url)
-                : current.url;
+            const current = await this.requireWebApp(db, userId, id);
             const nextGroupId = input.groupId !== undefined
                 ? input.groupId
                 : current.groupId;
-            const nextIconAssetId = input.iconAssetId !== undefined
-                ? input.iconAssetId
-                : current.iconAssetId;
-            const nextIconSource = input.iconSource !== undefined
-                ? input.iconSource
-                : current.iconSource;
-            let nextIsHomeFixed = input.isHomeFixed !== undefined
-                ? input.isHomeFixed
-                : current.isHomeFixed;
+
+            let nextIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
             // A released member inherits the folder's pin state: it was on the
             // home grid as part of the folder, so it stays there on its own.
             if (
                 current.groupId !== null && nextGroupId === null &&
                 input.isHomeFixed === undefined
             ) {
-                const releasedFrom = await db
+                const [releasedFrom] = await db
                     .select({ isHomeFixed: webappGroups.isHomeFixed })
                     .from(webappGroups)
                     .where(eq(webappGroups.id, current.groupId))
                     .limit(1)
                     .all();
-                nextIsHomeFixed = releasedFrom[0]?.isHomeFixed ??
-                    nextIsHomeFixed;
+                nextIsHomeFixed = releasedFrom?.isHomeFixed ?? nextIsHomeFixed;
             }
-            let nextSortOrder = input.sortOrder !== undefined
-                ? input.sortOrder
-                : current.sortOrder;
+
+            let nextSortOrder = input.sortOrder ?? current.sortOrder;
             if (
                 input.sortOrder === undefined &&
                 current.groupId !== null &&
                 input.groupId !== undefined &&
                 nextGroupId !== current.groupId
             ) {
-                const maxRow = await db
-                    .select({ maxOrder: max(webapps.sortOrder) })
-                    .from(webapps)
-                    .where(
-                        and(
-                            eq(webapps.userId, userId),
-                            isNull(webapps.deletedAt),
-                        ),
-                    )
-                    .all();
-                nextSortOrder = (maxRow[0]?.maxOrder ?? -1) + 1;
+                nextSortOrder = await this.nextWebAppSortOrder(db, userId);
             }
-            const nextOpenMode = input.openMode !== undefined
-                ? input.openMode
-                : current.openMode;
 
-            await db.update(webapps)
-                .set({
-                    name: nextName,
-                    url: nextUrl,
-                    groupId: nextGroupId,
-                    iconAssetId: nextIconAssetId,
-                    iconSource: nextIconSource,
-                    sortOrder: nextSortOrder,
-                    isHomeFixed: nextIsHomeFixed,
-                    openMode: nextOpenMode,
-                    updatedAt: currentTime,
-                })
-                .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
-                .run();
-
-            return this.toWebAppDto({
-                ...current,
-                name: nextName,
-                url: nextUrl,
+            const patch = {
+                name: input.name !== undefined
+                    ? input.name.trim()
+                    : current.name,
+                url: input.url !== undefined
+                    ? normalizeWebAppUrl(input.url)
+                    : current.url,
                 groupId: nextGroupId,
-                iconAssetId: nextIconAssetId,
-                iconSource: nextIconSource,
+                iconAssetId: input.iconAssetId !== undefined
+                    ? input.iconAssetId
+                    : current.iconAssetId,
+                iconSource: input.iconSource ?? current.iconSource,
                 sortOrder: nextSortOrder,
                 isHomeFixed: nextIsHomeFixed,
-                openMode: nextOpenMode,
+                openMode: input.openMode ?? current.openMode,
                 updatedAt: currentTime,
-            });
+            };
+
+            await db.update(webapps)
+                .set(patch)
+                .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
+                .run();
+            return this.toWebAppDto({ ...current, ...patch });
         });
     }
 
@@ -408,156 +379,89 @@ export class BookmarksService {
         iconAssetId: string,
     ): Promise<WebAppDto> {
         return await this.store.run(async (db) => {
-            const rows = await db.select().from(webapps).where(and(
-                eq(webapps.id, snapshot.id),
-                eq(webapps.userId, userId),
-                isNull(webapps.deletedAt),
-            )).limit(1).all();
-            const current = rows[0];
-            if (!current) throw new WebAppNotFoundError();
+            const current = await this.requireWebApp(db, userId, snapshot.id);
             // Compare the icon and URL after the external request, within the queue.
             if (
                 current.url !== snapshot.url ||
                 current.iconAssetId !== snapshot.iconAssetId ||
                 current.iconSource !== snapshot.iconSource
-            ) return this.toWebAppDto(current);
-            const updatedAt = this.now();
-            await db.update(webapps).set({
+            ) {
+                return this.toWebAppDto(current);
+            }
+            const patch = {
                 iconAssetId,
-                iconSource: "website",
-                updatedAt,
-            }).where(and(
-                eq(webapps.id, snapshot.id),
-                eq(webapps.userId, userId),
-            )).run();
-            return this.toWebAppDto({
-                ...current,
-                iconAssetId,
-                iconSource: "website",
-                updatedAt,
-            });
+                iconSource: "website" as const,
+                updatedAt: this.now(),
+            };
+            await db.update(webapps)
+                .set(patch)
+                .where(
+                    and(
+                        eq(webapps.id, snapshot.id),
+                        eq(webapps.userId, userId),
+                    ),
+                )
+                .run();
+            return this.toWebAppDto({ ...current, ...patch });
         });
     }
 
     async softDeleteWebApp(userId: string, id: string): Promise<void> {
-        return await this.store.run(async (db) => {
-            await db.run(sql`BEGIN IMMEDIATE`);
-            try {
-                const existing = await db
-                    .select({ id: webapps.id })
-                    .from(webapps)
-                    .where(
-                        and(
-                            eq(webapps.id, id),
-                            eq(webapps.userId, userId),
-                            isNull(webapps.deletedAt),
-                        ),
-                    )
-                    .limit(1)
-                    .all();
-
-                if (existing.length === 0) throw new WebAppNotFoundError();
-
-                const currentTime = this.now();
-                await db
-                    .update(webapps)
-                    .set({ deletedAt: currentTime })
-                    .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
-                    .run();
-                await unpinWebAppFromDock(db, userId, id);
-                await db.run(sql`COMMIT`);
-            } catch (error) {
-                try {
-                    await db.run(sql`ROLLBACK`);
-                } catch {
-                    // Ignore rollback error if database already rolled back
-                }
-                throw error;
-            }
+        await this.withImmediateTx(async (db) => {
+            await this.requireWebApp(db, userId, id);
+            await db.update(webapps)
+                .set({ deletedAt: this.now() })
+                .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
+                .run();
+            await unpinWebAppFromDock(db, userId, id);
         });
     }
 
     async restoreWebApp(userId: string, id: string): Promise<WebAppDto> {
         return await this.store.run(async (db) => {
-            const existing = await db
-                .select()
-                .from(webapps)
-                .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
-                .limit(1)
-                .all();
-
-            if (existing.length === 0) throw new WebAppNotFoundError();
-
-            await db
-                .update(webapps)
+            const current = await this.requireWebApp(db, userId, id, false);
+            await db.update(webapps)
                 .set({ deletedAt: null })
                 .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
                 .run();
-
-            return this.toWebAppDto({ ...existing[0], deletedAt: null });
+            return this.toWebAppDto({ ...current, deletedAt: null });
         });
     }
 
     async permanentDeleteWebApp(userId: string, id: string): Promise<void> {
-        return await this.store.run(async (db) => {
-            await db.run(sql`BEGIN IMMEDIATE`);
-            try {
-                const existing = await db
-                    .select({ id: webapps.id })
-                    .from(webapps)
-                    .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
-                    .limit(1)
-                    .all();
-
-                if (existing.length === 0) throw new WebAppNotFoundError();
-
-                await db
-                    .delete(webapps)
-                    .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
-                    .run();
-                await unpinWebAppFromDock(db, userId, id);
-                await db.run(sql`COMMIT`);
-            } catch (error) {
-                try {
-                    await db.run(sql`ROLLBACK`);
-                } catch {
-                    // Ignore rollback error if database already rolled back
-                }
-                throw error;
-            }
+        await this.withImmediateTx(async (db) => {
+            await this.requireWebApp(db, userId, id, false);
+            await db.delete(webapps)
+                .where(and(eq(webapps.id, id), eq(webapps.userId, userId)))
+                .run();
+            await unpinWebAppFromDock(db, userId, id);
         });
     }
 
     async listTrashWebApps(userId: string): Promise<WebAppDto[]> {
-        return await this.listWebApps(userId, { includeDeleted: true }).then((
-            list,
-        ) => list.filter((w) => w.deletedAt !== null));
+        const list = await this.listWebApps(userId, { includeDeleted: true });
+        return list.filter((w) => w.deletedAt !== null);
     }
 
     async reorderWebApps(
         userId: string,
-        items: Array<
-            { id: string; sortOrder?: number }
-        >,
+        items: Array<{ id: string; sortOrder?: number }>,
         groups: Array<{ id: string; sortOrder: number }> = [],
     ): Promise<void> {
         await this.store.run((db) =>
             db.transaction(async (tx) => {
                 const currentTime = this.now();
                 for (const item of items) {
-                    const updateFields: {
-                        sortOrder?: number;
-                        updatedAt: number;
-                    } = { updatedAt: currentTime };
-                    if (item.sortOrder !== undefined) {
-                        updateFields.sortOrder = item.sortOrder;
-                    }
-                    const updated = await tx.update(webapps).set(updateFields)
-                        .where(and(
-                            eq(webapps.id, item.id),
-                            eq(webapps.userId, userId),
-                            isNull(webapps.deletedAt),
-                        )).returning({ id: webapps.id }).all();
+                    const updated = await tx.update(webapps).set({
+                        ...(item.sortOrder !== undefined
+                            ? { sortOrder: item.sortOrder }
+                            : {}),
+                        updatedAt: currentTime,
+                    }).where(and(
+                        eq(webapps.id, item.id),
+                        eq(webapps.userId, userId),
+                        isNull(webapps.deletedAt),
+                    )).returning({ id: webapps.id }).all();
                     if (updated.length === 0) throw new WebAppNotFoundError();
                 }
                 for (const group of groups) {
@@ -579,8 +483,8 @@ export class BookmarksService {
     // --- WebApp Groups ---
 
     async listGroups(userId: string): Promise<WebAppGroupDto[]> {
-        return await this.store.run(async (db) => {
-            const rows = await db
+        return await this.store.run(async (db) =>
+            await db
                 .select()
                 .from(webappGroups)
                 .where(eq(webappGroups.userId, userId))
@@ -588,10 +492,8 @@ export class BookmarksService {
                     desc(webappGroups.sortOrder),
                     desc(webappGroups.createdAt),
                 )
-                .all();
-
-            return rows;
-        });
+                .all()
+        );
     }
 
     async createGroup(
@@ -648,44 +550,17 @@ export class BookmarksService {
         isHomeFixed?: boolean,
     ): Promise<WebAppGroupDto> {
         const currentTime = this.now();
-
         return await this.store.run(async (db) => {
-            const existing = await db
-                .select()
-                .from(webappGroups)
-                .where(
-                    and(
-                        eq(webappGroups.id, id),
-                        eq(webappGroups.userId, userId),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (existing.length === 0) throw new WebAppGroupNotFoundError();
-
-            const nextName = name !== undefined
-                ? name.trim()
-                : existing[0].name;
-            const nextSortOrder = sortOrder !== undefined
-                ? sortOrder
-                : existing[0].sortOrder;
-            const nextFolderSize = folderSize !== undefined
-                ? folderSize
-                : existing[0].folderSize;
-            const nextIsHomeFixed = isHomeFixed !== undefined
-                ? isHomeFixed
-                : existing[0].isHomeFixed;
-
-            await db
-                .update(webappGroups)
-                .set({
-                    name: nextName,
-                    sortOrder: nextSortOrder,
-                    folderSize: nextFolderSize,
-                    isHomeFixed: nextIsHomeFixed,
-                    updatedAt: currentTime,
-                })
+            const existing = await this.requireGroup(db, userId, id);
+            const patch = {
+                name: name !== undefined ? name.trim() : existing.name,
+                sortOrder: sortOrder ?? existing.sortOrder,
+                folderSize: folderSize ?? existing.folderSize,
+                isHomeFixed: isHomeFixed ?? existing.isHomeFixed,
+                updatedAt: currentTime,
+            };
+            await db.update(webappGroups)
+                .set(patch)
                 .where(
                     and(
                         eq(webappGroups.id, id),
@@ -693,75 +568,39 @@ export class BookmarksService {
                     ),
                 )
                 .run();
-
-            return {
-                ...existing[0],
-                name: nextName,
-                sortOrder: nextSortOrder,
-                folderSize: nextFolderSize,
-                isHomeFixed: nextIsHomeFixed,
-                updatedAt: currentTime,
-            };
+            return { ...existing, ...patch };
         });
     }
 
     async deleteGroup(userId: string, id: string): Promise<void> {
-        return await this.store.run(async (db) => {
-            const existing = await db
-                .select()
-                .from(webappGroups)
-                .where(
-                    and(
-                        eq(webappGroups.id, id),
-                        eq(webappGroups.userId, userId),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (existing.length === 0) throw new WebAppGroupNotFoundError();
-
-            // WebApps in this group migrate to ungrouped (groupId = null) and appended to end
-            const maxRow = await db
-                .select({ maxOrder: max(webapps.sortOrder) })
-                .from(webapps)
-                .where(
-                    and(
-                        eq(webapps.userId, userId),
-                        isNull(webapps.deletedAt),
-                    ),
-                )
-                .all();
-            let baseSortOrder = (maxRow[0]?.maxOrder ?? -1) + 1;
+        await this.store.run(async (db) => {
+            const existing = await this.requireGroup(db, userId, id);
+            let baseSortOrder = await this.nextWebAppSortOrder(db, userId);
 
             const groupApps = await db
                 .select({ id: webapps.id })
                 .from(webapps)
-                .where(
-                    and(
-                        eq(webapps.groupId, id),
-                        eq(webapps.userId, userId),
-                        isNull(webapps.deletedAt),
-                    ),
-                )
+                .where(and(
+                    eq(webapps.groupId, id),
+                    eq(webapps.userId, userId),
+                    isNull(webapps.deletedAt),
+                ))
                 .orderBy(webapps.sortOrder, webapps.createdAt)
                 .all();
 
             for (const app of groupApps) {
-                await db
-                    .update(webapps)
+                await db.update(webapps)
                     .set({
                         groupId: null,
                         sortOrder: baseSortOrder++,
-                        isHomeFixed: existing[0].isHomeFixed,
+                        isHomeFixed: existing.isHomeFixed,
                     })
                     .where(
                         and(eq(webapps.id, app.id), eq(webapps.userId, userId)),
                     )
                     .run();
             }
-            await db
-                .delete(webappGroups)
+            await db.delete(webappGroups)
                 .where(
                     and(
                         eq(webappGroups.id, id),

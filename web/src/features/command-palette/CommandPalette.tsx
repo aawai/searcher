@@ -22,8 +22,6 @@ import {
     Check,
     FileText,
     Home,
-    Image,
-    Keyboard,
     MessageSquare,
     NotebookPen,
     Search,
@@ -34,9 +32,8 @@ import {
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import { routes } from "../../app/routes.ts";
 import { useAppState } from "../../app/state.tsx";
-import { EngineIcon } from "../../components/searcher/EngineSelector.tsx";
-import { THEME_ICONS } from "../../components/searcher/theme-icons.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
+import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
 import {
     Dialog,
     DialogContent,
@@ -90,88 +87,46 @@ function resolveUsableFocusTarget(
     return false;
 }
 
-function WindowTargetIcon({ windowId }: { windowId: PaletteWindowTarget }) {
-    switch (windowId) {
-        case "home":
-            return <Home size="1em" className="icon-md" aria-hidden="true" />;
-        case "apps":
-            return (
-                <AppWindow size="1em" className="icon-md" aria-hidden="true" />
-            );
-        case "notes":
-            return (
-                <NotebookPen
-                    size="1em"
-                    className="icon-md"
-                    aria-hidden="true"
-                />
-            );
-        case "ai":
-            return (
-                <Sparkles size="1em" className="icon-md" aria-hidden="true" />
-            );
-        case "settings":
-            return (
-                <Settings size="1em" className="icon-md" aria-hidden="true" />
-            );
-        case "trash":
-            return <Trash2 size="1em" className="icon-md" aria-hidden="true" />;
-    }
-}
+const WINDOW_TARGET_ICONS = {
+    home: Home,
+    apps: AppWindow,
+    notes: NotebookPen,
+    ai: Sparkles,
+    settings: Settings,
+    trash: Trash2,
+} as const;
 
-function CommandEntryIcon({ command }: { command: SearchQuickCommand }) {
-    const { target } = command;
-    if (target.type === "engine") {
-        return <EngineIcon id={target.engine} className="icon-md" />;
-    }
-    const Icon = target.type === "mode"
-        ? Sparkles
-        : target.type === "theme"
-        ? THEME_ICONS[target.theme]
-        : target.type === "library"
-        ? NotebookPen
-        : target.type === "apps"
-        ? AppWindow
-        : command.id === "wallpaper"
-        ? Image
-        : command.id === "trash"
-        ? Trash2
-        : command.id === "shortcuts"
-        ? Keyboard
-        : Settings;
-    return <Icon size="1em" className="icon-md" aria-hidden="true" />;
-}
+const SIMPLE_PALETTE_ICONS = {
+    calculator: Calculator,
+    document: FileText,
+    conversation: MessageSquare,
+} as const;
+
+const FOOTER_HINTS: readonly [string, string][] = [
+    ["↑↓", "选择"],
+    ["↵", "执行"],
+    ["Esc", "关闭"],
+];
 
 function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
-    switch (item.kind) {
-        case "calculator":
-            return (
-                <Calculator size="1em" className="icon-md" aria-hidden="true" />
-            );
-        case "document":
-            return (
-                <FileText size="1em" className="icon-md" aria-hidden="true" />
-            );
-        case "app":
-            return (
-                <WebAppGlyph
-                    app={item.app}
-                    className="command-palette-app-icon"
-                />
-            );
-        case "conversation":
-            return (
-                <MessageSquare
-                    size="1em"
-                    className="icon-md"
-                    aria-hidden="true"
-                />
-            );
-        case "window":
-            return <WindowTargetIcon windowId={item.windowId} />;
-        case "command":
-            return <CommandEntryIcon command={item.command} />;
+    if (item.kind === "app") {
+        return (
+            <WebAppGlyph app={item.app} className="command-palette-app-icon" />
+        );
     }
+    if (item.kind === "command") {
+        return (
+            <QuickCommandIcon
+                command={item.command}
+                className="icon-md"
+                ariaHidden
+            />
+        );
+    }
+    const Icon = item.kind === "window"
+        ? WINDOW_TARGET_ICONS[item.windowId]
+        : SIMPLE_PALETTE_ICONS[item.kind];
+    return <Icon size="1em" className="icon-md" aria-hidden="true" />;
 }
 
 export function CommandPalette({ aiModels }: CommandPaletteProps) {
@@ -366,28 +321,26 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
     const executeWindowTarget = useCallback((target: PaletteWindowTarget) => {
         closePalette(false);
         if (target === "home") {
-            if (windowManager) {
-                windowManager.showDesktop();
-            } else {
-                navigate(routes.home, { viewTransition: true });
-            }
+            if (windowManager) windowManager.showDesktop();
+            else navigate(routes.home, { viewTransition: true });
             return;
         }
         if (windowManager) {
             windowManager.activate(target);
             return;
         }
-        if (target === "settings") {
-            navigate(routes.settings(), { viewTransition: true });
-        } else if (target === "ai") {
-            navigate(routes.ask, { viewTransition: true });
-        } else if (target === "trash") {
-            navigate(routes.trash, { viewTransition: true });
-        } else if (target === "notes") {
-            navigate("/?view=notes");
-        } else if (target === "apps") {
-            navigate("/?view=apps");
-        }
+        const fallback: Record<
+            Exclude<PaletteWindowTarget, "home">,
+            [string, boolean]
+        > = {
+            settings: [routes.settings(), true],
+            ai: [routes.ask, true],
+            trash: [routes.trash, true],
+            notes: ["/?view=notes", false],
+            apps: ["/?view=apps", false],
+        };
+        const [to, viewTransition] = fallback[target];
+        navigate(to, viewTransition ? { viewTransition: true } : undefined);
     }, [closePalette, navigate, windowManager]);
 
     const executeCommand = useCallback((command: SearchQuickCommand) => {
@@ -625,18 +578,12 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 
                 <div className="command-palette-footer">
                     <div className="command-palette-hints" aria-hidden="true">
-                        <span className="command-palette-hint">
-                            <kbd className="command-palette-kbd">↑↓</kbd>
-                            <span>选择</span>
-                        </span>
-                        <span className="command-palette-hint">
-                            <kbd className="command-palette-kbd">↵</kbd>
-                            <span>执行</span>
-                        </span>
-                        <span className="command-palette-hint">
-                            <kbd className="command-palette-kbd">Esc</kbd>
-                            <span>关闭</span>
-                        </span>
+                        {FOOTER_HINTS.map(([key, label]) => (
+                            <span key={key} className="command-palette-hint">
+                                <kbd className="command-palette-kbd">{key}</kbd>
+                                <span>{label}</span>
+                            </span>
+                        ))}
                     </div>
                     <span className="sr-only" role="status" aria-live="polite">
                         {copiedValue
@@ -656,115 +603,81 @@ function PaletteItemContent({
     item: CommandPaletteItem;
     copiedValue: string | null;
 }) {
-    switch (item.kind) {
-        case "calculator": {
-            const copied = copiedValue === item.result.formatted;
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-calc-value">
-                            = {item.result.formatted}
-                        </span>
-                        <span className="command-palette-option-subtitle">
-                            {item.result.expression}
-                        </span>
+    if (item.kind === "calculator") {
+        const copied = copiedValue === item.result.formatted;
+        return (
+            <>
+                <span className="command-palette-option-main">
+                    <span className="command-palette-calc-value">
+                        = {item.result.formatted}
                     </span>
-                    <span
-                        className={copied
-                            ? "command-palette-badge command-palette-badge--copied"
-                            : "command-palette-badge"}
-                    >
-                        {copied
-                            ? (
-                                <>
-                                    <Check
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />{" "}
-                                    已复制
-                                </>
-                            )
-                            : "回车复制"}
+                    <span className="command-palette-option-subtitle">
+                        {item.result.expression}
                     </span>
-                </>
-            );
-        }
-        case "document":
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-option-title">
-                            {item.document.displayTitle}
-                        </span>
-                        {item.document.snippet && (
-                            <span className="command-palette-option-subtitle">
-                                {item.document.snippet}
-                            </span>
-                        )}
+                </span>
+                <span
+                    className={copied
+                        ? "command-palette-badge command-palette-badge--copied"
+                        : "command-palette-badge"}
+                >
+                    {copied
+                        ? (
+                            <>
+                                <Check
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />{" "}
+                                已复制
+                            </>
+                        )
+                        : "回车复制"}
+                </span>
+            </>
+        );
+    }
+    const title = item.kind === "document"
+        ? item.document.displayTitle
+        : item.kind === "app"
+        ? item.app.name
+        : item.kind === "conversation"
+        ? item.conversation.title || "未命名对话"
+        : item.kind === "window"
+        ? item.label
+        : item.command.action;
+    const subtitle = item.kind === "document"
+        ? item.document.snippet
+        : item.kind === "app"
+        ? item.app.url.replace(/^https?:\/\//i, "").replace(/\/$/, "")
+        : undefined;
+    const badge = item.kind === "document"
+        ? item.document.notebookName
+        : item.kind === "app"
+        ? "应用"
+        : item.kind === "conversation"
+        ? "AI 对话"
+        : item.kind === "window"
+        ? item.statusLabel
+        : null;
+    return (
+        <>
+            <span className="command-palette-option-main">
+                <span className="command-palette-option-title">{title}</span>
+                {subtitle && (
+                    <span className="command-palette-option-subtitle">
+                        {subtitle}
                     </span>
-                    {item.document.notebookName && (
-                        <span className="command-palette-badge">
-                            {item.document.notebookName}
-                        </span>
-                    )}
-                </>
-            );
-        case "app":
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-option-title">
-                            {item.app.name}
-                        </span>
-                        <span className="command-palette-option-subtitle">
-                            {item.app.url.replace(/^https?:\/\//i, "").replace(
-                                /\/$/,
-                                "",
-                            )}
-                        </span>
-                    </span>
-                    <span className="command-palette-badge">应用</span>
-                </>
-            );
-        case "conversation":
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-option-title">
-                            {item.conversation.title || "未命名对话"}
-                        </span>
-                    </span>
-                    <span className="command-palette-badge">AI 对话</span>
-                </>
-            );
-        case "window":
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-option-title">
-                            {item.label}
-                        </span>
-                    </span>
-                    {item.statusLabel && (
-                        <span className="command-palette-badge">
-                            {item.statusLabel}
-                        </span>
-                    )}
-                </>
-            );
-        case "command":
-            return (
-                <>
-                    <span className="command-palette-option-main">
-                        <span className="command-palette-option-title">
-                            {item.command.action}
-                        </span>
-                    </span>
+                )}
+            </span>
+            {item.kind === "command"
+                ? (
                     <kbd className="command-palette-kbd">
                         {item.command.prefix}
                     </kbd>
-                </>
-            );
-    }
+                )
+                : badge && (
+                    <span className="command-palette-badge">{badge}</span>
+                )}
+        </>
+    );
 }

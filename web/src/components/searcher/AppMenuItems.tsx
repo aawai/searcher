@@ -63,6 +63,9 @@ export function AppMenuItems(
     const Label = Item === ContextMenuItem
         ? ContextMenuLabel
         : DropdownMenuLabel;
+    const DockPinIcon = dockPinned ? PinOff : Pin;
+    const HomePinIcon = app.isHomeFixed ? PinOff : Pin;
+    const ManageIcon = managing ? Check : LayoutGrid;
     return (
         <>
             <Label className="launcher-menu-title">{app.name}</Label>
@@ -75,21 +78,11 @@ export function AppMenuItems(
                 <span>打开</span>
             </Item>
             <Item onClick={() => void dock.setPinned(app.id, !dockPinned)}>
-                {dockPinned
-                    ? (
-                        <PinOff
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                    )
-                    : (
-                        <Pin
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                    )}
+                <DockPinIcon
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>{dockPinned ? "取消固定" : "固定到任务栏"}</span>
             </Item>
             {actions.onSetHomeFixed && !app.groupId &&
@@ -98,21 +91,11 @@ export function AppMenuItems(
                     onClick={() =>
                         actions.onSetHomeFixed!(app, !app.isHomeFixed)}
                 >
-                    {app.isHomeFixed
-                        ? (
-                            <PinOff
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )
-                        : (
-                            <Pin
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )}
+                    <HomePinIcon
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                     <span>
                         {app.isHomeFixed ? "取消首页固定" : "固定到首页"}
                     </span>
@@ -120,21 +103,11 @@ export function AppMenuItems(
             )}
             {actions.onToggleManaging && (
                 <Item onClick={actions.onToggleManaging}>
-                    {managing
-                        ? (
-                            <Check
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )
-                        : (
-                            <LayoutGrid
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )}
+                    <ManageIcon
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                     <span>{managing ? "完成整理" : "整理布局"}</span>
                 </Item>
             )}
@@ -178,9 +151,7 @@ export function AppMenuItems(
                     <span>移出文件夹</span>
                 </Item>
             )}
-            {groups.filter((group) => group.id !== app.groupId).map((
-                group,
-            ) => (
+            {groups.filter((group) => group.id !== app.groupId).map((group) => (
                 <Item
                     key={group.id}
                     onClick={() => actions.onMove(app, group.id)}

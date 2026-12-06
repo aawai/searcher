@@ -1,9 +1,10 @@
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
 import { avatarDisplayUrl, type UserDto } from "@shared/contracts.ts";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
-import { sessions, userAvatars, users } from "../../db/schema.ts";
+import { preferences, sessions, userAvatars, users } from "../../db/schema.ts";
+import type { SystemSettingsDto } from "../system/types.ts";
 
 export const SESSION_COOKIE_NAME = "searcher_session";
 export const SECURE_SESSION_COOKIE_NAME = "__Host-searcher_session";
@@ -207,19 +208,12 @@ export class AuthService {
     ): Promise<void> {
         const currentTokenHash = await this.hashToken(currentToken);
         await this.#store.run(async (db) => {
-            const allUserSessions = await db
-                .select({ tokenHash: sessions.tokenHash })
-                .from(sessions)
-                .where(eq(sessions.userId, userId))
-                .all();
-
-            for (const s of allUserSessions) {
-                if (s.tokenHash !== currentTokenHash) {
-                    await db.delete(sessions).where(
-                        eq(sessions.tokenHash, s.tokenHash),
-                    );
-                }
-            }
+            await db.delete(sessions).where(
+                and(
+                    eq(sessions.userId, userId),
+                    ne(sessions.tokenHash, currentTokenHash),
+                ),
+            );
         });
     }
 
@@ -319,19 +313,116 @@ export class AuthService {
         return cookie;
     }
 
+    async createUserAccount(input: {
+        username: string;
+        email?: string;
+        displayName: string;
+        password: string;
+        settings: Pick<
+            SystemSettingsDto,
+            "defaultEngine" | "defaultTheme" | "defaultSearchTarget"
+        >;
+        now?: number;
+    }): Promise<
+        | { conflict: true; reason: "用户名已存在" | "邮箱已被注册" }
+        | {
+            conflict: false;
+            user: {
+                id: string;
+                username: string;
+                email?: string;
+                displayName: string;
+                role: "user";
+                disabled: false;
+                avatarUrl: null;
+                mustChangePassword: false;
+                createdAt: number;
+            };
+        }
+    > {
+        const currentTime = input.now ?? this.#now();
+        // Hash outside DatabaseStore.run to avoid blocking the FIFO queue.
+        const passwordHash = await this.hashPassword(input.password);
+        const userId = crypto.randomUUID();
+        const normalizedEmail = input.email && input.email.length > 0
+            ? input.email
+            : null;
+
+        return await this.#store.run(async (db) => {
+            return await db.transaction(async (tx) => {
+                const existingUser = await tx
+                    .select({ id: users.id })
+                    .from(users)
+                    .where(eq(users.username, input.username))
+                    .limit(1)
+                    .all();
+                if (existingUser.length > 0) {
+                    return { conflict: true, reason: "用户名已存在" as const };
+                }
+
+                if (normalizedEmail) {
+                    const existingEmail = await tx
+                        .select({ id: users.id })
+                        .from(users)
+                        .where(eq(users.email, normalizedEmail))
+                        .limit(1)
+                        .all();
+                    if (existingEmail.length > 0) {
+                        return {
+                            conflict: true,
+                            reason: "邮箱已被注册" as const,
+                        };
+                    }
+                }
+
+                await tx.insert(users).values({
+                    id: userId,
+                    username: input.username,
+                    email: normalizedEmail,
+                    displayName: input.displayName,
+                    passwordHash,
+                    role: "user",
+                    disabled: false,
+                    mustChangePassword: false,
+                    authVersion: 1,
+                    createdAt: currentTime,
+                    updatedAt: currentTime,
+                });
+
+                await tx.insert(preferences).values({
+                    userId,
+                    defaultEngine: input.settings.defaultEngine,
+                    theme: input.settings.defaultTheme,
+                    searchTarget: input.settings.defaultSearchTarget,
+                });
+
+                return {
+                    conflict: false as const,
+                    user: {
+                        id: userId,
+                        username: input.username,
+                        email: normalizedEmail ?? undefined,
+                        displayName: input.displayName,
+                        role: "user" as const,
+                        disabled: false as const,
+                        avatarUrl: null,
+                        mustChangePassword: false as const,
+                        createdAt: currentTime,
+                    },
+                };
+            });
+        });
+    }
+
     buildClearSessionCookieHeader(
         requestOrigin?: string,
         requestHost?: string,
     ): string {
-        const isSecure = this.isSecureCookie(requestOrigin, requestHost);
-        const cookieName = isSecure
-            ? SECURE_SESSION_COOKIE_NAME
-            : SESSION_COOKIE_NAME;
-        let cookie =
-            `${cookieName}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
-        if (isSecure) {
-            cookie += "; Secure";
-        }
-        return cookie;
+        return this.buildSessionCookieHeader(
+            "",
+            0,
+            requestOrigin,
+            requestHost,
+        );
     }
 }

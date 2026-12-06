@@ -61,6 +61,50 @@ export interface LibraryActions {
 export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const { setApps, setGroups, persist, request } = deps;
 
+    function applySortOrders<T extends { id: string; sortOrder?: number }>(
+        items: T[],
+        orders: Map<string, number>,
+    ): T[] {
+        return items.map((item) =>
+            orders.has(item.id)
+                ? { ...item, sortOrder: orders.get(item.id)! }
+                : item
+        );
+    }
+
+    async function patchGroup(
+        group: LauncherGroup,
+        patch: Partial<
+            Pick<WebAppGroup, "name" | "folderSize" | "isHomeFixed">
+        >,
+        merge: (item: WebAppGroup, updated: WebAppGroup) => WebAppGroup = (
+            _item,
+            updated,
+        ) => updated,
+    ): Promise<void> {
+        deps.clearError();
+        const previous = deps.getGroups();
+        setGroups((prev) =>
+            prev.map((item) =>
+                item.id === group.id ? { ...item, ...patch } : item
+            )
+        );
+        try {
+            const updated = await request<WebAppGroup>(
+                `/api/webapp-groups/${group.id}`,
+                json("PATCH", patch),
+            );
+            setGroups((prev) =>
+                prev.map((item) =>
+                    item.id === group.id ? merge(item, updated) : item
+                )
+            );
+        } catch (cause) {
+            setGroups(previous);
+            deps.reportError(cause);
+        }
+    }
+
     async function createGroup(
         name: string,
         options: CreateGroupOptions = {},
@@ -82,9 +126,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             );
             setGroups((prev) => [...prev, group]);
             if (memberIds.length) {
-                const orders = new Map(
-                    memberIds.map((id, index) => [id, index]),
-                );
+                const orders = new Map(memberIds.map((id, i) => [id, i]));
                 setApps((prev) =>
                     prev.map((app) =>
                         orders.has(app.id)
@@ -98,58 +140,6 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
                 );
             }
         } catch (cause) {
-            deps.reportError(cause);
-        }
-    }
-
-    async function renameGroup(
-        group: LauncherGroup,
-        name: string,
-    ): Promise<void> {
-        deps.clearError();
-        const previous = deps.getGroups();
-        setGroups((prev) =>
-            prev.map((item) => item.id === group.id ? { ...item, name } : item)
-        );
-        try {
-            const updated = await request<WebAppGroup>(
-                `/api/webapp-groups/${group.id}`,
-                json("PATCH", { name }),
-            );
-            setGroups((prev) =>
-                prev.map((item) =>
-                    item.id === group.id
-                        ? { ...item, name: updated.name }
-                        : item
-                )
-            );
-        } catch (cause) {
-            setGroups(previous);
-            deps.reportError(cause);
-        }
-    }
-
-    async function changeGroupSize(
-        group: LauncherGroup,
-        folderSize: "small" | "large",
-    ): Promise<void> {
-        deps.clearError();
-        const previous = deps.getGroups();
-        setGroups((prev) =>
-            prev.map((item) =>
-                item.id === group.id ? { ...item, folderSize } : item
-            )
-        );
-        try {
-            const updated = await request<WebAppGroup>(
-                `/api/webapp-groups/${group.id}`,
-                json("PATCH", { folderSize }),
-            );
-            setGroups((prev) =>
-                prev.map((item) => item.id === group.id ? updated : item)
-            );
-        } catch (cause) {
-            setGroups(previous);
             deps.reportError(cause);
         }
     }
@@ -169,9 +159,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             (max, app) => Math.max(max, app.sortOrder ?? 0),
             -1,
         ) + 1;
-        const restored = new Map(
-            members.map((app, index) => [app.id, base + index]),
-        );
+        const restored = new Map(members.map((app, i) => [app.id, base + i]));
         setGroups((prev) => prev.filter((item) => item.id !== group.id));
         setApps((prev) =>
             prev.map((app) =>
@@ -232,32 +220,6 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         );
     }
 
-    /** Home pin state of a folder. */
-    async function setGroupHomeFixed(
-        group: LauncherGroup,
-        isHomeFixed: boolean,
-    ): Promise<void> {
-        deps.clearError();
-        const previous = deps.getGroups();
-        setGroups((prev) =>
-            prev.map((item) =>
-                item.id === group.id ? { ...item, isHomeFixed } : item
-            )
-        );
-        try {
-            const updated = await request<WebAppGroup>(
-                `/api/webapp-groups/${group.id}`,
-                json("PATCH", { isHomeFixed }),
-            );
-            setGroups((prev) =>
-                prev.map((item) => item.id === group.id ? updated : item)
-            );
-        } catch (cause) {
-            setGroups(previous);
-            deps.reportError(cause);
-        }
-    }
-
     /** Mixed root reorder: apps and folders share one sequential order. */
     async function reorderRoot(tiles: LauncherTile[]): Promise<void> {
         deps.clearError();
@@ -269,22 +231,16 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
                 groupUpdates.push({ id: tile.group.id, sortOrder });
             }
         });
-        const appOrders = new Map(appUpdates.map((u) => [u.id, u.sortOrder]));
-        const groupOrders = new Map(
-            groupUpdates.map((u) => [u.id, u.sortOrder]),
-        );
         setApps((prev) =>
-            prev.map((app) =>
-                appOrders.has(app.id)
-                    ? { ...app, sortOrder: appOrders.get(app.id)! }
-                    : app
+            applySortOrders(
+                prev,
+                new Map(appUpdates.map((u) => [u.id, u.sortOrder])),
             )
         );
         setGroups((prev) =>
-            prev.map((group) =>
-                groupOrders.has(group.id)
-                    ? { ...group, sortOrder: groupOrders.get(group.id)! }
-                    : group
+            applySortOrders(
+                prev,
+                new Map(groupUpdates.map((u) => [u.id, u.sortOrder])),
             )
         );
         await persist(
@@ -297,12 +253,10 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     async function reorderFolder(appIds: string[]): Promise<void> {
         deps.clearError();
         const updates = appIds.map((id, sortOrder) => ({ id, sortOrder }));
-        const orders = new Map(updates.map((u) => [u.id, u.sortOrder]));
         setApps((prev) =>
-            prev.map((app) =>
-                orders.has(app.id)
-                    ? { ...app, sortOrder: orders.get(app.id)! }
-                    : app
+            applySortOrders(
+                prev,
+                new Map(updates.map((u) => [u.id, u.sortOrder])),
             )
         );
         await persist("/api/webapps/reorder", json("PUT", { items: updates }));
@@ -310,12 +264,19 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
 
     return {
         createGroup,
-        renameGroup,
-        changeGroupSize,
+        renameGroup: (group, name) =>
+            patchGroup(
+                group,
+                { name },
+                (item, updated) => ({ ...item, name: updated.name }),
+            ),
+        changeGroupSize: (group, folderSize) =>
+            patchGroup(group, { folderSize }),
         deleteGroup,
         moveApp,
         setAppHomeFixed,
-        setGroupHomeFixed,
+        setGroupHomeFixed: (group, isHomeFixed) =>
+            patchGroup(group, { isHomeFixed }),
         reorderRoot,
         reorderFolder,
     };

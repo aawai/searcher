@@ -2,16 +2,46 @@
     width: min(calc(100vw - var(--space-6)), 480px);
 }
 
-.ask-save-note-dialog__form {
+.ask-save-note-dialog__form,
+.ask-save-note-dialog__field,
+.ask-save-note-dialog__recent-meta,
+.ask-save-note-dialog__state,
+.ask-save-note-dialog__success-body {
     display: flex;
     flex-direction: column;
+}
+
+.ask-save-note-dialog__label,
+.ask-save-note-dialog__hint,
+.ask-save-note-dialog__recent-snippet,
+.ask-save-note-dialog__state,
+.ask-save-note-dialog__error,
+.ask-save-note-dialog__success-doc {
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.ask-save-note-dialog__recent-title,
+.ask-save-note-dialog__recent-snippet,
+.ask-save-note-dialog__success-doc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-save-note-dialog__recent-title,
+.ask-save-note-dialog__success-title {
+    color: var(--foreground);
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+    font-weight: var(--font-label-weight);
+}
+
+.ask-save-note-dialog__form {
     gap: var(--space-3);
 }
 
-.ask-save-note-dialog__tabs {
-    width: 100%;
-}
-
+.ask-save-note-dialog__tabs,
 .ask-save-note-dialog__tabs-list {
     width: 100%;
 }
@@ -21,24 +51,18 @@
 }
 
 .ask-save-note-dialog__field {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
     padding-top: var(--space-2);
 }
 
 .ask-save-note-dialog__label {
     color: var(--foreground);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
 }
 
 .ask-save-note-dialog__hint {
     margin: 0;
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .ask-save-note-dialog__recent-wrap {
@@ -56,43 +80,22 @@
 }
 
 .ask-save-note-dialog__recent-meta {
-    display: flex;
     flex: 1;
-    flex-direction: column;
     gap: 2px;
     min-width: 0;
 }
 
-.ask-save-note-dialog__recent-title {
-    overflow: hidden;
-    color: var(--foreground);
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .ask-save-note-dialog__recent-snippet {
-    overflow: hidden;
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .ask-save-note-dialog__state {
-    display: flex;
-    flex-direction: column;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-5) var(--space-3);
     border-radius: var(--radius);
     background: var(--surface-soft);
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     text-align: center;
 }
 
@@ -102,8 +105,6 @@
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--danger) 10%, transparent);
     color: var(--danger);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .ask-save-note-dialog__success {
@@ -122,26 +123,15 @@
 }
 
 .ask-save-note-dialog__success-body {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
 }
 
 .ask-save-note-dialog__success-title {
     margin: 0;
-    color: var(--foreground);
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
 }
 
 .ask-save-note-dialog__success-doc {
     margin: 0;
-    overflow: hidden;
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }

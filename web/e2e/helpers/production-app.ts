@@ -1,8 +1,18 @@
-import { Page } from "playwright";
+import { assert } from "@std/assert";
+import type {
+    Browser,
+    BrowserContext,
+    BrowserContextOptions,
+    LaunchOptions,
+    Page,
+} from "playwright";
 import { createApp } from "../../../src/app.ts";
 import { DatabaseStore, openDatabase } from "../../../src/db/database.ts";
 import { migrateDatabase } from "../../../src/db/migrate.ts";
-import { AuthService } from "../../../src/features/auth/service.ts";
+import {
+    AuthService,
+    SESSION_COOKIE_NAME,
+} from "../../../src/features/auth/service.ts";
 import { SystemSettingsStore } from "../../../src/features/system/settings-store.ts";
 import { WallpaperService } from "../../../src/features/wallpaper/service.ts";
 import { WebAppIconService } from "../../../src/features/webapp-icons/service.ts";
@@ -13,10 +23,19 @@ import {
     aiModels,
     aiProviders,
 } from "../../../src/db/ai-schema.ts";
+import { launchBrowser, type StorageState } from "./browser.ts";
 
-export interface ProductionAppInstance {
+export interface ProductionAppOptions {
+    frontendPath?: string;
+    tempPrefix?: string;
+    wallpaperHistoryLimit?: number;
+}
+
+export interface ProductionAppInstance extends AsyncDisposable {
     readonly origin: string;
     readonly store: DatabaseStore;
+    readonly auth: AuthService;
+    readonly settings: SystemSettingsStore;
     readonly tempDir: string;
     readonly close: () => Promise<void>;
     seedAskFixtureUser(params?: {
@@ -73,9 +92,11 @@ export function computeWorkbenchWidth(viewportWidth: number): number {
 
 /** `frontendPath` serves another build directory, e.g. a simulated deploy. */
 export async function startProductionApp(
-    options: { frontendPath?: string } = {},
+    options: ProductionAppOptions = {},
 ): Promise<ProductionAppInstance> {
-    const tempDir = await Deno.makeTempDir({ prefix: "searcher_prod_app_" });
+    const tempDir = await Deno.makeTempDir({
+        prefix: options.tempPrefix ?? "searcher_prod_app_",
+    });
     const store = openDatabase(":memory:");
     await migrateDatabase(store);
 
@@ -88,24 +109,38 @@ export async function startProductionApp(
     // A fixture is ready only once AuthService's background initialization ends.
     // Otherwise an immediately closed fixture leaves PBKDF2 ops in flight.
     await auth.getDummyHash();
+    const settings = new SystemSettingsStore(":memory:");
+    const wallpaper = options.wallpaperHistoryLimit === undefined
+        ? new WallpaperService(`${tempDir}/wallpapers`)
+        : new WallpaperService(
+            `${tempDir}/wallpapers`,
+            options.wallpaperHistoryLimit,
+            Date.now,
+            store,
+        );
     const app = createApp({
         store,
         auth,
         origin,
-        settings: new SystemSettingsStore(":memory:"),
-        wallpaper: new WallpaperService(`${tempDir}/wallpapers`),
+        settings,
+        wallpaper,
         icons: new WebAppIconService(`${tempDir}/icons`),
     }, { frontendPath: options.frontendPath });
+
+    const close = async () => {
+        await server.shutdown();
+        await store.close();
+        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+    };
 
     return {
         origin,
         store,
+        auth,
+        settings,
         tempDir,
-        async close() {
-            await server.shutdown();
-            await store.close();
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        },
+        close,
+        [Symbol.asyncDispose]: close,
         async seedAskFixtureUser(params = {}) {
             const username = params.username ?? "stability_tester";
             const password = params.password ?? "Stability-pass-120!";
@@ -225,16 +260,229 @@ export async function loginAndVisit(
     await page.locator('form button[type="submit"]').click();
     await page.waitForURL(origin + "/");
     await page.locator("main.home").waitFor({ state: "visible" });
-
-    if (path !== "/") {
-        await page.goto(origin + path);
-    }
+    if (path !== "/") await page.goto(origin + path);
 }
 
-export async function openSeededAskConversation(page: Page) {
-    await page.locator(".ask-workspace-layout").waitFor({ state: "visible" });
-    const historyBtn = page.locator(".ask-sidebar__item-title").first();
-    await historyBtn.waitFor({ state: "visible" });
-    await historyBtn.click();
-    await page.locator(".ask-assistant-body").waitFor({ state: "visible" });
+export interface RegisterUserOptions {
+    username: string;
+    password?: string;
+    displayName?: string;
+    showHomeApps?: boolean;
+    theme?: "light" | "dark" | "system";
+    waitForSelector?: string;
+}
+
+/** Registers a fresh account through `/register`, leaving the page on `/`. */
+export async function registerUser(
+    page: Page,
+    origin: string,
+    options: RegisterUserOptions,
+): Promise<{ username: string; password: string; displayName: string }> {
+    const password = options.password ?? "Searcher-e2e-2026!";
+    const displayName = options.displayName ?? options.username;
+    await page.goto(origin + "/register");
+    await page.locator("#auth-username").fill(options.username);
+    await page.locator("#auth-display-name").fill(displayName);
+    await page.locator("#auth-password").fill(password);
+    await page.locator('form button[type="submit"]').click();
+    await page.waitForURL(origin + "/");
+    await page.locator(options.waitForSelector ?? "main.home").first().waitFor({
+        state: "visible",
+    });
+    const prefs: Record<string, unknown> = {};
+    if (options.showHomeApps !== undefined) {
+        prefs.showHomeApps = options.showHomeApps;
+    }
+    if (options.theme !== undefined) prefs.theme = options.theme;
+    if (Object.keys(prefs).length > 0) {
+        await apiRequest(page, "/api/preferences", "PATCH", prefs);
+    }
+    return { username: options.username, password, displayName };
+}
+
+/** Browser-side JSON fetch returning `{ status, ok, data }` without throwing. */
+export async function apiJson<T = unknown>(
+    page: Page,
+    path: string,
+    method = "GET",
+    body?: unknown,
+): Promise<{ status: number; ok: boolean; data: T }> {
+    return await page.evaluate(
+        async ({ path, method, body }) => {
+            const response = await fetch(path, {
+                method,
+                headers: body === undefined
+                    ? undefined
+                    : { "Content-Type": "application/json" },
+                body: body === undefined ? undefined : JSON.stringify(body),
+            });
+            const text = await response.text();
+            let parsed: unknown = text;
+            try {
+                parsed = JSON.parse(text);
+            } catch { /* keep raw text for error reporting */ }
+            return {
+                status: response.status,
+                ok: response.ok,
+                data: (parsed && typeof parsed === "object" && "data" in parsed)
+                    ? (parsed as { data: unknown }).data
+                    : parsed,
+            };
+        },
+        { path, method, body },
+    ) as { status: number; ok: boolean; data: T };
+}
+
+/** Browser-side JSON fetch returning `envelope.data`; throws on non-2xx. */
+export async function apiRequest<T>(
+    page: Page,
+    path: string,
+    method = "GET",
+    body?: unknown,
+): Promise<T> {
+    const res = await apiJson<T>(page, path, method, body);
+    if (!res.ok) {
+        throw new Error(
+            `${method} ${path} ${res.status}: ${JSON.stringify(res.data)}`,
+        );
+    }
+    return res.data;
+}
+
+/** Creates a web app through `context.request.post` or `page.request.post`. */
+export async function createWebApp(
+    target: BrowserContext | Page,
+    origin: string,
+    data: {
+        name: string;
+        url: string;
+        isHomeFixed?: boolean;
+        openMode?: string;
+        groupId?: string | null;
+    },
+): Promise<{ id: string; name: string }> {
+    const response = await target.request.post(`${origin}/api/webapps`, {
+        headers: { Origin: origin },
+        data: {
+            openMode: "new_tab",
+            isHomeFixed: false,
+            ...data,
+        },
+    });
+    assert(response.ok(), await response.text());
+    return (await response.json()).data as { id: string; name: string };
+}
+
+/** Mints a session cookie for `user` directly on `context`. */
+export async function authenticateContext(
+    context: BrowserContext,
+    app: ProductionAppInstance,
+    user: { id: string; authVersion?: number },
+): Promise<string> {
+    const { token } = await app.auth.createSession(
+        user.id,
+        user.authVersion ?? 1,
+    );
+    await context.addCookies([{
+        name: SESSION_COOKIE_NAME,
+        value: token,
+        domain: "127.0.0.1",
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+    }]);
+    return token;
+}
+
+export interface E2eHarness extends AsyncDisposable {
+    readonly app: ProductionAppInstance;
+    readonly browser: Browser;
+    readonly origin: string;
+    readonly cleanup: AsyncDisposableStack;
+    newContext(options?: BrowserContextOptions): Promise<BrowserContext>;
+    newPage(
+        options?: BrowserContextOptions,
+    ): Promise<{ context: BrowserContext; page: Page }>;
+    withPage<T>(
+        options: BrowserContextOptions,
+        fn: (page: Page, context: BrowserContext) => Promise<T>,
+    ): Promise<T>;
+    sessionOf(
+        user: { username: string; password: string },
+    ): Promise<StorageState>;
+    close(): Promise<void>;
+}
+
+/**
+ * Starts a production app and Chromium browser backed by an
+ * `AsyncDisposableStack`, with helpers for tracked or scoped pages and
+ * cached login `storageState`.
+ */
+export async function openE2eHarness(
+    options: {
+        app?: ProductionAppOptions;
+        browser?: LaunchOptions;
+    } = {},
+): Promise<E2eHarness> {
+    const cleanup = new AsyncDisposableStack();
+    const app = await startProductionApp(options.app);
+    cleanup.defer(() => app.close());
+    const browser = await launchBrowser(options.browser);
+    cleanup.defer(() => browser.close());
+    const sessions = new Map<string, StorageState>();
+
+    const newContext = async (
+        contextOptions?: BrowserContextOptions,
+    ): Promise<BrowserContext> => {
+        const context = await browser.newContext(contextOptions);
+        cleanup.defer(() => context.close());
+        return context;
+    };
+
+    const newPage = async (contextOptions?: BrowserContextOptions) => {
+        const context = await newContext(contextOptions);
+        const page = await context.newPage();
+        return { context, page };
+    };
+
+    const withPage = async <T>(
+        contextOptions: BrowserContextOptions,
+        fn: (page: Page, context: BrowserContext) => Promise<T>,
+    ): Promise<T> => {
+        const context = await browser.newContext(contextOptions);
+        try {
+            const page = await context.newPage();
+            return await fn(page, context);
+        } finally {
+            await context.close();
+        }
+    };
+
+    const sessionOf = async (
+        user: { username: string; password: string },
+    ): Promise<StorageState> => {
+        const known = sessions.get(user.username);
+        if (known) return known;
+        return await withPage({}, async (page, context) => {
+            await loginAndVisit(page, app.origin, "/", user);
+            const state = await context.storageState();
+            sessions.set(user.username, state);
+            return state;
+        });
+    };
+
+    const close = () => cleanup.disposeAsync();
+
+    return {
+        app,
+        browser,
+        origin: app.origin,
+        cleanup,
+        newContext,
+        newPage,
+        withPage,
+        sessionOf,
+        close,
+        [Symbol.asyncDispose]: close,
+    };
 }

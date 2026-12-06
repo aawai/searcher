@@ -31,6 +31,7 @@ import {
 import {
     BOTANICAL_RESONANCE_EVENT,
     type BotanicalResonanceDetail,
+    type BotanicalResonanceKind,
 } from "./botanical-resonance.ts";
 
 export interface BotanicalSceneCanvasProps {
@@ -78,17 +79,22 @@ function writePlayedKey(key: string): void {
 function readDockInsets(embedded: boolean): BotanicalDockInsets | undefined {
     if (embedded) return undefined;
     const style = getComputedStyle(document.documentElement);
+    const num = (prop: string) =>
+        Number.parseFloat(style.getPropertyValue(prop)) || 0;
     return {
-        top: Number.parseFloat(style.getPropertyValue("--dock-inset-top")) || 0,
-        right:
-            Number.parseFloat(style.getPropertyValue("--dock-inset-right")) ||
-            0,
-        bottom:
-            Number.parseFloat(style.getPropertyValue("--dock-inset-bottom")) ||
-            0,
-        left: Number.parseFloat(style.getPropertyValue("--dock-inset-left")) ||
-            0,
+        top: num("--dock-inset-top"),
+        right: num("--dock-inset-right"),
+        bottom: num("--dock-inset-bottom"),
+        left: num("--dock-inset-left"),
     };
+}
+
+function insetsChanged(
+    a: BotanicalDockInsets | undefined,
+    b: BotanicalDockInsets | undefined,
+): boolean {
+    return a?.top !== b?.top || a?.right !== b?.right ||
+        a?.bottom !== b?.bottom || a?.left !== b?.left;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -138,17 +144,15 @@ function readThemePalette(
         delete canvas.dataset.inkPolarity;
     }
     const computedRoot = getComputedStyle(root);
-    const computedCanvasColor = getComputedStyle(canvas).color;
-    const accent = computedCanvasColor ||
+    const accent = getComputedStyle(canvas).color ||
         computedRoot.getPropertyValue("--accent");
-    const foreground = computedRoot.getPropertyValue("--foreground");
     return {
         hidden: forcedColors || highContrast,
         inkPolarity,
         palette: buildBotanicalPalette(
             adaptation.isDark,
             accent,
-            foreground,
+            computedRoot.getPropertyValue("--foreground"),
             overPhoto,
             localHour,
             species,
@@ -172,19 +176,23 @@ export default function BotanicalSceneCanvas({
     testId,
 }: BotanicalSceneCanvasProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const overPhotoRef = useRef(overPhoto);
-    overPhotoRef.current = overPhoto;
-    const backdropPolarityRef = useRef(backdropPolarity);
-    backdropPolarityRef.current = backdropPolarity;
-    const backdropBandsRef = useRef(backdropBands);
-    backdropBandsRef.current = backdropBands;
-    const schemeRef = useRef(scheme);
-    schemeRef.current = scheme;
-    const dormantRef = useRef(dormant);
+    const propsRef = useRef({
+        overPhoto,
+        backdropPolarity,
+        backdropBands,
+        scheme,
+        dormant,
+        sceneSide,
+    });
+    propsRef.current = {
+        overPhoto,
+        backdropPolarity,
+        backdropBands,
+        scheme,
+        dormant,
+        sceneSide,
+    };
     const prevDormantRef = useRef(dormant);
-    dormantRef.current = dormant;
-    const sceneSideRef = useRef(sceneSide);
-    sceneSideRef.current = sceneSide;
     const refreshThemeRef = useRef<(() => void) | null>(null);
     const onDormantChangeRef = useRef<((isDormant: boolean) => void) | null>(
         null,
@@ -203,9 +211,8 @@ export default function BotanicalSceneCanvas({
 
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
+        const ctx = canvas?.getContext("2d");
+        if (!canvas || !ctx) return;
 
         const reducedMotionQuery = globalThis.matchMedia(
             "(prefers-reduced-motion: reduce)",
@@ -226,7 +233,7 @@ export default function BotanicalSceneCanvas({
         const syncEffectiveSide = (): "left" | "right" => {
             const side = resolveEffectiveSceneSide(
                 embedded,
-                sceneSideRef.current,
+                propsRef.current.sceneSide,
                 document.documentElement.dataset.mastheadSide,
             );
             canvas.dataset.sceneSide = side;
@@ -234,6 +241,22 @@ export default function BotanicalSceneCanvas({
                 canvas.parentElement.dataset.sceneSide = side;
             }
             return side;
+        };
+
+        const loadPalette = (side: "left" | "right", hour: number) => {
+            const cur = propsRef.current;
+            return readThemePalette(
+                canvas,
+                cur.overPhoto,
+                side,
+                concreteSpecies,
+                hour,
+                {
+                    backdropPolarity: cur.backdropPolarity,
+                    backdropBands: cur.backdropBands,
+                    scheme: cur.scheme,
+                },
+            );
         };
 
         let cancelled = false;
@@ -244,18 +267,7 @@ export default function BotanicalSceneCanvas({
         let viewport = resolveBotanicalViewport(0, 0, embedded);
         let scene: BotanicalScene | null = null;
         let effectiveSide = syncEffectiveSide();
-        let paletteState = readThemePalette(
-            canvas,
-            overPhotoRef.current,
-            effectiveSide,
-            concreteSpecies,
-            localHour,
-            {
-                backdropPolarity: backdropPolarityRef.current,
-                backdropBands: backdropBandsRef.current,
-                scheme: schemeRef.current,
-            },
-        );
+        let paletteState = loadPalette(effectiveSide, localHour);
         let reducedMotion = reducedMotionQuery.matches;
         let pageHidden = document.hidden;
         let searchFocused = !embedded &&
@@ -285,6 +297,23 @@ export default function BotanicalSceneCanvas({
             vy: 0,
             lastT: 0,
             lastRustleSpawn: 0,
+        };
+
+        const canAnimate = () =>
+            !embedded && !reducedMotion && !pageHidden &&
+            !paletteState.hidden && !propsRef.current.dormant;
+
+        const fireResonance = (kind: BotanicalResonanceKind) => {
+            triggerBotanicalResonance(
+                runtime,
+                kind,
+                performance.now() / 1000,
+                scene,
+                drifters,
+                windCalm,
+                frameSeq,
+                { isDark: paletteState.palette.isDark },
+            );
         };
 
         const cancelLoop = () => {
@@ -318,10 +347,15 @@ export default function BotanicalSceneCanvas({
             windCalm += (targetCalm - windCalm) * Math.min(1, dt * 4.5);
 
             const staticMode = embedded || reducedMotion;
-            const rawProgress = staticMode || dormantRef.current ? 1 : Math.max(
-                0,
-                Math.min(1, (timeSec - growthStartSec) / GROWTH_DURATION_SEC),
-            );
+            const rawProgress = staticMode || propsRef.current.dormant
+                ? 1
+                : Math.max(
+                    0,
+                    Math.min(
+                        1,
+                        (timeSec - growthStartSec) / GROWTH_DURATION_SEC,
+                    ),
+                );
 
             lastDriftSpawn = renderBotanicalFrame({
                 ctx,
@@ -350,7 +384,7 @@ export default function BotanicalSceneCanvas({
                 canvas.dataset.motionState = "static";
                 return;
             }
-            if (dormantRef.current) {
+            if (propsRef.current.dormant) {
                 canvas.dataset.motionState = "idle";
                 prevFrameSec = 0;
                 return;
@@ -376,17 +410,10 @@ export default function BotanicalSceneCanvas({
                     timeSec,
                     scene,
                 );
-                if (wakeTimerId !== null) {
-                    globalThis.clearTimeout(wakeTimerId);
-                }
+                if (wakeTimerId !== null) globalThis.clearTimeout(wakeTimerId);
                 wakeTimerId = globalThis.setTimeout(() => {
                     wakeTimerId = null;
-                    if (
-                        !pageHidden && !staticMode && !paletteState.hidden &&
-                        !dormantRef.current
-                    ) {
-                        scheduleRender();
-                    }
+                    if (canAnimate()) scheduleRender();
                 }, delayMs);
             }
         };
@@ -410,14 +437,10 @@ export default function BotanicalSceneCanvas({
             const nextDpr = Math.min(globalThis.devicePixelRatio || 1, 2);
             const nextInsets = readDockInsets(embedded);
             const nextSide = syncEffectiveSide();
-            const insetsChanged = nextInsets?.top !== dockInsets?.top ||
-                nextInsets?.right !== dockInsets?.right ||
-                nextInsets?.bottom !== dockInsets?.bottom ||
-                nextInsets?.left !== dockInsets?.left;
-            const sideChanged = nextSide !== effectiveSide;
             if (
                 scene && nextW === width && nextH === height &&
-                nextDpr === dpr && !insetsChanged && !sideChanged
+                nextDpr === dpr && !insetsChanged(nextInsets, dockInsets) &&
+                nextSide === effectiveSide
             ) {
                 return;
             }
@@ -429,14 +452,8 @@ export default function BotanicalSceneCanvas({
             viewport = resolveBotanicalViewport(width, height, embedded);
             canvas.width = Math.round(width * dpr);
             canvas.height = Math.round(height * dpr);
-            ctx.setTransform(
-                dpr * viewport.renderScale,
-                0,
-                0,
-                dpr * viewport.renderScale,
-                0,
-                0,
-            );
+            const scale = dpr * viewport.renderScale;
+            ctx.setTransform(scale, 0, 0, scale, 0, 0);
             scene = generateBotanicalScene(
                 speciesModule,
                 viewport.sceneWidth,
@@ -448,45 +465,22 @@ export default function BotanicalSceneCanvas({
             );
             drifters.length = 0;
             invalidateBotanicalCache(renderCache);
-            paletteState = readThemePalette(
-                canvas,
-                overPhotoRef.current,
-                effectiveSide,
-                concreteSpecies,
-                new Date().getHours(),
-                {
-                    backdropPolarity: backdropPolarityRef.current,
-                    backdropBands: backdropBandsRef.current,
-                    scheme: schemeRef.current,
-                },
-            );
+            paletteState = loadPalette(effectiveSide, new Date().getHours());
             scheduleRender();
         };
 
         const refreshTheme = () => {
             const nextSide = syncEffectiveSide();
             const nextInsets = readDockInsets(embedded);
-            const insetsChanged = nextInsets?.top !== dockInsets?.top ||
-                nextInsets?.right !== dockInsets?.right ||
-                nextInsets?.bottom !== dockInsets?.bottom ||
-                nextInsets?.left !== dockInsets?.left;
-            if (nextSide !== effectiveSide || insetsChanged) {
+            if (
+                nextSide !== effectiveSide ||
+                insetsChanged(nextInsets, dockInsets)
+            ) {
                 measureAndRebuild();
                 return;
             }
             invalidateBotanicalCache(renderCache);
-            paletteState = readThemePalette(
-                canvas,
-                overPhotoRef.current,
-                effectiveSide,
-                concreteSpecies,
-                new Date().getHours(),
-                {
-                    backdropPolarity: backdropPolarityRef.current,
-                    backdropBands: backdropBandsRef.current,
-                    scheme: schemeRef.current,
-                },
-            );
+            paletteState = loadPalette(effectiveSide, new Date().getHours());
             if (paletteState.hidden) {
                 cancelLoop();
                 ctx.clearRect(0, 0, viewport.sceneWidth, viewport.sceneHeight);
@@ -500,10 +494,7 @@ export default function BotanicalSceneCanvas({
             if (isDormant) {
                 cancelLoop();
                 renderFrame(performance.now());
-            } else if (
-                !embedded && !reducedMotion && !pageHidden &&
-                !paletteState.hidden
-            ) {
+            } else if (canAnimate()) {
                 runtime.breezeImpulseStartSec = performance.now() / 1000;
                 runtime.breezeImpulseStrength = 0.52;
                 scheduleRender();
@@ -513,33 +504,13 @@ export default function BotanicalSceneCanvas({
         const onThemeSync = () => {
             effectiveSide = syncEffectiveSide();
             invalidateBotanicalCache(renderCache);
-            paletteState = readThemePalette(
-                canvas,
-                overPhotoRef.current,
-                effectiveSide,
-                concreteSpecies,
-                new Date().getHours(),
-                {
-                    backdropPolarity: backdropPolarityRef.current,
-                    backdropBands: backdropBandsRef.current,
-                    scheme: schemeRef.current,
-                },
-            );
+            paletteState = loadPalette(effectiveSide, new Date().getHours());
             cancelLoop();
             if (paletteState.hidden) {
                 ctx.clearRect(0, 0, viewport.sceneWidth, viewport.sceneHeight);
             } else {
-                if (!embedded && !reducedMotion && !dormantRef.current) {
-                    triggerBotanicalResonance(
-                        runtime,
-                        "theme-ripple",
-                        performance.now() / 1000,
-                        scene,
-                        drifters,
-                        windCalm,
-                        frameSeq,
-                        { isDark: paletteState.palette.isDark },
-                    );
+                if (!embedded && !reducedMotion && !propsRef.current.dormant) {
+                    fireResonance("theme-ripple");
                 }
                 renderFrame(performance.now());
             }
@@ -548,56 +519,16 @@ export default function BotanicalSceneCanvas({
         const onResonance = (e: Event) => {
             if (
                 embedded || reducedMotion || paletteState.hidden ||
-                dormantRef.current
+                propsRef.current.dormant
             ) return;
             const detail = (e as CustomEvent<BotanicalResonanceDetail>).detail;
             if (!detail?.kind) return;
-            triggerBotanicalResonance(
-                runtime,
-                detail.kind,
-                performance.now() / 1000,
-                scene,
-                drifters,
-                windCalm,
-                frameSeq,
-                { isDark: paletteState.palette.isDark },
-            );
-            if (!pageHidden && rafId === null) {
-                scheduleRender();
-            }
+            fireResonance(detail.kind);
+            if (!pageHidden && rafId === null) scheduleRender();
         };
 
-        const onReducedMotionChange = (e: MediaQueryListEvent) => {
-            reducedMotion = e.matches;
-            drifters.length = 0;
-            scheduleRender();
-        };
-
-        const onForcedColorsChange = () => {
-            refreshTheme();
-        };
-
-        const onVisibilityChange = () => {
-            pageHidden = document.hidden;
-            if (pageHidden) {
-                cancelLoop();
-            } else if (
-                !embedded && !reducedMotion && !paletteState.hidden &&
-                !dormantRef.current
-            ) {
-                scheduleRender();
-            }
-        };
-
-        const onFocusIn = (e: FocusEvent) => {
-            if (isEditableElement(e.target)) searchFocused = true;
-        };
-
-        const onFocusOut = () => {
-            searchFocused = isEditableElement(document.activeElement);
-        };
-
-        const onPointerMove = (e: PointerEvent) => {
+        const onPointerMove = (e: Event) => {
+            if (!(e instanceof PointerEvent)) return;
             const now = performance.now();
             const dt = Math.max(8, now - pointer.lastT) / 1000;
             if (pointer.lastT > 0) {
@@ -618,18 +549,21 @@ export default function BotanicalSceneCanvas({
                 : (effectiveSide === "left"
                     ? e.clientX < width * 0.52
                     : e.clientX > width * 0.48);
-            if (
-                inBotanicalZone &&
-                !reducedMotion &&
-                !pageHidden &&
-                !paletteState.hidden &&
-                !dormantRef.current
-            ) {
+            if (inBotanicalZone && canAnimate()) {
                 runtime.lastInteractionSec = now / 1000;
-                if (rafId === null) {
-                    scheduleRender();
-                }
+                if (rafId === null) scheduleRender();
             }
+        };
+
+        const cleanups: Array<() => void> = [];
+        const listen = (
+            target: EventTarget,
+            type: string,
+            handler: EventListener,
+            opts?: AddEventListenerOptions,
+        ) => {
+            target.addEventListener(type, handler, opts);
+            cleanups.push(() => target.removeEventListener(type, handler));
         };
 
         const themeObserver = new MutationObserver(refreshTheme);
@@ -644,36 +578,41 @@ export default function BotanicalSceneCanvas({
                 "style",
             ],
         });
+        cleanups.push(() => themeObserver.disconnect());
 
-        let resizeObserver: ResizeObserver | null = null;
         if (
             embedded && canvas.parentElement &&
             typeof ResizeObserver !== "undefined"
         ) {
-            resizeObserver = new ResizeObserver(measureAndRebuild);
-            resizeObserver.observe(canvas.parentElement);
+            const ro = new ResizeObserver(measureAndRebuild);
+            ro.observe(canvas.parentElement);
+            cleanups.push(() => ro.disconnect());
         } else {
-            globalThis.addEventListener("resize", measureAndRebuild);
+            listen(globalThis, "resize", measureAndRebuild);
         }
 
-        reducedMotionQuery.addEventListener("change", onReducedMotionChange);
-        forcedColorsQuery.addEventListener("change", onForcedColorsChange);
-        reducedTransparencyQuery.addEventListener(
-            "change",
-            onForcedColorsChange,
-        );
-        document.addEventListener("visibilitychange", onVisibilityChange);
-        globalThis.addEventListener(THEME_SYNC_EVENT, onThemeSync);
+        listen(reducedMotionQuery, "change", (e) => {
+            reducedMotion = (e as MediaQueryListEvent).matches;
+            drifters.length = 0;
+            scheduleRender();
+        });
+        listen(forcedColorsQuery, "change", refreshTheme);
+        listen(reducedTransparencyQuery, "change", refreshTheme);
+        listen(document, "visibilitychange", () => {
+            pageHidden = document.hidden;
+            if (pageHidden) cancelLoop();
+            else if (canAnimate()) scheduleRender();
+        });
+        listen(globalThis, THEME_SYNC_EVENT, onThemeSync);
         if (!embedded) {
-            globalThis.addEventListener(
-                BOTANICAL_RESONANCE_EVENT,
-                onResonance,
-            );
-            document.addEventListener("focusin", onFocusIn);
-            document.addEventListener("focusout", onFocusOut);
-            globalThis.addEventListener("pointermove", onPointerMove, {
-                passive: true,
+            listen(globalThis, BOTANICAL_RESONANCE_EVENT, onResonance);
+            listen(document, "focusin", (e) => {
+                if (isEditableElement(e.target)) searchFocused = true;
             });
+            listen(document, "focusout", () => {
+                searchFocused = isEditableElement(document.activeElement);
+            });
+            listen(globalThis, "pointermove", onPointerMove, { passive: true });
         }
 
         void loadBotanicalSpecies(concreteSpecies).then((mod) => {
@@ -696,35 +635,7 @@ export default function BotanicalSceneCanvas({
             invalidateBotanicalCache(renderCache);
             refreshThemeRef.current = null;
             onDormantChangeRef.current = null;
-            themeObserver.disconnect();
-            resizeObserver?.disconnect();
-            globalThis.removeEventListener("resize", measureAndRebuild);
-            reducedMotionQuery.removeEventListener(
-                "change",
-                onReducedMotionChange,
-            );
-            forcedColorsQuery.removeEventListener(
-                "change",
-                onForcedColorsChange,
-            );
-            reducedTransparencyQuery.removeEventListener(
-                "change",
-                onForcedColorsChange,
-            );
-            document.removeEventListener(
-                "visibilitychange",
-                onVisibilityChange,
-            );
-            globalThis.removeEventListener(THEME_SYNC_EVENT, onThemeSync);
-            if (!embedded) {
-                globalThis.removeEventListener(
-                    BOTANICAL_RESONANCE_EVENT,
-                    onResonance,
-                );
-                document.removeEventListener("focusin", onFocusIn);
-                document.removeEventListener("focusout", onFocusOut);
-                globalThis.removeEventListener("pointermove", onPointerMove);
-            }
+            for (const fn of cleanups) fn();
         };
     }, [species, embedded]);
 

@@ -4,29 +4,29 @@ import type { ExtendedWebApp, WebAppGroup } from "./library-types.ts";
 import { launcherTiles } from "../../components/searcher/launcherTiles.ts";
 import { createLibraryActions } from "./library-actions.ts";
 
-function app(id: string, groupId: string | null, sortOrder: number) {
-    return {
-        id,
-        name: id,
-        url: `https://${id}.example/`,
-        groupId,
-        sortOrder,
-        isHomeFixed: false,
-    } satisfies ExtendedWebApp;
-}
+const app = (
+    id: string,
+    groupId: string | null,
+    sortOrder: number,
+): ExtendedWebApp => ({
+    id,
+    name: id,
+    url: `https://${id}.example/`,
+    groupId,
+    sortOrder,
+    isHomeFixed: false,
+});
 
-function group(id: string, sortOrder: number, name = id): WebAppGroup {
-    return {
-        id,
-        userId: "u",
-        name,
-        folderSize: "small",
-        sortOrder,
-        isHomeFixed: false,
-        createdAt: 0,
-        updatedAt: 0,
-    };
-}
+const group = (id: string, sortOrder: number, name = id): WebAppGroup => ({
+    id,
+    userId: "u",
+    name,
+    folderSize: "small",
+    sortOrder,
+    isHomeFixed: false,
+    createdAt: 0,
+    updatedAt: 0,
+});
 
 function harness(
     initialApps: ExtendedWebApp[],
@@ -41,6 +41,9 @@ function harness(
     const deleted: string[] = [];
     const apply = <T>(current: T, next: SetStateAction<T>) =>
         typeof next === "function" ? (next as (v: T) => T)(current) : next;
+    const parse = (body?: BodyInit | null) =>
+        body ? JSON.parse(String(body)) : undefined;
+
     const actions = createLibraryActions({
         getApps: () => state.apps,
         getGroups: () => state.groups,
@@ -51,32 +54,25 @@ function harness(
             state.groups = apply(state.groups, next);
         },
         persist: (path, init) => {
-            persisted.push({
-                path,
-                body: init.body ? JSON.parse(String(init.body)) : undefined,
-            });
+            persisted.push({ path, body: parse(init.body) });
             return Promise.resolve();
         },
         request: <T>(path: string, init: RequestInit = {}) => {
-            const body = init.body ? JSON.parse(String(init.body)) : undefined;
+            const body = parse(init.body);
             requests.push({ path, method: init.method, body });
             if (fail) return Promise.reject(new Error("boom"));
             if (init.method === "POST") {
-                return Promise.resolve(
-                    {
-                        ...group("new", body.sortOrder),
-                        name: body.name,
-                        isHomeFixed: body.isHomeFixed,
-                    } as T,
-                );
+                return Promise.resolve({
+                    ...group("new", body.sortOrder),
+                    name: body.name,
+                    isHomeFixed: body.isHomeFixed,
+                } as T);
             }
             if (init.method === "PATCH") {
-                return Promise.resolve(
-                    {
-                        ...state.groups.find((g) => path.endsWith(g.id))!,
-                        ...body,
-                    } as T,
-                );
+                return Promise.resolve({
+                    ...state.groups.find((g) => path.endsWith(g.id))!,
+                    ...body,
+                } as T);
             }
             return Promise.resolve(undefined as T);
         },
@@ -87,151 +83,144 @@ function harness(
     return { state, actions, persisted, requests, errors, deleted };
 }
 
-Deno.test("moving an app into a folder appends it and persists the same order", async () => {
-    const h = harness(
+Deno.test("moveApp, reorderRoot, and reorderFolder preserve order and atomic payloads", async () => {
+    const into = harness(
         [app("a", null, 0), app("b", "dev", 4), app("c", "dev", 5)],
         [group("dev", 1)],
     );
-    await h.actions.moveApp(h.state.apps[0], "dev");
-    assertEquals(h.state.apps[0].groupId, "dev");
-    assertEquals(h.state.apps[0].sortOrder, 6);
-    assertEquals(h.persisted, [{
+    await into.actions.moveApp(into.state.apps[0], "dev");
+    assertEquals(
+        [into.state.apps[0].groupId, into.state.apps[0].sortOrder],
+        ["dev", 6],
+    );
+    assertEquals(into.persisted, [{
         path: "/api/webapps/a",
         body: { groupId: "dev", sortOrder: 6 },
     }]);
-});
 
-Deno.test("moving an app out of a folder appends it after root apps and folders", async () => {
-    const h = harness(
+    const outOf = harness(
         [app("a", null, 0), app("b", "dev", 0)],
         [group("dev", 7)],
     );
-    await h.actions.moveApp(h.state.apps[1], null);
-    assertEquals(h.state.apps[1].groupId, null);
-    assertEquals(h.state.apps[1].sortOrder, 8);
-});
+    await outOf.actions.moveApp(outOf.state.apps[1], null);
+    assertEquals(
+        [outOf.state.apps[1].groupId, outOf.state.apps[1].sortOrder],
+        [null, 8],
+    );
 
-Deno.test("root reorder writes one atomic snapshot across apps and folders", async () => {
-    const h = harness(
+    const rootH = harness(
         [app("a", null, 0), app("b", null, 1)],
         [group("dev", 2)],
     );
-    const tiles = launcherTiles(h.state.apps, h.state.groups);
-    await h.actions.reorderRoot([tiles[2], tiles[0], tiles[1]]);
-    assertEquals(h.persisted, [{
+    const tiles = launcherTiles(rootH.state.apps, rootH.state.groups);
+    await rootH.actions.reorderRoot([tiles[2], tiles[0], tiles[1]]);
+    assertEquals(rootH.persisted, [{
         path: "/api/webapps/reorder",
         body: {
-            items: [
-                { id: "a", sortOrder: 1 },
-                { id: "b", sortOrder: 2 },
-            ],
+            items: [{ id: "a", sortOrder: 1 }, { id: "b", sortOrder: 2 }],
             groups: [{ id: "dev", sortOrder: 0 }],
         },
     }]);
-    assertEquals(h.state.groups[0].sortOrder, 0);
-});
+    assertEquals(rootH.state.groups[0].sortOrder, 0);
 
-Deno.test("folder reorder renumbers its members from zero", async () => {
-    const h = harness(
+    const folderH = harness(
         [app("x", "dev", 3), app("y", "dev", 4)],
         [group("dev", 0)],
     );
-    await h.actions.reorderFolder(["y", "x"]);
-    assertEquals(h.persisted[0].body, {
+    await folderH.actions.reorderFolder(["y", "x"]);
+    assertEquals(folderH.persisted[0].body, {
         items: [{ id: "y", sortOrder: 0 }, { id: "x", sortOrder: 1 }],
     });
-    assertEquals(h.state.apps.map((item) => item.sortOrder), [1, 0]);
+    assertEquals(folderH.state.apps.map((i) => i.sortOrder), [1, 0]);
 });
 
-Deno.test("deleting a folder returns members to the root end in folder order", async () => {
-    const h = harness(
+Deno.test("folder create, delete, rename, resize, and pin mutations apply optimistically and roll back on failure", async () => {
+    const delOk = harness(
         [app("a", null, 0), app("m2", "dev", 9), app("m1", "dev", 2)],
         [group("dev", 1)],
     );
-    await h.actions.deleteGroup(h.state.groups[0]);
-    assertEquals(h.state.groups, []);
-    const byId = new Map(h.state.apps.map((item) => [item.id, item]));
-    assertEquals(byId.get("m1")?.groupId, null);
-    assertEquals(byId.get("m1")?.sortOrder, 10);
-    assertEquals(byId.get("m2")?.sortOrder, 11);
-    assertEquals(h.deleted, ["dev"]);
-});
-
-Deno.test("a failed folder delete rolls the library back and reports the error", async () => {
-    const h = harness(
-        [app("m1", "dev", 0)],
-        [group("dev", 0)],
-        true,
+    await delOk.actions.deleteGroup(delOk.state.groups[0]);
+    assertEquals(delOk.state.groups, []);
+    const byId = new Map(delOk.state.apps.map((i) => [i.id, i]));
+    assertEquals(
+        [
+            byId.get("m1")?.groupId,
+            byId.get("m1")?.sortOrder,
+            byId.get("m2")?.sortOrder,
+        ],
+        [null, 10, 11],
     );
-    await h.actions.deleteGroup(h.state.groups[0]);
-    assertEquals(h.state.groups.map((item) => item.id), ["dev"]);
-    assertEquals(h.state.apps[0].groupId, "dev");
-    assertEquals(h.errors.length, 1);
-});
+    assertEquals(delOk.deleted, ["dev"]);
 
-Deno.test("rename and resize apply optimistically and roll back on failure", async () => {
-    const ok = harness([], [group("dev", 0, "旧名")]);
-    await ok.actions.renameGroup(ok.state.groups[0], "新名");
-    assertEquals(ok.state.groups[0].name, "新名");
-    await ok.actions.changeGroupSize(ok.state.groups[0], "large");
-    assertEquals(ok.state.groups[0].folderSize, "large");
+    const delBad = harness([app("m1", "dev", 0)], [group("dev", 0)], true);
+    await delBad.actions.deleteGroup(delBad.state.groups[0]);
+    assertEquals(delBad.state.groups.map((i) => i.id), ["dev"]);
+    assertEquals(delBad.state.apps[0].groupId, "dev");
+    assertEquals(delBad.errors.length, 1);
 
-    const bad = harness([], [group("dev", 0, "旧名")], true);
-    await bad.actions.renameGroup(bad.state.groups[0], "新名");
-    assertEquals(bad.state.groups[0].name, "旧名");
-    await bad.actions.changeGroupSize(bad.state.groups[0], "large");
-    assertEquals(bad.state.groups[0].folderSize, "small");
-    assertEquals(bad.errors.length, 2);
-});
+    const editOk = harness([], [group("dev", 0, "旧名")]);
+    await editOk.actions.renameGroup(editOk.state.groups[0], "新名");
+    await editOk.actions.changeGroupSize(editOk.state.groups[0], "large");
+    assertEquals(
+        [editOk.state.groups[0].name, editOk.state.groups[0].folderSize],
+        ["新名", "large"],
+    );
 
-Deno.test("a new folder is appended to the mixed root order", async () => {
-    const h = harness([app("a", null, 0), app("b", null, 4)], [group("g", 2)]);
-    await h.actions.createGroup("新文件夹");
-    assertEquals(h.requests[0].body, {
+    const editBad = harness([], [group("dev", 0, "旧名")], true);
+    await editBad.actions.renameGroup(editBad.state.groups[0], "新名");
+    await editBad.actions.changeGroupSize(editBad.state.groups[0], "large");
+    assertEquals(
+        [
+            editBad.state.groups[0].name,
+            editBad.state.groups[0].folderSize,
+            editBad.errors.length,
+        ],
+        ["旧名", "small", 2],
+    );
+
+    const addFolder = harness(
+        [app("a", null, 0), app("b", null, 4)],
+        [group("g", 2)],
+    );
+    await addFolder.actions.createGroup("新文件夹");
+    assertEquals(addFolder.requests[0].body, {
         name: "新文件夹",
         sortOrder: 5,
         isHomeFixed: false,
         appIds: [],
     });
-    assertEquals(h.state.groups.map((item) => item.id), ["g", "new"]);
-});
+    assertEquals(addFolder.state.groups.map((i) => i.id), ["g", "new"]);
 
-Deno.test("home creates a pinned folder and moves the dropped apps into it", async () => {
-    const h = harness(
-        [app("a", null, 0), app("b", null, 1)],
-        [],
-    );
-    await h.actions.createGroup("新建文件夹", {
+    const homeFolder = harness([app("a", null, 0), app("b", null, 1)], []);
+    await homeFolder.actions.createGroup("新建文件夹", {
         isHomeFixed: true,
         memberIds: ["b", "a"],
     });
-    assertEquals(h.requests[0].body, {
+    assertEquals(homeFolder.requests[0].body, {
         name: "新建文件夹",
         sortOrder: 2,
         isHomeFixed: true,
         appIds: ["b", "a"],
     });
-    assertEquals(h.state.groups[0].isHomeFixed, true);
+    assertEquals(homeFolder.state.groups[0].isHomeFixed, true);
     assertEquals(
-        h.state.apps.map((item) => [item.id, item.groupId, item.sortOrder]),
+        homeFolder.state.apps.map((i) => [i.id, i.groupId, i.sortOrder]),
         [["a", "new", 1], ["b", "new", 0]],
     );
-});
 
-Deno.test("app and folder pin state change optimistically and roll back on failure", async () => {
-    const h = harness([app("a", null, 0)], [group("dev", 1)]);
-    await h.actions.setAppHomeFixed(h.state.apps[0], true);
-    assertEquals(h.state.apps[0].isHomeFixed, true);
-    assertEquals(h.persisted, [{
+    const pinOk = harness([app("a", null, 0)], [group("dev", 1)]);
+    await pinOk.actions.setAppHomeFixed(pinOk.state.apps[0], true);
+    assertEquals(pinOk.state.apps[0].isHomeFixed, true);
+    assertEquals(pinOk.persisted, [{
         path: "/api/webapps/a",
         body: { isHomeFixed: true },
     }]);
-    await h.actions.setGroupHomeFixed(h.state.groups[0], true);
-    assertEquals(h.state.groups[0].isHomeFixed, true);
-    assertEquals(h.requests[0].body, { isHomeFixed: true });
+    await pinOk.actions.setGroupHomeFixed(pinOk.state.groups[0], true);
+    assertEquals(pinOk.state.groups[0].isHomeFixed, true);
+    assertEquals(pinOk.requests[0].body, { isHomeFixed: true });
 
-    const bad = harness([app("a", null, 0)], [group("dev", 1)], true);
-    await bad.actions.setGroupHomeFixed(bad.state.groups[0], true);
-    assertEquals(bad.state.groups[0].isHomeFixed, false);
-    assertEquals(bad.errors.length, 1);
+    const pinBad = harness([app("a", null, 0)], [group("dev", 1)], true);
+    await pinBad.actions.setGroupHomeFixed(pinBad.state.groups[0], true);
+    assertEquals(pinBad.state.groups[0].isHomeFixed, false);
+    assertEquals(pinBad.errors.length, 1);
 });

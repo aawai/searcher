@@ -377,9 +377,16 @@ export function SearcherSearchInput(
 
     function run(action: OmniboxAction | null) {
         if (!action || disabled) return;
+        if (action.type === "fill") {
+            setQuery(action.text);
+            setDismissed(false);
+            setSelection(null);
+            field.current?.focus();
+            return;
+        }
+        finish();
         switch (action.type) {
             case "search":
-                finish();
                 if (action.engine) onEngineChange(action.engine);
                 if (action.text !== query.trim()) setQuery(action.text);
                 saveToLocalHistory(action.text);
@@ -390,20 +397,16 @@ export function SearcherSearchInput(
                 );
                 return;
             case "ask-ai":
-                finish();
                 saveToLocalHistory(action.text);
                 onAskAi?.(action.text);
                 return;
             case "open-document":
-                finish();
                 onOpenDocument?.(action.id);
                 return;
             case "open-folder":
-                finish();
                 onOpenFolder?.(action.id);
                 return;
             case "open-app":
-                finish();
                 if (onOpenApp) onOpenApp(action.app);
                 else {
                     globalThis.open(
@@ -414,15 +417,8 @@ export function SearcherSearchInput(
                 }
                 return;
             case "command":
-                finish();
                 setQuery("");
                 onCommand?.(action.command);
-                return;
-            case "fill":
-                setQuery(action.text);
-                setDismissed(false);
-                setSelection(null);
-                field.current?.focus();
                 return;
         }
     }

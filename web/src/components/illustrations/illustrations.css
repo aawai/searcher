@@ -37,18 +37,24 @@
     cursor: pointer;
 }
 
-/* --- Risograph overprint layer --- */
-.system-illustration .ill-overprint {
+/* --- Shared transform-origin & motion curves --- */
+.system-illustration :is(.ill-nib-group, .ill-page-curl, .ill-ink-ripple, .ill-literati-seal, .ill-sprout-group, .ill-astrolabe-ring, .ill-bowl-group, .ill-sparkle, .ill-compass-needle, .ill-key-pendulum, .ill-kintsugi-sprout) {
+    transform-origin: 0px 0px;
+}
+
+.system-illustration :is(.ill-overprint, .ill-nib-group, .ill-page-curl, .ill-bowl-group, .ill-compass-needle, .ill-kintsugi-sprout) {
     transition: transform var(--motion-base) var(--ease-out-expo);
+}
+
+.system-illustration :is(.ill-sprout-group, .ill-astrolabe-ring, .ill-key-pendulum) {
+    transition: transform var(--motion-panel) var(--ease-out-expo);
+}
+
+.system-illustration[data-illustration="no-results"] :is(.ill-loupe-group, .ill-critter-group) {
+    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 /* --- empty-documents: nib dip, page curl, ink ripple, literati seal --- */
-.system-illustration[data-illustration="empty-documents"] .ill-nib-group,
-.system-illustration[data-illustration="empty-documents"] .ill-page-curl {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-base) var(--ease-out-expo);
-}
-
 .system-illustration[data-illustration="empty-documents"]:hover .ill-nib-group {
     transform: translate(0px, 1.8px) rotate(-3deg);
 }
@@ -58,7 +64,6 @@
 }
 
 .system-illustration .ill-ink-ripple {
-    transform-origin: 0px 0px;
     opacity: 0;
     transform: scale(0.35);
 }
@@ -68,7 +73,6 @@
 }
 
 .system-illustration .ill-literati-seal {
-    transform-origin: 0px 0px;
     opacity: 0;
     transform: scale(1.4) rotate(-8deg);
     transition:
@@ -82,11 +86,6 @@
 }
 
 /* --- empty-apps: sprout sway --- */
-.system-illustration[data-illustration="empty-apps"] .ill-sprout-group {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-panel) var(--ease-out-expo);
-}
-
 .system-illustration[data-illustration="empty-apps"]:hover .ill-sprout-group {
     transform: rotate(-6deg) scale(1.04);
 }
@@ -96,11 +95,6 @@
 }
 
 /* --- empty-ask: astrolabe ring rotation & refracted glow --- */
-.system-illustration[data-illustration="empty-ask"] .ill-astrolabe-ring {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-panel) var(--ease-out-expo);
-}
-
 .system-illustration[data-illustration="empty-ask"]:hover .ill-astrolabe-ring {
     transform: rotate(18deg);
 }
@@ -113,17 +107,11 @@
     transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-.system-illustration[data-illustration="empty-ask"]:hover .ill-prism-ray,
-.system-illustration[data-illustration="empty-ask"][data-pulse="active"] .ill-prism-ray {
+.system-illustration[data-illustration="empty-ask"]:is(:hover, [data-pulse="active"]) .ill-prism-ray {
     opacity: 1;
 }
 
 /* --- empty-trash: ceramic bowl tumbler wobble & clean sparkle --- */
-.system-illustration[data-illustration="empty-trash"] .ill-bowl-group {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-base) var(--ease-out-expo);
-}
-
 .system-illustration[data-illustration="empty-trash"]:hover .ill-bowl-group {
     transform: rotate(-2.5deg);
 }
@@ -133,7 +121,6 @@
 }
 
 .system-illustration .ill-sparkle {
-    transform-origin: 0px 0px;
     opacity: 0;
     transform: scale(0.4);
 }
@@ -148,7 +135,6 @@
         var(--illustration-lens-x),
         var(--illustration-lens-y)
     );
-    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .system-illustration[data-illustration="no-results"] .ill-critter-group {
@@ -156,22 +142,14 @@
         var(--illustration-critter-x),
         var(--illustration-critter-y)
     );
-    transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 /* --- not-found: real-time homing compass needle --- */
 .system-illustration[data-illustration="not-found"] .ill-compass-needle {
-    transform-origin: 0px 0px;
     transform: rotate(var(--illustration-compass-deg));
-    transition: transform var(--motion-base) var(--ease-out-expo);
 }
 
 /* --- auth-required: swinging brass key --- */
-.system-illustration[data-illustration="auth-required"] .ill-key-pendulum {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-panel) var(--ease-out-expo);
-}
-
 .system-illustration[data-illustration="auth-required"]:hover .ill-key-pendulum {
     transform: rotate(-8deg);
 }
@@ -181,11 +159,6 @@
 }
 
 /* --- load-error / auth-or-error: kintsugi shimmer & sprout --- */
-.system-illustration .ill-kintsugi-sprout {
-    transform-origin: 0px 0px;
-    transition: transform var(--motion-base) var(--ease-out-expo);
-}
-
 .system-illustration:hover .ill-kintsugi-sprout {
     transform: translate(0px, -1.2px) rotate(-4deg);
 }
@@ -206,7 +179,8 @@
 }
 
 @keyframes ill-sprout-sway {
-    0% {
+    0%,
+    100% {
         transform: rotate(0deg) scale(1);
     }
     30% {
@@ -215,13 +189,11 @@
     65% {
         transform: rotate(5deg) scale(1.02);
     }
-    100% {
-        transform: rotate(0deg) scale(1);
-    }
 }
 
 @keyframes ill-bowl-wobble {
-    0% {
+    0%,
+    100% {
         transform: rotate(0deg);
     }
     25% {
@@ -232,9 +204,6 @@
     }
     80% {
         transform: rotate(-2deg);
-    }
-    100% {
-        transform: rotate(0deg);
     }
 }
 
@@ -254,7 +223,8 @@
 }
 
 @keyframes ill-key-swing {
-    0% {
+    0%,
+    100% {
         transform: rotate(0deg);
     }
     25% {
@@ -265,9 +235,6 @@
     }
     80% {
         transform: rotate(-4deg);
-    }
-    100% {
-        transform: rotate(0deg);
     }
 }
 

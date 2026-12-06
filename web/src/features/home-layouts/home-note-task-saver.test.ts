@@ -1,62 +1,42 @@
 import { assertEquals } from "@std/assert";
 import type { DocumentDto } from "@shared/documents.ts";
 import { ApiError } from "../../lib/api.ts";
+import { makeDocumentDto } from "../../testing/helpers.ts";
 import {
     createHomeNoteTaskSaver,
     type HomeNoteTaskSaverDeps,
     TASK_SAVE_DEBOUNCE_MS,
 } from "./home-note-task-saver.ts";
 
-function paperFixture(overrides: Partial<DocumentDto> = {}): DocumentDto {
-    return {
+const paperFixture = (overrides: Partial<DocumentDto> = {}): DocumentDto =>
+    makeDocumentDto({
         id: "p1",
         title: null,
         displayTitle: "笔记",
         snippet: "",
-        notebookId: null,
-        isFavorite: false,
         isHomeFixed: true,
-        homeSortOrder: 0,
         createdAt: 0,
         updatedAt: 0,
         body: "",
-        version: 1,
         ...overrides,
-    };
-}
+    });
 
-interface Harness {
-    deps: HomeNoteTaskSaverDeps;
-    saves: Array<{ version: number; body: string }>;
-    shown: Array<{ id: string; body: string }>;
-    rendered: DocumentDto[];
-    conflicts: DocumentDto[];
-    failures: unknown[];
-    delays: number[];
-    inFlight: Array<{
-        resolve: (document: DocumentDto) => void;
-        reject: (error: unknown) => void;
-    }>;
-    runTimers: () => void;
-}
-
-function harness(): Harness {
-    const saves: Harness["saves"] = [];
-    const shown: Harness["shown"] = [];
-    const rendered: Harness["rendered"] = [];
-    const conflicts: Harness["conflicts"] = [];
-    const failures: Harness["failures"] = [];
-    const delays: Harness["delays"] = [];
-    const inFlight: Harness["inFlight"] = [];
+function createHarness() {
+    const saves: Array<{ version: number; body: string }> = [];
+    const shown: Array<{ id: string; body: string }> = [];
+    const rendered: DocumentDto[] = [];
+    const conflicts: DocumentDto[] = [];
+    const failures: unknown[] = [];
+    const delays: number[] = [];
+    const inFlight: Array<PromiseWithResolvers<DocumentDto>> = [];
     const timers: Array<{ run: () => void; cancelled: boolean }> = [];
+
     const deps: HomeNoteTaskSaverDeps = {
         save(document, body) {
             saves.push({ version: document.version, body });
-            const { promise, resolve, reject } = Promise.withResolvers<
-                DocumentDto
-            >();
-            inFlight.push({ resolve, reject });
-            return promise;
+            const deferred = Promise.withResolvers<DocumentDto>();
+            inFlight.push(deferred);
+            return deferred.promise;
         },
         render: (document) => rendered.push(document),
         show: (id, body) => shown.push({ id, body }),
@@ -71,8 +51,9 @@ function harness(): Harness {
             };
         },
     };
+    const saver = createHomeNoteTaskSaver(deps);
     return {
-        deps,
+        saver,
         saves,
         shown,
         rendered,
@@ -88,70 +69,60 @@ function harness(): Harness {
     };
 }
 
-function conflictError(latest: DocumentDto): ApiError {
-    return new ApiError(409, "version conflict", latest);
-}
+const conflictError = (latest: DocumentDto) =>
+    new ApiError(409, "version conflict", latest);
 
-Deno.test("toggle shows the change at once and sends one PATCH after the debounce", () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
+Deno.test("toggle debounces, coalesces, advances server version, and ignores non-task indices", async () => {
+    const h = createHarness();
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
 
-    assertEquals(saver.toggle(paper, 0, true), true);
+    assertEquals(
+        h.saver.toggle(paperFixture({ body: "plain" }), 0, true),
+        false,
+    );
+    assertEquals([h.shown, h.delays], [[], []]);
+
+    assertEquals(h.saver.toggle(paper, 0, true), true);
     assertEquals(h.shown, [{ id: "p1", body: "- [x] a\n- [ ] b\n" }]);
     assertEquals(h.saves, []);
     assertEquals(h.delays, [TASK_SAVE_DEBOUNCE_MS]);
 
     h.runTimers();
     assertEquals(h.saves, [{ version: 1, body: "- [x] a\n- [ ] b\n" }]);
-});
 
-Deno.test("toggles within the debounce window coalesce into one PATCH", () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
-
-    saver.toggle(paper, 0, true);
-    saver.toggle(paper, 1, true);
-    saver.toggle(paper, 0, false);
-    h.runTimers();
-
-    assertEquals(h.saves, [{ version: 1, body: "- [ ] a\n- [x] b\n" }]);
-});
-
-Deno.test("a successful save renders the server document and later toggles use its version", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
-
-    saver.toggle(paper, 0, true);
-    h.runTimers();
     const saved = paperFixture({ body: "- [x] a\n- [ ] b\n", version: 2 });
     h.inFlight[0].resolve(saved);
     await Promise.resolve();
     assertEquals(h.rendered.at(-1), saved);
 
-    saver.toggle(saved, 1, true);
+    h.saver.toggle(saved, 1, true);
     h.runTimers();
     assertEquals(h.saves[1], { version: 2, body: "- [x] a\n- [x] b\n" });
+
+    // Coalescing within the debounce window
+    const c = createHarness();
+    c.saver.toggle(paper, 0, true);
+    c.saver.toggle(paper, 1, true);
+    c.saver.toggle(paper, 0, false);
+    c.runTimers();
+    assertEquals(c.saves, [{ version: 1, body: "- [ ] a\n- [x] b\n" }]);
 });
 
-Deno.test("a 409 whose target row is unchanged replays the toggles on the latest body and retries once", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
+Deno.test("409 conflict replays unchanged row once, rolls back changed row or double 409, and handles 500", async () => {
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
 
-    saver.toggle(paper, 0, true);
-    h.runTimers();
-    const latest = paperFixture({
+    // Unchanged target row: replay and retry once
+    const replay = createHarness();
+    replay.saver.toggle(paper, 0, true);
+    replay.runTimers();
+    const latestOk = paperFixture({
         body: "- [ ] a\n- [ ] b\nnew line\n",
         version: 2,
     });
-    h.inFlight[0].reject(conflictError(latest));
+    replay.inFlight[0].reject(conflictError(latestOk));
     await Promise.resolve();
-
-    assertEquals(h.conflicts, []);
-    assertEquals(h.saves[1], {
+    assertEquals(replay.conflicts, []);
+    assertEquals(replay.saves[1], {
         version: 2,
         body: "- [x] a\n- [ ] b\nnew line\n",
     });
@@ -159,131 +130,98 @@ Deno.test("a 409 whose target row is unchanged replays the toggles on the latest
         body: "- [x] a\n- [ ] b\nnew line\n",
         version: 3,
     });
-    h.inFlight[1].resolve(saved);
+    replay.inFlight[1].resolve(saved);
     await Promise.resolve();
-    assertEquals(h.rendered.at(-1), saved);
-});
+    assertEquals(replay.rendered.at(-1), saved);
 
-Deno.test("a 409 whose target row changed rolls back to the latest server state and reports a conflict", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
-
-    saver.toggle(paper, 1, true);
-    h.runTimers();
-    const latest = paperFixture({
+    // Changed target row: roll back and report conflict
+    const changed = createHarness();
+    changed.saver.toggle(paper, 1, true);
+    changed.runTimers();
+    const renamed = paperFixture({
         body: "- [ ] a\n- [ ] renamed\n",
         version: 2,
     });
-    h.inFlight[0].reject(conflictError(latest));
+    changed.inFlight[0].reject(conflictError(renamed));
     await Promise.resolve();
+    assertEquals(changed.saves.length, 1);
+    assertEquals(changed.rendered.at(-1), renamed);
+    assertEquals(changed.conflicts, [renamed]);
 
-    assertEquals(h.saves.length, 1);
-    assertEquals(h.rendered.at(-1), latest);
-    assertEquals(h.conflicts, [latest]);
-});
-
-Deno.test("a second 409 after the retry reports a conflict instead of looping", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
-
-    saver.toggle(paper, 0, true);
-    h.runTimers();
-    const first = paperFixture({ body: "- [ ] a\n- [ ] b\n", version: 2 });
-    h.inFlight[0].reject(conflictError(first));
+    // Second 409 after retry: stops without looping
+    const double409 = createHarness();
+    double409.saver.toggle(paper, 0, true);
+    double409.runTimers();
+    double409.inFlight[0].reject(
+        conflictError(paperFixture({ body: "- [ ] a\n- [ ] b\n", version: 2 })),
+    );
     await Promise.resolve();
     const second = paperFixture({ body: "- [ ] a\n- [ ] b\n", version: 3 });
-    h.inFlight[1].reject(conflictError(second));
+    double409.inFlight[1].reject(conflictError(second));
     await Promise.resolve();
+    assertEquals(double409.saves.length, 2);
+    assertEquals(double409.conflicts, [second]);
+    assertEquals(double409.rendered.at(-1), second);
 
-    assertEquals(h.saves.length, 2);
-    assertEquals(h.conflicts, [second]);
-    assertEquals(h.rendered.at(-1), second);
+    // Non-conflict 500 rolls back to last server state
+    const errH = createHarness();
+    const single = paperFixture({ body: "- [ ] a\n" });
+    errH.saver.toggle(single, 0, true);
+    errH.runTimers();
+    const failure = new ApiError(500, "boom");
+    errH.inFlight[0].reject(failure);
+    await Promise.resolve();
+    assertEquals(errH.rendered.at(-1), single);
+    assertEquals(errH.failures, [failure]);
+    assertEquals(errH.conflicts, []);
 });
 
-Deno.test("toggles made while a PATCH is in flight are sent after it settles, on the new version", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
-
-    saver.toggle(paper, 0, true);
-    h.runTimers();
-    saver.toggle(paper, 1, true);
-    h.runTimers();
-    assertEquals(h.saves.length, 1);
-
-    h.inFlight[0].resolve(
+Deno.test("in-flight queueing, takePending handoff, and restorePending recovery", async () => {
+    const h1 = createHarness();
+    const pair = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
+    h1.saver.toggle(pair, 0, true);
+    h1.runTimers();
+    h1.saver.toggle(pair, 1, true);
+    h1.runTimers();
+    assertEquals(h1.saves.length, 1);
+    h1.inFlight[0].resolve(
         paperFixture({ body: "- [x] a\n- [ ] b\n", version: 2 }),
     );
     await Promise.resolve();
-    assertEquals(h.saves[1], { version: 2, body: "- [x] a\n- [x] b\n" });
-});
+    assertEquals(h1.saves[1], { version: 2, body: "- [x] a\n- [x] b\n" });
 
-Deno.test("a non-conflict failure rolls the card back to the last server state", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-    const paper = paperFixture({ body: "- [ ] a\n" });
-
-    saver.toggle(paper, 0, true);
-    h.runTimers();
-    const failure = new ApiError(500, "boom");
-    h.inFlight[0].reject(failure);
-    await Promise.resolve();
-
-    assertEquals(h.rendered.at(-1), paper);
-    assertEquals(h.failures, [failure]);
-    assertEquals(h.conflicts, []);
-});
-
-Deno.test("toggle refuses an index that is not a task and leaves the view alone", () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
-
-    assertEquals(saver.toggle(paperFixture({ body: "plain" }), 0, true), false);
-    assertEquals(h.shown, []);
-    assertEquals(h.delays, []);
-});
-
-Deno.test("takePending cancels pending PATCH or awaits in-flight PATCH before handing off remaining toggles", async () => {
-    const h = harness();
-    const saver = createHomeNoteTaskSaver(h.deps);
+    // takePending cancels pending timer, awaits in-flight PATCH, and restores on demand
+    const h = createHarness();
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n- [ ] c\n" });
-
-    saver.toggle(paper, 0, true);
-    assertEquals(await saver.takePending("p1"), [
+    h.saver.toggle(paper, 0, true);
+    assertEquals(await h.saver.takePending("p1"), [
         { index: 0, text: "a", checked: true },
     ]);
     h.runTimers();
     assertEquals(h.saves, []);
 
-    // In-flight PATCH: takePending awaits it, renders the updated version with unsent toggles preserved, and returns unsent toggles
-    saver.toggle(paper, 0, true);
+    h.saver.toggle(paper, 0, true);
     h.runTimers();
-    saver.toggle(paper, 1, true);
-    const pendingPromise = saver.takePending("p1");
-    // Toggles made while takePending awaits the in-flight PATCH are also captured without scheduling a new saver timer
-    saver.toggle(paper, 2, true);
+    h.saver.toggle(paper, 1, true);
+    const pendingPromise = h.saver.takePending("p1");
+    h.saver.toggle(paper, 2, true);
     const saved = paperFixture({
         body: "- [x] a\n- [ ] b\n- [ ] c\n",
         version: 2,
     });
     h.inFlight[0].resolve(saved);
-    assertEquals(await pendingPromise, [
+    const unsent = [
         { index: 1, text: "b", checked: true },
         { index: 2, text: "c", checked: true },
-    ]);
+    ];
+    assertEquals(await pendingPromise, unsent);
     assertEquals(h.saves.length, 1);
     assertEquals(h.rendered.at(-1), {
         ...saved,
         body: "- [x] a\n- [x] b\n- [x] c\n",
     });
 
-    // If editor load fails and restores pending toggles, saver re-queues and saves them
-    saver.restorePending("p1", [
-        { index: 1, text: "b", checked: true },
-        { index: 2, text: "c", checked: true },
-    ]);
+    h.saver.restorePending("p1", unsent);
     h.runTimers();
     assertEquals(h.saves.length, 2);
     assertEquals(h.saves[1], {

@@ -106,20 +106,21 @@ interface ExtractedChunkUsage {
     completionTokens?: number;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object";
+}
+
 function extractChunkUsage(chunk: unknown): ExtractedChunkUsage | undefined {
-    if (!chunk || typeof chunk !== "object" || !("usage" in chunk)) {
-        return undefined;
-    }
+    if (!isRecord(chunk) || !isRecord(chunk.usage)) return undefined;
     const u = chunk.usage;
-    if (!u || typeof u !== "object") return undefined;
-    const prompt = "prompt_tokens" in u && typeof u.prompt_tokens === "number"
-        ? u.prompt_tokens
-        : undefined;
-    const completion =
-        "completion_tokens" in u && typeof u.completion_tokens === "number"
+    return {
+        promptTokens: typeof u.prompt_tokens === "number"
+            ? u.prompt_tokens
+            : undefined,
+        completionTokens: typeof u.completion_tokens === "number"
             ? u.completion_tokens
-            : undefined;
-    return { promptTokens: prompt, completionTokens: completion };
+            : undefined,
+    };
 }
 
 interface ExtractedToolCallDelta {
@@ -131,21 +132,12 @@ interface ExtractedToolCallDelta {
 function extractChunkToolCalls(
     chunk: unknown,
 ): ExtractedToolCallDelta[] | undefined {
-    if (!chunk || typeof chunk !== "object" || !("choices" in chunk)) {
-        return undefined;
-    }
-    const choices = chunk.choices;
-    if (!Array.isArray(choices) || choices.length === 0) return undefined;
-    const choice0 = choices[0];
-    if (!choice0 || typeof choice0 !== "object" || !("delta" in choice0)) {
-        return undefined;
-    }
-    const delta = choice0.delta;
-    if (!delta || typeof delta !== "object" || !("tool_calls" in delta)) {
-        return undefined;
-    }
-    const tc = delta.tool_calls;
-    return Array.isArray(tc) ? (tc as ExtractedToolCallDelta[]) : undefined;
+    if (!isRecord(chunk) || !Array.isArray(chunk.choices)) return undefined;
+    const choice0 = chunk.choices[0];
+    if (!isRecord(choice0) || !isRecord(choice0.delta)) return undefined;
+    return Array.isArray(choice0.delta.tool_calls)
+        ? (choice0.delta.tool_calls as ExtractedToolCallDelta[])
+        : undefined;
 }
 
 export async function* streamOpenAIChat(
@@ -239,10 +231,11 @@ export async function* streamOpenAIChat(
         }
 
         // Standard done event with usage
-        const doneEvent: StreamEvent = { type: "done" };
-        if (inputTokens !== undefined) doneEvent.inputTokens = inputTokens;
-        if (outputTokens !== undefined) doneEvent.outputTokens = outputTokens;
-        yield doneEvent;
+        yield {
+            type: "done",
+            ...(inputTokens !== undefined ? { inputTokens } : {}),
+            ...(outputTokens !== undefined ? { outputTokens } : {}),
+        };
     } catch (error: unknown) {
         if (signal?.aborted) {
             yield { type: "error", error: "请求已中断" };

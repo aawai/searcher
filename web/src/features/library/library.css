@@ -1,13 +1,4 @@
-.library-pane {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    height: 100%;
-}
-.library-pane[hidden] {
-    display: none;
-}
+.library-pane,
 .library-notes {
     display: flex;
     flex-direction: column;
@@ -15,6 +6,7 @@
     min-height: 0;
     height: 100%;
 }
+.library-pane[hidden],
 .library-notes[hidden] {
     display: none;
 }

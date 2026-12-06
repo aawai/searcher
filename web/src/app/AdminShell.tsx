@@ -16,44 +16,16 @@ import { type AdminTab, routes } from "./routes.ts";
 import { useAppState } from "./state.tsx";
 import "./admin.css";
 
-interface AdminNavItem {
+const ADMIN_NAV_ITEMS: readonly {
     id: AdminTab;
     label: string;
     icon: LucideIcon;
-    to: string;
-}
-
-const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
-    {
-        id: "overview",
-        label: "概览",
-        icon: LayoutDashboard,
-        to: routes.admin("overview"),
-    },
-    {
-        id: "users",
-        label: "用户",
-        icon: Users,
-        to: routes.admin("users"),
-    },
-    {
-        id: "settings",
-        label: "设置",
-        icon: SlidersHorizontal,
-        to: routes.admin("settings"),
-    },
-    {
-        id: "audit",
-        label: "审计",
-        icon: FileClock,
-        to: routes.admin("audit"),
-    },
-    {
-        id: "backup",
-        label: "备份",
-        icon: HardDriveDownload,
-        to: routes.admin("backup"),
-    },
+}[] = [
+    { id: "overview", label: "概览", icon: LayoutDashboard },
+    { id: "users", label: "用户", icon: Users },
+    { id: "settings", label: "设置", icon: SlidersHorizontal },
+    { id: "audit", label: "审计", icon: FileClock },
+    { id: "backup", label: "备份", icon: HardDriveDownload },
 ];
 
 export interface AdminPanelHeaderProps {
@@ -82,6 +54,25 @@ export function AdminPanelHeader({
             </div>
             {actions && <ActionGroup>{actions}</ActionGroup>}
         </header>
+    );
+}
+
+function BackHomeLink({
+    className,
+    iconClassName,
+}: {
+    className: string;
+    iconClassName: string;
+}) {
+    return (
+        <Link to={routes.home} className={className}>
+            <ArrowLeft
+                size="1em"
+                className={iconClassName}
+                aria-hidden="true"
+            />
+            <span>返回首页</span>
+        </Link>
     );
 }
 
@@ -117,57 +108,40 @@ export function AdminShell({
                                 )}
                             </div>
                         </div>
-                        <Link
-                            to={routes.home}
+                        <BackHomeLink
                             className="admin-back-link admin-back-link--mobile"
-                        >
-                            <ArrowLeft
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>返回首页</span>
-                        </Link>
+                            iconClassName="icon-sm"
+                        />
                     </div>
 
-                    <nav
-                        className="admin-nav"
-                        aria-label="管理后台主导航"
-                    >
-                        {ADMIN_NAV_ITEMS.map((item) => {
-                            const Icon = item.icon;
-                            return (
-                                <Link
-                                    key={item.id}
-                                    to={item.to}
-                                    replace
-                                    className="admin-nav-item"
-                                    aria-current={activeTab === item.id
-                                        ? "page"
-                                        : undefined}
-                                >
-                                    <Icon
-                                        size="1em"
-                                        className="icon-md admin-nav-icon"
-                                        aria-hidden="true"
-                                    />
-                                    <span className="admin-nav-label">
-                                        {item.label}
-                                    </span>
-                                </Link>
-                            );
-                        })}
+                    <nav className="admin-nav" aria-label="管理后台主导航">
+                        {ADMIN_NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+                            <Link
+                                key={id}
+                                to={routes.admin(id)}
+                                replace
+                                className="admin-nav-item"
+                                aria-current={activeTab === id
+                                    ? "page"
+                                    : undefined}
+                            >
+                                <Icon
+                                    size="1em"
+                                    className="icon-md admin-nav-icon"
+                                    aria-hidden="true"
+                                />
+                                <span className="admin-nav-label">
+                                    {label}
+                                </span>
+                            </Link>
+                        ))}
                     </nav>
 
                     <div className="admin-sidebar-footer">
-                        <Link to={routes.home} className="admin-back-link">
-                            <ArrowLeft
-                                size="1em"
-                                className="icon-md"
-                                aria-hidden="true"
-                            />
-                            <span>返回首页</span>
-                        </Link>
+                        <BackHomeLink
+                            className="admin-back-link"
+                            iconClassName="icon-md"
+                        />
                     </div>
                 </aside>
                 <section className="admin-panel">{children}</section>

@@ -1,4 +1,4 @@
-import { resolveBotanicalSpecies } from "../solar-terms.ts";
+import { hashFnv1a, resolveBotanicalSpecies } from "../solar-terms.ts";
 import type {
     BotanicalArchetype,
     BotanicalRuntimeState,
@@ -9,11 +9,94 @@ import type {
     BranchSample,
     ConcreteBotanicalSpecies,
     Drifter,
+    EucalyptusOrnament,
+    FernPinnaOrnament,
     Point2D,
     WorldSample,
 } from "./types.ts";
 
-export { resolveBotanicalSpecies };
+export { hashFnv1a as hashString, resolveBotanicalSpecies };
+
+export interface MutableBounds {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+}
+
+export function createBounds(): MutableBounds {
+    return {
+        minX: Infinity,
+        minY: Infinity,
+        maxX: -Infinity,
+        maxY: -Infinity,
+    };
+}
+
+export function expandBounds(
+    b: MutableBounds,
+    x: number,
+    y: number,
+    pad = 0,
+): void {
+    if (x - pad < b.minX) b.minX = x - pad;
+    if (x + pad > b.maxX) b.maxX = x + pad;
+    if (y - pad < b.minY) b.minY = y - pad;
+    if (y + pad > b.maxY) b.maxY = y + pad;
+}
+
+export function inTimeWindow(
+    timeSec: number,
+    startSec: number,
+    durationSec: number,
+): boolean {
+    return durationSec > 0 && timeSec >= startSec &&
+        timeSec <= startSec + durationSec;
+}
+
+export function lerpPoint(
+    a: Point2D,
+    b: Point2D,
+    t: number,
+    dx = 0,
+    dy = 0,
+): Point2D {
+    return { x: lerp(a.x, b.x, t) + dx, y: lerp(a.y, b.y, t) + dy };
+}
+
+export function branchIndex(branch: BranchData, u: number): number {
+    return Math.round(u * (branch.points.length - 1));
+}
+
+export function branchTime(branch: BranchData, u: number, offset = 0): number {
+    return lerp(branch.t0, branch.t1, u) + offset;
+}
+
+export function evalFernPinnaPoint(
+    o: FernPinnaOrnament,
+    t: number,
+    len = o.len,
+): Point2D {
+    const foldKick = o.profile && t > 0.44
+        ? Math.sin((t - 0.44) * Math.PI * 1.1) * len * 0.04 * o.side
+        : 0;
+    return {
+        x: t * len,
+        y: o.curve * len * Math.pow(t, 1.55) +
+            o.whip * len * Math.sin(t * Math.PI) * t +
+            foldKick,
+    };
+}
+
+export function evalDewOrnamentTipLocal(
+    o: FernPinnaOrnament | EucalyptusOrnament,
+): Point2D {
+    if (o.kind === "fernPinna") return evalFernPinnaPoint(o, 0.96);
+    return {
+        x: o.stemLen + o.rx * 1.66,
+        y: o.profile ? -o.ry * 0.18 : 0,
+    };
+}
 
 const GUST_ENV_NORM_PEAK = Math.pow(0.27, 0.72) * Math.pow(0.73, 1.95);
 
@@ -178,41 +261,14 @@ export function isBotanicalSceneActive(params: {
         return true;
     }
     if (
-        runtime.gustDurationSec > 0 &&
-        timeSec >= runtime.gustStartSec &&
-        timeSec <= runtime.gustStartSec + runtime.gustDurationSec
-    ) {
-        return true;
-    }
-    if (
-        runtime.breezeImpulseStrength > 0 &&
-        timeSec >= runtime.breezeImpulseStartSec &&
-        timeSec <= runtime.breezeImpulseStartSec + 2.6
-    ) {
-        return true;
-    }
-    if (
-        runtime.awakened &&
-        timeSec >= runtime.awakenStartSec &&
-        timeSec <= runtime.awakenStartSec + 1.9
-    ) {
-        return true;
-    }
-    if (
-        timeSec >= runtime.haloPulseStartSec &&
-        timeSec <= runtime.haloPulseStartSec + 1.45
-    ) {
-        return true;
-    }
-    if (
-        timeSec >= runtime.fireflyBoostStartSec &&
-        timeSec <= runtime.fireflyBoostStartSec + 1.85
-    ) {
-        return true;
-    }
-    if (
-        timeSec >= runtime.lastInteractionSec &&
-        timeSec <= runtime.lastInteractionSec + 2.2
+        inTimeWindow(timeSec, runtime.gustStartSec, runtime.gustDurationSec) ||
+        (runtime.breezeImpulseStrength > 0 &&
+            inTimeWindow(timeSec, runtime.breezeImpulseStartSec, 2.6)) ||
+        (runtime.awakened &&
+            inTimeWindow(timeSec, runtime.awakenStartSec, 1.9)) ||
+        inTimeWindow(timeSec, runtime.haloPulseStartSec, 1.45) ||
+        inTimeWindow(timeSec, runtime.fireflyBoostStartSec, 1.85) ||
+        inTimeWindow(timeSec, runtime.lastInteractionSec, 2.2)
     ) {
         return true;
     }
@@ -270,7 +326,7 @@ export function resolveBotanicalArchetype(
     override?: BotanicalArchetype,
 ): BotanicalArchetype {
     if (override === 0 || override === 1 || override === 2) return override;
-    return (hashString(`${dateKey}:${species}:archetype`) %
+    return (hashFnv1a(`${dateKey}:${species}:archetype`) %
         3) as BotanicalArchetype;
 }
 
@@ -294,15 +350,6 @@ export function resolveBotanicalViewport(
         sceneHeight,
         renderScale: width / sceneWidth,
     };
-}
-
-export function hashString(str: string): number {
-    let h = 2166136261 >>> 0;
-    for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
 }
 
 export function mulberry32(seed: number): () => number {

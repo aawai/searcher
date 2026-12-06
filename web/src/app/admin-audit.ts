@@ -7,110 +7,55 @@ import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { THEME_LABELS } from "../design-system/theme.ts";
 
 type AuditActionGroup = "用户" | "系统" | "AI";
-
 export type AuditCategory = "" | "user" | "system" | "ai";
-
 export type AuditCategoryKind = "user" | "system" | "ai" | "other";
+type AuditCategoryBase = Exclude<AuditCategory, "">;
 
 interface AuditActionMeta {
     label: string;
-    group: AuditActionGroup;
-    category: Exclude<AuditCategory, "">;
+    category: AuditCategoryBase;
     /** Overwrites or removes data that cannot be recovered from the log. */
-    danger: boolean;
+    danger?: true;
 }
 
+const CATEGORY_TO_GROUP: Readonly<Record<AuditCategoryBase, AuditActionGroup>> =
+    {
+        user: "用户",
+        system: "系统",
+        ai: "AI",
+    };
+
 const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
-    "admin.user.create": {
-        label: "创建用户",
-        group: "用户",
-        category: "user",
-        danger: false,
-    },
-    "admin.user.disable": {
-        label: "禁用用户",
-        group: "用户",
-        category: "user",
-        danger: false,
-    },
-    "admin.user.enable": {
-        label: "启用用户",
-        group: "用户",
-        category: "user",
-        danger: false,
-    },
-    "admin.user.reset_password": {
-        label: "重置密码",
-        group: "用户",
-        category: "user",
-        danger: false,
-    },
-    "admin.user.delete": {
-        label: "删除用户",
-        group: "用户",
-        category: "user",
-        danger: true,
-    },
+    "admin.user.create": { label: "创建用户", category: "user" },
+    "admin.user.disable": { label: "禁用用户", category: "user" },
+    "admin.user.enable": { label: "启用用户", category: "user" },
+    "admin.user.reset_password": { label: "重置密码", category: "user" },
+    "admin.user.delete": { label: "删除用户", category: "user", danger: true },
     "admin.system.settings_update": {
         label: "修改系统设置",
-        group: "系统",
         category: "system",
-        danger: false,
     },
-    "admin.system.config_export": {
-        label: "导出配置",
-        group: "系统",
-        category: "system",
-        danger: false,
-    },
+    "admin.system.config_export": { label: "导出配置", category: "system" },
     "admin.system.config_import": {
         label: "导入配置",
-        group: "系统",
         category: "system",
         danger: true,
     },
-    "admin.backup.create": {
-        label: "创建备份",
-        group: "系统",
-        category: "system",
-        danger: false,
-    },
+    "admin.backup.create": { label: "创建备份", category: "system" },
     "admin.backup.restore": {
         label: "还原备份",
-        group: "系统",
         category: "system",
         danger: true,
     },
-    "ai.provider.create": {
-        label: "添加 AI 服务商",
-        group: "AI",
-        category: "ai",
-        danger: false,
-    },
-    "ai.provider.update": {
-        label: "修改 AI 服务商",
-        group: "AI",
-        category: "ai",
-        danger: false,
-    },
+    "ai.provider.create": { label: "添加 AI 服务商", category: "ai" },
+    "ai.provider.update": { label: "修改 AI 服务商", category: "ai" },
     "ai.provider.delete": {
         label: "删除 AI 服务商",
-        group: "AI",
         category: "ai",
         danger: true,
     },
-    "ai.provider.refresh": {
-        label: "刷新模型列表",
-        group: "AI",
-        category: "ai",
-        danger: false,
-    },
-    "ai.model.update": {
-        label: "修改模型",
-        group: "AI",
-        category: "ai",
-        danger: false,
-    },
+    "ai.provider.refresh": { label: "刷新模型列表", category: "ai" },
+    "ai.model.update": { label: "修改模型", category: "ai" },
 };
 
 function isAuditAction(action: string): action is AuditAction {
@@ -121,10 +66,10 @@ function isAuditAction(action: string): action is AuditAction {
 export const AUDIT_ACTION_GROUPS: readonly {
     group: AuditActionGroup;
     actions: readonly { value: AuditAction; label: string }[];
-}[] = (["用户", "系统", "AI"] as const).map((group) => ({
-    group,
+}[] = (["user", "system", "ai"] as const).map((category) => ({
+    group: CATEGORY_TO_GROUP[category],
     actions: AUDIT_ACTIONS
-        .filter((action) => AUDIT_ACTION_META[action].group === group)
+        .filter((action) => AUDIT_ACTION_META[action].category === category)
         .map((action) => ({
             value: action,
             label: AUDIT_ACTION_META[action].label,
@@ -137,9 +82,7 @@ export function parseAuditActionFilter(value: string): AuditAction | "" {
 
 /** Maps an audit action to its top-level category for filtering and visual grouping. */
 export function describeAuditCategory(action: string): AuditCategoryKind {
-    if (isAuditAction(action)) {
-        return AUDIT_ACTION_META[action].category;
-    }
+    if (isAuditAction(action)) return AUDIT_ACTION_META[action].category;
     if (action.startsWith("admin.user.")) return "user";
     if (
         action.startsWith("admin.system.") ||
@@ -153,7 +96,9 @@ export function describeAuditCategory(action: string): AuditCategoryKind {
 
 /** Whether an audit action overwrites or removes data that cannot be recovered from the log. */
 export function isDestructiveAuditAction(action: string): boolean {
-    return isAuditAction(action) ? AUDIT_ACTION_META[action].danger : false;
+    return isAuditAction(action)
+        ? Boolean(AUDIT_ACTION_META[action].danger)
+        : false;
 }
 
 /** Rows from before an action existed in the contract keep their raw key as a hint. */
@@ -163,8 +108,8 @@ export function describeAuditAction(action: string): {
     rawKey?: string;
 } {
     if (isAuditAction(action)) {
-        const { label, danger } = AUDIT_ACTION_META[action];
-        return { label, danger };
+        const meta = AUDIT_ACTION_META[action];
+        return { label: meta.label, danger: Boolean(meta.danger) };
     }
     return { label: "未知操作", danger: false, rawKey: action };
 }
@@ -206,9 +151,8 @@ export function describeAuditTarget(
     };
 }
 
-function formatTimestamp(value: number): string {
-    return new Date(value).toLocaleString("zh-CN", { hour12: false });
-}
+const withUnit = (unit: string) => (value: unknown) =>
+    `${String(value)} ${unit}`;
 
 const yesNo = (value: unknown) =>
     value === true ? "是" : value === false ? "否" : String(value);
@@ -227,10 +171,7 @@ const METADATA_FIELDS: Readonly<
     displayName: { label: "显示名称" },
     forcedChange: { label: "下次登录需改密", format: yesNo },
     softDelete: { label: "保留恢复期", format: yesNo },
-    auditRetentionDays: {
-        label: "审计保留",
-        format: (value) => `${String(value)} 天`,
-    },
+    auditRetentionDays: { label: "审计保留", format: withUnit("天") },
     allowRegistration: { label: "允许访客注册", format: yesNo },
     defaultEngine: {
         label: "默认搜索引擎",
@@ -254,41 +195,22 @@ const METADATA_FIELDS: Readonly<
                 ? "当前标签页"
                 : String(value),
     },
-    importedProvidersCount: {
-        label: "导入服务商",
-        format: (value) => `${String(value)} 个`,
-    },
-    createdProvidersCount: {
-        label: "新建服务商",
-        format: (value) => `${String(value)} 个`,
-    },
-    updatedProvidersCount: {
-        label: "更新服务商",
-        format: (value) => `${String(value)} 个`,
-    },
-    importedModelsCount: {
-        label: "同步模型",
-        format: (value) => `${String(value)} 个`,
-    },
+    importedProvidersCount: { label: "导入服务商", format: withUnit("个") },
+    createdProvidersCount: { label: "新建服务商", format: withUnit("个") },
+    updatedProvidersCount: { label: "更新服务商", format: withUnit("个") },
+    importedModelsCount: { label: "同步模型", format: withUnit("个") },
     manifestCreatedAt: {
         label: "备份生成于",
         format: (value) =>
-            typeof value === "number" ? formatTimestamp(value) : String(value),
+            typeof value === "number"
+                ? new Date(value).toLocaleString("zh-CN", { hour12: false })
+                : String(value),
     },
     snapshotCreated: { label: "已保存还原前快照", format: yesNo },
     snapshotPath: { label: "快照位置" },
-    users: {
-        label: "用户数",
-        format: (value) => `${String(value)} 位`,
-    },
-    documents: {
-        label: "笔记数",
-        format: (value) => `${String(value)} 篇`,
-    },
-    webapps: {
-        label: "应用数",
-        format: (value) => `${String(value)} 个`,
-    },
+    users: { label: "用户数", format: withUnit("位") },
+    documents: { label: "笔记数", format: withUnit("篇") },
+    webapps: { label: "应用数", format: withUnit("个") },
     name: { label: "名称" },
     modelsEnabled: {
         label: "启用模型",

@@ -42,46 +42,39 @@ export function DocumentModeSwitch({
     onChange: (mode: DocumentViewMode) => void;
 }) {
     const active = MODES.find((item) => item.mode === mode) ?? MODES[0];
-    const ActiveIcon = active.Icon;
     const controller = useMemo(() => createDropdownMenuController(), []);
-    const openedByHoverRef = useRef(false);
-    const hadRichFocusRef = useRef(false);
-    const switchedToSourceRef = useRef(false);
-    const closedByKeyboardRef = useRef(false);
-    const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const flags = useRef({
+        openedByHover: false,
+        hadRichFocus: false,
+        switchedToSource: false,
+        closedByKeyboard: false,
+    });
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const clearHoverTimers = useCallback(() => {
-        if (openTimerRef.current !== null) {
-            clearTimeout(openTimerRef.current);
-            openTimerRef.current = null;
-        }
-        if (closeTimerRef.current !== null) {
-            clearTimeout(closeTimerRef.current);
-            closeTimerRef.current = null;
+    const clearHoverTimer = useCallback(() => {
+        if (timerRef.current !== null) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
         }
     }, []);
+    useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
-    useEffect(() => clearHoverTimers, [clearHoverTimers]);
-
-    const scheduleHoverOpen = (pointerType: string) => {
+    const scheduleHover = (pointerType: string, open: boolean) => {
         if (pointerType !== "mouse") return;
-        clearHoverTimers();
-        if (controller.isOpen()) return;
-        openTimerRef.current = setTimeout(() => {
-            openTimerRef.current = null;
-            openedByHoverRef.current = true;
-            void controller.open({ focus: "none", reason: "trigger-hover" });
-        }, HOVER_OPEN_DELAY_MS);
-    };
-
-    const scheduleHoverClose = (pointerType: string) => {
-        if (pointerType !== "mouse" || !openedByHoverRef.current) return;
-        clearHoverTimers();
-        closeTimerRef.current = setTimeout(() => {
-            closeTimerRef.current = null;
-            controller.close({ reason: "trigger-hover" });
-        }, HOVER_CLOSE_DELAY_MS);
+        if (open ? controller.isOpen() : !flags.current.openedByHover) return;
+        clearHoverTimer();
+        timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            if (open) {
+                flags.current.openedByHover = true;
+                void controller.open({
+                    focus: "none",
+                    reason: "trigger-hover",
+                });
+            } else {
+                controller.close({ reason: "trigger-hover" });
+            }
+        }, open ? HOVER_OPEN_DELAY_MS : HOVER_CLOSE_DELAY_MS);
     };
 
     return (
@@ -90,36 +83,35 @@ export function DocumentModeSwitch({
                 controller={controller}
                 modal={false}
                 onOpenChange={(nextOpen, details) => {
-                    clearHoverTimers();
+                    clearHoverTimer();
                     if (nextOpen) {
-                        openedByHoverRef.current =
-                            details.reason === "trigger-hover";
-                        hadRichFocusRef.current = mode !== "source" &&
-                            hasRichEditorFocus();
-                        switchedToSourceRef.current = false;
-                        closedByKeyboardRef.current = false;
-                    } else {
-                        // Clicking a hover-opened trigger promotes it instead of snapping shut.
-                        if (
-                            openedByHoverRef.current &&
-                            details.reason === "trigger-press"
-                        ) {
-                            openedByHoverRef.current = false;
-                            details.cancel();
-                            return;
-                        }
-                        openedByHoverRef.current = false;
-                        closedByKeyboardRef.current =
-                            details.source === "keyboard" ||
-                            details.reason === "escape-key";
+                        flags.current = {
+                            openedByHover: details.reason === "trigger-hover",
+                            hadRichFocus: mode !== "source" &&
+                                hasRichEditorFocus(),
+                            switchedToSource: false,
+                            closedByKeyboard: false,
+                        };
+                        return;
                     }
+                    // Clicking a hover-opened trigger promotes it instead of snapping shut.
+                    if (
+                        flags.current.openedByHover &&
+                        details.reason === "trigger-press"
+                    ) {
+                        flags.current.openedByHover = false;
+                        details.cancel();
+                        return;
+                    }
+                    flags.current.openedByHover = false;
+                    flags.current.closedByKeyboard =
+                        details.source === "keyboard" ||
+                        details.reason === "escape-key";
                 }}
             >
                 <DropdownMenuTrigger
-                    onPointerEnter={(event) =>
-                        scheduleHoverOpen(event.pointerType)}
-                    onPointerLeave={(event) =>
-                        scheduleHoverClose(event.pointerType)}
+                    onPointerEnter={(e) => scheduleHover(e.pointerType, true)}
+                    onPointerLeave={(e) => scheduleHover(e.pointerType, false)}
                     render={
                         <Button
                             type="button"
@@ -131,7 +123,7 @@ export function DocumentModeSwitch({
                         />
                     }
                 >
-                    <ActiveIcon className="icon-sm" aria-hidden="true" />
+                    <active.Icon className="icon-sm" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                     side="top"
@@ -140,31 +132,24 @@ export function DocumentModeSwitch({
                     aria-label="视图模式"
                     className="document-view-switch"
                     data-document-editor-owner={editorOwner}
-                    onPointerEnter={(event) => {
-                        if (event.pointerType === "mouse") clearHoverTimers();
+                    onPointerEnter={(e) => {
+                        if (e.pointerType === "mouse") clearHoverTimer();
                     }}
-                    onPointerLeave={(event) =>
-                        scheduleHoverClose(event.pointerType)}
-                    finalFocus={() => {
-                        if (
-                            hadRichFocusRef.current &&
-                            !switchedToSourceRef.current &&
-                            !closedByKeyboardRef.current
-                        ) {
-                            return getRichEditorElement() ?? undefined;
-                        }
-                        return undefined;
-                    }}
+                    onPointerLeave={(e) => scheduleHover(e.pointerType, false)}
+                    finalFocus={() =>
+                        flags.current.hadRichFocus &&
+                            !flags.current.switchedToSource &&
+                            !flags.current.closedByKeyboard
+                            ? getRichEditorElement() ?? undefined
+                            : undefined}
                 >
                     <DropdownMenuRadioGroup
                         value={mode}
                         onValueChange={(next) => {
-                            const option = MODES.find((item) =>
-                                item.mode === next
-                            );
+                            const option = MODES.find((m) => m.mode === next);
                             if (!option) return;
                             if (option.mode === "source") {
-                                switchedToSourceRef.current = true;
+                                flags.current.switchedToSource = true;
                             }
                             onChange(option.mode);
                         }}

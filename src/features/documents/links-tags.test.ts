@@ -76,7 +76,8 @@ Deno.test("links-tags: extracts [[wikilinks]] with and without aliases and dedup
 });
 
 Deno.test("links-tags: link text with tags still extracts while autolink URL fragments are ignored", () => {
-    const body = "查看 [关于 #设计 的说明](https://example.com/path#ignored) 和 https://example.com#also-ignored";
+    const body =
+        "查看 [关于 #设计 的说明](https://example.com/path#ignored) 和 https://example.com#also-ignored";
     assertEquals(extractTags(body), ["设计"]);
 });
 

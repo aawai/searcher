@@ -1,3 +1,26 @@
+/* Documents Workspace: layout, drawer, notebook tree & summary rows */
+.documents-editor-empty,
+.documents-sidebar-alerts,
+.documents-sidebar-scroll,
+.documents-fixed-entries,
+.documents-notebook-area,
+.documents-tree,
+.documents-list,
+.documents-workspace-list,
+.documents-summary-row {
+    display: flex;
+    flex-direction: column;
+}
+
+.documents-tag-name,
+.documents-summary-title-text,
+.documents-summary-notebook,
+.documents-summary-snippet {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .documents-layout {
     position: relative;
     display: flex;
@@ -6,8 +29,7 @@
     min-height: 0;
     overflow: hidden;
 }
-/* --documents-sidebar-bg is the navigation's own surface: the sticky search
-   row paints it too, so the row never reads as a band of another colour. */
+
 .documents-sidebar {
     --documents-sidebar-bg: var(--surface-l3);
     flex: 0 0 var(--notes-sidebar-width);
@@ -16,43 +38,34 @@
     background: var(--documents-sidebar-bg);
     border-inline-end: var(--space-hairline) solid var(--border);
 }
+
 .documents-sidebar[hidden] {
     display: none;
 }
+
 .documents-sidebar > nav {
     height: 100%;
     min-height: 0;
     overflow: hidden;
 }
-/* Drawer: the editor becomes a card that makes room for the drawer — it
-   narrows by the drawer width plus a fixed gap (the left drawer also slides it
-   aside) — inset from the top and bottom, revealing the navigation on the
-   grouped canvas so the white card and the panel read as two layers. The
-   horizontal gap equals the window body's inset (--space-4), so the window
-   edge, the drawer rows and the card are evenly spaced. The overlay stays
-   rendered while closed (visibility, not display) so both directions
-   animate. */
-/* The layout is the size container, so the drawer width resolves against the
-   layout in every consumer: a bare `80%` would mean the pane's own (narrowed)
-   width inside its translate. */
-.documents-layout[data-drawer],
-.documents-layout[data-outline-drawer] {
+
+/* Drawer overlay */
+.documents-layout:is([data-drawer], [data-outline-drawer]) {
     container-type: inline-size;
     --documents-drawer-width: min(var(--notes-sidebar-width), 80cqi);
     --documents-drawer-gap: var(--space-4);
     transition: background-color 0s linear var(--motion-base);
 }
+
 .documents-layout[data-outline-drawer] {
-    --documents-outline-drawer-width: min(
-        var(--document-outline-width),
-        80cqi
-    );
+    --documents-outline-drawer-width: min(var(--document-outline-width), 80cqi);
 }
-.documents-layout[data-drawer="open"],
-.documents-layout[data-outline-drawer="open"] {
+
+.documents-layout:is([data-drawer="open"], [data-outline-drawer="open"]) {
     background-color: var(--surface-grouped-canvas);
     transition-delay: 0s;
 }
+
 .documents-sidebar--drawer,
 .documents-outline-drawer {
     position: absolute;
@@ -62,74 +75,66 @@
     border: 0;
     background: transparent;
     opacity: 1;
-    transition: opacity var(--motion-base) var(--ease-out-expo), visibility 0s
-        linear 0s;
+    transition: opacity var(--motion-base) var(--ease-out-expo),
+        visibility 0s linear 0s;
 }
-.documents-sidebar--drawer[hidden],
-.documents-outline-drawer[hidden] {
+
+:is(.documents-sidebar--drawer, .documents-outline-drawer)[hidden] {
     display: flex;
     visibility: hidden;
     opacity: 0;
-    transition: opacity var(--motion-base) var(--ease-out-expo), visibility 0s
-        linear var(--motion-base);
+    transition: opacity var(--motion-base) var(--ease-out-expo),
+        visibility 0s linear var(--motion-base);
 }
+
 .documents-sidebar--drawer {
     --documents-sidebar-bg: var(--surface-grouped-canvas);
 }
+
 .documents-sidebar--drawer > nav {
     flex: 0 0 var(--documents-drawer-width);
     background: var(--documents-sidebar-bg);
 }
-/* The card's gap is the drawer's trailing inset; no second inset inside. */
-.documents-sidebar--drawer :is(
-    .documents-sidebar-header,
-    .documents-sidebar-alerts,
-    .documents-fixed-entries,
-    .documents-tags-section,
-    .documents-notebooks-row,
-    .documents-sidebar-scroll,
-    .documents-sidebar-footer
-) {
+
+.documents-sidebar--drawer :is(.documents-sidebar-header, .documents-sidebar-alerts, .documents-fixed-entries, .documents-tags-section, .documents-notebooks-row, .documents-sidebar-scroll, .documents-sidebar-footer) {
     padding-inline-end: 0;
 }
-/* On the grouped canvas the current entry keeps the card's surface, the same
-   layer as the editor card beside it (#340 I3); the persistent sidebar's
-   current entry takes the shared current-item tint instead. */
+
 .documents-sidebar--drawer :is(.documents-tree-row[data-selected], .documents-summary-row:has([aria-current="page"]), [data-slot="button"].documents-entry[aria-pressed="true"]) {
     background: var(--surface);
 }
+
 .documents-outline-drawer-content {
     flex: 0 0 var(--documents-outline-drawer-width);
     min-width: 0;
     background: var(--surface-grouped-canvas);
 }
+
 .documents-outline-drawer-content .document-outline-sidebar {
     width: 100%;
     border: 0;
 }
+
 .documents-drawer-dismiss {
     flex: 1;
     border: 0;
     background: transparent;
     cursor: pointer;
 }
-.documents-layout[data-drawer] > .documents-editor-pane,
-.documents-layout[data-outline-drawer] > .documents-editor-pane {
+
+.documents-layout:is([data-drawer], [data-outline-drawer]) > .documents-editor-pane {
     background: var(--surface);
-    transition:
-        transform var(--motion-base) var(--ease-out-expo),
+    transition: transform var(--motion-base) var(--ease-out-expo),
         border-radius var(--motion-base) var(--ease-out-expo),
         box-shadow var(--motion-base) var(--ease-out-expo);
 }
-/* The card narrows once as it opens (text rewraps to the room left; width is
-   not animated, so it does not rewrap every frame) and never runs past the
-   window edge. */
-.documents-layout[data-drawer="open"] > .documents-editor-pane,
-.documents-layout[data-outline-drawer="open"] > .documents-editor-pane {
+
+.documents-layout:is([data-drawer="open"], [data-outline-drawer="open"]) > .documents-editor-pane {
     margin-block: var(--space-3);
     border-radius: var(--radius);
     box-shadow: var(--shadow-l2);
 }
+
 .documents-layout[data-drawer="open"] > .documents-editor-pane {
     flex: 0 0 calc(
         100% - var(--documents-drawer-width) - var(--documents-drawer-gap)
@@ -138,28 +143,26 @@
         calc(var(--documents-drawer-width) + var(--documents-drawer-gap))
     );
 }
-/* Narrow hosts slide the full-width editor card aside instead of crushing it
-   into a sliver; `.documents-layout { overflow: hidden }` clips the off-screen edge. */
+
 @container (max-width: 560px) {
     .documents-layout[data-drawer="open"] > .documents-editor-pane {
         flex: 0 0 100%;
     }
 }
+
 .documents-layout[data-outline-drawer="open"] > .documents-editor-pane {
     flex: 0 0 calc(
         100% - var(--documents-outline-drawer-width) -
         var(--documents-drawer-gap)
     );
 }
-/* Reduced motion: the open geometry is the state, not the animation, so the
-   card still sits aside; only the interpolation is dropped (the drawer itself
-   keeps its opacity fade). */
+
 @media (prefers-reduced-motion: reduce) {
-    .documents-layout[data-drawer] > .documents-editor-pane,
-    .documents-layout[data-outline-drawer] > .documents-editor-pane {
+    .documents-layout:is([data-drawer], [data-outline-drawer]) > .documents-editor-pane {
         transition: none;
     }
 }
+
 .documents-editor-pane {
     display: flex;
     flex: 1;
@@ -167,32 +170,30 @@
     min-height: 0;
     overflow: hidden;
 }
-/* The empty state lives in the shell chunk; the editor chunk is not loaded yet. */
+
 .documents-editor-empty {
     position: relative;
-    display: flex;
     flex: 1;
-    flex-direction: column;
     min-width: 0;
     min-height: 0;
     align-items: center;
     justify-content: center;
 }
+
 .documents-editor-empty > .document-editor-header--bare {
     position: absolute;
     top: 0;
     left: 0;
 }
 
-/* Sidebar: pinned search header, alerts, fixed entries and notebook heading row,
-   independently scrolling directory list (scrollbar hidden), and pinned trash
-   footer aligned with the editor's status bar. */
+/* Sidebar */
 .documents-workspace {
     height: 100%;
     min-height: 0;
     overflow: hidden;
     gap: var(--space-2);
 }
+
 .documents-sidebar-header {
     display: flex;
     flex: none;
@@ -202,46 +203,46 @@
     padding-inline-end: var(--space-4);
     background: var(--documents-sidebar-bg);
 }
+
 .documents-sidebar-header .documents-list-toolbar {
     flex: 1;
     min-width: 0;
     gap: 0;
 }
+
 .documents-sidebar-header > [data-slot="button"] {
     flex: none;
 }
+
 .documents-sidebar-alerts {
-    display: flex;
     flex: none;
-    flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
     padding-inline-end: var(--space-4);
 }
+
 .documents-sidebar-scroll {
-    display: flex;
     flex: 1 1 0;
     min-height: 0;
-    flex-direction: column;
     gap: var(--space-2);
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden auto;
     overscroll-behavior: contain;
     padding-inline-end: var(--space-4);
     padding-block-end: var(--space-2);
     scrollbar-width: none;
 }
-.documents-sidebar-scroll::-webkit-scrollbar {
+
+:is(.documents-sidebar-scroll, .documents-tags-section)::-webkit-scrollbar {
     display: none;
 }
+
 .documents-fixed-entries {
-    display: flex;
     flex: none;
-    flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
     padding-inline-end: var(--space-4);
 }
+
 .documents-tags-section {
     display: flex;
     flex: none;
@@ -250,13 +251,10 @@
     min-width: 0;
     max-height: calc(var(--control-compact-height) * 2 + var(--space-2));
     overflow-y: auto;
-    padding-inline-start: var(--space-2);
-    padding-inline-end: var(--space-4);
+    padding-inline: var(--space-2) var(--space-4);
     scrollbar-width: none;
 }
-.documents-tags-section::-webkit-scrollbar {
-    display: none;
-}
+
 [data-slot="button"].documents-tag-chip {
     display: inline-flex;
     align-items: center;
@@ -264,38 +262,36 @@
     height: auto;
     min-height: calc(var(--font-metadata-line-height) + var(--space-2));
     max-width: 100%;
-    padding-block: var(--space-half);
-    padding-inline: var(--space-2);
+    padding: var(--space-half) var(--space-2);
     border-radius: var(--radius-pill);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     color: var(--muted);
     background: var(--surface-soft);
 }
-[data-slot="button"].documents-tag-chip[aria-pressed="true"] {
+
+[data-slot="button"].documents-tag-chip[aria-pressed="true"],
+[data-slot="button"].documents-entry[aria-pressed="true"],
+.documents-tree-row[data-selected] {
     background: var(--accent-soft);
     color: var(--foreground);
     font-weight: var(--font-title-weight);
 }
-.documents-tag-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
+
 .documents-tag-count {
     flex: none;
     font-variant-numeric: tabular-nums;
     opacity: 0.72;
 }
+
 .documents-notebook-area {
-    display: flex;
     flex: 1 1 0;
-    flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
     min-height: 0;
     overflow: hidden;
 }
+
 .documents-notebooks-row {
     display: flex;
     flex: none;
@@ -304,13 +300,12 @@
     min-width: 0;
     padding-inline-end: var(--space-4);
 }
+
 .documents-notebooks-row > .documents-notebooks-heading {
     flex: 1;
     min-width: 0;
 }
-/* Create actions: compact visual size; on a touch screen the shared
-   touch-target rule (primitives.css) grows their hit area, so the row does not
-   grow, and the row's gaps keep neighbouring hit areas apart. */
+
 [data-slot="button"].documents-heading-action {
     position: relative;
     flex: none;
@@ -319,54 +314,43 @@
     height: var(--control-compact-height);
     min-height: var(--control-compact-height);
 }
+
 .documents-notebooks-heading {
     margin: 0;
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     color: var(--muted);
 }
+
 [data-slot="button"].documents-entry {
     justify-content: flex-start;
     width: 100%;
     padding-inline: var(--space-3);
 }
+
 .documents-sidebar :is([data-slot="button"], [data-slot="menu-trigger"]):focus-visible {
     outline-offset: calc(-1 * var(--space-half));
 }
-[data-slot="button"].documents-entry[aria-pressed="true"] {
-    background: var(--accent-soft);
-    color: var(--foreground);
-    font-weight: var(--font-title-weight);
-}
+
 .documents-notebooks-heading [data-slot="button"].documents-entry {
     font-size: inherit;
     line-height: inherit;
     color: inherit;
 }
-/* Equal space above and below the entry; the editor's status bar sits on the
-   same inset and hairline so the trash entry, mode switch and stats align. */
+
 .documents-sidebar-footer {
     flex: none;
     padding-block: var(--space-2);
     padding-inline-end: var(--space-4);
     border-top: var(--space-hairline) solid var(--border-subtle);
 }
-/* A coarse pointer's resize zone overlays the editor's leading edge; it stops
-   above the footer row so the editor's mode switch stays reachable there. */
-@media (pointer: coarse) {
-    .documents-sidebar-resize {
-        margin-block-end: calc(var(--control-touch-target) + 2 *
-            var(--space-2));
-    }
-}
 
-/* Notebook tree: one flat role=tree, depth from --tree-level. */
+/* Notebook tree */
 .documents-tree {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
 }
+
 .documents-tree-row {
     --tree-level: 1;
     display: flex;
@@ -375,24 +359,24 @@
     min-width: 0;
     min-height: var(--control-compact-height);
     padding-block: 0;
-    padding-inline-end: var(--space-1);
-    /* Level 1 starts on the sidebar's content line (--space-3 inside the box
-       edge), the same inset as the search box glyph and the entries. */
-    padding-inline-start: calc(var(--space-3) + (var(--tree-level) - 1) *
-        var(--space-3));
+    padding-inline: calc(var(--space-3) + (var(--tree-level) - 1) *
+        var(--space-3)) var(--space-1);
     border-radius: var(--control-radius);
     cursor: pointer;
     user-select: none;
     transition: background var(--motion-fast) var(--ease-standard);
 }
+
 .documents-tree-row[data-drop-zone] {
     position: relative;
 }
+
 .documents-tree-row[data-drop-zone="inside"]:not([data-drop-invalid]) {
     background: var(--surface-soft);
     outline: var(--space-half) solid var(--ring);
     outline-offset: calc(var(--space-half) * -1);
 }
+
 .documents-tree-row[data-drop-zone="before"]:not([data-drop-invalid])::before,
 .documents-tree-row[data-drop-zone="after"]:not([data-drop-invalid])::after {
     content: "";
@@ -402,41 +386,44 @@
     background: var(--ring);
     border-radius: var(--control-radius);
 }
+
 .documents-tree-row[data-drop-zone="before"]::before {
     top: 0;
 }
+
 .documents-tree-row[data-drop-zone="after"]::after {
     bottom: 0;
 }
+
 .documents-tree-row[data-drop-invalid] {
     cursor: not-allowed;
 }
+
 .documents-tree-row[data-dragging] {
     opacity: 0.4;
 }
-/* The preview trails the pointer by one row so the insertion line or the
-   highlighted target under the pointer stays visible. */
+
 .documents-tree-drag-overlay {
     translate: var(--space-4) var(--control-compact-height);
     background: var(--surface-solid);
     box-shadow: var(--shadow-l2);
     padding-inline: var(--space-2);
 }
+
 .documents-tree-drag-overlay[data-drop-invalid] {
     opacity: 0.6;
 }
-.documents-tree-row:is(:hover, :focus-within) {
+
+.documents-tree-row:is(:hover, :focus-within),
+.documents-summary-row:is(:hover, :focus-within) {
     background: var(--surface-soft);
 }
+
 .documents-tree-row:focus-visible {
     outline: var(--space-half) solid var(--ring);
     outline-offset: calc(var(--space-half) * -1);
 }
-.documents-tree-row[data-selected] {
-    background: var(--accent-soft);
-    color: var(--foreground);
-    font-weight: var(--font-title-weight);
-}
+
 .documents-tree-label,
 .documents-tree-more,
 .documents-tree-status {
@@ -448,88 +435,86 @@
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
 }
+
 .documents-tree-more,
 .documents-tree-status {
     color: var(--muted);
 }
+
 .documents-tree-chevron,
 .documents-tree-icon {
     flex: none;
     color: var(--muted);
 }
+
 .documents-tree-chevron-slot {
     flex: none;
     width: var(--icon-sm);
 }
-[data-slot="button"].documents-tree-action {
-    flex: none;
+
+[data-slot="button"].documents-tree-action,
+[data-slot="menu-trigger"].documents-row-action {
     opacity: 0;
 }
-.documents-tree-row:is(:hover, :focus-within) [data-slot="button"].documents-tree-action,
-[data-slot="button"].documents-tree-action[aria-expanded="true"],
-[data-slot="button"].documents-tree-action:focus-visible,
-.documents-tree-row[data-open] [data-slot="button"].documents-tree-action {
+
+[data-slot="button"].documents-tree-action {
+    flex: none;
+}
+
+.documents-tree-row:is(:hover, :focus-within, [data-open]) [data-slot="button"].documents-tree-action,
+[data-slot="button"].documents-tree-action:is([aria-expanded="true"], :focus-visible),
+.documents-summary-row:is(:hover, :focus-within) [data-slot="menu-trigger"].documents-row-action,
+[data-slot="menu-trigger"].documents-row-action:is([aria-expanded="true"], :focus-visible) {
     opacity: 1;
 }
 
-/* Search and the row count share one row; the section carries the scope name. */
-.documents-list,
-.documents-list-toolbar {
-    display: flex;
-    flex-direction: column;
+/* Search & summary rows */
+.documents-list {
     gap: var(--space-row-gap);
     min-width: 0;
 }
+
 .documents-list-toolbar {
-    flex-direction: row;
+    display: flex;
     align-items: center;
     gap: var(--space-2);
+    min-width: 0;
 }
+
 .documents-list-toolbar > :first-child {
     flex: 1;
     min-width: 0;
 }
-.documents-list-count {
-    flex: none;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
 
-/* Rows: title line plus one metadata line, no separators between rows. */
 .documents-workspace-list {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     width: 100%;
     min-width: 0;
 }
+
 .documents-summary-row {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--control-radius);
     transition: background var(--motion-fast) var(--ease-standard);
 }
-.documents-summary-row:is(:hover, :focus-within) {
-    background: var(--surface-soft);
-}
+
 .documents-summary-row:has([aria-current="page"]) {
     background: var(--accent-soft);
 }
+
 .documents-summary-row:has([aria-current="page"]) .documents-summary-open {
     font-weight: var(--font-title-weight);
 }
+
 .documents-summary-header {
     display: flex;
     align-items: center;
     gap: var(--space-control-gap);
     min-width: 0;
 }
+
 .documents-summary-title {
     flex: 1;
     min-width: 0;
@@ -539,17 +524,17 @@
     font-weight: var(--font-label-weight);
     color: var(--foreground);
 }
+
 [data-slot="button"].documents-summary-open {
     max-width: 100%;
     justify-content: flex-start;
     padding-inline: 0;
 }
+
 .documents-summary-title-text {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
+
 .documents-summary-line {
     display: flex;
     align-items: baseline;
@@ -559,40 +544,39 @@
     line-height: var(--font-metadata-line-height);
     color: var(--muted);
 }
+
 .documents-summary-line > * + *::before {
     content: "·";
     margin-inline-end: var(--space-1);
 }
+
 .documents-summary-notebook {
     flex: 0 0 auto;
     max-width: 35%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
+
 .documents-summary-snippet {
     flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
-/* The date is a right-aligned column, not part of the dotted run: a separator
-   before it would float after short snippets. */
+
 .documents-summary-date {
     flex: 0 0 auto;
     margin-inline-start: auto;
     padding-inline-start: var(--space-2);
     font-variant-numeric: tabular-nums;
 }
+
 .documents-summary-line > .documents-summary-date::before {
     content: none;
 }
+
 .documents-workspace-more {
     display: flex;
     justify-content: center;
     padding-top: var(--space-2);
 }
+
 .documents-status-row {
     display: flex;
     align-items: center;
@@ -601,59 +585,56 @@
     width: 100%;
     min-width: 0;
 }
+
 .documents-favorite-icon,
 .documents-pin-icon {
     flex: none;
     fill: currentColor;
     color: var(--muted);
 }
+
 .menu-item > .documents-favorite-icon {
     color: var(--warning);
 }
+
 .menu-item > .documents-pin-icon {
     color: var(--accent);
 }
 
-/* Library and notebook dialogs: one form rhythm. */
 .documents-dialog-form {
     display: grid;
     gap: var(--space-4);
 }
-.documents-dialog-form > [data-slot="dialog-header"],
-.documents-dialog-form > [data-slot="dialog-footer"] {
+
+.documents-dialog-form > :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) {
     margin: 0;
 }
 
-/* Row actions stay out of sight until the row is hovered or focused. */
-[data-slot="menu-trigger"].documents-row-action {
-    opacity: 0;
-}
-.documents-summary-row:is(:hover, :focus-within) [data-slot="menu-trigger"].documents-row-action,
-[data-slot="menu-trigger"].documents-row-action[aria-expanded="true"],
-[data-slot="menu-trigger"].documents-row-action:focus-visible {
-    opacity: 1;
-}
-
-/* On touch, single actions keep their visible size and reach the target
-   through the shared hit area; entries grow to it. A fine primary pointer
-   with a touch screen keeps the compact sizes below, except stacked entries
-   (after it). */
+/* Pointer adaptations (order matters for hybrid touch-screen laptops) */
 @media (pointer: coarse) {
+    .documents-sidebar-resize {
+        margin-block-end: calc(var(--control-touch-target) + 2 *
+            var(--space-2));
+    }
+
     [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
         opacity: 1;
     }
+
     [data-slot="button"].documents-summary-open,
     [data-slot="button"].documents-entry,
     .documents-tree-row {
         min-height: var(--control-touch-target);
     }
+
     .documents-notebooks-row {
         column-gap: calc(
             var(--control-touch-target) - var(--control-compact-height)
         );
     }
 }
+
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
     [data-slot="button"].documents-summary-open,
     [data-slot="menu-trigger"].documents-row-action,
@@ -662,6 +643,7 @@
     .documents-tree-row {
         min-height: var(--control-compact-height);
     }
+
     [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
         position: relative;
@@ -669,16 +651,13 @@
         min-width: var(--control-compact-height);
         --touch-target-size: var(--control-touch-target);
     }
-    /* Wider than the target, the entry's hit area grows only vertically. */
+
     [data-slot="button"].documents-entry {
         position: relative;
         --touch-target-size: var(--control-touch-target);
     }
 }
-/* Stacked entries in the scrolling list grow visibly under any coarse pointer,
-   a touch-screen laptop's fine primary pointer included: at the compact size
-   their hit areas would cover each other. The lone footer entry keeps the
-   compact size there and aligns with the editor footer. */
+
 @media (pointer: coarse) {
     :is(.documents-fixed-entries, .documents-notebook-area) :is([data-slot="button"].documents-summary-open, [data-slot="button"].documents-entry, .documents-tree-row) {
         min-height: var(--control-touch-target);

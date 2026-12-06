@@ -169,181 +169,168 @@ export function MastheadSections({
         void onReorder(arrayMove(noteIds, index, target));
     };
 
+    const tasksSection = (tasksModel.total > 0 ||
+        (notes.length > 0 && onQuickAddTask)) && (
+        <section className="home-masthead__section" aria-label="待办">
+            <div className="home-masthead__section-head">
+                <span className="home-masthead__section-title">待办</span>
+                {tasksModel.total > 0 && (
+                    <span className="home-masthead__section-count">
+                        {tasksModel.done} / {tasksModel.total}
+                    </span>
+                )}
+            </div>
+            {tasksModel.total > 0 && (
+                <ul className="home-masthead__tasks" aria-label="待办">
+                    {tasksModel.items.map((task) => (
+                        <li
+                            key={task.key}
+                            className="home-masthead__task"
+                            data-note-id={task.noteId}
+                            data-task-index={task.index}
+                            data-checked={task.checked ? "true" : undefined}
+                        >
+                            <span className="home-masthead__task-check-hit">
+                                <Checkbox
+                                    checked={task.checked}
+                                    aria-label={task.text}
+                                    onCheckedChange={(nextChecked) => {
+                                        const checked = Boolean(nextChecked);
+                                        if (!task.checked && checked) {
+                                            emitBotanicalResonance(
+                                                tasksModel.open === 1
+                                                    ? "tasks-cleared"
+                                                    : "task-completed",
+                                            );
+                                        }
+                                        onToggleTask(
+                                            task.note,
+                                            task.index,
+                                            checked,
+                                        );
+                                    }}
+                                />
+                            </span>
+                            <span className="home-masthead__task-text">
+                                {task.text}
+                            </span>
+                            <span className="home-masthead__task-source">
+                                {task.noteTitle}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {onQuickAddTask && targetTodoNote && (
+                <div className="home-masthead__quick-todo">
+                    <Plus
+                        size="1em"
+                        className="icon-sm home-masthead__quick-todo-icon"
+                        aria-hidden="true"
+                    />
+                    <input
+                        type="text"
+                        className="home-masthead__quick-todo-input"
+                        value={quickTodoText}
+                        disabled={quickTodoSaving}
+                        placeholder={`快速添加待办到「${targetTodoNote.displayTitle}」`}
+                        aria-label="快速添加待办"
+                        onChange={(event) => {
+                            setQuickTodoText(event.target.value);
+                            if (quickTodoError) {
+                                setQuickTodoError(null);
+                            }
+                        }}
+                        onKeyDown={(event) => {
+                            if (
+                                event.nativeEvent.isComposing ||
+                                event.keyCode === 229
+                            ) {
+                                return;
+                            }
+                            if (event.key === "Enter") {
+                                event.preventDefault();
+                                void handleQuickTodoSubmit();
+                            }
+                        }}
+                    />
+                </div>
+            )}
+            {quickTodoError && (
+                <div className="home-masthead__quick-todo-error" role="alert">
+                    <span>{quickTodoError.message}</span>
+                    {quickTodoError.conflict && targetTodoNote && (
+                        <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            className="home-masthead__quick-todo-open"
+                            onClick={() => onOpenNote(targetTodoNote)}
+                        >
+                            打开笔记
+                        </Button>
+                    )}
+                </div>
+            )}
+        </section>
+    );
+
+    const notesSection = notes.length > 0 && (
+        <section
+            className="home-masthead__section"
+            aria-label="固定笔记"
+            {...focusContainer}
+        >
+            <div className="home-masthead__section-head">
+                <span className="home-masthead__section-title">固定笔记</span>
+                <span className="home-masthead__section-count">
+                    {notes.length}
+                </span>
+            </div>
+            <DndContext
+                accessibility={pointerDragAccessibility}
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
+            >
+                <SortableContext
+                    items={noteIds}
+                    strategy={verticalListSortingStrategy}
+                >
+                    <ol
+                        className="home-masthead__entries"
+                        aria-label="固定笔记"
+                    >
+                        {notes.map((note, index) => (
+                            <SortableMastheadEntry
+                                key={note.id}
+                                note={note}
+                                index={index}
+                                now={now}
+                                summary={summaries.get(note.id) ??
+                                    { kind: "text", segments: [] }}
+                                onOpen={() => onOpenNote(note)}
+                                onMoveUp={index > 0
+                                    ? () => handleMoveByOffset(index, -1)
+                                    : undefined}
+                                onMoveDown={index < notes.length - 1
+                                    ? () => handleMoveByOffset(index, 1)
+                                    : undefined}
+                                onUnpin={() => onUnpin(note)}
+                                onDelete={() => void onDelete(note)}
+                                onCopyCode={handleCopyCode}
+                            />
+                        ))}
+                    </ol>
+                </SortableContext>
+            </DndContext>
+        </section>
+    );
+
     return (
         <>
-            {(tasksModel.total > 0 || (notes.length > 0 && onQuickAddTask)) && (
-                <section
-                    className="home-masthead__section"
-                    aria-label="待办"
-                >
-                    <div className="home-masthead__section-head">
-                        <span className="home-masthead__section-title">
-                            待办
-                        </span>
-                        {tasksModel.total > 0 && (
-                            <span className="home-masthead__section-count">
-                                {tasksModel.done} / {tasksModel.total}
-                            </span>
-                        )}
-                    </div>
-                    {tasksModel.total > 0 && (
-                        <ul className="home-masthead__tasks" aria-label="待办">
-                            {tasksModel.items.map((task) => (
-                                <li
-                                    key={task.key}
-                                    className="home-masthead__task"
-                                    data-note-id={task.noteId}
-                                    data-task-index={task.index}
-                                    data-checked={task.checked
-                                        ? "true"
-                                        : undefined}
-                                >
-                                    <span className="home-masthead__task-check-hit">
-                                        <Checkbox
-                                            checked={task.checked}
-                                            aria-label={task.text}
-                                            onCheckedChange={(nextChecked) => {
-                                                const checked = Boolean(
-                                                    nextChecked,
-                                                );
-                                                if (!task.checked && checked) {
-                                                    emitBotanicalResonance(
-                                                        tasksModel.open === 1
-                                                            ? "tasks-cleared"
-                                                            : "task-completed",
-                                                    );
-                                                }
-                                                onToggleTask(
-                                                    task.note,
-                                                    task.index,
-                                                    checked,
-                                                );
-                                            }}
-                                        />
-                                    </span>
-                                    <span className="home-masthead__task-text">
-                                        {task.text}
-                                    </span>
-                                    <span className="home-masthead__task-source">
-                                        {task.noteTitle}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                    {onQuickAddTask && targetTodoNote && (
-                        <div className="home-masthead__quick-todo">
-                            <Plus
-                                size="1em"
-                                className="icon-sm home-masthead__quick-todo-icon"
-                                aria-hidden="true"
-                            />
-                            <input
-                                type="text"
-                                className="home-masthead__quick-todo-input"
-                                value={quickTodoText}
-                                disabled={quickTodoSaving}
-                                placeholder={`快速添加待办到「${targetTodoNote.displayTitle}」`}
-                                aria-label="快速添加待办"
-                                onChange={(event) => {
-                                    setQuickTodoText(event.target.value);
-                                    if (quickTodoError) setQuickTodoError(null);
-                                }}
-                                onKeyDown={(event) => {
-                                    if (
-                                        event.nativeEvent.isComposing ||
-                                        event.keyCode === 229
-                                    ) {
-                                        return;
-                                    }
-                                    if (event.key === "Enter") {
-                                        event.preventDefault();
-                                        void handleQuickTodoSubmit();
-                                    }
-                                }}
-                            />
-                        </div>
-                    )}
-                    {quickTodoError && (
-                        <div
-                            className="home-masthead__quick-todo-error"
-                            role="alert"
-                        >
-                            <span>{quickTodoError.message}</span>
-                            {quickTodoError.conflict && targetTodoNote && (
-                                <Button
-                                    type="button"
-                                    variant="link"
-                                    size="sm"
-                                    className="home-masthead__quick-todo-open"
-                                    onClick={() => onOpenNote(targetTodoNote)}
-                                >
-                                    打开笔记
-                                </Button>
-                            )}
-                        </div>
-                    )}
-                </section>
-            )}
-
-            {notes.length > 0 && (
-                <section
-                    className="home-masthead__section"
-                    aria-label="固定笔记"
-                    {...focusContainer}
-                >
-                    <div className="home-masthead__section-head">
-                        <span className="home-masthead__section-title">
-                            固定笔记
-                        </span>
-                        <span className="home-masthead__section-count">
-                            {notes.length}
-                        </span>
-                    </div>
-                    <DndContext
-                        accessibility={pointerDragAccessibility}
-                        sensors={sensors}
-                        collisionDetection={closestCenter}
-                        onDragEnd={handleDragEnd}
-                    >
-                        <SortableContext
-                            items={noteIds}
-                            strategy={verticalListSortingStrategy}
-                        >
-                            <ol
-                                className="home-masthead__entries"
-                                aria-label="固定笔记"
-                            >
-                                {notes.map((note, index) => (
-                                    <SortableMastheadEntry
-                                        key={note.id}
-                                        note={note}
-                                        index={index}
-                                        total={notes.length}
-                                        now={now}
-                                        summary={summaries.get(note.id) ?? {
-                                            kind: "text",
-                                            segments: [],
-                                        }}
-                                        onOpen={() => onOpenNote(note)}
-                                        onMoveUp={index > 0
-                                            ? () =>
-                                                handleMoveByOffset(index, -1)
-                                            : undefined}
-                                        onMoveDown={index < notes.length - 1
-                                            ? () => handleMoveByOffset(index, 1)
-                                            : undefined}
-                                        onUnpin={() => onUnpin(note)}
-                                        onDelete={() => void onDelete(note)}
-                                        onCopyCode={handleCopyCode}
-                                    />
-                                ))}
-                            </ol>
-                        </SortableContext>
-                    </DndContext>
-                </section>
-            )}
-
+            {tasksSection}
+            {notesSection}
             <StatusBanner
                 presentation="floating"
                 open={copyTick > 0}
@@ -369,7 +356,6 @@ function SortableMastheadEntry({
 }: {
     note: HomeNoteItem;
     index: number;
-    total: number;
     now: Date;
     summary: MastheadEntrySummary;
     onOpen: () => void;
@@ -427,6 +413,77 @@ function SortableMastheadEntry({
         }
     };
 
+    const menuActions = [
+        { label: "编辑笔记", icon: ExternalLink, action: onOpen },
+        { label: "上移", icon: ArrowUp, action: onMoveUp, disabled: !onMoveUp },
+        {
+            label: "下移",
+            icon: ArrowDown,
+            action: onMoveDown,
+            disabled: !onMoveDown,
+        },
+        { label: "取消固定", icon: PinOff, action: onUnpin },
+    ];
+    const summaryContent = summary.kind === "code" && summary.text.length > 0
+        ? <code>{summary.text}</code>
+        : summary.kind === "tasks-only"
+        ? summary.text
+        : summary.kind === "text" && summary.segments.length > 0
+        ? summary.segments.map((segment, i) =>
+            segment.code ? <code key={i}>{segment.text}</code> : segment.text
+        )
+        : null;
+
+    const entryMenu = (
+        <DropdownMenu>
+            <DropdownMenuTrigger
+                className="home-masthead__entry-menu-btn"
+                aria-label="更多操作"
+            >
+                <MoreHorizontal
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+                sideOffset={6}
+                onKeyDown={(event) => {
+                    if (event.key === "Escape") event.stopPropagation();
+                }}
+            >
+                {menuActions.map(({ label, icon: Icon, action, disabled }) => (
+                    <DropdownMenuItem
+                        key={label}
+                        disabled={disabled}
+                        onClick={(e) => {
+                            e?.stopPropagation();
+                            action?.();
+                        }}
+                    >
+                        <Icon
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>{label}</span>
+                    </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                    variant="destructive"
+                    onClick={(e) => {
+                        e?.stopPropagation();
+                        onDelete();
+                    }}
+                >
+                    <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
+                    <span>移至回收站</span>
+                </DropdownMenuItem>
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+
     return (
         <li
             ref={setNodeRef}
@@ -464,116 +521,13 @@ function SortableMastheadEntry({
                             className="home-masthead__entry-actions"
                             onPointerDown={(e) => e.stopPropagation()}
                         >
-                            <DropdownMenu>
-                                <DropdownMenuTrigger
-                                    className="home-masthead__entry-menu-btn"
-                                    aria-label="更多操作"
-                                >
-                                    <MoreHorizontal
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                    sideOffset={6}
-                                    onKeyDown={(event) => {
-                                        if (event.key === "Escape") {
-                                            event.stopPropagation();
-                                        }
-                                    }}
-                                >
-                                    <DropdownMenuItem
-                                        onClick={(e) => {
-                                            e?.stopPropagation();
-                                            onOpen();
-                                        }}
-                                    >
-                                        <ExternalLink
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>编辑笔记</span>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        disabled={!onMoveUp}
-                                        onClick={(e) => {
-                                            e?.stopPropagation();
-                                            onMoveUp?.();
-                                        }}
-                                    >
-                                        <ArrowUp
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>上移</span>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        disabled={!onMoveDown}
-                                        onClick={(e) => {
-                                            e?.stopPropagation();
-                                            onMoveDown?.();
-                                        }}
-                                    >
-                                        <ArrowDown
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>下移</span>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        onClick={(e) => {
-                                            e?.stopPropagation();
-                                            onUnpin();
-                                        }}
-                                    >
-                                        <PinOff
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>取消固定</span>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={(e) => {
-                                            e?.stopPropagation();
-                                            onDelete();
-                                        }}
-                                    >
-                                        <Trash2
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>移至回收站</span>
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
+                            {entryMenu}
                         </div>
                     </div>
 
-                    {summary.kind === "code" && summary.text.length > 0 && (
+                    {summaryContent && (
                         <p className="home-masthead__entry-summary">
-                            <code>{summary.text}</code>
-                        </p>
-                    )}
-                    {summary.kind === "tasks-only" && (
-                        <p className="home-masthead__entry-summary">
-                            {summary.text}
-                        </p>
-                    )}
-                    {summary.kind === "text" && summary.segments.length > 0 && (
-                        <p className="home-masthead__entry-summary">
-                            {summary.segments.map((segment, index) =>
-                                segment.code
-                                    ? <code key={index}>{segment.text}</code>
-                                    : segment.text
-                            )}
+                            {summaryContent}
                         </p>
                     )}
 

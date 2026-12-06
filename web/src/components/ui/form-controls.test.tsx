@@ -1,108 +1,47 @@
 import { assertEquals, assertExists } from "@std/assert";
-import { setupUiSdkDom } from "./test-dom.ts";
+import { useState } from "react";
+import { withUi } from "./test-helpers.ts";
 
-function flushMicrotasks(): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-Deno.test("Phase 1 controls: Badge, Separator, Button (and Popover trigger render)", async () => {
-    const env = setupUiSdkDom();
-    try {
-        const React = await import("react");
-        const { act } = React;
-        const { createRoot } = await import("react-dom/client");
-        const { EscapeLayerProvider } = await import(
-            "./escape-layer-stack.tsx"
-        );
-        const { Popover, PopoverContent, PopoverTrigger } = await import(
-            "./popover.tsx"
-        );
-        const { Badge } = await import("./badge.tsx");
-        const { Separator } = await import("./separator.tsx");
-        const { Button } = await import("./button.tsx");
-
-        const host = env.document.createElement("div");
-        env.document.body.appendChild(host);
-        const root = createRoot(host);
-
+Deno.test("Phase 1 controls: Badge, Separator, Button (and Popover trigger render)", () =>
+    withUi(async ({ document, host, render, actFlush }, ui) => {
         let clicks = 0;
         let disabledClicks = 0;
 
-        await act(async () => {
-            root.render(
-                React.createElement(
-                    EscapeLayerProvider,
-                    null,
-                    React.createElement(
-                        Badge,
-                        { variant: "secondary", className: "custom-badge" },
-                        "3",
-                    ),
-                    React.createElement(
-                        Badge,
-                        {
-                            variant: "destructive",
-                            className: "outer",
-                            render: React.createElement("a", {
-                                href: "#err",
-                                className: "inner",
-                            }),
-                        },
-                        "Error",
-                    ),
-                    React.createElement(Separator, { orientation: "vertical" }),
-                    React.createElement(Separator, { decorative: true }),
-                    React.createElement(
-                        Button,
-                        {
-                            variant: "default",
-                            onClick: () => {
-                                clicks += 1;
-                            },
-                        },
-                        "Save",
-                    ),
-                    React.createElement(
-                        Button,
-                        {
-                            disabled: true,
-                            onClick: () => {
-                                disabledClicks += 1;
-                            },
-                        },
-                        "Disabled",
-                    ),
-                    React.createElement(
-                        Button,
-                        {
-                            variant: "link",
-                            render: React.createElement("a", { href: "/docs" }),
-                        },
-                        "Docs",
-                    ),
-                    React.createElement(
-                        Popover,
-                        null,
-                        React.createElement(
-                            PopoverTrigger,
-                            {
-                                render: React.createElement(
-                                    Button,
-                                    { variant: "outline" },
-                                    "Open Popover",
-                                ),
-                            },
-                        ),
-                        React.createElement(
-                            PopoverContent,
-                            null,
-                            "Popover body",
-                        ),
-                    ),
-                ),
-            );
-            await flushMicrotasks();
-        });
+        await render(
+            <ui.EscapeLayerProvider>
+                <ui.Badge variant="secondary" className="custom-badge">
+                    3
+                </ui.Badge>
+                <ui.Badge
+                    variant="destructive"
+                    className="outer"
+                    render={<a href="#err" className="inner" />}
+                >
+                    Error
+                </ui.Badge>
+                <ui.Separator orientation="vertical" />
+                <ui.Separator decorative />
+                <ui.Button variant="default" onClick={() => (clicks += 1)}>
+                    Save
+                </ui.Button>
+                <ui.Button disabled onClick={() => (disabledClicks += 1)}>
+                    Disabled
+                </ui.Button>
+                <ui.Button variant="link" render={<a href="/docs" />}>
+                    Docs
+                </ui.Button>
+                <ui.Popover>
+                    <ui.PopoverTrigger
+                        render={
+                            <ui.Button variant="outline">
+                                Open Popover
+                            </ui.Button>
+                        }
+                    />
+                    <ui.PopoverContent>Popover body</ui.PopoverContent>
+                </ui.Popover>
+            </ui.EscapeLayerProvider>,
+        );
 
         const badges = host.querySelectorAll('[data-slot="badge"]');
         assertEquals(badges.length, 2);
@@ -133,90 +72,67 @@ Deno.test("Phase 1 controls: Badge, Separator, Button (and Popover trigger rende
         assertEquals(buttons[2].tagName, "A");
         assertEquals(buttons[2].getAttribute("href"), "/docs");
 
-        await act(async () => {
+        await actFlush(() => {
             buttons[0].click();
             buttons[1].click();
             buttons[3].click();
-            await flushMicrotasks();
         });
 
         assertEquals(clicks, 1);
         assertEquals(disabledClicks, 0);
         assertEquals(
-            env.document.body.textContent?.includes("Popover body"),
+            document.body.textContent?.includes("Popover body"),
             true,
         );
+    }));
 
-        await act(async () => {
-            root.unmount();
-            await flushMicrotasks();
-        });
-    } finally {
-        env.restore();
-    }
-});
-
-Deno.test("Phase 1 controls: Input and Textarea value, search variant, and change callbacks", async () => {
-    const env = setupUiSdkDom();
-    try {
-        const React = await import("react");
-        const { act, useState } = React;
-        const { createRoot } = await import("react-dom/client");
-        const { Input } = await import("./input.tsx");
-        const { Textarea } = await import("./textarea.tsx");
-
-        const host = env.document.createElement("div");
-        env.document.body.appendChild(host);
-        const root = createRoot(host);
-
+Deno.test("Phase 1 controls: Input and Textarea value, search variant, and change callbacks", () =>
+    withUi(async ({ env, host, render, actFlush, mustQuery }, ui) => {
         const inputValues: string[] = [];
         const textareaValues: string[] = [];
 
         const Harness = () => {
             const [text, setText] = useState("");
             const [note, setNote] = useState("");
-            return React.createElement(
-                React.Fragment,
-                null,
-                React.createElement(Input, {
-                    placeholder: "Search",
-                    variant: "search",
-                    value: text,
-                    onValueChange: (next) => {
-                        inputValues.push(next);
-                        setText(next);
-                    },
-                }),
-                React.createElement(Input, {
-                    placeholder: "Margin",
-                    type: "number",
-                    value: 20,
-                    onChange: () => {},
-                }),
-                React.createElement(Textarea, {
-                    placeholder: "Notes",
-                    value: note,
-                    onValueChange: (next) => {
-                        textareaValues.push(next);
-                        setNote(next);
-                    },
-                }),
+            return (
+                <>
+                    <ui.Input
+                        placeholder="Search"
+                        variant="search"
+                        value={text}
+                        onValueChange={(next) => {
+                            inputValues.push(next);
+                            setText(next);
+                        }}
+                    />
+                    <ui.Input
+                        placeholder="Margin"
+                        type="number"
+                        value={20}
+                        onChange={() => {}}
+                    />
+                    <ui.Textarea
+                        placeholder="Notes"
+                        value={note}
+                        onValueChange={(next) => {
+                            textareaValues.push(next);
+                            setNote(next);
+                        }}
+                    />
+                </>
             );
         };
 
-        await act(async () => {
-            root.render(React.createElement(Harness));
-            await flushMicrotasks();
-        });
+        await render(<Harness />);
 
         const inputs = host.querySelectorAll<HTMLInputElement>(
             '[data-slot="input"]',
         );
-        const textarea = host.querySelector<HTMLTextAreaElement>(
+        const textarea = mustQuery<HTMLTextAreaElement>(
             '[data-slot="textarea"]',
+            host,
         );
         assertEquals(inputs.length, 2);
-        assertExists(textarea);
         assertEquals(inputs[0].getAttribute("data-variant"), "search");
         assertEquals(inputs[1].value, "20");
         assertEquals(inputs[1].hasAttribute("data-filled"), true);
@@ -233,89 +149,63 @@ Deno.test("Phase 1 controls: Input and Textarea value, search variant, and chang
         assertExists(inputSetter);
         assertExists(textareaSetter);
 
-        await act(async () => {
+        await actFlush(() => {
             inputSetter.call(inputs[0], "hello");
             inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
             textareaSetter.call(textarea, "line 1");
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
-            await flushMicrotasks();
         });
 
         assertEquals(inputValues, ["hello"]);
         assertEquals(inputs[0].hasAttribute("data-filled"), true);
         assertEquals(textareaValues, ["line 1"]);
         assertEquals(textarea.hasAttribute("data-filled"), true);
+    }));
 
-        await act(async () => {
-            root.unmount();
-            await flushMicrotasks();
-        });
-    } finally {
-        env.restore();
-    }
-});
-
-Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key", async () => {
-    const env = setupUiSdkDom();
-    try {
-        const React = await import("react");
-        const { act, useState } = React;
-        const { createRoot } = await import("react-dom/client");
-        const { Checkbox } = await import("./checkbox.tsx");
-        const { Switch } = await import("./switch.tsx");
-
-        const host = env.document.createElement("div");
-        env.document.body.appendChild(host);
-        const root = createRoot(host);
-
+Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key", () =>
+    withUi(async ({ host, render, actFlush, mustQuery }, ui) => {
         const checkboxLog: boolean[] = [];
         const switchLog: boolean[] = [];
 
         const Harness = () => {
             const [checked, setChecked] = useState(false);
             const [enabled, setEnabled] = useState(false);
-            return React.createElement(
-                React.Fragment,
-                null,
-                React.createElement(Checkbox, {
-                    "aria-label": "Accept",
-                    checked,
-                    onCheckedChange: (next) => {
-                        checkboxLog.push(next);
-                        setChecked(next);
-                    },
-                }),
-                React.createElement(Checkbox, {
-                    "aria-label": "Locked",
-                    disabled: true,
-                    checked: false,
-                    onCheckedChange: (next) => checkboxLog.push(next),
-                }),
-                React.createElement(Switch, {
-                    "aria-label": "Dark mode",
-                    size: "sm",
-                    checked: enabled,
-                    onCheckedChange: (next) => {
-                        switchLog.push(next);
-                        setEnabled(next);
-                    },
-                }),
+            return (
+                <>
+                    <ui.Checkbox
+                        aria-label="Accept"
+                        checked={checked}
+                        onCheckedChange={(next) => {
+                            checkboxLog.push(next);
+                            setChecked(next);
+                        }}
+                    />
+                    <ui.Checkbox
+                        aria-label="Locked"
+                        disabled
+                        checked={false}
+                        onCheckedChange={(next) => checkboxLog.push(next)}
+                    />
+                    <ui.Switch
+                        aria-label="Dark mode"
+                        size="sm"
+                        checked={enabled}
+                        onCheckedChange={(next) => {
+                            switchLog.push(next);
+                            setEnabled(next);
+                        }}
+                    />
+                </>
             );
         };
 
-        await act(async () => {
-            root.render(React.createElement(Harness));
-            await flushMicrotasks();
-        });
+        await render(<Harness />);
 
         const checkboxes = host.querySelectorAll<HTMLButtonElement>(
             '[data-slot="checkbox"]',
         );
-        const sw = host.querySelector<HTMLButtonElement>(
-            '[data-slot="switch"]',
-        );
+        const sw = mustQuery<HTMLButtonElement>('[data-slot="switch"]', host);
         assertEquals(checkboxes.length, 2);
-        assertExists(sw);
         assertEquals(sw.getAttribute("data-size"), "sm");
         assertEquals(checkboxes[0].getAttribute("aria-checked"), "false");
         assertEquals(
@@ -323,11 +213,10 @@ Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key"
             null,
         );
 
-        await act(async () => {
+        await actFlush(() => {
             checkboxes[0].click();
             checkboxes[1].click();
             sw.click();
-            await flushMicrotasks();
         });
 
         assertEquals(checkboxLog, [true]);
@@ -338,15 +227,13 @@ Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key"
         assertEquals(switchLog, [true]);
         assertEquals(sw.hasAttribute("data-checked"), true);
         assertEquals(sw.getAttribute("aria-checked"), "true");
-
         assertEquals(checkboxes[0].tagName, "BUTTON");
         assertEquals(sw.tagName, "BUTTON");
         assertEquals(sw.getAttribute("type"), "button");
 
-        await act(async () => {
+        await actFlush(() => {
             sw.click();
             checkboxes[0].click();
-            await flushMicrotasks();
         });
 
         assertEquals(switchLog, [true, false]);
@@ -357,33 +244,10 @@ Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key"
             checkboxes[0].querySelector('[data-slot="checkbox-indicator"]'),
             null,
         );
+    }));
 
-        await act(async () => {
-            root.unmount();
-            await flushMicrotasks();
-        });
-    } finally {
-        env.restore();
-    }
-});
-
-Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state attributes", async () => {
-    const env = setupUiSdkDom();
-    try {
-        const React = await import("react");
-        const { act, useState } = React;
-        const { createRoot } = await import("react-dom/client");
-        const { RadioGroup, RadioGroupItem } = await import(
-            "./radio-group.tsx"
-        );
-        const { Tabs, TabsContent, TabsList, TabsTrigger } = await import(
-            "./tabs.tsx"
-        );
-
-        const host = env.document.createElement("div");
-        env.document.body.appendChild(host);
-        const root = createRoot(host);
-
+Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state attributes", () =>
+    withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const radioLog: string[] = [];
         const tabLog: string[] = [];
 
@@ -392,48 +256,52 @@ Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state a
             const [tab, setTab] = useState<"general" | "sync" | "off">(
                 "general",
             );
-            return React.createElement(
-                React.Fragment,
-                null,
-                <RadioGroup
-                    variant="segmented"
-                    aria-label="Range"
-                    value={mode}
-                    onValueChange={(next) => {
-                        radioLog.push(next);
-                        setMode(next);
-                    }}
-                >
-                    <RadioGroupItem value="day">Day</RadioGroupItem>
-                    <RadioGroupItem value="week">Week</RadioGroupItem>
-                    <RadioGroupItem value="month">Month</RadioGroupItem>
-                </RadioGroup>,
-                <Tabs
-                    value={tab}
-                    onValueChange={(next) => {
-                        tabLog.push(next);
-                        setTab(next);
-                    }}
-                >
-                    <TabsList variant="line">
-                        <TabsTrigger value="general">General</TabsTrigger>
-                        <TabsTrigger value="sync">Sync</TabsTrigger>
-                        <TabsTrigger value="off" disabled>Off</TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="general">General panel</TabsContent>
-                    <TabsContent value="sync">Sync panel</TabsContent>
-                    <TabsContent value="off">Off panel</TabsContent>
-                </Tabs>,
+            return (
+                <>
+                    <ui.RadioGroup
+                        variant="segmented"
+                        aria-label="Range"
+                        value={mode}
+                        onValueChange={(next) => {
+                            radioLog.push(next);
+                            setMode(next);
+                        }}
+                    >
+                        <ui.RadioGroupItem value="day">Day</ui.RadioGroupItem>
+                        <ui.RadioGroupItem value="week">Week</ui.RadioGroupItem>
+                        <ui.RadioGroupItem value="month">
+                            Month
+                        </ui.RadioGroupItem>
+                    </ui.RadioGroup>
+                    <ui.Tabs
+                        value={tab}
+                        onValueChange={(next) => {
+                            tabLog.push(next);
+                            setTab(next);
+                        }}
+                    >
+                        <ui.TabsList variant="line">
+                            <ui.TabsTrigger value="general">
+                                General
+                            </ui.TabsTrigger>
+                            <ui.TabsTrigger value="sync">Sync</ui.TabsTrigger>
+                            <ui.TabsTrigger value="off" disabled>
+                                Off
+                            </ui.TabsTrigger>
+                        </ui.TabsList>
+                        <ui.TabsContent value="general">
+                            General panel
+                        </ui.TabsContent>
+                        <ui.TabsContent value="sync">Sync panel</ui.TabsContent>
+                        <ui.TabsContent value="off">Off panel</ui.TabsContent>
+                    </ui.Tabs>
+                </>
             );
         };
 
-        await act(async () => {
-            root.render(React.createElement(Harness));
-            await flushMicrotasks();
-        });
+        await render(<Harness />);
 
-        const radioGroup = host.querySelector('[data-slot="radio-group"]');
-        assertExists(radioGroup);
+        const radioGroup = mustQuery('[data-slot="radio-group"]', host);
         assertEquals(radioGroup.getAttribute("data-variant"), "segmented");
         const radios = host.querySelectorAll<HTMLButtonElement>(
             '[data-slot="radio"]',
@@ -441,16 +309,9 @@ Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state a
         assertEquals(radios.length, 3);
         assertEquals(radios[0].hasAttribute("data-checked"), true);
 
-        await act(async () => {
+        await actFlush(() => {
             radios[0].focus();
-            radios[0].dispatchEvent(
-                new KeyboardEvent("keydown", {
-                    key: "ArrowRight",
-                    bubbles: true,
-                    cancelable: true,
-                }),
-            );
-            await flushMicrotasks();
+            keyDown(radios[0], "ArrowRight");
         });
 
         assertEquals(radioLog, ["week"]);
@@ -465,16 +326,9 @@ Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state a
         assertEquals(tabs[2].hasAttribute("data-disabled"), true);
         assertEquals(host.textContent?.includes("General panel"), true);
 
-        await act(async () => {
+        await actFlush(() => {
             tabs[0].focus();
-            tabs[0].dispatchEvent(
-                new KeyboardEvent("keydown", {
-                    key: "ArrowRight",
-                    bubbles: true,
-                    cancelable: true,
-                }),
-            );
-            await flushMicrotasks();
+            keyDown(tabs[0], "ArrowRight");
         });
 
         assertEquals(tabLog, ["sync"]);
@@ -485,94 +339,64 @@ Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state a
                 ?.textContent,
             "Sync panel",
         );
+    }));
 
-        await act(async () => {
-            root.unmount();
-            await flushMicrotasks();
-        });
-    } finally {
-        env.restore();
-    }
-});
-
-Deno.test("Phase 1 controls: Slider keyboard stepping, commit callback, and multi-thumb", async () => {
-    const env = setupUiSdkDom();
-    try {
-        const React = await import("react");
-        const { act, useState } = React;
-        const { createRoot } = await import("react-dom/client");
-        const { Slider } = await import("./slider.tsx");
-
-        const host = env.document.createElement("div");
-        env.document.body.appendChild(host);
-        const root = createRoot(host);
-
+Deno.test("Phase 1 controls: Slider keyboard stepping, commit callback, and multi-thumb", () =>
+    withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const changes: number[] = [];
         const commits: number[] = [];
 
         const Harness = () => {
             const [val, setVal] = useState(20);
-            return React.createElement(
-                React.Fragment,
-                null,
-                React.createElement(Slider, {
-                    "aria-label": "Opacity",
-                    min: 0,
-                    max: 100,
-                    step: 10,
-                    value: val,
-                    format: (n) => `${n}%`,
-                    onValueChange: (next) => {
-                        const num = Array.isArray(next) ? next[0] : next;
-                        changes.push(num);
-                        setVal(num);
-                    },
-                    onValueCommit: (next) => {
-                        const num = Array.isArray(next) ? next[0] : next;
-                        commits.push(num);
-                    },
-                }),
-                React.createElement(Slider, {
-                    "aria-label": "Price",
-                    min: 0,
-                    max: 100,
-                    defaultValue: [20, 80],
-                }),
+            return (
+                <>
+                    <ui.Slider
+                        aria-label="Opacity"
+                        min={0}
+                        max={100}
+                        step={10}
+                        value={val}
+                        format={(n) => `${n}%`}
+                        onValueChange={(next) => {
+                            const num = Array.isArray(next) ? next[0] : next;
+                            changes.push(num);
+                            setVal(num);
+                        }}
+                        onValueCommit={(next) => {
+                            const num = Array.isArray(next) ? next[0] : next;
+                            commits.push(num);
+                        }}
+                    />
+                    <ui.Slider
+                        aria-label="Price"
+                        min={0}
+                        max={100}
+                        defaultValue={[20, 80]}
+                    />
+                </>
             );
         };
 
-        await act(async () => {
-            root.render(React.createElement(Harness));
-            await flushMicrotasks();
-        });
+        await render(<Harness />);
 
         const sliders = host.querySelectorAll('[data-slot="slider"]');
         assertEquals(sliders.length, 2);
 
-        const track = sliders[0].querySelector('[data-slot="slider-track"]');
-        const thumb = track?.querySelector('[data-slot="slider-thumb"]');
-        const rangeInput = thumb?.querySelector<HTMLInputElement>(
+        const track = mustQuery('[data-slot="slider-track"]', sliders[0]);
+        const thumb = mustQuery('[data-slot="slider-thumb"]', track);
+        const rangeInput = mustQuery<HTMLInputElement>(
             'input[type="range"]',
+            thumb,
         );
-        assertExists(track);
-        assertExists(thumb);
-        assertExists(rangeInput);
         assertEquals(rangeInput.getAttribute("aria-label"), "Opacity");
         assertEquals(rangeInput.getAttribute("aria-valuetext"), "20%");
         assertEquals(rangeInput.value, "20");
 
-        await act(async () => {
+        await actFlush(() => {
             rangeInput.focus();
-            rangeInput.dispatchEvent(
-                new KeyboardEvent("keydown", {
-                    key: "ArrowRight",
-                    bubbles: true,
-                    cancelable: true,
-                }),
-            );
-            await flushMicrotasks();
+            keyDown(rangeInput, "ArrowRight");
         });
-        await act(async () => {
+        await actFlush(() => {
             rangeInput.dispatchEvent(
                 new KeyboardEvent("keyup", {
                     key: "ArrowRight",
@@ -580,7 +404,6 @@ Deno.test("Phase 1 controls: Slider keyboard stepping, commit callback, and mult
                     cancelable: true,
                 }),
             );
-            await flushMicrotasks();
         });
 
         assertEquals(changes, [30]);
@@ -600,12 +423,4 @@ Deno.test("Phase 1 controls: Slider keyboard stepping, commit callback, and mult
             multiInputs[1].getAttribute("aria-label"),
             "Price（最大值）",
         );
-
-        await act(async () => {
-            root.unmount();
-            await flushMicrotasks();
-        });
-    } finally {
-        env.restore();
-    }
-});
+    }));

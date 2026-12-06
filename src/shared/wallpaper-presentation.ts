@@ -21,18 +21,39 @@ function isValidDataImageUrl(source: string): boolean {
     return VALID_DATA_IMAGE_REGEX.test(source);
 }
 
+function clampCoord(value: unknown, fallback: number): number {
+    return typeof value === "number" && Number.isFinite(value)
+        ? Math.max(0, Math.min(1, value))
+        : fallback;
+}
+
 function normalizeComposition(raw: unknown): WallpaperComposition {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         return { ...DEFAULT_WALLPAPER_COMPOSITION };
     }
     const r = raw as Record<string, unknown>;
-    const focalX = typeof r.focalX === "number" && Number.isFinite(r.focalX)
-        ? Math.max(0, Math.min(1, r.focalX))
-        : DEFAULT_WALLPAPER_COMPOSITION.focalX;
-    const focalY = typeof r.focalY === "number" && Number.isFinite(r.focalY)
-        ? Math.max(0, Math.min(1, r.focalY))
-        : DEFAULT_WALLPAPER_COMPOSITION.focalY;
-    return { focalX, focalY };
+    return {
+        focalX: clampCoord(r.focalX, DEFAULT_WALLPAPER_COMPOSITION.focalX),
+        focalY: clampCoord(r.focalY, DEFAULT_WALLPAPER_COMPOSITION.focalY),
+    };
+}
+
+function resolveCanonicalKey(
+    raw: string,
+    requireProtectedData?: ReadonlySet<string>,
+): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === "__base__") return null;
+    if (trimmed.startsWith("data:")) {
+        if (!isValidDataImageUrl(trimmed)) return null;
+        if (requireProtectedData && !requireProtectedData.has(trimmed)) {
+            return null;
+        }
+        return trimmed;
+    }
+    const parsed = parseWallpaperSource(trimmed);
+    if (!parsed || parsed.value.startsWith("http://")) return null;
+    return parsed.value;
 }
 
 export function normalizeWallpaperPresentation(
@@ -42,17 +63,13 @@ export function normalizeWallpaperPresentation(
         return { ...DEFAULT_WALLPAPER_PRESENTATION };
     }
     const r = raw as Record<string, unknown>;
-    return {
-        composition: normalizeComposition(r.composition),
-    };
+    return { composition: normalizeComposition(r.composition) };
 }
 
 export function migrateLegacyWallpaperPresentation(
     raw: Record<string, unknown>,
 ): WallpaperPresentation {
-    return {
-        composition: normalizeComposition(raw.composition),
-    };
+    return { composition: normalizeComposition(raw.composition) };
 }
 
 export function wallpaperPresentation(
@@ -62,34 +79,11 @@ export function wallpaperPresentation(
     if (!source || typeof source !== "string") {
         return { ...DEFAULT_WALLPAPER_PRESENTATION };
     }
-    const trimmed = source.trim();
-    if (!trimmed || trimmed === "__base__") {
-        return { ...DEFAULT_WALLPAPER_PRESENTATION };
-    }
-
-    // Check guest data URL
-    if (trimmed.startsWith("data:")) {
-        if (isValidDataImageUrl(trimmed)) {
-            const found = records?.[trimmed];
-            if (found) {
-                return normalizeWallpaperPresentation(found);
-            }
-        }
-        return { ...DEFAULT_WALLPAPER_PRESENTATION };
-    }
-
-    const parsed = parseWallpaperSource(trimmed);
-    if (!parsed || parsed.value.startsWith("http://")) {
-        return { ...DEFAULT_WALLPAPER_PRESENTATION };
-    }
-
-    const key = parsed.value;
-    const found = records?.[key];
-    if (found) {
-        return normalizeWallpaperPresentation(found);
-    }
-
-    return { ...DEFAULT_WALLPAPER_PRESENTATION };
+    const key = resolveCanonicalKey(source);
+    const found = key ? records?.[key] : undefined;
+    return found
+        ? normalizeWallpaperPresentation(found)
+        : { ...DEFAULT_WALLPAPER_PRESENTATION };
 }
 
 export interface NormalizeWallpaperPresentationsOptions {
@@ -105,9 +99,7 @@ function toProtectedSet(
     const list = typeof sources === "string" ? [sources] : (sources ?? []);
     const set = new Set<string>();
     for (const item of list) {
-        if (typeof item === "string" && item.length > 0) {
-            set.add(item);
-        }
+        if (typeof item === "string" && item.length > 0) set.add(item);
     }
     return set;
 }
@@ -122,7 +114,6 @@ export function normalizeWallpaperPresentations(
         ...(options?.additionalSources ?? []),
     ]);
 
-    // New records precedence even if empty object (raw is an object, not null/undefined/array)
     const hasNewRecords = raw !== null &&
         raw !== undefined &&
         typeof raw === "object" &&
@@ -132,77 +123,37 @@ export function normalizeWallpaperPresentations(
         for (
             const [key, value] of Object.entries(raw as Record<string, unknown>)
         ) {
-            if (key.startsWith("data:")) {
-                // Retain only valid data image URL matching any active slot
-                if (
-                    protectedSources.has(key) &&
-                    isValidDataImageUrl(key)
-                ) {
-                    records[key] = normalizeWallpaperPresentation(value);
-                }
-                continue;
+            const canonical = resolveCanonicalKey(key, protectedSources);
+            if (canonical) {
+                records[canonical] = normalizeWallpaperPresentation(value);
             }
-            if (key === "__base__") continue;
-            const parsed = parseWallpaperSource(key);
-            if (!parsed || parsed.value.startsWith("http://")) continue;
-            records[parsed.value] = normalizeWallpaperPresentation(value);
         }
     } else {
-        // Fallback / migrate from legacy
         if (options?.legacyCompositions) {
             for (
                 const [key, comp] of Object.entries(options.legacyCompositions)
             ) {
-                if (key.startsWith("data:")) {
-                    if (
-                        !protectedSources.has(key) ||
-                        !isValidDataImageUrl(key)
-                    ) {
-                        continue;
-                    }
-                    records[key] = migrateLegacyWallpaperPresentation({
-                        ...(options.legacy ?? {}),
-                        composition: comp,
-                    });
-                    continue;
-                }
-                if (key === "__base__") continue;
-                const parsed = parseWallpaperSource(key);
-                if (!parsed || parsed.value.startsWith("http://")) continue;
-                records[parsed.value] = migrateLegacyWallpaperPresentation({
+                const canonical = resolveCanonicalKey(key, protectedSources);
+                if (!canonical) continue;
+                records[canonical] = migrateLegacyWallpaperPresentation({
                     ...(options.legacy ?? {}),
                     composition: comp,
                 });
             }
         }
         for (const cs of protectedSources) {
-            if (cs.startsWith("data:")) {
-                if (!records[cs] && isValidDataImageUrl(cs)) {
-                    records[cs] = migrateLegacyWallpaperPresentation({
-                        ...(options?.legacy ?? {}),
-                        composition: options?.legacyCompositions?.[cs],
-                    });
-                }
-            } else if (cs !== "__base__") {
-                const parsed = parseWallpaperSource(cs);
-                if (
-                    parsed && !parsed.value.startsWith("http://") &&
-                    !records[parsed.value]
-                ) {
-                    records[parsed.value] = migrateLegacyWallpaperPresentation({
-                        ...(options?.legacy ?? {}),
-                        composition:
-                            options?.legacyCompositions?.[parsed.value] ??
-                                options?.legacyCompositions?.[cs],
-                    });
-                }
+            const canonical = resolveCanonicalKey(cs);
+            if (canonical && !records[canonical]) {
+                records[canonical] = migrateLegacyWallpaperPresentation({
+                    ...(options?.legacy ?? {}),
+                    composition: options?.legacyCompositions?.[canonical] ??
+                        options?.legacyCompositions?.[cs],
+                });
             }
         }
     }
 
-    // Retention enforcement: max 24 remote entries
     enforcePresentationRetention(records, [...protectedSources]);
-
     return records;
 }
 
@@ -211,18 +162,14 @@ function enforcePresentationRetention(
     protectedSources?: string | null | readonly (string | null | undefined)[],
 ): void {
     const protectedSet = toProtectedSet(protectedSources);
-    // 1. Purge non-current data URLs
+    const remoteKeys: string[] = [];
     for (const key of Object.keys(records)) {
         if (key.startsWith("data:")) {
             if (!protectedSet.has(key) || !isValidDataImageUrl(key)) {
                 delete records[key];
             }
+            continue;
         }
-    }
-    // 2. Count remote entries
-    const remoteKeys: string[] = [];
-    for (const key of Object.keys(records)) {
-        if (key.startsWith("data:")) continue;
         if (parseWallpaperSource(key)?.type === "remote") {
             remoteKeys.push(key);
         }
@@ -231,7 +178,6 @@ function enforcePresentationRetention(
     if (remoteKeys.length > MAX_REMOTE_PRESENTATIONS) {
         const excess = remoteKeys.length - MAX_REMOTE_PRESENTATIONS;
         let removed = 0;
-        // Evict oldest first (iteration order) skipping protected active slots
         for (const key of remoteKeys) {
             if (removed >= excess) break;
             if (protectedSet.has(key)) continue;
@@ -248,27 +194,14 @@ export function touchWallpaperPresentation(
     protectedSources?: readonly (string | null | undefined)[],
 ): Record<string, WallpaperPresentation> {
     const trimmed = source.trim();
-    if (!trimmed || trimmed === "__base__") return records;
+    const canonicalKey = resolveCanonicalKey(trimmed);
+    if (!canonicalKey) return records;
 
-    let canonicalKey: string;
-    if (trimmed.startsWith("data:")) {
-        if (!isValidDataImageUrl(trimmed)) {
-            return records;
-        }
-        canonicalKey = trimmed;
-    } else {
-        const parsed = parseWallpaperSource(trimmed);
-        if (!parsed || parsed.value.startsWith("http://")) {
-            return records;
-        }
-        canonicalKey = parsed.value;
-    }
+    const normalized = normalizeWallpaperPresentation(
+        presentation ?? records[canonicalKey] ?? DEFAULT_WALLPAPER_PRESENTATION,
+    );
 
-    const existing = presentation ?? records[canonicalKey] ??
-        DEFAULT_WALLPAPER_PRESENTATION;
-    const normalized = normalizeWallpaperPresentation(existing);
-
-    // To place key at the end of iteration order, delete then set
+    // Delete then set to move key to end of LRU iteration order
     delete records[canonicalKey];
     delete records[trimmed];
     records[canonicalKey] = normalized;
@@ -289,8 +222,6 @@ export function purgeWallpaperPresentation(
 
     delete records[trimmed];
     const parsed = parseWallpaperSource(trimmed);
-    if (parsed) {
-        delete records[parsed.value];
-    }
+    if (parsed) delete records[parsed.value];
     return records;
 }

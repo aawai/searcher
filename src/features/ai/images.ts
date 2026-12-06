@@ -154,22 +154,14 @@ function providerErrorMessage(text: string, apiKey: string): string {
     try {
         const parsed: unknown = JSON.parse(trimmed);
         if (isRecord(parsed)) {
-            const error = parsed.error;
-            if (
-                isRecord(error) &&
-                typeof error.message === "string" &&
-                error.message.trim()
-            ) {
-                return redactApiKey(error.message, apiKey).trim().slice(0, 500);
-            }
-            if (
-                typeof parsed.message === "string" &&
-                parsed.message.trim()
-            ) {
-                return redactApiKey(parsed.message, apiKey).trim().slice(
-                    0,
-                    500,
-                );
+            const rawMsg = isRecord(parsed.error) &&
+                    typeof parsed.error.message === "string"
+                ? parsed.error.message
+                : typeof parsed.message === "string"
+                ? parsed.message
+                : "";
+            if (rawMsg.trim()) {
+                return redactApiKey(rawMsg, apiKey).trim().slice(0, 500);
             }
         }
     } catch {
@@ -229,6 +221,21 @@ async function compressCandidateImage(
     }
 }
 
+async function candidateFromBytes(
+    bytes: Uint8Array,
+    style: LogoStyle,
+): Promise<LogoCandidate> {
+    const validation = validateImageBytes(bytes);
+    if (!validation.valid) throw new OpenAIClientError(validation.reason);
+    const compressed = await compressCandidateImage(
+        validation.sanitizedBytes ?? bytes,
+    );
+    return {
+        dataUrl: `data:image/webp;base64,${compressed.toBase64()}`,
+        style,
+    };
+}
+
 async function candidateFromBase64(
     encoded: string,
     style: LogoStyle,
@@ -244,15 +251,7 @@ async function candidateFromBase64(
         throw new OpenAIClientError("图像候选 Base64 无效");
     }
 
-    const validation = validateImageBytes(bytes);
-    if (!validation.valid) throw new OpenAIClientError(validation.reason);
-    const compressed = await compressCandidateImage(
-        validation.sanitizedBytes ?? bytes,
-    );
-    return {
-        dataUrl: `data:image/webp;base64,${compressed.toBase64()}`,
-        style,
-    };
+    return await candidateFromBytes(bytes, style);
 }
 
 async function candidateFromOpenAIItem(
@@ -276,15 +275,7 @@ async function candidateFromOpenAIItem(
         } catch {
             throw new OpenAIClientError("图像候选 URL 无法安全获取");
         }
-        const validation = validateImageBytes(bytes);
-        if (!validation.valid) throw new OpenAIClientError(validation.reason);
-        const compressed = await compressCandidateImage(
-            validation.sanitizedBytes ?? bytes,
-        );
-        return {
-            dataUrl: `data:image/webp;base64,${compressed.toBase64()}`,
-            style,
-        };
+        return await candidateFromBytes(bytes, style);
     }
 
     throw new OpenAIClientError("图像候选缺少图片数据");
@@ -335,6 +326,36 @@ async function extractGeminiCandidate(
     );
 }
 
+async function postImageJson(
+    fetchFn: typeof fetch,
+    target: string,
+    init: { headers: Record<string, string>; body: BodyInit },
+    apiKey: string,
+    connectErrorPrefix: string,
+    responseErrorPrefix: string,
+): Promise<unknown> {
+    let response: Response;
+    try {
+        response = await fetchFn(target, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.timeout(60_000),
+            headers: init.headers,
+            body: init.body,
+        });
+    } catch (error) {
+        throw new OpenAIClientError(
+            `${connectErrorPrefix}：${
+                redactApiKey(
+                    error instanceof Error ? error.message : String(error),
+                    apiKey,
+                )
+            }`,
+        );
+    }
+    return await readJsonResponse(response, responseErrorPrefix, apiKey);
+}
+
 async function generateOpenAICandidate(
     baseUrl: string,
     apiKey: string,
@@ -348,64 +369,46 @@ async function generateOpenAICandidate(
     const target = referenceImage
         ? `${normalizedBase}/images/edits`
         : `${normalizedBase}/images/generations`;
-    let response: Response;
-    try {
-        if (referenceImage) {
-            const form = new FormData();
-            form.append("model", modelId);
-            form.append("prompt", prompt);
-            form.append("n", "1");
-            form.append("size", "1024x1024");
-            form.append("response_format", "b64_json");
-            form.append(
-                "image",
-                new Blob([new Uint8Array(referenceImage.bytes)], {
-                    type: referenceImage.mimeType,
-                }),
-                "reference.png",
-            );
-            response = await fetchFn(target, {
-                method: "POST",
-                redirect: "error",
-                signal: AbortSignal.timeout(60_000),
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                },
-                body: form,
-            });
-        } else {
-            response = await fetchFn(target, {
-                method: "POST",
-                redirect: "error",
-                signal: AbortSignal.timeout(60_000),
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    model: modelId,
-                    prompt,
-                    n: 1,
-                    size: "1024x1024",
-                    response_format: "b64_json",
-                }),
-            });
-        }
-    } catch (error) {
-        throw new OpenAIClientError(
-            `图像服务商连接失败，请确认其支持图像生成与编辑接口：${
-                redactApiKey(
-                    error instanceof Error ? error.message : String(error),
-                    apiKey,
-                )
-            }`,
+
+    let body: BodyInit;
+    const headers: Record<string, string> = {
+        Authorization: `Bearer ${apiKey}`,
+    };
+    if (referenceImage) {
+        const form = new FormData();
+        form.append("model", modelId);
+        form.append("prompt", prompt);
+        form.append("n", "1");
+        form.append("size", "1024x1024");
+        form.append("response_format", "b64_json");
+        form.append(
+            "image",
+            new Blob([new Uint8Array(referenceImage.bytes)], {
+                type: referenceImage.mimeType,
+            }),
+            "reference.png",
         );
+        body = form;
+    } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({
+            model: modelId,
+            prompt,
+            n: 1,
+            size: "1024x1024",
+            response_format: "b64_json",
+        });
     }
 
-    return await extractOpenAICandidate(
-        await readJsonResponse(response, "图像生成失败", apiKey),
-        style,
+    const parsed = await postImageJson(
+        fetchFn,
+        target,
+        { headers, body },
+        apiKey,
+        "图像服务商连接失败，请确认其支持图像生成与编辑接口",
+        "图像生成失败",
     );
+    return await extractOpenAICandidate(parsed, style);
 }
 
 async function generateGeminiCandidate(
@@ -433,12 +436,10 @@ async function generateGeminiCandidate(
         ]
         : [{ text: prompt }];
 
-    let response: Response;
-    try {
-        response = await fetchFn(target, {
-            method: "POST",
-            redirect: "error",
-            signal: AbortSignal.timeout(60_000),
+    const parsed = await postImageJson(
+        fetchFn,
+        target,
+        {
             headers: {
                 ...(new URL(target).hostname ===
                         "generativelanguage.googleapis.com"
@@ -447,30 +448,15 @@ async function generateGeminiCandidate(
                 "Content-Type": "application/json",
             },
             body: JSON.stringify({
-                contents: [{
-                    role: "user",
-                    parts,
-                }],
-                generationConfig: {
-                    responseModalities: ["IMAGE"],
-                },
+                contents: [{ role: "user", parts }],
+                generationConfig: { responseModalities: ["IMAGE"] },
             }),
-        });
-    } catch (error) {
-        throw new OpenAIClientError(
-            `Gemini 图像服务商连接失败：${
-                redactApiKey(
-                    error instanceof Error ? error.message : String(error),
-                    apiKey,
-                )
-            }`,
-        );
-    }
-
-    return extractGeminiCandidate(
-        await readJsonResponse(response, "Gemini 图像生成失败", apiKey),
-        style,
+        },
+        apiKey,
+        "Gemini 图像服务商连接失败",
+        "Gemini 图像生成失败",
     );
+    return await extractGeminiCandidate(parsed, style);
 }
 
 export async function generateLogoCandidates(

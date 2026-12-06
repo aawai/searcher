@@ -1,27 +1,41 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { deleteLocal, getLocal, listLocalKeys, setLocal } from "./local.ts";
 
-// Writes complete out of issue order: even-numbered writes take more
-// microtask hops than odd-numbered ones, so only the caller-side
-// serialisation keeps them in order. Every write takes at least one hop,
-// because setLocal assigns tx.oncomplete after calling put().
-function writeCompletionHops(writeIndex: number): number {
-    return writeIndex % 2 === 0 ? 3 : 1;
+// Writes complete out of issue order (3 hops for even writes, 1 for odd) so only
+// caller-side serialisation preserves order.
+async function completeAfterHops(hops: number, done: () => void) {
+    for (let i = 0; i < hops; i++) await undefined;
+    done();
 }
 
-async function completeAfterHops(hops: number, complete: () => void) {
-    for (let i = 0; i < hops; i++) {
-        await undefined;
-    }
-    complete();
+function asyncReq<T>(produce: () => T) {
+    const req = {
+        result: undefined as unknown as T,
+        error: null as unknown,
+        onsuccess: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+    };
+    queueMicrotask(() => {
+        req.result = produce();
+        req.onsuccess?.();
+    });
+    return req;
 }
 
-function setupMockIndexedDB() {
-    const memoryStores = new Map<string, Map<string, unknown>>();
+function setupOutOfOrderMockIDB() {
+    const stores = new Map<string, Map<string, unknown>>();
     let writeCount = 0;
+    const getStore = (name: string) => {
+        let store = stores.get(name);
+        if (!store) {
+            store = new Map();
+            stores.set(name, store);
+        }
+        return store;
+    };
 
     const mockIDB = {
-        open(_dbName: string, _version?: number) {
+        open() {
             const req = {
                 result: null as unknown,
                 error: null as unknown,
@@ -29,228 +43,128 @@ function setupMockIndexedDB() {
                 onsuccess: null as (() => void) | null,
                 onerror: null as (() => void) | null,
             };
-
             queueMicrotask(() => {
-                const db = {
-                    createObjectStore(storeName: string) {
-                        if (!memoryStores.has(storeName)) {
-                            memoryStores.set(storeName, new Map());
-                        }
-                    },
-                    transaction(storeName: string, _mode?: string) {
-                        let store = memoryStores.get(storeName);
-                        if (!store) {
-                            store = new Map();
-                            memoryStores.set(storeName, store);
-                        }
+                req.result = {
+                    createObjectStore: getStore,
+                    transaction(storeName: string) {
+                        const store = getStore(storeName);
                         const tx = {
                             error: null as unknown,
                             oncomplete: null as (() => void) | null,
                             onerror: null as (() => void) | null,
-                            objectStore(_sName: string) {
-                                return {
-                                    get(key: string) {
-                                        const getReq = {
-                                            result: undefined as unknown,
-                                            error: null as unknown,
-                                            onsuccess: null as
-                                                | (() => void)
-                                                | null,
-                                            onerror: null as
-                                                | (() => void)
-                                                | null,
-                                        };
-                                        queueMicrotask(() => {
-                                            getReq.result = store!.get(key);
-                                            getReq.onsuccess?.();
-                                        });
-                                        return getReq;
-                                    },
-                                    put(val: unknown, key: string) {
-                                        const hops = writeCompletionHops(
-                                            writeCount++,
-                                        );
-                                        void completeAfterHops(hops, () => {
-                                            store!.set(key, val);
+                            objectStore: () => ({
+                                get: (key: string) =>
+                                    asyncReq(() => store.get(key)),
+                                put: (val: unknown, key: string) =>
+                                    void completeAfterHops(
+                                        writeCount++ % 2 === 0 ? 3 : 1,
+                                        () => {
+                                            store.set(key, val);
                                             tx.oncomplete?.();
-                                        });
-                                    },
-                                    delete(key: string) {
-                                        const hops = writeCompletionHops(
-                                            writeCount++,
-                                        );
-                                        void completeAfterHops(hops, () => {
-                                            store!.delete(key);
+                                        },
+                                    ),
+                                delete: (key: string) =>
+                                    void completeAfterHops(
+                                        writeCount++ % 2 === 0 ? 3 : 1,
+                                        () => {
+                                            store.delete(key);
                                             tx.oncomplete?.();
-                                        });
-                                    },
-                                    getAllKeys() {
-                                        const keysReq = {
-                                            result: [] as unknown,
-                                            error: null as unknown,
-                                            onsuccess: null as
-                                                | (() => void)
-                                                | null,
-                                            onerror: null as
-                                                | (() => void)
-                                                | null,
-                                        };
-                                        queueMicrotask(() => {
-                                            keysReq.result = Array.from(
-                                                store!.keys(),
-                                            );
-                                            keysReq.onsuccess?.();
-                                        });
-                                        return keysReq;
-                                    },
-                                };
-                            },
+                                        },
+                                    ),
+                                getAllKeys: () =>
+                                    asyncReq(() => Array.from(store.keys())),
+                            }),
                         };
                         return tx;
                     },
                     close() {},
                 };
-                req.result = db;
                 req.onupgradeneeded?.();
                 req.onsuccess?.();
             });
             return req;
         },
     };
-
     (globalThis as unknown as { indexedDB: unknown }).indexedDB = mockIDB;
 }
 
-Deno.test({
-    name:
-        "web/local: fails fast when IndexedDB is unavailable and does not silently succeed",
-    async fn() {
-        const originalIDB =
-            (globalThis as unknown as { indexedDB: unknown }).indexedDB;
-        // @ts-ignore force undefined
-        delete (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
-
-        await assertRejects(
-            () => setLocal("test-key", { body: "test" }),
-            Error,
-            "IndexedDB is not available",
-        );
-
-        await assertRejects(
-            () => getLocal("test-key"),
-            Error,
-            "IndexedDB is not available",
-        );
-
-        await assertRejects(
-            () => deleteLocal("test-key"),
-            Error,
-            "IndexedDB is not available",
-        );
-
-        (globalThis as unknown as { indexedDB: unknown }).indexedDB =
-            originalIDB;
-    },
-});
-
-Deno.test({
-    name:
-        "web/local: preserves FIFO queue ordering across sequential writes, gets, and deletes",
-    async fn() {
-        setupMockIndexedDB();
-        const testKey = "draft:test-user:note-1";
-
-        // Initial write
-        await setLocal(testKey, {
-            body: "Draft 1",
-            title: "Title 1",
-            version: 1,
-        });
-        const res1 = await getLocal<
-            { body: string; title: string; version: number }
-        >(testKey);
-        assertEquals(res1?.body, "Draft 1");
-
-        // Concurrent/pipelined writes & delete:
-        // write 2 -> write 3 -> delete -> write 4
-        const p1 = setLocal(testKey, {
-            body: "Draft 2",
-            title: "Title 2",
-            version: 1,
-        });
-        const p2 = setLocal(testKey, {
-            body: "Draft 3",
-            title: "Title 3",
-            version: 1,
-        });
-        const p3 = deleteLocal(testKey);
-        const p4 = setLocal(testKey, {
-            body: "Draft 4",
-            title: "Title 4",
-            version: 2,
-        });
-
-        await Promise.all([p1, p2, p3, p4]);
-
-        const res2 = await getLocal<
-            { body: string; title: string; version: number }
-        >(testKey);
-        assertEquals(res2?.body, "Draft 4");
-        assertEquals(res2?.version, 2);
-
-        // Delete cleans up properly
-        await deleteLocal(testKey);
-        const res3 = await getLocal(testKey);
-        assertEquals(res3, undefined);
-    },
-});
-
-Deno.test({
-    name:
-        "web/local: handles rapid write/delete races without dropping final state",
-    async fn() {
-        setupMockIndexedDB();
-        const testKey = "draft:test-user:race-check";
-
-        const ops = [];
-        for (let i = 1; i <= 20; i++) {
-            if (i % 5 === 0) {
-                ops.push(deleteLocal(testKey));
-            } else {
-                ops.push(setLocal(testKey, { body: `Content ${i}` }));
-            }
+Deno.test("web/local: fails fast when IndexedDB is unavailable and does not silently succeed", async () => {
+    const env = globalThis as Record<string, unknown>;
+    const originalIDB = env.indexedDB;
+    delete env.indexedDB;
+    try {
+        for (
+            const op of [
+                () => setLocal("test-key", { body: "test" }),
+                () => getLocal("test-key"),
+                () => deleteLocal("test-key"),
+            ]
+        ) {
+            await assertRejects(op, Error, "IndexedDB is not available");
         }
-        await Promise.all(ops);
-
-        // Last op in loop was i = 20 (deleteLocal)
-        const finalVal = await getLocal(testKey);
-        assertEquals(finalVal, undefined);
-
-        // Immediate subsequent setLocal persists
-        await setLocal(testKey, { body: "Final Surviving Content" });
-        const survived = await getLocal<{ body: string }>(testKey);
-        assertEquals(survived?.body, "Final Surviving Content");
-
-        await deleteLocal(testKey);
-    },
+    } finally {
+        env.indexedDB = originalIDB;
+    }
 });
 
-Deno.test({
-    name: "web/local: listLocalKeys returns only keys with the given prefix",
-    async fn() {
-        setupMockIndexedDB();
-        await setLocal("draft:user-1:note-a", { body: "a" });
-        await setLocal("draft:user-1:note-b", { body: "b" });
-        await setLocal("draft:user-2:note-a", { body: "c" });
-        await setLocal("search_history", ["q"]);
-        const keys = await listLocalKeys("draft:user-1:");
-        assertEquals([...keys].sort(), [
-            "draft:user-1:note-a",
-            "draft:user-1:note-b",
-        ]);
-        await deleteLocal("draft:user-1:note-a");
-        await deleteLocal("draft:user-1:note-b");
-        await deleteLocal("draft:user-2:note-a");
-        await deleteLocal("search_history");
-    },
+Deno.test("web/local: preserves FIFO queue ordering across sequential writes, gets, and deletes", async () => {
+    setupOutOfOrderMockIDB();
+    const key = "draft:test-user:note-1";
+
+    await setLocal(key, { body: "Draft 1", title: "Title 1", version: 1 });
+    assertEquals(
+        (await getLocal<{ body: string }>(key))?.body,
+        "Draft 1",
+    );
+
+    await Promise.all([
+        setLocal(key, { body: "Draft 2", title: "Title 2", version: 1 }),
+        setLocal(key, { body: "Draft 3", title: "Title 3", version: 1 }),
+        deleteLocal(key),
+        setLocal(key, { body: "Draft 4", title: "Title 4", version: 2 }),
+    ]);
+
+    const res = await getLocal<{ body: string; version: number }>(key);
+    assertEquals([res?.body, res?.version], ["Draft 4", 2]);
+
+    await deleteLocal(key);
+    assertEquals(await getLocal(key), undefined);
+});
+
+Deno.test("web/local: handles rapid write/delete races and prefix listing", async () => {
+    setupOutOfOrderMockIDB();
+    const key = "draft:test-user:race-check";
+
+    await Promise.all(
+        Array.from(
+            { length: 20 },
+            (_, idx) =>
+                (idx + 1) % 5 === 0
+                    ? deleteLocal(key)
+                    : setLocal(key, { body: `Content ${idx + 1}` }),
+        ),
+    );
+    assertEquals(await getLocal(key), undefined);
+
+    await setLocal(key, { body: "Final Surviving Content" });
+    assertEquals(
+        (await getLocal<{ body: string }>(key))?.body,
+        "Final Surviving Content",
+    );
+    await deleteLocal(key);
+
+    await setLocal("draft:user-1:note-a", { body: "a" });
+    await setLocal("draft:user-1:note-b", { body: "b" });
+    await setLocal("draft:user-2:note-a", { body: "c" });
+    await setLocal("search_history", ["q"]);
+    assertEquals([...await listLocalKeys("draft:user-1:")].sort(), [
+        "draft:user-1:note-a",
+        "draft:user-1:note-b",
+    ]);
+    await Promise.all([
+        deleteLocal("draft:user-1:note-a"),
+        deleteLocal("draft:user-1:note-b"),
+        deleteLocal("draft:user-2:note-a"),
+        deleteLocal("search_history"),
+    ]);
 });

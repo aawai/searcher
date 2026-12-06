@@ -95,27 +95,19 @@ export function useHomeViewport(): HomeViewport {
                 ),
             );
             const shell = document.querySelector(".app-shell");
-            const style = shell
-                ? getComputedStyle(shell)
-                : getComputedStyle(document.documentElement);
-            const dockTop =
-                parseFloat(style.getPropertyValue("--dock-inset-top")) || 0;
-            const dockRight =
-                parseFloat(style.getPropertyValue("--dock-inset-right")) || 0;
-            const dockBottom =
-                parseFloat(style.getPropertyValue("--dock-inset-bottom")) || 0;
-            const dockLeft =
-                parseFloat(style.getPropertyValue("--dock-inset-left")) || 0;
+            const style = getComputedStyle(shell ?? document.documentElement);
+            const dockInset = (side: string) =>
+                parseFloat(style.getPropertyValue(`--dock-inset-${side}`)) || 0;
             const next = homeViewport(
                 globalThis.innerWidth,
                 globalThis.innerHeight,
                 chromeBottom,
                 inset,
                 {
-                    top: dockTop,
-                    right: dockRight,
-                    bottom: dockBottom,
-                    left: dockLeft,
+                    top: dockInset("top"),
+                    right: dockInset("right"),
+                    bottom: dockInset("bottom"),
+                    left: dockInset("left"),
                 },
             );
             setViewport((previous) =>

@@ -15,6 +15,13 @@ interface MessageDetailsDialogProps {
     onOpenChange: (open: boolean) => void;
 }
 
+const STATUS_LABELS: Record<AiMessageDto["status"], string> = {
+    complete: "已完成",
+    streaming: "生成中",
+    interrupted: "已中断",
+    failed: "生成失败",
+};
+
 export function MessageDetailsDialog({
     message,
     open,
@@ -24,8 +31,11 @@ export function MessageDetailsDialog({
 
     const hasUsage = message.inputTokens !== null ||
         message.outputTokens !== null;
-    const totalTokens = (message.inputTokens ?? 0) +
-        (message.outputTokens ?? 0);
+    const metrics: readonly [string, number][] = [
+        ["输入", message.inputTokens ?? 0],
+        ["输出", message.outputTokens ?? 0],
+        ["总计", (message.inputTokens ?? 0) + (message.outputTokens ?? 0)],
+    ];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -39,20 +49,10 @@ export function MessageDetailsDialog({
                         <dt>角色</dt>
                         <dd>{message.role === "user" ? "用户" : "AI"}</dd>
                     </div>
-
                     <div className="ask-message-details__row">
                         <dt>状态</dt>
-                        <dd>
-                            {message.status === "complete"
-                                ? "已完成"
-                                : message.status === "streaming"
-                                ? "生成中"
-                                : message.status === "interrupted"
-                                ? "已中断"
-                                : "生成失败"}
-                        </dd>
+                        <dd>{STATUS_LABELS[message.status]}</dd>
                     </div>
-
                     {message.modelId && (
                         <div className="ask-message-details__row">
                             <dt>模型</dt>
@@ -61,7 +61,6 @@ export function MessageDetailsDialog({
                             </dd>
                         </div>
                     )}
-
                     <div className="ask-message-details__row">
                         <dt>生成时间</dt>
                         <dd>{new Date(message.createdAt).toLocaleString()}</dd>
@@ -75,18 +74,15 @@ export function MessageDetailsDialog({
                     {hasUsage
                         ? (
                             <dl className="ask-message-details__metrics">
-                                <div className="ask-message-details__metric">
-                                    <dt>输入</dt>
-                                    <dd>{message.inputTokens ?? 0}</dd>
-                                </div>
-                                <div className="ask-message-details__metric">
-                                    <dt>输出</dt>
-                                    <dd>{message.outputTokens ?? 0}</dd>
-                                </div>
-                                <div className="ask-message-details__metric">
-                                    <dt>总计</dt>
-                                    <dd>{totalTokens}</dd>
-                                </div>
+                                {metrics.map(([label, value]) => (
+                                    <div
+                                        key={label}
+                                        className="ask-message-details__metric"
+                                    >
+                                        <dt>{label}</dt>
+                                        <dd>{value}</dd>
+                                    </div>
+                                ))}
                             </dl>
                         )
                         : (

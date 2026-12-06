@@ -4,11 +4,16 @@
     color: var(--foreground);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
+}
+
+.ask-assistant-body,
+.ask-markdown-link,
+.ask-inline-code {
     overflow-wrap: anywhere;
 }
 
 .ask-assistant-body.markdown p {
-    margin: 0 0 var(--space-3) 0;
+    margin: 0 0 var(--space-3);
 }
 
 .ask-assistant-body.markdown > :last-child {
@@ -24,8 +29,6 @@
     overflow: visible;
 }
 
-/* Headers stay on one line; a narrow column scrolls the table instead of
-   breaking a CJK label character by character. */
 .ask-assistant-body.markdown .ask-table-scroll th {
     white-space: nowrap;
 }
@@ -41,33 +44,12 @@
     outline-offset: -2px;
 }
 
-.ask-markdown-link {
-    overflow-wrap: anywhere;
-}
-
-.ask-inline-code {
-    overflow-wrap: anywhere;
-}
-
-/* Code block: one soft surface, header row, scrollable body. */
+/* Code block */
 .ask-codeblock {
     margin: var(--space-3) 0;
     border-radius: var(--radius);
     background: var(--surface-soft);
     overflow: hidden;
-}
-
-@media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .ask-codeblock {
-        background: var(--surface-code-well);
-        box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.36),
-            inset 0 0 0 1px color-mix(in oklab, var(--foreground) 5%, transparent);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .ask-codeblock__header {
-        padding-bottom: var(--space-1);
-        border-block-end: 1px solid color-mix(in oklab, var(--foreground) 5%, transparent);
-    }
 }
 
 .ask-codeblock__header {
@@ -78,12 +60,28 @@
     padding: var(--space-1) var(--space-1) 0 var(--space-3);
 }
 
-.ask-codeblock__lang {
-    color: var(--muted);
+@media (forced-colors: none) {
+    [data-theme="dark"]:not([data-contrast="more"]) .ask-codeblock {
+        background: var(--surface-code-well);
+        box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.36),
+            inset 0 0 0 1px color-mix(in oklab, var(--foreground) 5%,
+            transparent);
+    }
+
+    [data-theme="dark"]:not([data-contrast="more"]) .ask-codeblock__header {
+        padding-bottom: var(--space-1);
+        border-block-end: 1px solid color-mix(in oklab, var(--foreground) 5%,
+            transparent);
+    }
+}
+
+.ask-codeblock__lang,
+.ask-codeblock__error {
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
 
+.ask-codeblock__lang,
 [data-slot="button"].ask-codeblock__copy-btn {
     color: var(--muted);
 }
@@ -96,8 +94,6 @@
     margin: 0;
     padding: 0 var(--space-3) var(--space-1);
     color: var(--danger);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .ask-codeblock .ask-codeblock__pre {

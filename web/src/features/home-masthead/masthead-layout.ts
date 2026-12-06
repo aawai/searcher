@@ -213,13 +213,9 @@ export function mastheadPlacement(
         ? focalX
         : 0.5;
     const preferred: MastheadSide = resolvedFocalX < 0.5 ? "right" : "left";
-
-    let side: MastheadSide;
-    if (preferred === "left") {
-        side = leftFits ? "left" : "right";
-    } else {
-        side = rightFits ? "right" : "left";
-    }
+    const side: MastheadSide = preferred === "left"
+        ? (leftFits ? "left" : "right")
+        : (rightFits ? "right" : "left");
 
     const slack = side === "left"
         ? search.x - MASTHEAD_SEARCH_GAP - (leftX + columnWidth)
@@ -227,9 +223,8 @@ export function mastheadPlacement(
     const inset = slack > 0
         ? Math.min(MASTHEAD_EDGE_INSET_MAX, Math.round(slack * 0.4))
         : 0;
-    const x = side === "left" ? leftX + inset : rightX - inset;
     const column: SafeRect = {
-        x,
+        x: side === "left" ? leftX + inset : rightX - inset,
         y: availableRect.y,
         width: columnWidth,
         height: availableRect.height,
@@ -237,22 +232,13 @@ export function mastheadPlacement(
     const edgeGap = side === "left"
         ? Math.max(0, column.x)
         : Math.max(0, viewportWidth - (column.x + column.width));
-    const stampAnchor: MastheadSideAnchor = side === "left"
-        ? { left: availableRect.x, top: availableRect.y }
-        : {
-            right: Math.max(
-                0,
-                viewportWidth - (availableRect.x + availableRect.width),
-            ),
-            top: availableRect.y,
-        };
 
     return {
         mode: "side",
         side,
         column,
         edgeGap,
-        stampAnchor,
+        stampAnchor: mastheadSideAnchor(viewportWidth, availableRect, side),
     };
 }
 
@@ -319,68 +305,45 @@ export function writeMastheadSideCollapsed(
  * date stamp, guaranteeing a non-empty fallback when both date and time are off.
  */
 export function buildMastheadStamp(
-    input: MastheadStampInput,
-): MastheadStampModel {
-    const {
+    {
         dateParts,
         showDate,
         showTime,
         signedIn,
         openTaskCount,
         notesCount,
-    } = input;
+    }: MastheadStampInput,
+): MastheadStampModel {
     const tasksLabel = signedIn && openTaskCount > 0
         ? `${openTaskCount} 项待办`
         : null;
-
-    if (showDate) {
-        const dateMeta = `${dateParts.month} ${dateParts.weekday}`;
-        const time = showTime ? dateParts.time : null;
-        const spokenParts = [
-            `${dateParts.day} ${dateMeta}`,
-            time,
-            tasksLabel,
-        ].filter((part): part is string => Boolean(part));
-        return {
-            primary: dateParts.day,
-            primaryKind: "day",
-            dateMeta,
-            time,
-            tasksLabel,
-            notesLabel: null,
-            ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
-        };
-    }
-
-    if (showTime) {
-        const spokenParts = [dateParts.time, tasksLabel].filter(
-            (part): part is string => Boolean(part),
-        );
-        return {
-            primary: dateParts.time,
-            primaryKind: "time",
-            dateMeta: null,
-            time: null,
-            tasksLabel,
-            notesLabel: null,
-            ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
-        };
-    }
-
-    const notesLabel = signedIn && notesCount > 0
+    const primaryKind = showDate ? "day" : showTime ? "time" : "fallback";
+    const primary = showDate
+        ? dateParts.day
+        : showTime
+        ? dateParts.time
+        : "今日";
+    const dateMeta = showDate
+        ? `${dateParts.month} ${dateParts.weekday}`
+        : null;
+    const time = showDate && showTime ? dateParts.time : null;
+    const notesLabel = !showDate && !showTime && signedIn && notesCount > 0
         ? `${notesCount} 篇笔记`
         : null;
-    const spokenParts = ["今日", tasksLabel, notesLabel].filter(
-        (part): part is string => Boolean(part),
-    );
-    return {
-        primary: "今日",
-        primaryKind: "fallback",
-        dateMeta: null,
-        time: null,
+    const spoken = [
+        dateMeta ? `${primary} ${dateMeta}` : primary,
+        time,
         tasksLabel,
         notesLabel,
-        ariaLabel: `展开今日概览，${spokenParts.join("，")}`,
+    ].filter((part): part is string => Boolean(part));
+    return {
+        primary,
+        primaryKind,
+        dateMeta,
+        time,
+        tasksLabel,
+        notesLabel,
+        ariaLabel: `展开今日概览，${spoken.join("，")}`,
     };
 }
 

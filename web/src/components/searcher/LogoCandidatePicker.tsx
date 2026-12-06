@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
     Check,
@@ -33,49 +34,39 @@ import { Textarea } from "../ui/textarea.tsx";
 import { cn } from "../../lib/utils.ts";
 import { SettingsRow } from "./semantic.tsx";
 
+function ConfirmRow({
+    label,
+    valueClassName,
+    children,
+}: {
+    label: string;
+    valueClassName?: string;
+    children: ReactNode;
+}) {
+    return (
+        <div className="app-ai-confirm-item">
+            <span className="app-ai-confirm-label">{label}</span>
+            <span className={cn("app-ai-confirm-value", valueClassName)}>
+                {children}
+            </span>
+        </div>
+    );
+}
+
 /** The AI source of the app form's icon group: rows inside that group. */
 export function LogoCandidatePicker({ session }: { session: LogoSession }) {
     const {
-        loadingModels,
-        models,
-        providers,
-        selectedId,
-        style,
-        styleOptions,
-        count,
-        imageProtocol,
-        description,
-        referenceIcon,
-        useReferenceIcon,
-        effectiveReference,
+        busy,
+        candidates,
+        confirmSnapshot,
         effectivePrompt,
         isPromptCustomized,
+        models,
         promptExpanded,
-        confirmOpen,
-        confirmSnapshot,
-        candidates,
-        selectedCandidateIndex,
-        busy,
-        setSelectedId,
-        setStyle,
-        setCount,
-        setImageProtocol,
-        setDescription,
-        setUseReferenceIcon,
-        setCustomPrompt,
-        setPromptExpanded,
-        setConfirmOpen,
-        setConfirmSnapshot,
-        setCandidates,
-        setSelectedCandidateIndex,
-        promptGenerateConfirm,
-        executeGenerate,
-        choose,
-        siteName,
-        onClose,
+        referenceIcon,
     } = session;
 
-    if (loadingModels) {
+    if (session.loadingModels) {
         return (
             <SettingsRow title="AI 生成">
                 <span className="app-ai-loading">
@@ -98,7 +89,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         variant: "outline",
                         size: "sm",
                     })}
-                    onClick={onClose}
+                    onClick={session.onClose}
                 >
                     前往 AI 设置
                 </Link>
@@ -109,14 +100,20 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
     const modelItems = models.map((item) => ({
         value: item.id,
         label: `${item.displayName} · ${
-            providers.find((provider) => provider.id === item.providerId)
-                ?.name ?? "未知"
+            session.providers.find((provider) =>
+                provider.id === item.providerId
+            )?.name ?? "未知"
         } · ${item.modelId}`,
     }));
-    const styleItems = styleOptions.map((item) => ({
+    const styleItems = session.styleOptions.map((item) => ({
         value: item.id,
         label: item.label,
     }));
+    const closeConfirm = () => {
+        session.setConfirmOpen(false);
+        session.setConfirmSnapshot(null);
+    };
+    const PromptChevron = promptExpanded ? ChevronUp : ChevronDown;
 
     return (
         <>
@@ -137,9 +134,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         <Switch
                             id="ai-use-reference-icon"
                             aria-label="基于当前图标美化"
-                            checked={useReferenceIcon}
+                            checked={session.useReferenceIcon}
                             disabled={busy}
-                            onCheckedChange={setUseReferenceIcon}
+                            onCheckedChange={session.setUseReferenceIcon}
                         />
                     </SettingsRow>
                 )
@@ -152,9 +149,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
             <SettingsRow title="模型" labelFor="ai-model-select">
                 <Select
                     items={modelItems}
-                    value={selectedId}
+                    value={session.selectedId}
                     onValueChange={(next) => {
-                        if (next !== null) setSelectedId(next);
+                        if (next !== null) session.setSelectedId(next);
                     }}
                     disabled={busy}
                 >
@@ -162,9 +159,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        {models.map((item) => (
-                            <SelectItem key={item.id} value={item.id}>
-                                {modelItems[item.id]}
+                        {modelItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                                {item.label}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -177,7 +174,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     <Link
                         to={routes.settings("ai")}
                         className="app-ai-settings-link"
-                        onClick={onClose}
+                        onClick={session.onClose}
                     >
                         在 AI 设置中管理全局风格与模板
                     </Link>
@@ -185,9 +182,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
             >
                 <Select
                     items={styleItems}
-                    value={style}
+                    value={session.style}
                     onValueChange={(next) => {
-                        if (next !== null) setStyle(next);
+                        if (next !== null) session.setStyle(next);
                     }}
                     disabled={busy || isPromptCustomized}
                 >
@@ -195,8 +192,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        {styleOptions.map((item) => (
-                            <SelectItem key={item.id} value={item.id}>
+                        {styleItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
                                 {item.label}
                             </SelectItem>
                         ))}
@@ -207,23 +204,26 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 <RadioGroup
                     variant="segmented"
                     aria-label="生成数量"
-                    value={String(count)}
+                    value={String(session.count)}
                     disabled={busy}
                     onValueChange={(next) => {
                         const parsed = Number(next);
                         if (parsed === 1 || parsed === 2 || parsed === 3) {
-                            setCount(parsed);
+                            session.setCount(parsed);
                         }
                     }}
                 >
-                    <RadioGroupItem value="1">1 张</RadioGroupItem>
-                    <RadioGroupItem value="2">2 张</RadioGroupItem>
-                    <RadioGroupItem value="3">3 张</RadioGroupItem>
+                    {([1, 2, 3] as const).map((n) => (
+                        <RadioGroupItem key={n} value={String(n)}>
+                            {n} 张
+                        </RadioGroupItem>
+                    ))}
                 </RadioGroup>
             </SettingsRow>
             <SettingsRow
                 title="图片协议"
-                message={effectiveReference && imageProtocol === "openai"
+                message={session.effectiveReference &&
+                        session.imageProtocol === "openai"
                     ? "使用参考图时将调用 /images/edits 接口；若服务商不支持，可改用 Gemini 原生"
                     : undefined}
                 messageId="ai-image-protocol-hint"
@@ -233,11 +233,11 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     variant="segmented"
                     aria-label="图片协议"
                     aria-describedby="ai-image-protocol-hint"
-                    value={imageProtocol}
+                    value={session.imageProtocol}
                     disabled={busy}
                     onValueChange={(next) => {
                         if (next === "openai" || next === "gemini") {
-                            setImageProtocol(next);
+                            session.setImageProtocol(next);
                         }
                     }}
                 >
@@ -251,8 +251,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 title="补充描述（可选）"
                 labelFor="ai-description-input"
                 className="settings-row--vertical"
-                description={description.length > 0
-                    ? `${description.length}/300`
+                description={session.description.length > 0
+                    ? `${session.description.length}/300`
                     : undefined}
             >
                 <Input
@@ -260,8 +260,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     type="text"
                     placeholder="简要描述应用用途或想要调整的细节"
                     maxLength={300}
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
+                    value={session.description}
+                    onChange={(event) =>
+                        session.setDescription(event.target.value)}
                     disabled={busy || isPromptCustomized}
                 />
             </SettingsRow>
@@ -277,7 +278,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         variant="ghost"
                         size="sm"
                         disabled={busy}
-                        onClick={() => setCustomPrompt(null)}
+                        onClick={() => session.setCustomPrompt(null)}
                     >
                         <RotateCcw size="1em" className="icon-sm" />
                         <span>恢复默认</span>
@@ -288,11 +289,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     variant="outline"
                     size="sm"
                     aria-expanded={promptExpanded}
-                    onClick={() => setPromptExpanded(!promptExpanded)}
+                    onClick={() => session.setPromptExpanded(!promptExpanded)}
                 >
-                    {promptExpanded
-                        ? <ChevronUp size="1em" className="icon-sm" />
-                        : <ChevronDown size="1em" className="icon-sm" />}
+                    <PromptChevron size="1em" className="icon-sm" />
                     <span>
                         {promptExpanded ? "收起提示词" : "查看 / 自定义"}
                     </span>
@@ -314,7 +313,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         value={effectivePrompt}
                         disabled={busy}
                         onChange={(event) =>
-                            setCustomPrompt(event.target.value)}
+                            session.setCustomPrompt(event.target.value)}
                     />
                 </SettingsRow>
             )}
@@ -326,8 +325,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         size="sm"
                         disabled={busy}
                         onClick={() => {
-                            setCandidates([]);
-                            setSelectedCandidateIndex(null);
+                            session.setCandidates([]);
+                            session.setSelectedCandidateIndex(null);
                         }}
                     >
                         清除结果
@@ -337,26 +336,20 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy || !selectedId || !siteName.trim() ||
+                    disabled={busy || !session.selectedId ||
+                        !session.siteName.trim() ||
                         (isPromptCustomized && !effectivePrompt.trim())}
-                    onClick={promptGenerateConfirm}
+                    onClick={session.promptGenerateConfirm}
                 >
                     {busy
                         ? (
-                            <>
-                                <Loader2
-                                    size="1em"
-                                    className="icon-sm animate-spin"
-                                />
-                                <span>处理中…</span>
-                            </>
+                            <Loader2
+                                size="1em"
+                                className="icon-sm animate-spin"
+                            />
                         )
-                        : (
-                            <>
-                                <Sparkles size="1em" className="icon-sm" />
-                                <span>生成图标</span>
-                            </>
-                        )}
+                        : <Sparkles size="1em" className="icon-sm" />}
+                    <span>{busy ? "处理中…" : "生成图标"}</span>
                 </Button>
             </SettingsRow>
             {candidates.length > 0 && (
@@ -369,19 +362,20 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         data-count={String(candidates.length)}
                         aria-label="AI 图标候选"
                         disabled={busy}
-                        value={selectedCandidateIndex !== null
-                            ? String(selectedCandidateIndex)
+                        value={session.selectedCandidateIndex !== null
+                            ? String(session.selectedCandidateIndex)
                             : ""}
                         onValueChange={(value) => {
                             const index = Number(value);
                             const candidate = candidates[index];
                             if (Number.isInteger(index) && candidate) {
-                                void choose(candidate, index);
+                                void session.choose(candidate, index);
                             }
                         }}
                     >
                         {candidates.map((candidate, index) => {
-                            const isSelected = selectedCandidateIndex === index;
+                            const isSelected =
+                                session.selectedCandidateIndex === index;
                             return (
                                 <RadioGroupItem
                                     key={index}
@@ -430,113 +424,74 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 </SettingsRow>
             )}
             <Dialog
-                open={confirmOpen}
+                open={session.confirmOpen}
                 onOpenChange={(open) => {
-                    setConfirmOpen(open);
-                    if (!open) {
-                        setConfirmSnapshot(null);
-                    }
+                    if (open) session.setConfirmOpen(true);
+                    else closeConfirm();
                 }}
             >
                 <DialogContent className="app-ai-confirm-dialog">
                     {confirmSnapshot && (
                         <>
                             <DialogHeader>
-                                <DialogTitle>
-                                    生成 AI 图标
-                                </DialogTitle>
+                                <DialogTitle>生成 AI 图标</DialogTitle>
                                 <DialogDescription>
                                     以下请求内容将发送至服务商，可能产生费用。
                                 </DialogDescription>
                             </DialogHeader>
                             <div className="app-ai-confirm-body">
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        服务商
-                                    </span>
-                                    <span className="app-ai-confirm-value app-ai-confirm-value--emphasis">
-                                        {confirmSnapshot.providerName}（
-                                        {confirmSnapshot.baseUrl}）
-                                    </span>
-                                </div>
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        模型
-                                    </span>
-                                    <span className="app-ai-confirm-value">
-                                        {confirmSnapshot.modelDisplayName}（
-                                        {confirmSnapshot.modelId}）
-                                    </span>
-                                </div>
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        模式
-                                    </span>
-                                    <span className="app-ai-confirm-value app-ai-confirm-ref-row">
+                                <ConfirmRow
+                                    label="服务商"
+                                    valueClassName="app-ai-confirm-value--emphasis"
+                                >
+                                    {confirmSnapshot.providerName}（
+                                    {confirmSnapshot.baseUrl}）
+                                </ConfirmRow>
+                                <ConfirmRow label="模型">
+                                    {confirmSnapshot.modelDisplayName}（
+                                    {confirmSnapshot.modelId}）
+                                </ConfirmRow>
+                                <ConfirmRow
+                                    label="模式"
+                                    valueClassName="app-ai-confirm-ref-row"
+                                >
+                                    {confirmSnapshot.referenceIcon && (
+                                        <img
+                                            src={confirmSnapshot.referenceIcon
+                                                .previewUrl}
+                                            alt=""
+                                            width={20}
+                                            height={20}
+                                            className="app-ai-ref-thumb"
+                                        />
+                                    )}
+                                    <span>
                                         {confirmSnapshot.referenceIcon
-                                            ? (
-                                                <>
-                                                    <img
-                                                        src={confirmSnapshot
-                                                            .referenceIcon
-                                                            .previewUrl}
-                                                        alt=""
-                                                        width={20}
-                                                        height={20}
-                                                        className="app-ai-ref-thumb"
-                                                    />
-                                                    <span>
-                                                        参考图重绘（{confirmSnapshot
-                                                            .count} 张）
-                                                    </span>
-                                                </>
-                                            )
-                                            : (
-                                                <span>
-                                                    纯文字生成（{confirmSnapshot
-                                                        .count} 张）
-                                                </span>
-                                            )}
+                                            ? "参考图重绘"
+                                            : "纯文字生成"}（
+                                        {confirmSnapshot.count} 张）
                                     </span>
-                                </div>
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        图片协议
-                                    </span>
-                                    <span className="app-ai-confirm-value">
-                                        {confirmSnapshot.imageProtocol ===
-                                                "gemini"
-                                            ? "Gemini 原生"
-                                            : "OpenAI Images"}
-                                    </span>
-                                </div>
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        风格
-                                    </span>
-                                    <span className="app-ai-confirm-value">
-                                        {confirmSnapshot.isPromptCustomized
-                                            ? "完全自定义提示词"
-                                            : confirmSnapshot.styleLabel}
-                                    </span>
-                                </div>
-                                <div className="app-ai-confirm-item">
-                                    <span className="app-ai-confirm-label">
-                                        应用名称
-                                    </span>
-                                    <span className="app-ai-confirm-value app-ai-confirm-value--emphasis">
-                                        {confirmSnapshot.siteName}
-                                    </span>
-                                </div>
+                                </ConfirmRow>
+                                <ConfirmRow label="图片协议">
+                                    {confirmSnapshot.imageProtocol === "gemini"
+                                        ? "Gemini 原生"
+                                        : "OpenAI Images"}
+                                </ConfirmRow>
+                                <ConfirmRow label="风格">
+                                    {confirmSnapshot.isPromptCustomized
+                                        ? "完全自定义提示词"
+                                        : confirmSnapshot.styleLabel}
+                                </ConfirmRow>
+                                <ConfirmRow
+                                    label="应用名称"
+                                    valueClassName="app-ai-confirm-value--emphasis"
+                                >
+                                    {confirmSnapshot.siteName}
+                                </ConfirmRow>
                                 {confirmSnapshot.siteDomain && (
-                                    <div className="app-ai-confirm-item">
-                                        <span className="app-ai-confirm-label">
-                                            网站域名
-                                        </span>
-                                        <span className="app-ai-confirm-value">
-                                            {confirmSnapshot.siteDomain}
-                                        </span>
-                                    </div>
+                                    <ConfirmRow label="网站域名">
+                                        {confirmSnapshot.siteDomain}
+                                    </ConfirmRow>
                                 )}
                                 <div className="app-ai-confirm-prompt-box">
                                     <div className="app-ai-confirm-prompt-title">
@@ -552,10 +507,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     type="button"
                                     variant="outline"
                                     disabled={busy}
-                                    onClick={() => {
-                                        setConfirmOpen(false);
-                                        setConfirmSnapshot(null);
-                                    }}
+                                    onClick={closeConfirm}
                                 >
                                     取消
                                 </Button>
@@ -565,11 +517,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     disabled={busy}
                                     onClick={() => {
                                         const snapshot = confirmSnapshot;
-                                        setConfirmOpen(false);
-                                        setConfirmSnapshot(null);
-                                        if (snapshot) {
-                                            void executeGenerate(snapshot);
-                                        }
+                                        closeConfirm();
+                                        void session.executeGenerate(snapshot);
                                     }}
                                 >
                                     确认生成

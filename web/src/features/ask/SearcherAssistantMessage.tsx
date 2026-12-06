@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import {
     ActionBarPrimitive,
-    BranchPickerPrimitive,
     MessagePrimitive,
     useAuiState,
 } from "@assistant-ui/react";
@@ -11,8 +10,6 @@ import {
     ArrowRight,
     Check,
     ChevronDown,
-    ChevronLeft,
-    ChevronRight,
     Copy,
     ExternalLink,
     FilePlus2,
@@ -31,10 +28,55 @@ import {
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { MessageDetailsDialog } from "./MessageDetailsDialog.tsx";
 import { SaveToNoteDialog } from "./SaveToNoteDialog.tsx";
+import { AskBranchPager } from "./SearcherUserMessage.tsx";
 import type { AskMessageDto } from "./types.ts";
 import { orderSources } from "../inline-ai/inline-answer.ts";
 import { routes } from "../../app/routes.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
+
+const TOOL_LABELS: Record<string, string> = {
+    webSearch: "联网搜索",
+    documents: "搜索笔记",
+    apps: "搜索应用",
+};
+
+function AssistantActionButton({
+    label,
+    icon,
+    disabled,
+    onClick,
+    wrap,
+}: {
+    label: string;
+    icon: ReactNode;
+    disabled?: boolean;
+    onClick?: () => void;
+    wrap?: (trigger: ReactNode) => ReactNode;
+}) {
+    const trigger = (
+        <TooltipTrigger
+            render={
+                <Button
+                    type={onClick ? "button" : undefined}
+                    variant="ghost"
+                    size="icon"
+                    disabled={disabled}
+                    onClick={onClick}
+                    className="ask-action-icon-btn"
+                    aria-label={label}
+                />
+            }
+        >
+            {icon}
+        </TooltipTrigger>
+    );
+    return (
+        <Tooltip>
+            {wrap ? wrap(trigger) : trigger}
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+    );
+}
 
 export function SearcherAssistantMessage() {
     const rawMessage = useAuiState(
@@ -236,12 +278,8 @@ export function SearcherAssistantMessage() {
                                                     size="1em"
                                                     className="icon-sm"
                                                 />
-                                                {call.toolName === "webSearch"
-                                                    ? "联网搜索"
-                                                    : call.toolName ===
-                                                            "documents"
-                                                    ? "搜索笔记"
-                                                    : "搜索应用"}
+                                                {TOOL_LABELS[call.toolName] ??
+                                                    "搜索应用"}
                                             </span>
                                             <span
                                                 className={`ask-tool-item__status ${
@@ -347,123 +385,47 @@ export function SearcherAssistantMessage() {
 
             {/* Action Bar & Variant Switcher using Assistant-UI primitives */}
             <div className="ask-assistant-footer">
-                <BranchPickerPrimitive.Root
-                    className="ask-branch-pager"
-                    aria-label="回答版本切换"
-                    hideWhenSingleBranch
-                >
-                    <BranchPickerPrimitive.Previous asChild>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="ask-branch-pager__btn"
-                            aria-label="上一个回答版本"
-                        >
-                            <ChevronLeft size="1em" className="icon-sm" />
-                        </Button>
-                    </BranchPickerPrimitive.Previous>
-                    <span className="ask-branch-pager__indicator">
-                        <BranchPickerPrimitive.Number /> /{" "}
-                        <BranchPickerPrimitive.Count />
-                    </span>
-                    <BranchPickerPrimitive.Next asChild>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="ask-branch-pager__btn"
-                            aria-label="下一个回答版本"
-                        >
-                            <ChevronRight size="1em" className="icon-sm" />
-                        </Button>
-                    </BranchPickerPrimitive.Next>
-                </BranchPickerPrimitive.Root>
+                <AskBranchPager
+                    label="回答版本切换"
+                    previousLabel="上一个回答版本"
+                    nextLabel="下一个回答版本"
+                />
 
                 <ActionBarPrimitive.Root className="ask-assistant-actions">
-                    <Tooltip>
-                        <ActionBarPrimitive.Copy asChild>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="ask-action-icon-btn"
-                                        aria-label={copied
-                                            ? "已复制全文"
-                                            : "复制全文"}
-                                    />
-                                }
-                            >
-                                {copied
-                                    ? (
-                                        <Check
-                                            size="1em"
-                                            className="icon-sm"
-                                        />
-                                    )
-                                    : <Copy size="1em" className="icon-sm" />}
-                            </TooltipTrigger>
-                        </ActionBarPrimitive.Copy>
-                        <TooltipContent>
-                            {copied ? "已复制全文" : "复制全文"}
-                        </TooltipContent>
-                    </Tooltip>
-
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    disabled={!canSaveToNote}
-                                    onClick={() => setSaveNoteOpen(true)}
-                                    className="ask-action-icon-btn"
-                                    aria-label="存为笔记"
-                                />
-                            }
-                        >
-                            <FilePlus2 size="1em" className="icon-sm" />
-                        </TooltipTrigger>
-                        <TooltipContent>存为笔记</TooltipContent>
-                    </Tooltip>
-
+                    <AssistantActionButton
+                        label={copied ? "已复制全文" : "复制全文"}
+                        icon={copied
+                            ? <Check size="1em" className="icon-sm" />
+                            : <Copy size="1em" className="icon-sm" />}
+                        wrap={(trigger) => (
+                            <ActionBarPrimitive.Copy asChild>
+                                {trigger}
+                            </ActionBarPrimitive.Copy>
+                        )}
+                    />
+                    <AssistantActionButton
+                        label="存为笔记"
+                        icon={<FilePlus2 size="1em" className="icon-sm" />}
+                        disabled={!canSaveToNote}
+                        onClick={() => setSaveNoteOpen(true)}
+                    />
                     {!isInterrupted && !isFailed && (
-                        <Tooltip>
-                            <ActionBarPrimitive.Reload asChild>
-                                <TooltipTrigger
-                                    render={
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="ask-action-icon-btn"
-                                            aria-label="重新生成"
-                                        />
-                                    }
-                                >
-                                    <RotateCcw size="1em" className="icon-sm" />
-                                </TooltipTrigger>
-                            </ActionBarPrimitive.Reload>
-                            <TooltipContent>重新生成</TooltipContent>
-                        </Tooltip>
+                        <AssistantActionButton
+                            label="重新生成"
+                            icon={<RotateCcw size="1em" className="icon-sm" />}
+                            wrap={(trigger) => (
+                                <ActionBarPrimitive.Reload asChild>
+                                    {trigger}
+                                </ActionBarPrimitive.Reload>
+                            )}
+                        />
                     )}
-
                     {rawMessage && (
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => setDetailsOpen(true)}
-                                        className="ask-action-icon-btn"
-                                        aria-label="消息详情"
-                                    />
-                                }
-                            >
-                                <Info size="1em" className="icon-sm" />
-                            </TooltipTrigger>
-                            <TooltipContent>消息详情</TooltipContent>
-                        </Tooltip>
+                        <AssistantActionButton
+                            label="消息详情"
+                            icon={<Info size="1em" className="icon-sm" />}
+                            onClick={() => setDetailsOpen(true)}
+                        />
                     )}
                 </ActionBarPrimitive.Root>
             </div>

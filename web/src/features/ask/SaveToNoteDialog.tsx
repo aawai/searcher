@@ -127,21 +127,14 @@ export function SaveToNoteDialog({
         setSubmitting(true);
         setError(null);
         try {
-            if (mode === "create") {
-                const document = await createNoteFromAiAnswer({
-                    title,
-                    content,
-                    sources,
-                });
-                setSavedResult({ document, mode: "create" });
-            } else {
-                const document = await appendAiAnswerToNote({
+            const document = mode === "create"
+                ? await createNoteFromAiAnswer({ title, content, sources })
+                : await appendAiAnswerToNote({
                     documentId: selectedDocumentId,
                     content,
                     sources,
                 });
-                setSavedResult({ document, mode: "append" });
-            }
+            setSavedResult({ document, mode });
         } catch (err) {
             setError(formatSaveToNoteError(err, mode));
         } finally {
@@ -317,8 +310,16 @@ export function SaveToNoteDialog({
                                                             }
                                                         }}
                                                     >
-                                                        {recentNotes.map(
-                                                            (doc) => (
+                                                        {recentNotes.map((
+                                                            doc,
+                                                        ) => {
+                                                            const meta = [
+                                                                doc
+                                                                    .notebookName,
+                                                                doc.snippet,
+                                                            ].filter(Boolean)
+                                                                .join(" · ");
+                                                            return (
                                                                 <RadioGroupItem
                                                                     key={doc.id}
                                                                     value={doc
@@ -334,27 +335,16 @@ export function SaveToNoteDialog({
                                                                             {doc
                                                                                 .displayTitle}
                                                                         </span>
-                                                                        {(doc
-                                                                            .notebookName ||
-                                                                            doc
-                                                                                .snippet) &&
+                                                                        {meta &&
                                                                             (
                                                                                 <span className="ask-save-note-dialog__recent-snippet">
-                                                                                    {doc
-                                                                                            .notebookName
-                                                                                        ? `${doc.notebookName}${
-                                                                                            doc.snippet
-                                                                                                ? ` · ${doc.snippet}`
-                                                                                                : ""
-                                                                                        }`
-                                                                                        : doc
-                                                                                            .snippet}
+                                                                                    {meta}
                                                                                 </span>
                                                                             )}
                                                                     </span>
                                                                 </RadioGroupItem>
-                                                            ),
-                                                        )}
+                                                            );
+                                                        })}
                                                     </RadioGroup>
                                                 </div>
                                             )}

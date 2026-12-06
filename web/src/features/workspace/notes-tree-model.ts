@@ -21,6 +21,12 @@ export interface CreateTarget {
     notebookName: string | null;
 }
 
+const ROOT_CREATE_TARGET: CreateTarget = {
+    notebookId: null,
+    isHomeFixed: false,
+    notebookName: null,
+};
+
 /** Where 「新建笔记」 lands: the selected notebook, the selected note's notebook, else the root. */
 export function resolveCreateTarget(input: {
     selection: SidebarSelection;
@@ -30,13 +36,8 @@ export function resolveCreateTarget(input: {
     /** Notebook of a known note; undefined when the note is not known. */
     noteNotebookId: (noteId: string) => string | null | undefined;
 }): CreateTarget {
-    const root: CreateTarget = {
-        notebookId: null,
-        isHomeFixed: false,
-        notebookName: null,
-    };
     const { selection } = input;
-    if (!input.treeMode || !selection) return root;
+    if (!input.treeMode || !selection) return ROOT_CREATE_TARGET;
     const notebookId = selection.kind === "notebook"
         ? selection.id
         : input.noteNotebookId(selection.id) ?? null;
@@ -49,7 +50,7 @@ export function resolveCreateTarget(input: {
             isHomeFixed: false,
             notebookName: notebook.name,
         }
-        : root;
+        : ROOT_CREATE_TARGET;
 }
 
 export function createTargetTitle(target: CreateTarget): string {
@@ -65,7 +66,7 @@ export function resolveNewNotebookParent(
 ): string | null {
     if (selection?.kind !== "notebook") return null;
     const notebook = notebooks.find((item) => item.id === selection.id);
-    return notebook && notebook.parentId === null ? notebook.id : null;
+    return notebook?.parentId === null ? notebook.id : null;
 }
 
 export const ROOT_KEY = "root";
@@ -82,35 +83,17 @@ export interface NodePage {
     loadMoreError: string | null;
 }
 
-export type TreeEntry =
-    & TreeKeyItem
-    & { level: number; setSize: number; posInSet: number }
-    & (
-        | { kind: "notebook"; nodeKey: string; node: DocumentNotebookNode }
-        | { kind: "note"; note: DocumentSummaryDto }
-        | {
-            kind: "more";
-            nodeKey: string;
-            loading: boolean;
-            error: string | null;
-        }
-        | { kind: "status"; nodeKey: string; text: string; retry: boolean }
-    );
+type TreeEntryPayload =
+    | { kind: "notebook"; nodeKey: string; node: DocumentNotebookNode }
+    | { kind: "note"; note: DocumentSummaryDto }
+    | { kind: "more"; nodeKey: string; loading: boolean; error: string | null }
+    | { kind: "status"; nodeKey: string; text: string; retry: boolean };
 
-type Draft =
-    & TreeKeyItem
-    & { level: number }
-    & (
-        | { kind: "notebook"; nodeKey: string; node: DocumentNotebookNode }
-        | { kind: "note"; note: DocumentSummaryDto }
-        | {
-            kind: "more";
-            nodeKey: string;
-            loading: boolean;
-            error: string | null;
-        }
-        | { kind: "status"; nodeKey: string; text: string; retry: boolean }
-    );
+type Draft = TreeKeyItem & { level: number } & TreeEntryPayload;
+
+export type TreeEntry =
+    & Draft
+    & { setSize: number; posInSet: number };
 
 /** Flattens visible notebooks and their contents, followed by root notes. */
 export function buildTreeEntries(
@@ -119,8 +102,21 @@ export function buildTreeEntries(
     pages: ReadonlyMap<string, NodePage>,
 ): TreeEntry[] {
     const drafts: Draft[] = [];
-    const children = (root: DocumentNotebookDto) =>
-        tree.nodes.filter((node) => node.notebook.parentId === root.id);
+    const pushLeaf = (
+        id: string,
+        parentId: string | null,
+        level: number,
+        payload: TreeEntryPayload,
+    ) => {
+        drafts.push({
+            id,
+            parentId,
+            expandable: false,
+            expanded: false,
+            level,
+            ...payload,
+        });
+    };
 
     const contents = (
         nodeKey: string,
@@ -130,12 +126,7 @@ export function buildTreeEntries(
     ) => {
         const page = pages.get(nodeKey);
         if (!page || (page.status === "loading" && page.items.length === 0)) {
-            drafts.push({
-                id: `status:${nodeKey}`,
-                parentId,
-                expandable: false,
-                expanded: false,
-                level,
+            pushLeaf(`status:${nodeKey}`, parentId, level, {
                 kind: "status",
                 nodeKey,
                 text: "正在加载…",
@@ -144,12 +135,7 @@ export function buildTreeEntries(
             return;
         }
         if (page.status === "error" && page.items.length === 0) {
-            drafts.push({
-                id: `status:${nodeKey}`,
-                parentId,
-                expandable: false,
-                expanded: false,
-                level,
+            pushLeaf(`status:${nodeKey}`, parentId, level, {
                 kind: "status",
                 nodeKey,
                 text: `${page.error ?? "加载失败"}，重试`,
@@ -158,12 +144,7 @@ export function buildTreeEntries(
             return;
         }
         if (page.items.length === 0 && !hasChildNotebooks) {
-            drafts.push({
-                id: `status:${nodeKey}`,
-                parentId,
-                expandable: false,
-                expanded: false,
-                level,
+            pushLeaf(`status:${nodeKey}`, parentId, level, {
                 kind: "status",
                 nodeKey,
                 text: "暂无笔记",
@@ -172,23 +153,13 @@ export function buildTreeEntries(
             return;
         }
         for (const note of page.items) {
-            drafts.push({
-                id: noteItemId(note.id),
-                parentId,
-                expandable: false,
-                expanded: false,
-                level,
+            pushLeaf(noteItemId(note.id), parentId, level, {
                 kind: "note",
                 note,
             });
         }
         if (page.nextCursor !== null || page.loadMoreError !== null) {
-            drafts.push({
-                id: `more:${nodeKey}`,
-                parentId,
-                expandable: false,
-                expanded: false,
-                level,
+            pushLeaf(`more:${nodeKey}`, parentId, level, {
                 kind: "more",
                 nodeKey,
                 loading: page.loadingMore,
@@ -215,7 +186,11 @@ export function buildTreeEntries(
             node,
         });
         if (!isOpen) return;
-        const kids = node.depth === 0 ? children(node.notebook) : [];
+        const kids = node.depth === 0
+            ? tree.nodes.filter((child) =>
+                child.notebook.parentId === node.notebook.id
+            )
+            : [];
         for (const child of kids) notebook(child, level + 1, nodeKey);
         contents(nodeKey, nodeKey, level + 1, kids.length > 0);
     };
@@ -236,7 +211,7 @@ export function buildTreeEntries(
             ...draft,
             setSize: sizes.get(draft.parentId) ?? 1,
             posInSet,
-        } as TreeEntry;
+        };
     });
 }
 

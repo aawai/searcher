@@ -83,6 +83,14 @@ export function normalizeModelsEndpoint(baseUrl: string): string {
     return `${normalized}/models`;
 }
 
+function buildAuthHeaders(apiKey: string): Record<string, string> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (apiKey.trim().length > 0) {
+        headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    return headers;
+}
+
 /**
  * Extract an explicit boolean capability flag if declared by provider at top level
  * or under a capabilities object. Returns undefined if not specified.
@@ -91,20 +99,18 @@ function extractExplicitBoolean(
     record: Record<string, unknown>,
     ...keys: string[]
 ): boolean | undefined {
-    for (const key of keys) {
-        if (typeof record[key] === "boolean") {
-            return record[key] as boolean;
-        }
-    }
+    const sources: Record<string, unknown>[] = [record];
     if (
         record.capabilities &&
         typeof record.capabilities === "object" &&
         !Array.isArray(record.capabilities)
     ) {
-        const caps = record.capabilities as Record<string, unknown>;
+        sources.push(record.capabilities as Record<string, unknown>);
+    }
+    for (const source of sources) {
         for (const key of keys) {
-            if (typeof caps[key] === "boolean") {
-                return caps[key] as boolean;
+            if (typeof source[key] === "boolean") {
+                return source[key] as boolean;
             }
         }
     }
@@ -146,44 +152,34 @@ export function normalizeRawModels(
             ? item.name.trim()
             : "";
 
-        // Check provider explicit capability flags
-        const explicitText = extractExplicitBoolean(
-            rawRecord,
-            "supports_text",
-            "supportsText",
-            "text",
-        );
-        const explicitVision = extractExplicitBoolean(
-            rawRecord,
-            "supports_vision",
-            "supportsVision",
-            "vision",
-        );
-        const explicitTools = extractExplicitBoolean(
-            rawRecord,
-            "supports_tools",
-            "supportsTools",
-            "tools",
-        );
-        const explicitStreaming = extractExplicitBoolean(
-            rawRecord,
-            "supports_streaming",
-            "supportsStreaming",
-            "streaming",
-        );
-
         result.push({
             id: modelId,
             displayName: rawName || modelId,
-            supportsText: explicitText !== undefined ? explicitText : true,
+            supportsText: extractExplicitBoolean(
+                rawRecord,
+                "supports_text",
+                "supportsText",
+                "text",
+            ) ?? true,
             // Explicit false takes precedence over name inference:
-            supportsVision: explicitVision !== undefined
-                ? explicitVision
-                : /vision|vl|-v\b|4o|gemini/i.test(modelId),
-            supportsTools: explicitTools !== undefined ? explicitTools : true,
-            supportsStreaming: explicitStreaming !== undefined
-                ? explicitStreaming
-                : true,
+            supportsVision: extractExplicitBoolean(
+                rawRecord,
+                "supports_vision",
+                "supportsVision",
+                "vision",
+            ) ?? /vision|vl|-v\b|4o|gemini/i.test(modelId),
+            supportsTools: extractExplicitBoolean(
+                rawRecord,
+                "supports_tools",
+                "supportsTools",
+                "tools",
+            ) ?? true,
+            supportsStreaming: extractExplicitBoolean(
+                rawRecord,
+                "supports_streaming",
+                "supportsStreaming",
+                "streaming",
+            ) ?? true,
             reasoningCapability: reasoningCap,
             rawMetadata: rawRecord,
         });
@@ -201,35 +197,18 @@ export function hasCLIProxyDiscriminator(
     baseUrl: string,
     observedModels?: DiscoveredModelWithCapabilities[],
 ): boolean {
-    if (/cliproxy/i.test(baseUrl)) {
-        return true;
-    }
-    if (observedModels && observedModels.length > 0) {
-        return observedModels.some((m) => {
+    if (/cliproxy/i.test(baseUrl)) return true;
+    return Boolean(
+        observedModels?.some((m) => {
             const raw = m.rawMetadata;
             if (!raw || typeof raw !== "object") return false;
             if ("cliproxy" in raw) return true;
-            if (
-                typeof raw.provider === "string" &&
-                /cliproxy/i.test(raw.provider)
-            ) {
-                return true;
-            }
-            if (
-                typeof raw._provider === "string" &&
-                /cliproxy/i.test(raw._provider)
-            ) {
-                return true;
-            }
-            if (
-                typeof raw.service === "string" && /cliproxy/i.test(raw.service)
-            ) {
-                return true;
-            }
-            return false;
-        });
-    }
-    return false;
+            return ["provider", "_provider", "service"].some(
+                (key) =>
+                    typeof raw[key] === "string" && /cliproxy/i.test(raw[key]),
+            );
+        }),
+    );
 }
 
 /**
@@ -246,12 +225,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
         fetchFn: typeof fetch = fetch,
     ): Promise<DiscoveredModelWithCapabilities[]> {
         const endpoint = normalizeModelsEndpoint(baseUrl);
-        const headers: Record<string, string> = {
-            "Accept": "application/json",
-        };
-        if (apiKey.trim().length > 0) {
-            headers["Authorization"] = `Bearer ${apiKey.trim()}`;
-        }
+        const headers = buildAuthHeaders(apiKey);
 
         let res: Response;
         try {
@@ -339,16 +313,9 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
                 baseUrl,
                 "/user/models",
             );
-            const headers: Record<string, string> = {
-                "Accept": "application/json",
-            };
-            if (apiKey.trim().length > 0) {
-                headers["Authorization"] = `Bearer ${apiKey.trim()}`;
-            }
-
             const res = await fetchFn(userModelsEndpoint, {
                 method: "GET",
-                headers,
+                headers: buildAuthHeaders(apiKey),
                 redirect: "error", // Deny credential-bearing redirects
                 signal: AbortSignal.timeout(DEFAULT_EXTENDED_TIMEOUT_MS),
             });
@@ -466,30 +433,23 @@ export async function discoverProviderModels(
     },
 ): Promise<DiscoveredModelWithCapabilities[]> {
     const mode = options?.discoveryMode ?? "auto";
-
-    if (mode === "cliproxyapi") {
-        const adapter = new CLIProxyAPIHomeAdapter();
-        return await adapter.discoverModels(baseUrl, apiKey, options?.fetchFn);
-    }
-
     // Standard /models is fetched first
-    const standardAdapter = new OpenAICompatibleAdapter();
-    const standardModels = await standardAdapter.discoverModels(
+    const standardModels = await new OpenAICompatibleAdapter().discoverModels(
         baseUrl,
         apiKey,
         options?.fetchFn,
     );
 
-    if (mode === "auto") {
-        if (hasCLIProxyDiscriminator(baseUrl, standardModels)) {
-            const cliAdapter = new CLIProxyAPIHomeAdapter();
-            return await cliAdapter.enrichWithUserModels(
-                baseUrl,
-                apiKey,
-                standardModels,
-                options?.fetchFn,
-            );
-        }
+    if (
+        mode === "cliproxyapi" ||
+        (mode === "auto" && hasCLIProxyDiscriminator(baseUrl, standardModels))
+    ) {
+        return await new CLIProxyAPIHomeAdapter().enrichWithUserModels(
+            baseUrl,
+            apiKey,
+            standardModels,
+            options?.fetchFn,
+        );
     }
 
     return standardModels;

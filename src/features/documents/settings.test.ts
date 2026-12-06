@@ -1,403 +1,168 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { eq } from "drizzle-orm";
-import { DatabaseStore, openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
-import { documents, documentSettings, users } from "../../db/schema.ts";
+import { documents, documentSettings } from "../../db/schema.ts";
 import type { UpdateDocumentSettingsInput } from "../../shared/documents.ts";
 import { DocumentNotFoundError, DocumentValidationError } from "./errors.ts";
 import { DocumentSettingsService } from "./settings.ts";
+import { insertTestDoc, openDocsStore, seedUsers } from "./test-helpers.ts";
 
-async function setupTestDb() {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
-    return store;
+function uniformSettings(
+    margin: number,
+    paperSize: UpdateDocumentSettingsInput["paperSize"] = "a4",
+    orientation: UpdateDocumentSettingsInput["orientation"] = "portrait",
+): UpdateDocumentSettingsInput {
+    return {
+        paperSize,
+        orientation,
+        marginTopMm: margin,
+        marginRightMm: margin,
+        marginBottomMm: margin,
+        marginLeftMm: margin,
+    };
 }
 
-async function createTestUser(
-    store: DatabaseStore,
-    userId: string,
-    username = userId,
-) {
-    await store.run(async (db) => {
-        await db.insert(users).values({
-            id: userId,
-            username,
-            displayName: `User ${userId}`,
-            passwordHash: "hash-value",
-            createdAt: 1000,
-            updatedAt: 1000,
-        });
+const BASE = uniformSettings(20);
+
+Deno.test("settings: owner active 404 guard (missing, foreign user, soft deleted)", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1", "user-2"]);
+    await insertTestDoc(ctx.store, { id: "doc-active", userId: "user-1" });
+    await insertTestDoc(ctx.store, {
+        id: "doc-deleted",
+        userId: "user-1",
+        deletedAt: 2000,
     });
-}
 
-async function createTestDocument(
-    store: DatabaseStore,
-    params: {
-        id: string;
-        userId: string;
-        title?: string;
-        deletedAt?: number | null;
-    },
-) {
-    await store.run(async (db) => {
-        await db.insert(documents).values({
-            id: params.id,
-            userId: params.userId,
-            title: params.title ?? "Test Document",
-            currentBody: "Initial document body",
-            currentVersion: 1,
-            deletedAt: params.deletedAt ?? null,
-            createdAt: 1000,
-            updatedAt: 1000,
-        });
+    const service = new DocumentSettingsService(ctx.store, () => 3000);
+    const landscape = uniformSettings(25, "letter", "landscape");
+
+    for (
+        const [userId, docId, payload] of [
+            ["user-1", "doc-non-existent", BASE],
+            ["user-2", "doc-active", landscape],
+            ["user-1", "doc-deleted", BASE],
+        ] as const
+    ) {
+        await assertRejects(
+            () => service.get(userId, docId),
+            DocumentNotFoundError,
+        );
+        await assertRejects(
+            () => service.update(userId, docId, payload),
+            DocumentNotFoundError,
+        );
+    }
+});
+
+Deno.test("settings: lazy insertion of defaults on get and persistent update upsert", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-1", userId: "user-1" });
+    const service = new DocumentSettingsService(ctx.store, () => 5000);
+
+    assertEquals(await service.get("user-1", "doc-1"), {
+        ...BASE,
+        updatedAt: 5000,
     });
-}
 
-Deno.test({
-    name:
-        "settings: owner active 404 guard (missing, foreign user, soft deleted)",
-    async fn() {
-        const store = await setupTestDb();
-        try {
-            await createTestUser(store, "user-1");
-            await createTestUser(store, "user-2");
-            await createTestDocument(store, {
-                id: "doc-active",
-                userId: "user-1",
-            });
-            await createTestDocument(store, {
-                id: "doc-deleted",
-                userId: "user-1",
-                deletedAt: 2000,
-            });
+    const inDb = await ctx.store.run((db) =>
+        db.select().from(documentSettings).where(
+            eq(documentSettings.documentId, "doc-1"),
+        )
+    );
+    assertEquals(inDb.length, 1);
+    assertEquals(inDb[0].paperSize, "a4");
 
-            const service = new DocumentSettingsService(store, () => 3000);
-
-            // 1. Missing document throws DocumentNotFoundError
-            await assertRejects(
-                () => service.get("user-1", "doc-non-existent"),
-                DocumentNotFoundError,
-            );
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-non-existent", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: 20,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentNotFoundError,
-            );
-
-            // 2. Foreign owner throws DocumentNotFoundError (hides existence)
-            await assertRejects(
-                () => service.get("user-2", "doc-active"),
-                DocumentNotFoundError,
-            );
-            await assertRejects(
-                () =>
-                    service.update("user-2", "doc-active", {
-                        paperSize: "letter",
-                        orientation: "landscape",
-                        marginTopMm: 25,
-                        marginRightMm: 25,
-                        marginBottomMm: 25,
-                        marginLeftMm: 25,
-                    }),
-                DocumentNotFoundError,
-            );
-
-            // 3. Soft-deleted document throws DocumentNotFoundError
-            await assertRejects(
-                () => service.get("user-1", "doc-deleted"),
-                DocumentNotFoundError,
-            );
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-deleted", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: 20,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentNotFoundError,
-            );
-        } finally {
-            await store.close();
-        }
-    },
+    const next: UpdateDocumentSettingsInput = {
+        paperSize: "letter",
+        orientation: "landscape",
+        marginTopMm: 15,
+        marginRightMm: 25,
+        marginBottomMm: 35,
+        marginLeftMm: 45,
+    };
+    const updated = await service.update("user-1", "doc-1", next);
+    assertEquals(updated, { ...next, updatedAt: 5000 });
+    assertEquals(await service.get("user-1", "doc-1"), updated);
 });
 
-Deno.test({
-    name:
-        "settings: lazy insertion of defaults on get and persistent update upsert",
-    async fn() {
-        const store = await setupTestDb();
-        try {
-            await createTestUser(store, "user-1");
-            await createTestDocument(store, { id: "doc-1", userId: "user-1" });
+Deno.test("settings: update upserts if row does not exist prior to update", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-new", userId: "user-1" });
+    const service = new DocumentSettingsService(ctx.store, () => 7000);
 
-            const service = new DocumentSettingsService(store, () => 5000);
-
-            // 1. Initial get lazily inserts defaults
-            const defaults = await service.get("user-1", "doc-1");
-            assertEquals(defaults, {
-                paperSize: "a4",
-                orientation: "portrait",
-                marginTopMm: 20,
-                marginRightMm: 20,
-                marginBottomMm: 20,
-                marginLeftMm: 20,
-                updatedAt: 5000,
-            });
-
-            // Verify row exists in DB
-            const inDb = await store.run(async (db) =>
-                await db
-                    .select()
-                    .from(documentSettings)
-                    .where(eq(documentSettings.documentId, "doc-1"))
-            );
-            assertEquals(inDb.length, 1);
-            assertEquals(inDb[0].paperSize, "a4");
-
-            // 2. Update existing settings
-            const updated = await service.update("user-1", "doc-1", {
-                paperSize: "letter",
-                orientation: "landscape",
-                marginTopMm: 15,
-                marginRightMm: 25,
-                marginBottomMm: 35,
-                marginLeftMm: 45,
-            });
-            assertEquals(updated, {
-                paperSize: "letter",
-                orientation: "landscape",
-                marginTopMm: 15,
-                marginRightMm: 25,
-                marginBottomMm: 35,
-                marginLeftMm: 45,
-                updatedAt: 5000,
-            });
-
-            // 3. Get returns updated settings
-            const fetched = await service.get("user-1", "doc-1");
-            assertEquals(fetched, updated);
-        } finally {
-            await store.close();
-        }
-    },
+    const updated = await service.update(
+        "user-1",
+        "doc-new",
+        uniformSettings(10, "letter", "landscape"),
+    );
+    assertObjectMatch(updated, {
+        paperSize: "letter",
+        orientation: "landscape",
+        marginTopMm: 10,
+        updatedAt: 7000,
+    });
+    assertEquals((await service.get("user-1", "doc-new")).paperSize, "letter");
 });
 
-Deno.test({
-    name: "settings: update upserts if row does not exist prior to update",
-    async fn() {
-        const store = await setupTestDb();
-        try {
-            await createTestUser(store, "user-1");
-            await createTestDocument(store, {
-                id: "doc-new",
-                userId: "user-1",
-            });
+Deno.test("settings: strict input validation (paperSize, orientation, margin 5..50 boundaries)", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-val", userId: "user-1" });
+    const service = new DocumentSettingsService(ctx.store, () => 8000);
 
-            const service = new DocumentSettingsService(store, () => 7000);
+    const invalid: UpdateDocumentSettingsInput[] = [
+        {
+            ...BASE,
+            paperSize:
+                "a3" as unknown as UpdateDocumentSettingsInput["paperSize"],
+        },
+        {
+            ...BASE,
+            orientation: "vertical" as unknown as UpdateDocumentSettingsInput[
+                "orientation"
+            ],
+        },
+        { ...BASE, marginTopMm: 4.9 },
+        { ...BASE, marginRightMm: 50.1 },
+        { ...BASE, marginTopMm: Number.NaN },
+        { ...BASE, marginRightMm: Number.POSITIVE_INFINITY },
+    ];
+    for (const payload of invalid) {
+        await assertRejects(
+            () => service.update("user-1", "doc-val", payload),
+            DocumentValidationError,
+        );
+    }
 
-            // Update directly without calling get() first
-            const updated = await service.update("user-1", "doc-new", {
-                paperSize: "letter",
-                orientation: "landscape",
-                marginTopMm: 10,
-                marginRightMm: 10,
-                marginBottomMm: 10,
-                marginLeftMm: 10,
-            });
-
-            assertEquals(updated.paperSize, "letter");
-            assertEquals(updated.orientation, "landscape");
-            assertEquals(updated.marginTopMm, 10);
-            assertEquals(updated.updatedAt, 7000);
-
-            const fetched = await service.get("user-1", "doc-new");
-            assertEquals(fetched.paperSize, "letter");
-        } finally {
-            await store.close();
-        }
-    },
+    const lower = await service.update("user-1", "doc-val", uniformSettings(5));
+    assertEquals(lower.marginTopMm, 5);
+    const upper = await service.update(
+        "user-1",
+        "doc-val",
+        uniformSettings(50, "letter", "landscape"),
+    );
+    assertEquals(upper.marginTopMm, 50);
 });
 
-Deno.test({
-    name:
-        "settings: strict input validation (paperSize, orientation, margin 5..50 boundaries)",
-    async fn() {
-        const store = await setupTestDb();
-        try {
-            await createTestUser(store, "user-1");
-            await createTestDocument(store, {
-                id: "doc-val",
-                userId: "user-1",
-            });
+Deno.test("settings: permanent document deletion cascades to documentSettings", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-cascade", userId: "user-1" });
+    const service = new DocumentSettingsService(ctx.store, () => 10000);
 
-            const service = new DocumentSettingsService(store, () => 8000);
+    const count = async () =>
+        (await ctx.store.run((db) =>
+            db.select().from(documentSettings).where(
+                eq(documentSettings.documentId, "doc-cascade"),
+            )
+        )).length;
 
-            // Invalid paper size
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize:
-                            "a3" as unknown as UpdateDocumentSettingsInput[
-                                "paperSize"
-                            ],
-                        orientation: "portrait",
-                        marginTopMm: 20,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-
-            // Invalid orientation
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize: "a4",
-                        orientation:
-                            "vertical" as unknown as UpdateDocumentSettingsInput[
-                                "orientation"
-                            ],
-                        marginTopMm: 20,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-
-            // Margins < 5
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: 4.9,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-
-            // Margins > 50
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: 20,
-                        marginRightMm: 50.1,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-
-            // Non-finite margins (NaN, Infinity)
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: Number.NaN,
-                        marginRightMm: 20,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-            await assertRejects(
-                () =>
-                    service.update("user-1", "doc-val", {
-                        paperSize: "a4",
-                        orientation: "portrait",
-                        marginTopMm: 20,
-                        marginRightMm: Number.POSITIVE_INFINITY,
-                        marginBottomMm: 20,
-                        marginLeftMm: 20,
-                    }),
-                DocumentValidationError,
-            );
-
-            // Exact boundaries: 5 and 50 are accepted
-            const lowerBound = await service.update("user-1", "doc-val", {
-                paperSize: "a4",
-                orientation: "portrait",
-                marginTopMm: 5,
-                marginRightMm: 5,
-                marginBottomMm: 5,
-                marginLeftMm: 5,
-            });
-            assertEquals(lowerBound.marginTopMm, 5);
-
-            const upperBound = await service.update("user-1", "doc-val", {
-                paperSize: "letter",
-                orientation: "landscape",
-                marginTopMm: 50,
-                marginRightMm: 50,
-                marginBottomMm: 50,
-                marginLeftMm: 50,
-            });
-            assertEquals(upperBound.marginTopMm, 50);
-        } finally {
-            await store.close();
-        }
-    },
-});
-
-Deno.test({
-    name: "settings: permanent document deletion cascades to documentSettings",
-    async fn() {
-        const store = await setupTestDb();
-        try {
-            await createTestUser(store, "user-1");
-            await createTestDocument(store, {
-                id: "doc-cascade",
-                userId: "user-1",
-            });
-
-            const service = new DocumentSettingsService(store, () => 10000);
-
-            // Lazy create settings
-            await service.get("user-1", "doc-cascade");
-
-            const beforeCount = await store.run(async (db) =>
-                await db
-                    .select()
-                    .from(documentSettings)
-                    .where(eq(documentSettings.documentId, "doc-cascade"))
-            );
-            assertEquals(beforeCount.length, 1);
-
-            // Permanent delete document
-            await store.run(async (db) => {
-                await db.delete(documents).where(
-                    eq(documents.id, "doc-cascade"),
-                );
-            });
-
-            // Cascaded row is removed
-            const afterCount = await store.run(async (db) =>
-                await db
-                    .select()
-                    .from(documentSettings)
-                    .where(eq(documentSettings.documentId, "doc-cascade"))
-            );
-            assertEquals(afterCount.length, 0);
-        } finally {
-            await store.close();
-        }
-    },
+    await service.get("user-1", "doc-cascade");
+    assertEquals(await count(), 1);
+    await ctx.store.run((db) =>
+        db.delete(documents).where(eq(documents.id, "doc-cascade"))
+    );
+    assertEquals(await count(), 0);
 });

@@ -1,19 +1,10 @@
 import { lazy, Suspense, useState, useSyncExternalStore } from "react";
-import {
-    type AccentPreference,
-    ACCENTS,
-    type DarkWallpaperMode,
-    type ThemeId,
-} from "@shared/contracts.ts";
-import type { BotanicalSpecies } from "@shared/wallpaper.ts";
-import {
-    type ColorScheme,
-    THEME_LABELS,
-    toggleThemeScheme,
-} from "../../design-system/theme.ts";
+import type { ThemeId } from "@shared/contracts.ts";
+import { THEME_LABELS, toggleThemeScheme } from "../../design-system/theme.ts";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
+import { accentLabel } from "./AccentSwatches.tsx";
+import type { AppearancePickerBodyProps } from "./AppearancePickerBody.tsx";
 import { ThemeCelestialIcon } from "./ThemeCelestialIcon.tsx";
-import type { WallpaperPresentationMap } from "../wallpaper/wallpaper-choices.ts";
 import { Button } from "../ui/button.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
@@ -23,11 +14,7 @@ const LazyAppearancePickerBody = lazy(() =>
 );
 
 const PREFERS_DARK_QUERY = "(prefers-color-scheme: dark)";
-
-function formatAccentLabel(id: AccentPreference): string {
-    if (id === "wallpaper") return "跟随壁纸";
-    return ACCENTS.find((accent) => accent.id === id)?.label ?? id;
-}
+const CHIP_TONES = ["accent", "foreground", "accent-active", "muted"] as const;
 
 /** The system light / dark preference, live; 跟随系统 resolves against it. */
 function usePrefersDark(): boolean {
@@ -81,64 +68,31 @@ export function ThemeToggle(
     );
 }
 
+export type AppearancePickerProps = Omit<
+    AppearancePickerBodyProps,
+    "open" | "onClose"
+>;
+
 /**
  * Top-bar appearance entry: a palette chip (accent, its pressed shade,
  * foreground and muted ink) that opens the theme tiles, accent swatches,
  * botanical illustration toggle, and quick wallpaper switcher.
  */
-export function AppearancePicker(
-    {
-        theme,
-        resolvedScheme,
-        accent,
-        botanicalScene,
-        wallpaper,
-        darkWallpaperMode,
-        darkWallpaper,
-        wallpaperPresentations,
-        canLoadWallpaperHistory,
-        historyOwnerKey,
-        onThemeChange,
-        onAccentChange,
-        onBotanicalSceneChange,
-        onWallpaperChange,
-        onDarkWallpaperModeChange,
-        onDarkWallpaperChange,
-    }: {
-        theme: ThemeId;
-        resolvedScheme: ColorScheme;
-        accent: AccentPreference;
-        botanicalScene: BotanicalSpecies | null;
-        wallpaper: string;
-        darkWallpaperMode: DarkWallpaperMode;
-        darkWallpaper: string;
-        wallpaperPresentations: WallpaperPresentationMap;
-        canLoadWallpaperHistory: boolean;
-        historyOwnerKey: string | null;
-        onThemeChange: (next: ThemeId) => void;
-        onAccentChange: (next: AccentPreference) => void;
-        onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
-        onWallpaperChange: (next: {
-            wallpaper: string;
-            wallpaperPresentations?: WallpaperPresentationMap;
-        }) => void;
-        onDarkWallpaperModeChange: (next: DarkWallpaperMode) => void;
-        onDarkWallpaperChange: (next: {
-            darkWallpaper: string;
-            wallpaperPresentations?: WallpaperPresentationMap;
-        }) => void;
-    },
-) {
+export function AppearancePicker(props: AppearancePickerProps) {
     const [open, setOpen] = useState(false);
     const [hasOpened, setHasOpened] = useState(false);
-    const handleOpenChange = (nextOpen: boolean) => {
-        setOpen(nextOpen);
-        if (nextOpen) setHasOpened(true);
-    };
-    const label = `外观：${THEME_LABELS[theme]}，${formatAccentLabel(accent)}`;
+    const label = `外观：${THEME_LABELS[props.theme]}，${
+        accentLabel(props.accent)
+    }`;
 
     return (
-        <Popover open={open} onOpenChange={handleOpenChange}>
+        <Popover
+            open={open}
+            onOpenChange={(nextOpen) => {
+                setOpen(nextOpen);
+                if (nextOpen) setHasOpened(true);
+            }}
+        >
             <Tooltip>
                 <TooltipTrigger
                     render={
@@ -157,26 +111,17 @@ export function AppearancePicker(
                 >
                     <span
                         className="appearance-picker-chip"
-                        data-theme={resolvedScheme}
-                        data-accent={accent}
+                        data-theme={props.resolvedScheme}
+                        data-accent={props.accent}
                         aria-hidden="true"
                     >
-                        <span
-                            className="appearance-picker-chip-dot"
-                            data-tone="accent"
-                        />
-                        <span
-                            className="appearance-picker-chip-dot"
-                            data-tone="foreground"
-                        />
-                        <span
-                            className="appearance-picker-chip-dot"
-                            data-tone="accent-active"
-                        />
-                        <span
-                            className="appearance-picker-chip-dot"
-                            data-tone="muted"
-                        />
+                        {CHIP_TONES.map((tone) => (
+                            <span
+                                key={tone}
+                                className="appearance-picker-chip-dot"
+                                data-tone={tone}
+                            />
+                        ))}
                     </span>
                 </TooltipTrigger>
                 <TooltipContent>{label}</TooltipContent>
@@ -190,23 +135,8 @@ export function AppearancePicker(
                 {(open || hasOpened) && (
                     <Suspense fallback={null}>
                         <LazyAppearancePickerBody
+                            {...props}
                             open={open}
-                            theme={theme}
-                            resolvedScheme={resolvedScheme}
-                            accent={accent}
-                            botanicalScene={botanicalScene}
-                            wallpaper={wallpaper}
-                            darkWallpaperMode={darkWallpaperMode}
-                            darkWallpaper={darkWallpaper}
-                            wallpaperPresentations={wallpaperPresentations}
-                            canLoadWallpaperHistory={canLoadWallpaperHistory}
-                            historyOwnerKey={historyOwnerKey}
-                            onThemeChange={onThemeChange}
-                            onAccentChange={onAccentChange}
-                            onBotanicalSceneChange={onBotanicalSceneChange}
-                            onWallpaperChange={onWallpaperChange}
-                            onDarkWallpaperModeChange={onDarkWallpaperModeChange}
-                            onDarkWallpaperChange={onDarkWallpaperChange}
                             onClose={() => setOpen(false)}
                         />
                     </Suspense>

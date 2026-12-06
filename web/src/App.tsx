@@ -103,12 +103,6 @@ const AccentLab = lazy(() => import("./design-lab/AccentLab.tsx"));
 const PaletteLab = lazy(() => import("./design-lab/PaletteLab.tsx"));
 const WindowLab = lazy(() => import("./design-lab/WindowLab.tsx"));
 const IllustrationLab = lazy(() => import("./design-lab/IllustrationLab.tsx"));
-const MarkdownEditorSpike = lazy(() =>
-    import("./spikes/markdown-editor/MarkdownEditorSpike.tsx")
-);
-const EditablePaginationSpike = lazy(() =>
-    import("./spikes/editable-pagination/EditablePaginationSpike.tsx")
-);
 const AuthPage = lazy(() =>
     import("./app/AuthPage.tsx").then((m) => ({ default: m.AuthPage }))
 );
@@ -756,14 +750,6 @@ export function App() {
                     {
                         path: "/design-lab/omnibox",
                         element: <OmniboxLab />,
-                    },
-                    {
-                        path: "/design-lab/markdown-editor",
-                        element: <MarkdownEditorSpike />,
-                    },
-                    {
-                        path: "/design-lab/editable-pagination",
-                        element: <EditablePaginationSpike />,
                     },
                     { path: "*", element: <NotFoundPage /> },
                 ],

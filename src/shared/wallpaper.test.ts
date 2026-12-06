@@ -7,85 +7,79 @@ import {
 } from "./wallpaper.ts";
 
 Deno.test("wallpaper shared: parseWallpaperSource validates uploaded and remote sources", () => {
-    // 1. Uploaded wallpaper
     const validUuid = "c8810d0b-1bda-4445-9059-67e6617b7388";
-    const uploaded = parseWallpaperSource(`/api/wallpaper/${validUuid}`);
-    assertEquals(uploaded, {
+    const expectedUploaded = {
         type: "uploaded",
         value: `/api/wallpaper/${validUuid}`,
-    });
+    };
+    assertEquals(
+        parseWallpaperSource(`/api/wallpaper/${validUuid}`),
+        expectedUploaded,
+    );
+    assertEquals(
+        parseWallpaperSource(`/api/wallpaper/${validUuid.toUpperCase()}`),
+        expectedUploaded,
+    );
 
-    // Uppercase UUID should be normalized to lowercase
-    const upperUuid = "C8810D0B-1BDA-4445-9059-67E6617B7388";
-    assertEquals(parseWallpaperSource(`/api/wallpaper/${upperUuid}`), {
-        type: "uploaded",
-        value: `/api/wallpaper/${validUuid}`,
-    });
-
-    // Invalid uploaded sources
-    assertEquals(parseWallpaperSource("/api/wallpaper/not-a-uuid"), null);
-    assertEquals(parseWallpaperSource("/api/wallpaper/"), null);
-    assertEquals(parseWallpaperSource("/api/wallpaper/123"), null);
-
-    // 2. Remote HTTPS URL
     const validHttps = "https://images.unsplash.com/photo-12345?w=1920";
     assertEquals(parseWallpaperSource(validHttps), {
         type: "remote",
         value: validHttps,
     });
 
-    // HTTP rejected
-    assertEquals(parseWallpaperSource("http://example.com/image.jpg"), null);
+    for (
+        const invalid of [
+            "/api/wallpaper/not-a-uuid",
+            "/api/wallpaper/",
+            "/api/wallpaper/123",
+            "http://example.com/image.jpg",
+            "https://user:pass@example.com/image.jpg",
+            "https://",
+            "not-a-url",
+            "linear-gradient(red, blue)",
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+            "scene:botanical:ginkgo",
+            "",
+            "   ",
+        ]
+    ) {
+        assertEquals(parseWallpaperSource(invalid), null, invalid);
+    }
 
-    // Credentials rejected
-    assertEquals(
-        parseWallpaperSource("https://user:pass@example.com/image.jpg"),
-        null,
-    );
+    for (
+        const [input, expected] of [
+            ["auto", "auto"],
+            [" GINKGO ", "ginkgo"],
+            ["orchid", "fern"],
+            [" BAMBOO ", "eucalyptus"],
+            ["maple", "maple"],
+            ["unknown", null],
+        ] as const
+    ) {
+        assertEquals(normalizeBotanicalSpecies(input), expected, input);
+    }
 
-    // Malformed URLs rejected
-    assertEquals(parseWallpaperSource("https://"), null);
-    assertEquals(parseWallpaperSource("not-a-url"), null);
-
-    // 3. CSS gradients are no longer a wallpaper source
-    assertEquals(parseWallpaperSource("linear-gradient(red, blue)"), null);
-    // 4. Data URL (guest only in local storage, rejected by shared/server parser)
-    assertEquals(
-        parseWallpaperSource("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="),
-        null,
-    );
-
-    // 5. Built-in botanical scene helpers (separate from image wallpaper sources)
-    assertEquals(normalizeBotanicalSpecies("auto"), "auto");
-    assertEquals(normalizeBotanicalSpecies(" GINKGO "), "ginkgo");
-    assertEquals(normalizeBotanicalSpecies("orchid"), "fern");
-    assertEquals(normalizeBotanicalSpecies(" BAMBOO "), "eucalyptus");
-    assertEquals(normalizeBotanicalSpecies("maple"), "maple");
-    assertEquals(normalizeBotanicalSpecies("unknown"), null);
-    assertEquals(parseBotanicalSceneSource("scene:botanical:auto"), "auto");
-    assertEquals(parseBotanicalSceneSource("SCENE:BOTANICAL:GINKGO"), "ginkgo");
-    assertEquals(parseBotanicalSceneSource("scene:botanical:orchid"), "fern");
-    assertEquals(
-        parseBotanicalSceneSource("scene:botanical:bamboo"),
-        "eucalyptus",
-    );
-    assertEquals(parseBotanicalSceneSource("scene:botanical:maple"), "maple");
-    assertEquals(parseBotanicalSceneSource("scene:botanical:unknown"), null);
-    assertEquals(parseBotanicalSceneSource("scene:other:auto"), null);
-    assertEquals(parseWallpaperSource("scene:botanical:ginkgo"), null);
-
-    // 6. Empty / null / invalid strings
-    assertEquals(parseWallpaperSource(""), null);
-    assertEquals(parseWallpaperSource("   "), null);
+    for (
+        const [input, expected] of [
+            ["scene:botanical:auto", "auto"],
+            ["SCENE:BOTANICAL:GINKGO", "ginkgo"],
+            ["scene:botanical:orchid", "fern"],
+            ["scene:botanical:bamboo", "eucalyptus"],
+            ["scene:botanical:maple", "maple"],
+            ["scene:botanical:unknown", null],
+            ["scene:other:auto", null],
+        ] as const
+    ) {
+        assertEquals(parseBotanicalSceneSource(input), expected, input);
+    }
 });
 
 Deno.test("wallpaper shared: normalizeWallpaperCompositions parses and clamps focal points", () => {
-    assertEquals(normalizeWallpaperCompositions(null), {});
-    assertEquals(normalizeWallpaperCompositions(undefined), {});
-    assertEquals(normalizeWallpaperCompositions("invalid"), {});
-    assertEquals(normalizeWallpaperCompositions([]), {});
+    for (const empty of [null, undefined, "invalid", []]) {
+        assertEquals(normalizeWallpaperCompositions(empty), {});
+    }
 
-    const raw = {
+    const normalized = normalizeWallpaperCompositions({
         "/api/wallpaper/1": { focalX: 0.2, focalY: 0.8 },
         "https://example.com/a.jpg": { focalX: -0.5, focalY: 1.5 },
         "invalid-item": null,
@@ -94,18 +88,14 @@ Deno.test("wallpaper shared: normalizeWallpaperCompositions parses and clamps fo
             focalX: 0.1,
             focalY: 0.9,
         },
-    };
-
-    const normalized = normalizeWallpaperCompositions(raw);
-    assertEquals(normalized["/api/wallpaper/1"], { focalX: 0.2, focalY: 0.8 });
-    assertEquals(normalized["https://example.com/a.jpg"], {
-        focalX: 0,
-        focalY: 1,
     });
-    assertEquals(
-        normalized["data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="],
-        { focalX: 0.1, focalY: 0.9 },
-    );
-    assertEquals(normalized["missing-props"], { focalX: 0.5, focalY: 0.5 });
-    assertEquals(normalized["invalid-item"], undefined);
+    assertEquals(normalized, {
+        "/api/wallpaper/1": { focalX: 0.2, focalY: 0.8 },
+        "https://example.com/a.jpg": { focalX: 0, focalY: 1 },
+        "missing-props": { focalX: 0.5, focalY: 0.5 },
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==": {
+            focalX: 0.1,
+            focalY: 0.9,
+        },
+    });
 });

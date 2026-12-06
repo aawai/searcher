@@ -21,80 +21,53 @@ import type {
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
+const errText = (err: unknown, fallback: string) =>
+    err instanceof Error ? err.message : fallback;
+
+const nullableTitle = (title: string) => (title.trim() ? title : null);
+
 function parseDraft(
     value: unknown,
     expectedUserId: string,
     expectedDocumentId: string,
 ): DocumentLocalDraft | null {
-    if (typeof value !== "object" || value === null) {
-        return null;
-    }
-    const candidate = value as Record<string, unknown>;
+    if (typeof value !== "object" || value === null) return null;
+    const c = value as Record<string, unknown>;
     if (
-        candidate.userId !== expectedUserId ||
-        candidate.documentId !== expectedDocumentId
-    ) {
-        return null;
-    }
-    if (
-        typeof candidate.title !== "string" ||
-        candidate.title.length > DOCUMENT_TITLE_MAX_LENGTH
-    ) {
-        return null;
-    }
-    if (
-        typeof candidate.body !== "string" ||
-        candidate.body.length > DOCUMENT_BODY_MAX_LENGTH
-    ) {
-        return null;
-    }
-    if (
-        typeof candidate.version !== "number" ||
-        !Number.isInteger(candidate.version) ||
-        candidate.version < 1
-    ) {
-        return null;
-    }
-    if (
-        typeof candidate.updatedAt !== "number" ||
-        !Number.isFinite(candidate.updatedAt) ||
-        candidate.updatedAt < 0
+        c.userId !== expectedUserId ||
+        c.documentId !== expectedDocumentId ||
+        typeof c.title !== "string" ||
+        c.title.length > DOCUMENT_TITLE_MAX_LENGTH ||
+        typeof c.body !== "string" ||
+        c.body.length > DOCUMENT_BODY_MAX_LENGTH ||
+        typeof c.version !== "number" ||
+        !Number.isInteger(c.version) || c.version < 1 ||
+        typeof c.updatedAt !== "number" ||
+        !Number.isFinite(c.updatedAt) || c.updatedAt < 0
     ) {
         return null;
     }
     return {
         userId: expectedUserId,
         documentId: expectedDocumentId,
-        title: candidate.title,
-        body: candidate.body,
-        version: candidate.version,
-        updatedAt: candidate.updatedAt,
+        title: c.title,
+        body: c.body,
+        version: c.version,
+        updatedAt: c.updatedAt,
     };
 }
 
 function extractConflictDocument(err: unknown): DocumentDto | null {
     if (
-        err instanceof ApiError &&
-        err.code === 409 &&
-        err.data &&
-        typeof err.data === "object"
-    ) {
-        const data = err.data as Record<string, unknown>;
-        if (
-            data.currentDocument &&
-            typeof data.currentDocument === "object" &&
-            data.currentDocument !== null
-        ) {
-            const current = data.currentDocument as Record<string, unknown>;
-            if (
-                typeof current.id === "string" &&
-                typeof current.version === "number"
-            ) {
-                return data.currentDocument as DocumentDto;
-            }
-        }
-    }
-    return null;
+        !(err instanceof ApiError) || err.code !== 409 ||
+        !err.data || typeof err.data !== "object"
+    ) return null;
+    const current = (err.data as Record<string, unknown>).currentDocument;
+    if (!current || typeof current !== "object") return null;
+    const doc = current as Record<string, unknown>;
+    return typeof doc.id === "string" && typeof doc.version === "number"
+        ? current as DocumentDto
+        : null;
 }
 
 function resolveTaskIndex(
@@ -118,10 +91,9 @@ function resolveTaskIndex(
     );
     if (unflipped.length === 1) return unflipped[0].index;
     const matching = tasks.filter((task) => task.text === targetText);
-    if (unflipped.length === 0 && matching.length === 1) {
-        return matching[0].index;
-    }
-    return null;
+    return unflipped.length === 0 && matching.length === 1
+        ? matching[0].index
+        : null;
 }
 
 function applyPendingTaskToggles(
@@ -131,22 +103,18 @@ function applyPendingTaskToggles(
     let nextBody = body;
     let changed = false;
     for (const toggle of toggles) {
-        const resolvedIndex = resolveTaskIndex(
+        const resolved = resolveTaskIndex(
             nextBody,
             toggle.index,
             toggle.checked,
             undefined,
             toggle.text,
         );
-        if (resolvedIndex === null) return null;
-        const updatedBody = setTaskChecked(
-            nextBody,
-            resolvedIndex,
-            toggle.checked,
-        );
-        if (updatedBody === null) return null;
-        if (updatedBody !== nextBody) {
-            nextBody = updatedBody;
+        if (resolved === null) return null;
+        const updated = setTaskChecked(nextBody, resolved, toggle.checked);
+        if (updated === null) return null;
+        if (updated !== nextBody) {
+            nextBody = updated;
             changed = true;
         }
     }
@@ -159,8 +127,16 @@ export function createDocumentSession(
     const { userId } = options;
     let documentId = options.documentId ?? "";
     const draftKey = () => `text:document:draft:${userId}:${documentId}`;
+    const docUrl = (suffix = "") =>
+        `/api/documents/${encodeURIComponent(documentId)}${suffix}`;
 
     const request = options.request ?? api;
+    const jsonRequest = <T>(url: string, method: string, body: unknown) =>
+        request<T>(url, {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
     const drafts = options.drafts ?? {
         read: (key: string) => getLocal<unknown>(key),
         write: (key: string, value: DocumentLocalDraft) => setLocal(key, value),
@@ -180,6 +156,13 @@ export function createDocumentSession(
     };
 
     const listeners = new Set<() => void>();
+    const notify = () => {
+        for (const listener of listeners) listener();
+    };
+    const update = (patch: Partial<DocumentSessionSnapshot>) => {
+        snapshot = { ...snapshot, ...patch };
+        notify();
+    };
 
     let autosaveTimer: NodeJS.Timeout | number | null = null;
     let isComposing = false;
@@ -191,6 +174,24 @@ export function createDocumentSession(
     let pendingRemoteVersion = 0;
     let remoteRefresh: Promise<void> | null = null;
     const retainedPendingTasks: PendingTaskToggle[] = [];
+    let unsubscribeEvents: (() => void) | undefined;
+
+    const clearAutosaveTimer = () => {
+        if (autosaveTimer !== null) {
+            clearTimeout(autosaveTimer);
+            autosaveTimer = null;
+        }
+    };
+
+    const awaitInFlightSave = async () => {
+        if (inFlightSavePromise === null) return;
+        try {
+            await inFlightSavePromise;
+        } catch {
+            // Prior save handled its own error.
+        }
+    };
+
     async function refreshRemote(): Promise<void> {
         if (isDestroyed || !snapshot.document) return;
         if (inFlightSavePromise) await inFlightSavePromise;
@@ -205,30 +206,25 @@ export function createDocumentSession(
                     pendingRemoteVersion > snapshot.document.version
                 ) {
                     const requestedVersion = pendingRemoteVersion;
-                    const current = await request<DocumentDto>(
-                        `/api/documents/${encodeURIComponent(documentId)}`,
-                    );
+                    const current = await request<DocumentDto>(docUrl());
                     if (isDestroyed) return;
                     if (current.version <= (snapshot.document?.version ?? 0)) {
                         break;
                     }
                     if (snapshot.saveStatus === "saved" && !snapshot.draft) {
-                        snapshot = {
-                            ...snapshot,
+                        update({
                             document: current,
                             title: current.title ?? "",
                             body: current.body,
-                        };
+                        });
                         options.onDocumentUpdated?.(current);
                     } else {
-                        snapshot = {
-                            ...snapshot,
+                        update({
                             conflict: current,
                             saveStatus: "conflict",
                             error: "笔记已在其他位置更新，请解决版本冲突",
-                        };
+                        });
                     }
-                    notify();
                     if (
                         pendingRemoteVersion <= requestedVersion ||
                         snapshot.conflict
@@ -236,13 +232,7 @@ export function createDocumentSession(
                 }
             } catch (error) {
                 if (!isDestroyed) {
-                    snapshot = {
-                        ...snapshot,
-                        error: error instanceof Error
-                            ? error.message
-                            : "同步笔记失败",
-                    };
-                    notify();
+                    update({ error: errText(error, "同步笔记失败") });
                 }
             } finally {
                 remoteRefresh = null;
@@ -250,7 +240,7 @@ export function createDocumentSession(
         })();
         await remoteRefresh;
     }
-    let unsubscribeEvents: (() => void) | undefined;
+
     function subscribeEvents(): void {
         if (!documentId || unsubscribeEvents || isDestroyed) return;
         unsubscribeEvents = options.events?.subscribe(documentId, (version) => {
@@ -259,23 +249,11 @@ export function createDocumentSession(
         });
     }
 
-    function notify(): void {
-        for (const listener of listeners) {
-            listener();
-        }
-    }
-
     function scheduleAutosave(): void {
         if (isDestroyed) return;
-        if (autosaveTimer !== null) {
-            clearTimeout(autosaveTimer);
-            autosaveTimer = null;
-        }
-        if (isComposing) {
-            hasPendingAutosave = true;
-            return;
-        }
+        clearAutosaveTimer();
         hasPendingAutosave = true;
+        if (isComposing) return;
         autosaveTimer = setTimeout(() => {
             autosaveTimer = null;
             hasPendingAutosave = false;
@@ -283,143 +261,150 @@ export function createDocumentSession(
         }, AUTOSAVE_DEBOUNCE_MS);
     }
 
-    async function persistDraftToStorage(
-        title: string,
-        body: string,
-        version: number,
-    ): Promise<void> {
+    async function runDraftStorage(op: () => Promise<void>): Promise<void> {
         if (!documentId) return;
         try {
-            const draftPayload: DocumentLocalDraft = {
+            await op();
+            if (snapshot.localDraftError !== null) {
+                update({ localDraftError: null });
+            }
+        } catch (err) {
+            update({
+                localDraftError: err instanceof Error
+                    ? err.message
+                    : String(err),
+            });
+        }
+    }
+
+    const persistDraft = (title: string, body: string, version: number) =>
+        runDraftStorage(() =>
+            drafts.write(draftKey(), {
                 userId,
                 documentId,
                 title,
                 body,
                 version,
                 updatedAt: Date.now(),
-            };
-            await drafts.write(draftKey(), draftPayload);
-            if (snapshot.localDraftError !== null) {
-                snapshot = { ...snapshot, localDraftError: null };
-                notify();
-            }
-        } catch (err) {
-            snapshot = {
-                ...snapshot,
-                localDraftError: err instanceof Error
-                    ? err.message
-                    : String(err),
-            };
-            notify();
-        }
+            })
+        );
+
+    const clearDraft = () => runDraftStorage(() => drafts.delete(draftKey()));
+
+    const persistCurrentDraft = (version: number) =>
+        persistDraft(snapshot.title, snapshot.body, version);
+
+    async function applyCleanDocument(doc: DocumentDto): Promise<void> {
+        snapshot = {
+            ...snapshot,
+            document: doc,
+            title: doc.title ?? "",
+            body: doc.body,
+            conflict: null,
+            saveStatus: "saved",
+            error: null,
+            draft: null,
+        };
+        await clearDraft();
+        options.onDocumentUpdated?.(doc);
+        notify();
     }
 
-    async function clearDraftFromStorage(): Promise<void> {
-        if (!documentId) return;
-        try {
-            await drafts.delete(draftKey());
-            if (snapshot.localDraftError !== null) {
-                snapshot = { ...snapshot, localDraftError: null };
-                notify();
-            }
-        } catch (err) {
-            snapshot = {
-                ...snapshot,
-                localDraftError: err instanceof Error
-                    ? err.message
-                    : String(err),
-            };
-            notify();
+    function syncDraftWithTasks(
+        draft: DocumentLocalDraft,
+        toggles: readonly PendingTaskToggle[],
+    ): DocumentLocalDraft {
+        const applied = applyPendingTaskToggles(draft.body, toggles);
+        if (!applied?.changed) return draft;
+        const next: DocumentLocalDraft = {
+            ...draft,
+            body: applied.body,
+            updatedAt: Date.now(),
+        };
+        void persistDraft(next.title, next.body, next.version);
+        return next;
+    }
+
+    function finishSaveWrite(
+        updated: DocumentDto,
+        savedTitle: string,
+        savedBody: string,
+        opts: { clearConflict?: boolean; skipClearDraft?: boolean } = {},
+    ): Promise<void> | null {
+        const hasNewEdits = snapshot.title !== savedTitle ||
+            snapshot.body !== savedBody;
+        const resetFields = opts.clearConflict
+            ? { conflict: null, error: null }
+            : {};
+        if (hasNewEdits) {
+            update({ document: updated, saveStatus: "dirty", ...resetFields });
+            void persistCurrentDraft(updated.version);
+            scheduleAutosave();
+            return null;
         }
+        snapshot = {
+            ...snapshot,
+            document: updated,
+            saveStatus: "saved",
+            draft: null,
+            ...resetFields,
+        };
+        if (opts.skipClearDraft) {
+            notify();
+            return null;
+        }
+        return clearDraft();
     }
 
     async function executeSave(
         origin: "autosave" | "manual",
     ): Promise<boolean> {
-        if (!snapshot.document && documentId) return false;
-        if (snapshot.conflict !== null) return false;
-
-        const currentDoc = snapshot.document;
+        if ((!snapshot.document && documentId) || snapshot.conflict !== null) {
+            return false;
+        }
         const savingTitle = snapshot.title;
         const savingBody = snapshot.body;
-        const savingVersion = currentDoc?.version ?? 1;
-
-        snapshot = {
-            ...snapshot,
-            saveStatus: "saving",
-            error: null,
-        };
-        notify();
+        const savingVersion = snapshot.document?.version ?? 1;
+        update({ saveStatus: "saving", error: null });
 
         try {
             const creating = !documentId;
-            const updated = await request<DocumentDto>(
+            const updated = await jsonRequest<DocumentDto>(
+                creating ? "/api/documents" : docUrl(),
+                creating ? "POST" : "PATCH",
                 creating
-                    ? "/api/documents"
-                    : `/api/documents/${encodeURIComponent(documentId)}`,
-                {
-                    method: creating ? "POST" : "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(
-                        creating
-                            ? {
-                                title: savingTitle.trim() ? savingTitle : null,
-                                body: savingBody,
-                                notebookId: options.target?.notebookId ?? null,
-                                isHomeFixed: options.target?.isHomeFixed ??
-                                    false,
-                            }
-                            : {
-                                version: savingVersion,
-                                title: savingTitle.trim() ? savingTitle : null,
-                                body: savingBody,
-                                origin,
-                            },
-                    ),
-                },
+                    ? {
+                        title: nullableTitle(savingTitle),
+                        body: savingBody,
+                        notebookId: options.target?.notebookId ?? null,
+                        isHomeFixed: options.target?.isHomeFixed ?? false,
+                    }
+                    : {
+                        version: savingVersion,
+                        title: nullableTitle(savingTitle),
+                        body: savingBody,
+                        origin,
+                    },
             );
             if (creating) {
                 documentId = updated.id;
                 if (!isDestroyed) subscribeEvents();
             }
-
-            // Check if further edits arrived while save was in flight
-            const hasNewEdits = snapshot.title !== savingTitle ||
-                snapshot.body !== savingBody;
-
-            if (hasNewEdits) {
-                snapshot = {
-                    ...snapshot,
-                    document: updated,
-                    saveStatus: "dirty",
-                };
-                void persistDraftToStorage(
-                    snapshot.title,
-                    snapshot.body,
-                    updated.version,
-                );
-                notify();
-                scheduleAutosave();
-            } else {
-                snapshot = {
-                    ...snapshot,
-                    document: updated,
-                    saveStatus: "saved",
-                    draft: null,
-                };
-                if (!creating) await clearDraftFromStorage();
+            const cleanup = finishSaveWrite(updated, savingTitle, savingBody, {
+                skipClearDraft: creating,
+            });
+            if (cleanup) {
+                await cleanup;
                 notify();
             }
             if (creating) options.onCreated?.(updated.id);
             options.onDocumentUpdated?.(updated);
-
             return true;
         } catch (err) {
             if (documentId && err instanceof ApiError && err.code === 409) {
-                const conflictDoc = extractConflictDocument(err);
                 snapshot = {
                     ...snapshot,
-                    conflict: conflictDoc,
+                    conflict: extractConflictDocument(err),
                     saveStatus: "conflict",
                     error: err.message || "笔记存在版本冲突",
                     draft: {
@@ -431,24 +416,15 @@ export function createDocumentSession(
                         updatedAt: Date.now(),
                     },
                 };
-                await persistDraftToStorage(
-                    snapshot.title,
-                    snapshot.body,
-                    savingVersion,
-                );
+                await persistCurrentDraft(savingVersion);
                 return false;
             }
-
             snapshot = {
                 ...snapshot,
                 saveStatus: "error",
-                error: err instanceof Error ? err.message : "保存笔记失败",
+                error: errText(err, "保存笔记失败"),
             };
-            await persistDraftToStorage(
-                snapshot.title,
-                snapshot.body,
-                savingVersion,
-            );
+            await persistCurrentDraft(savingVersion);
             notify();
             return false;
         }
@@ -457,20 +433,11 @@ export function createDocumentSession(
     async function save(
         origin: "autosave" | "manual" = "autosave",
     ): Promise<boolean> {
-        if (autosaveTimer !== null) {
-            clearTimeout(autosaveTimer);
-            autosaveTimer = null;
-        }
+        clearAutosaveTimer();
         hasPendingAutosave = false;
 
-        // If a save is already in-flight, await it before checking status
         if (inFlightSavePromise !== null) {
-            try {
-                await inFlightSavePromise;
-            } catch {
-                // prior save handled its own error
-            }
-
+            await awaitInFlightSave();
             if (snapshot.saveStatus === "dirty" || origin === "manual") {
                 return await save(origin);
             }
@@ -489,20 +456,12 @@ export function createDocumentSession(
                 return false;
             }
         }
-
-        // Never report success on conflict
-        if (
-            snapshot.saveStatus === "conflict" || snapshot.conflict !== null
-        ) {
+        if (snapshot.saveStatus === "conflict" || snapshot.conflict !== null) {
             return false;
         }
-
-        // Autosave never reports success on error; manual save can retry
         if (snapshot.saveStatus === "error" && origin === "autosave") {
             return false;
         }
-
-        // Autosave when cleanly saved is a no-op that returns true
         if (origin === "autosave" && snapshot.saveStatus === "saved") {
             return true;
         }
@@ -512,16 +471,12 @@ export function createDocumentSession(
         try {
             return await runPromise;
         } finally {
-            if (inFlightSavePromise === runPromise) {
-                inFlightSavePromise = null;
-            }
+            if (inFlightSavePromise === runPromise) inFlightSavePromise = null;
         }
     }
 
     const session: DocumentSession = {
-        getSnapshot(): DocumentSessionSnapshot {
-            return snapshot;
-        },
+        getSnapshot: () => snapshot,
 
         subscribe(listener: () => void): () => void {
             listeners.add(listener);
@@ -533,28 +488,23 @@ export function createDocumentSession(
         async load(): Promise<void> {
             if (!documentId) return;
             subscribeEvents();
-            if (snapshot.document !== null) {
-                return;
-            }
-            if (loadPromise !== null) {
-                return await loadPromise;
-            }
+            if (snapshot.document !== null) return;
+            if (loadPromise !== null) return await loadPromise;
 
-            snapshot = {
-                ...snapshot,
-                loading: true,
-                error: null,
-            };
-            notify();
+            update({ loading: true, error: null });
 
             loadPromise = (async () => {
                 try {
-                    const preLoadPending = options.takePendingTasks
-                        ? await options.takePendingTasks(documentId)
-                        : [];
-                    if (preLoadPending.length > 0) {
-                        retainedPendingTasks.push(...preLoadPending);
-                    }
+                    const takeTasks = async () => {
+                        const taken = options.takePendingTasks
+                            ? await options.takePendingTasks(documentId)
+                            : [];
+                        if (taken.length > 0) {
+                            retainedPendingTasks.push(...taken);
+                        }
+                    };
+                    await takeTasks();
+
                     let draftRaw: unknown = null;
                     try {
                         draftRaw = await drafts.read(draftKey());
@@ -567,31 +517,21 @@ export function createDocumentSession(
                         };
                     }
 
-                    const serverDoc = await request<DocumentDto>(
-                        `/api/documents/${encodeURIComponent(documentId)}`,
-                    );
-
+                    const serverDoc = await request<DocumentDto>(docUrl());
                     const parsed = parseDraft(draftRaw, userId, documentId);
                     let offerDraft: DocumentLocalDraft | null = null;
-
-                    if (parsed !== null) {
-                        const isEqual = parsed.title === serverDoc.title &&
-                            parsed.body === serverDoc.body;
-                        if (isEqual) {
-                            await clearDraftFromStorage();
-                        } else {
-                            offerDraft = parsed;
-                        }
+                    if (
+                        parsed !== null &&
+                        (parsed.title !== serverDoc.title ||
+                            parsed.body !== serverDoc.body)
+                    ) {
+                        offerDraft = parsed;
                     } else {
-                        // Always clean up invalid or corrupt draft storage entry
-                        await clearDraftFromStorage();
+                        // Clean up identical, invalid, or corrupt draft storage entry.
+                        await clearDraft();
                     }
-                    const postLoadPending = options.takePendingTasks
-                        ? await options.takePendingTasks(documentId)
-                        : [];
-                    if (postLoadPending.length > 0) {
-                        retainedPendingTasks.push(...postLoadPending);
-                    }
+
+                    await takeTasks();
                     const pendingTasks = retainedPendingTasks.splice(0);
 
                     snapshot = {
@@ -608,6 +548,7 @@ export function createDocumentSession(
                         saveStatus: userEditedSinceLoad ? "dirty" : "saved",
                         draft: offerDraft,
                     };
+
                     if (pendingTasks.length > 0) {
                         const appliedServer = applyPendingTaskToggles(
                             snapshot.body,
@@ -620,24 +561,13 @@ export function createDocumentSession(
                             };
                             options.onTaskConflict?.(serverDoc);
                         } else if (offerDraft !== null) {
-                            const appliedDraft = applyPendingTaskToggles(
-                                offerDraft.body,
+                            const nextDraft = syncDraftWithTasks(
+                                offerDraft,
                                 pendingTasks,
                             );
-                            if (appliedDraft?.changed) {
-                                offerDraft = {
-                                    ...offerDraft,
-                                    body: appliedDraft.body,
-                                    updatedAt: Date.now(),
-                                };
-                                void persistDraftToStorage(
-                                    offerDraft.title,
-                                    offerDraft.body,
-                                    offerDraft.version,
-                                );
-                            }
                             if (
-                                appliedServer.changed || appliedDraft?.changed
+                                appliedServer.changed ||
+                                nextDraft !== offerDraft
                             ) {
                                 if (appliedServer.changed) {
                                     userEditedSinceLoad = true;
@@ -648,7 +578,7 @@ export function createDocumentSession(
                                     saveStatus: appliedServer.changed
                                         ? "dirty"
                                         : snapshot.saveStatus,
-                                    draft: offerDraft,
+                                    draft: nextDraft,
                                 };
                             }
                         } else if (appliedServer.changed) {
@@ -658,14 +588,8 @@ export function createDocumentSession(
                                 body: appliedServer.body,
                                 saveStatus: "dirty",
                             };
-                            void persistDraftToStorage(
-                                snapshot.title,
-                                snapshot.body,
-                                serverDoc.version,
-                            );
-                            if (!isDestroyed) {
-                                scheduleAutosave();
-                            }
+                            void persistCurrentDraft(serverDoc.version);
+                            if (!isDestroyed) scheduleAutosave();
                         }
                     }
 
@@ -673,14 +597,10 @@ export function createDocumentSession(
                     notify();
                     void refreshRemote();
                 } catch (err) {
-                    snapshot = {
-                        ...snapshot,
+                    update({
                         loading: false,
-                        error: err instanceof Error
-                            ? err.message
-                            : "加载笔记失败",
-                    };
-                    notify();
+                        error: errText(err, "加载笔记失败"),
+                    });
                     throw err;
                 } finally {
                     loadPromise = null;
@@ -692,55 +612,35 @@ export function createDocumentSession(
 
         edit(change: { title?: string; body?: string }): void {
             if (isDestroyed) return;
-            let changed = false;
-            let nextTitle = snapshot.title;
-            let nextBody = snapshot.body;
-
-            if (change.title !== undefined && change.title !== snapshot.title) {
-                nextTitle = change.title;
-                changed = true;
+            const nextTitle = change.title ?? snapshot.title;
+            const nextBody = change.body ?? snapshot.body;
+            if (nextTitle === snapshot.title && nextBody === snapshot.body) {
+                return;
             }
-            if (change.body !== undefined && change.body !== snapshot.body) {
-                nextBody = change.body;
-                changed = true;
-            }
-
-            if (!changed) return;
 
             userEditedSinceLoad = true;
             const inConflict = snapshot.conflict !== null;
-            let saveStatus: DocumentSessionSnapshot["saveStatus"] = "dirty";
-            if (inConflict) {
-                saveStatus = "conflict";
-            } else if (
-                !documentId && !inFlightSavePromise &&
-                !nextTitle.trim() && !nextBody.trim()
-            ) {
-                saveStatus = "saved";
-            } else if (!documentId && snapshot.saveStatus === "error") {
-                saveStatus = "error";
-            }
+            const saveStatus: DocumentSessionSnapshot["saveStatus"] = inConflict
+                ? "conflict"
+                : !documentId && !inFlightSavePromise && !nextTitle.trim() &&
+                        !nextBody.trim()
+                ? "saved"
+                : !documentId && snapshot.saveStatus === "error"
+                ? "error"
+                : "dirty";
 
-            snapshot = {
-                ...snapshot,
-                title: nextTitle,
-                body: nextBody,
-                saveStatus,
-            };
-            notify();
+            update({ title: nextTitle, body: nextBody, saveStatus });
 
-            const version = snapshot.conflict
-                ? (snapshot.draft?.version ?? 1)
-                : (snapshot.document?.version ?? 1);
-            void persistDraftToStorage(snapshot.title, snapshot.body, version);
+            void persistCurrentDraft(
+                snapshot.conflict
+                    ? (snapshot.draft?.version ?? 1)
+                    : (snapshot.document?.version ?? 1),
+            );
 
             if (!inConflict && snapshot.saveStatus === "dirty") {
                 scheduleAutosave();
-            } else if (
-                snapshot.saveStatus === "saved" && autosaveTimer !== null
-            ) {
-                clearTimeout(autosaveTimer);
-                autosaveTimer = null;
+            } else if (snapshot.saveStatus === "saved") {
+                clearAutosaveTimer();
                 hasPendingAutosave = false;
             }
         },
@@ -752,66 +652,40 @@ export function createDocumentSession(
             expectedText?: string,
         ): boolean {
             if (
-                isDestroyed ||
-                snapshot.loading ||
+                isDestroyed || snapshot.loading ||
                 (Boolean(documentId) && !snapshot.document)
-            ) {
-                return false;
-            }
-            const resolvedIndex = resolveTaskIndex(
+            ) return false;
+            const resolved = resolveTaskIndex(
                 snapshot.body,
                 index,
                 checked,
                 sourceBody,
                 expectedText,
             );
-            if (resolvedIndex === null) return false;
-            const targetText = taskRowText(snapshot.body, resolvedIndex);
-            const nextBody = setTaskChecked(
-                snapshot.body,
-                resolvedIndex,
-                checked,
-            );
+            if (resolved === null) return false;
+            const targetText = taskRowText(snapshot.body, resolved);
+            const nextBody = setTaskChecked(snapshot.body, resolved, checked);
             if (nextBody === null) return false;
+
             if (snapshot.draft !== null && snapshot.conflict === null) {
-                let nextDraft = snapshot.draft;
-                if (targetText !== null) {
-                    const appliedDraft = applyPendingTaskToggles(
-                        snapshot.draft.body,
-                        [{
-                            index: resolvedIndex,
-                            text: targetText,
-                            checked,
-                        }],
-                    );
-                    if (appliedDraft?.changed) {
-                        nextDraft = {
-                            ...snapshot.draft,
-                            body: appliedDraft.body,
-                            updatedAt: Date.now(),
-                        };
-                        void persistDraftToStorage(
-                            nextDraft.title,
-                            nextDraft.body,
-                            nextDraft.version,
-                        );
-                    }
-                }
+                const nextDraft = targetText !== null
+                    ? syncDraftWithTasks(snapshot.draft, [{
+                        index: resolved,
+                        text: targetText,
+                        checked,
+                    }])
+                    : snapshot.draft;
                 if (
                     nextBody !== snapshot.body || nextDraft !== snapshot.draft
                 ) {
-                    if (nextBody !== snapshot.body) {
-                        userEditedSinceLoad = true;
-                    }
-                    snapshot = {
-                        ...snapshot,
+                    if (nextBody !== snapshot.body) userEditedSinceLoad = true;
+                    update({
                         body: nextBody,
                         saveStatus: nextBody !== snapshot.body
                             ? "dirty"
                             : snapshot.saveStatus,
                         draft: nextDraft,
-                    };
-                    notify();
+                    });
                 }
                 return true;
             }
@@ -822,118 +696,79 @@ export function createDocumentSession(
         setComposing(composing: boolean): void {
             if (isComposing === composing) return;
             isComposing = composing;
-
             if (composing) {
-                if (autosaveTimer !== null) {
-                    clearTimeout(autosaveTimer);
-                    autosaveTimer = null;
-                }
-            } else {
-                if (hasPendingAutosave && snapshot.saveStatus === "dirty") {
-                    scheduleAutosave();
-                }
+                clearAutosaveTimer();
+            } else if (hasPendingAutosave && snapshot.saveStatus === "dirty") {
+                scheduleAutosave();
             }
         },
 
-        async save(
-            origin: "autosave" | "manual" = "autosave",
-        ): Promise<boolean> {
-            return await save(origin);
-        },
+        save,
 
         async updatePresentation(change): Promise<boolean> {
             if (!await save("autosave") || !snapshot.document) return false;
             try {
-                const updated = await request<DocumentDto>(
-                    `/api/documents/${encodeURIComponent(documentId)}`,
-                    {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            version: snapshot.document.version,
-                            ...change,
-                        }),
-                    },
+                const updated = await jsonRequest<DocumentDto>(
+                    docUrl(),
+                    "PATCH",
+                    { version: snapshot.document.version, ...change },
                 );
-                snapshot = { ...snapshot, document: updated };
+                update({ document: updated });
                 options.onDocumentUpdated?.(updated);
-                notify();
                 return true;
             } catch (error) {
                 const conflict = extractConflictDocument(error);
-                snapshot = {
-                    ...snapshot,
+                update({
                     conflict,
                     saveStatus: conflict ? "conflict" : snapshot.saveStatus,
-                    error: error instanceof Error
-                        ? error.message
-                        : "更新笔记失败",
-                };
-                notify();
+                    error: errText(error, "更新笔记失败"),
+                });
                 return false;
             }
         },
 
         applyDraft(): void {
-            if (!snapshot.draft) return;
             const draft = snapshot.draft;
+            if (!draft) return;
             userEditedSinceLoad = true;
-
             const isStale = snapshot.document !== null &&
                 draft.version < snapshot.document.version;
 
             if (isStale && snapshot.document) {
-                // Issue 102 §28.2: stale draft (version < serverVersion) MUST NOT overwrite server.
-                // Apply draft content to buffer, preserve base version, and enter explicit conflict
-                // with current server document so no autosave PATCH fires.
-                snapshot = {
-                    ...snapshot,
+                // Stale draft (version < serverVersion) must enter explicit conflict without autosaving.
+                update({
                     title: draft.title,
                     body: draft.body,
                     draft: null,
                     conflict: snapshot.document,
                     saveStatus: "conflict",
                     error: "本地草稿与云端版本不一致，请选择如何解决冲突",
-                };
-                notify();
-
-                // Persist draft with original stale base version
-                void persistDraftToStorage(
-                    draft.title,
-                    draft.body,
-                    draft.version,
-                );
+                });
+                void persistDraft(draft.title, draft.body, draft.version);
             } else {
-                snapshot = {
-                    ...snapshot,
+                update({
                     title: draft.title,
                     body: draft.body,
                     draft: null,
                     conflict: null,
                     saveStatus: "dirty",
-                };
-                notify();
-
-                const version = snapshot.document?.version ?? draft.version;
-                void persistDraftToStorage(draft.title, draft.body, version);
+                });
+                void persistDraft(
+                    draft.title,
+                    draft.body,
+                    snapshot.document?.version ?? draft.version,
+                );
                 scheduleAutosave();
             }
         },
 
         async discardDraft(): Promise<void> {
-            snapshot = {
-                ...snapshot,
-                draft: null,
-            };
+            snapshot = { ...snapshot, draft: null };
             if (snapshot.saveStatus === "dirty") {
-                await persistDraftToStorage(
-                    snapshot.title,
-                    snapshot.body,
-                    snapshot.document?.version ?? 1,
-                );
+                await persistCurrentDraft(snapshot.document?.version ?? 1);
                 scheduleAutosave();
             } else {
-                await clearDraftFromStorage();
+                await clearDraft();
             }
             notify();
         },
@@ -944,111 +779,51 @@ export function createDocumentSession(
             if (choice === "server") {
                 const serverDoc = snapshot.conflict ?? snapshot.document;
                 if (!serverDoc) return null;
-
-                snapshot = {
-                    ...snapshot,
-                    document: serverDoc,
-                    title: serverDoc.title ?? "",
-                    body: serverDoc.body,
-                    conflict: null,
-                    saveStatus: "saved",
-                    error: null,
-                    draft: null,
-                };
-                await clearDraftFromStorage();
-                options.onDocumentUpdated?.(serverDoc);
-                notify();
+                await applyCleanDocument(serverDoc);
                 return serverDoc.id;
             }
 
             if (choice === "local") {
                 const conflictDoc = snapshot.conflict ?? snapshot.document;
                 if (!conflictDoc) return null;
-
                 const resolvingTitle = snapshot.title;
                 const resolvingBody = snapshot.body;
-
-                snapshot = {
-                    ...snapshot,
-                    saveStatus: "saving",
-                    error: null,
-                };
-                notify();
+                update({ saveStatus: "saving", error: null });
 
                 try {
-                    const updated = await request<DocumentDto>(
-                        `/api/documents/${encodeURIComponent(documentId)}`,
+                    const updated = await jsonRequest<DocumentDto>(
+                        docUrl(),
+                        "PATCH",
                         {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                                version: conflictDoc.version,
-                                title: resolvingTitle.trim()
-                                    ? resolvingTitle
-                                    : null,
-                                body: resolvingBody,
-                                origin: "conflict_resolution",
-                            }),
+                            version: conflictDoc.version,
+                            title: nullableTitle(resolvingTitle),
+                            body: resolvingBody,
+                            origin: "conflict_resolution",
                         },
                     );
-
-                    // Check if new edits arrived while request was pending
-                    const hasNewEdits = snapshot.title !== resolvingTitle ||
-                        snapshot.body !== resolvingBody;
-
-                    if (hasNewEdits) {
-                        snapshot = {
-                            ...snapshot,
-                            document: updated,
-                            conflict: null,
-                            saveStatus: "dirty",
-                            error: null,
-                        };
-                        notify();
-                        void persistDraftToStorage(
-                            snapshot.title,
-                            snapshot.body,
-                            updated.version,
-                        );
-                        scheduleAutosave();
-                    } else {
-                        snapshot = {
-                            ...snapshot,
-                            document: updated,
-                            conflict: null,
-                            saveStatus: "saved",
-                            error: null,
-                            draft: null,
-                        };
-                        await clearDraftFromStorage();
+                    const cleanup = finishSaveWrite(
+                        updated,
+                        resolvingTitle,
+                        resolvingBody,
+                        { clearConflict: true },
+                    );
+                    if (cleanup) {
+                        await cleanup;
                         notify();
                     }
                     options.onDocumentUpdated?.(updated);
-
                     return updated.id;
                 } catch (err) {
-                    if (err instanceof ApiError && err.code === 409) {
-                        const nextConflict = extractConflictDocument(err);
-                        snapshot = {
-                            ...snapshot,
-                            conflict: nextConflict ?? snapshot.conflict,
-                            saveStatus: "conflict",
-                            error: err.message || "解决冲突失败",
-                        };
-                    } else {
-                        snapshot = {
-                            ...snapshot,
-                            saveStatus: snapshot.conflict !== null
-                                ? "conflict"
-                                : "error",
-                            error: err instanceof Error
-                                ? err.message
-                                : "解决冲突失败",
-                        };
-                    }
-                    await persistDraftToStorage(
-                        snapshot.title,
-                        snapshot.body,
+                    const nextConflict = extractConflictDocument(err);
+                    snapshot = {
+                        ...snapshot,
+                        ...(nextConflict ? { conflict: nextConflict } : {}),
+                        saveStatus: nextConflict || snapshot.conflict !== null
+                            ? "conflict"
+                            : "error",
+                        error: errText(err, "解决冲突失败"),
+                    };
+                    await persistCurrentDraft(
                         snapshot.document?.version ?? conflictDoc.version,
                     );
                     notify();
@@ -1059,47 +834,27 @@ export function createDocumentSession(
             if (choice === "new") {
                 const resolvingTitle = snapshot.title;
                 const resolvingBody = snapshot.body;
-
-                snapshot = {
-                    ...snapshot,
-                    saveStatus: "saving",
-                    error: null,
-                };
-                notify();
+                update({ saveStatus: "saving", error: null });
 
                 try {
-                    const created = await request<DocumentDto>(
+                    const created = await jsonRequest<DocumentDto>(
                         "/api/documents",
+                        "POST",
                         {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                                title: resolvingTitle.trim()
-                                    ? resolvingTitle
-                                    : null,
-                                body: resolvingBody,
-                                notebookId: snapshot.document?.notebookId ??
-                                    null,
-                            }),
+                            title: nullableTitle(resolvingTitle),
+                            body: resolvingBody,
+                            notebookId: snapshot.document?.notebookId ?? null,
                         },
                     );
-
-                    // If user made edits during pending POST, keep them dirty in this session
                     const hasNewEdits = snapshot.title !== resolvingTitle ||
                         snapshot.body !== resolvingBody;
-
                     if (hasNewEdits) {
-                        snapshot = {
-                            ...snapshot,
-                            saveStatus: "dirty",
-                            error: null,
-                        };
+                        update({ saveStatus: "dirty", error: null });
                     } else {
-                        await clearDraftFromStorage();
+                        await clearDraft();
                         const currentDoc = snapshot.conflict ??
                             snapshot.document;
-                        snapshot = {
-                            ...snapshot,
+                        update({
                             document: currentDoc,
                             title: currentDoc?.title ?? snapshot.title,
                             body: currentDoc?.body ?? snapshot.body,
@@ -1107,10 +862,9 @@ export function createDocumentSession(
                             saveStatus: "saved",
                             error: null,
                             draft: null,
-                        };
+                        });
                         if (currentDoc) options.onDocumentUpdated?.(currentDoc);
                     }
-                    notify();
                     return created.id;
                 } catch (err) {
                     snapshot = {
@@ -1118,13 +872,9 @@ export function createDocumentSession(
                         saveStatus: snapshot.conflict !== null
                             ? "conflict"
                             : "error",
-                        error: err instanceof Error
-                            ? err.message
-                            : "创建新笔记失败",
+                        error: errText(err, "创建新笔记失败"),
                     };
-                    await persistDraftToStorage(
-                        snapshot.title,
-                        snapshot.body,
+                    await persistCurrentDraft(
                         snapshot.document?.version ??
                             snapshot.conflict?.version ?? 1,
                     );
@@ -1137,110 +887,57 @@ export function createDocumentSession(
         },
 
         async listVersions(): Promise<DocumentVersionDto[]> {
-            if (snapshot.saveStatus === "dirty") {
-                await save("manual");
-            } else if (inFlightSavePromise !== null) {
-                try {
-                    await inFlightSavePromise;
-                } catch {
-                    // prior save handled its own error
-                }
-            }
+            if (snapshot.saveStatus === "dirty") await save("manual");
+            else await awaitInFlightSave();
             const versions = await request<DocumentVersionDto[]>(
-                `/api/documents/${encodeURIComponent(documentId)}/versions`,
+                docUrl("/versions"),
             );
             return [...versions].sort((a, b) => b.version - a.version);
         },
 
         async restoreVersion(targetVersion: number): Promise<boolean> {
-            if (!snapshot.document) return false;
             if (
-                snapshot.saveStatus === "conflict" || snapshot.conflict !== null
-            ) {
-                return false;
-            }
+                !snapshot.document ||
+                snapshot.saveStatus === "conflict" ||
+                snapshot.conflict !== null
+            ) return false;
 
-            if (inFlightSavePromise !== null) {
-                try {
-                    await inFlightSavePromise;
-                } catch {
-                    // prior save handled its own error
-                }
-            }
-
+            await awaitInFlightSave();
             const currentDoc = snapshot.document;
             if (!currentDoc) return false;
 
             const isContentDirty = snapshot.saveStatus === "dirty" ||
                 snapshot.body !== currentDoc.body ||
                 snapshot.title !== (currentDoc.title ?? "");
-
-            if (isContentDirty) {
-                const saved = await save("manual");
-                if (!saved) return false;
-            }
+            if (isContentDirty && !await save("manual")) return false;
 
             const currentVersion = currentDoc.version;
-            snapshot = {
-                ...snapshot,
-                saveStatus: "saving",
-            };
-            notify();
+            update({ saveStatus: "saving" });
 
             try {
-                const restored = await request<DocumentDto>(
-                    `/api/documents/${
-                        encodeURIComponent(documentId)
-                    }/versions/${targetVersion}/restore`,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            version: currentVersion,
-                        }),
-                    },
+                const restored = await jsonRequest<DocumentDto>(
+                    docUrl(`/versions/${targetVersion}/restore`),
+                    "POST",
+                    { version: currentVersion },
                 );
-
-                snapshot = {
-                    ...snapshot,
-                    document: restored,
-                    title: restored.title ?? "",
-                    body: restored.body,
-                    saveStatus: "saved",
-                    conflict: null,
-                    error: null,
-                    draft: null,
-                };
-                await clearDraftFromStorage();
-                options.onDocumentUpdated?.(restored);
-                notify();
+                await applyCleanDocument(restored);
                 return true;
             } catch (err) {
                 if (err instanceof ApiError && err.code === 409) {
-                    const conflictDoc = extractConflictDocument(err);
                     snapshot = {
                         ...snapshot,
-                        conflict: conflictDoc,
+                        conflict: extractConflictDocument(err),
                         saveStatus: "conflict",
                         error: err.message || "版本冲突，无法恢复历史版本",
                     };
-                    await persistDraftToStorage(
-                        snapshot.title,
-                        snapshot.body,
-                        currentVersion,
-                    );
+                    await persistCurrentDraft(currentVersion);
                     notify();
                     return false;
                 }
-
-                snapshot = {
-                    ...snapshot,
+                update({
                     saveStatus: "error",
-                    error: err instanceof Error
-                        ? err.message
-                        : "恢复历史版本失败",
-                };
-                notify();
+                    error: errText(err, "恢复历史版本失败"),
+                });
                 return false;
             }
         },
@@ -1249,27 +946,15 @@ export function createDocumentSession(
             unsubscribeEvents?.();
             unsubscribeEvents = undefined;
             isDestroyed = true;
-            if (autosaveTimer !== null) {
-                clearTimeout(autosaveTimer);
-                autosaveTimer = null;
-            }
+            clearAutosaveTimer();
             listeners.clear();
 
             if (loadPromise !== null) {
                 try {
                     await loadPromise;
-                } catch {
-                    // ignore load failure on destroy
-                }
+                } catch { /* ignore load failure on destroy */ }
             }
-
-            if (inFlightSavePromise !== null) {
-                try {
-                    await inFlightSavePromise;
-                } catch {
-                    // ignore
-                }
-            }
+            await awaitInFlightSave();
 
             if (
                 !snapshot.document &&
@@ -1285,13 +970,9 @@ export function createDocumentSession(
             if (
                 snapshot.conflict !== null || snapshot.saveStatus === "conflict"
             ) {
-                await persistDraftToStorage(
-                    snapshot.title,
-                    snapshot.body,
-                    snapshot.draft?.version ?? 1,
-                );
+                await persistCurrentDraft(snapshot.draft?.version ?? 1);
             } else if (snapshot.draft !== null) {
-                await persistDraftToStorage(
+                await persistDraft(
                     snapshot.draft.title,
                     snapshot.draft.body,
                     snapshot.draft.version,
@@ -1300,11 +981,8 @@ export function createDocumentSession(
                 snapshot.saveStatus === "dirty" && (!isComposing || documentId)
             ) {
                 try {
-                    const saved = await executeSave("autosave");
-                    if (!saved) {
-                        await persistDraftToStorage(
-                            snapshot.title,
-                            snapshot.body,
+                    if (!await executeSave("autosave")) {
+                        await persistCurrentDraft(
                             snapshot.document?.version ?? 1,
                         );
                     }
@@ -1313,14 +991,9 @@ export function createDocumentSession(
                         ...snapshot,
                         error: err instanceof Error ? err.message : String(err),
                     };
-                    await persistDraftToStorage(
-                        snapshot.title,
-                        snapshot.body,
-                        snapshot.document?.version ?? 1,
-                    );
+                    await persistCurrentDraft(snapshot.document?.version ?? 1);
                 }
             }
-
             isDestroyed = true;
         },
     };

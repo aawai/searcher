@@ -1,5 +1,6 @@
 import {
     type MutableRefObject,
+    type ReactNode,
     type RefObject,
     useContext,
     useEffect,
@@ -85,10 +86,9 @@ import {
     type TreeDropZone,
 } from "./notes-tree-drop.ts";
 import { WorkspaceActivity } from "./WorkspaceActivity.ts";
+import { errorText } from "./workspace-dialogs.tsx";
 
-/** Notes fetched per tree node request; further pages come from the node's own 加载更多. */
 const TREE_PAGE_SIZE = 20;
-/** Pages fetched at most while revealing a note that is not on a node's first page. */
 const REVEAL_PAGE_LIMIT = 20;
 
 export interface DocumentsSidebarProps {
@@ -114,93 +114,111 @@ export interface DocumentsSidebarProps {
     collapseRef?: RefObject<HTMLButtonElement | null>;
 }
 
-const errorText = (cause: unknown, fallback: string) =>
-    cause instanceof Error ? cause.message : fallback;
+interface ListState {
+    loadedKey: string | null;
+    items: DocumentSummaryDto[];
+    nextCursor: string | null;
+    loading: boolean;
+    loadingMore: boolean;
+    error: string | null;
+    loadMoreError: string | null;
+}
 
-function DocumentSummaryRow(
-    {
-        item,
-        notebooks,
-        onChanged,
-        onOpenDocument,
-        selected,
-        onTrashed,
-        onActionError,
-    }: {
-        item: DocumentSummaryDto;
-        notebooks: DocumentNotebookDto[];
-        onChanged: () => void;
-        onOpenDocument: (id: string) => void;
-        selected: boolean;
-        onTrashed: (id: string) => void;
-        onActionError?: (message: string) => void;
-    },
-) {
-    const displayTitle = item.displayTitle;
-    const snippet = noteListSnippet(item);
-    const timestamp = item.updatedAt || item.createdAt;
-    const formattedDate = timestamp && !isNaN(timestamp)
-        ? new Date(timestamp).toLocaleDateString("zh-CN", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-        })
-        : "";
+const INITIAL_LIST_STATE: ListState = {
+    loadedKey: null,
+    items: [],
+    nextCursor: null,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    loadMoreError: null,
+};
+
+const makeNodePage = (patch: Partial<NodePage>): NodePage => ({
+    items: [],
+    nextCursor: null,
+    status: "loading",
+    error: null,
+    loadingMore: false,
+    loadMoreError: null,
+    ...patch,
+});
+
+function insertRelative<T extends { id: string }>(
+    list: T[],
+    item: T,
+    beforeId: string | undefined,
+    afterId: string | undefined,
+    defaultIndex: number,
+): void {
+    const anchor = beforeId ?? afterId;
+    const index = anchor
+        ? list.findIndex((entry) => entry.id === anchor)
+        : defaultIndex;
+    list.splice(index < 0 ? list.length : index + (afterId ? 1 : 0), 0, item);
+}
+
+function AlertRow(p: {
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+}) {
     return (
-        <article className="documents-summary-row" data-document-id={item.id}>
-            <div className="documents-summary-header">
-                <h4 className="documents-summary-title">
-                    <Button
-                        variant="ghost"
-                        className="documents-summary-open"
-                        onClick={() =>
-                            onOpenDocument(item.id)}
-                        aria-label={`打开笔记：${displayTitle}`}
-                        aria-current={selected ? "page" : undefined}
-                    >
-                        <span className="documents-summary-title-text">
-                            {displayTitle}
-                        </span>
-                        <NoteMarkers item={item} />
-                    </Button>
-                </h4>
-                <DocumentLibraryActions
-                    item={item}
-                    onTrashed={onTrashed}
-                    onError={onActionError}
-                    notebooks={notebooks}
-                    onChanged={onChanged}
-                />
-            </div>
-            <div className="documents-summary-line">
-                {item.notebookName && (
-                    <span className="documents-summary-notebook">
-                        {item.notebookName}
-                    </span>
-                )}
-                {snippet
-                    ? (
-                        <span className="documents-summary-snippet">
-                            {snippet}
-                        </span>
-                    )
-                    : null}
-                {formattedDate
-                    ? (
-                        <time
-                            className="documents-summary-date"
-                            dateTime={new Date(timestamp).toISOString()}
+        <StatusBanner tone="error" density="compact">
+            {p.actionLabel && p.onAction
+                ? (
+                    <div className="documents-status-row">
+                        <span>{p.message}</span>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={p.onAction}
                         >
-                            {formattedDate}
-                        </time>
-                    )
-                    : null}
-            </div>
-        </article>
+                            {p.actionLabel}
+                        </Button>
+                    </div>
+                )
+                : p.message}
+        </StatusBanner>
     );
 }
 
-/** Favorite star and home pin trail the title of list rows and tree nodes alike. */
+function SidebarIconButton(p: {
+    buttonRef?: RefObject<HTMLButtonElement | null>;
+    label: string;
+    tooltip: string;
+    icon: ReactNode;
+    disabled?: boolean;
+    expanded?: boolean;
+    controls?: string;
+    onClick: () => void;
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <Button
+                        ref={p.buttonRef}
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="documents-heading-action"
+                        aria-label={p.label}
+                        aria-expanded={p.expanded}
+                        aria-pressed={p.expanded}
+                        aria-controls={p.controls}
+                        disabled={p.disabled}
+                        onClick={p.onClick}
+                    />
+                }
+            >
+                {p.icon}
+            </TooltipTrigger>
+            <TooltipContent>{p.tooltip}</TooltipContent>
+        </Tooltip>
+    );
+}
+
 function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
     return (
         <>
@@ -219,6 +237,73 @@ function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
                 />
             )}
         </>
+    );
+}
+
+function DocumentSummaryRow(p: {
+    item: DocumentSummaryDto;
+    notebooks: DocumentNotebookDto[];
+    onChanged: () => void;
+    onOpenDocument: (id: string) => void;
+    selected: boolean;
+    onTrashed: (id: string) => void;
+    onActionError?: (message: string) => void;
+}) {
+    const { item } = p;
+    const snippet = noteListSnippet(item);
+    const ts = item.updatedAt || item.createdAt;
+    const formattedDate = ts && !isNaN(ts)
+        ? new Date(ts).toLocaleDateString("zh-CN", {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        })
+        : "";
+    return (
+        <article className="documents-summary-row" data-document-id={item.id}>
+            <div className="documents-summary-header">
+                <h4 className="documents-summary-title">
+                    <Button
+                        variant="ghost"
+                        className="documents-summary-open"
+                        onClick={() =>
+                            p.onOpenDocument(item.id)}
+                        aria-label={`打开笔记：${item.displayTitle}`}
+                        aria-current={p.selected ? "page" : undefined}
+                    >
+                        <span className="documents-summary-title-text">
+                            {item.displayTitle}
+                        </span>
+                        <NoteMarkers item={item} />
+                    </Button>
+                </h4>
+                <DocumentLibraryActions
+                    item={item}
+                    onTrashed={p.onTrashed}
+                    onError={p.onActionError}
+                    notebooks={p.notebooks}
+                    onChanged={p.onChanged}
+                />
+            </div>
+            <div className="documents-summary-line">
+                {item.notebookName && (
+                    <span className="documents-summary-notebook">
+                        {item.notebookName}
+                    </span>
+                )}
+                {snippet && (
+                    <span className="documents-summary-snippet">{snippet}</span>
+                )}
+                {formattedDate && (
+                    <time
+                        className="documents-summary-date"
+                        dateTime={new Date(ts).toISOString()}
+                    >
+                        {formattedDate}
+                    </time>
+                )}
+            </div>
+        </article>
     );
 }
 
@@ -253,8 +338,6 @@ export function DocumentsSidebar({
     const [notebookError, setNotebookError] = useState<string | null>(null);
     const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
 
-    // The window stays mounted while another one has focus; returning to it
-    // re-reads everything the sidebar shows.
     const active = useContext(WorkspaceActivity);
     const wasActive = useRef(active);
     useEffect(() => {
@@ -264,9 +347,7 @@ export function DocumentsSidebar({
     useEffect(() => eventSubscriptions?.subscribeAll(refresh), [
         eventSubscriptions,
     ]);
-    useEffect(() => {
-        refresh();
-    }, [revision]);
+    useEffect(refresh, [revision]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -284,35 +365,23 @@ export function DocumentsSidebar({
                     setNotebookError(errorText(cause, "加载笔记本失败"));
                 }
             });
-        return () => controller.abort();
-    }, [userId, retryCount]);
-
-    useEffect(() => {
-        const controller = new AbortController();
         api<DocumentTagsDto>("/api/documents/tags", {
             signal: controller.signal,
         })
             .then((data) => {
-                if (controller.signal.aborted) return;
-                setTags(data.items ?? []);
+                if (!controller.signal.aborted) setTags(data.items ?? []);
             })
-            .catch(() => {
-                // Keep previous tags silently; tag filtering is optional.
-            });
+            .catch(() => {});
         return () => controller.abort();
     }, [userId, retryCount]);
 
     const tree = useMemo(() => documentNotebookTree(notebooks), [notebooks]);
-
-    // ---- Selection: one node, single source for the create target.
     const [selection, setSelection] = useState<SidebarSelection>(null);
     useEffect(() => {
         if (routeNoteId !== null) {
             setSelection({ kind: "note", id: routeNoteId });
         } else if (state.view === "documents/root") {
-            setSelection((current) =>
-                current?.kind === "note" ? null : current
-            );
+            setSelection((cur) => (cur?.kind === "note" ? null : cur));
         }
     }, [routeNoteId, state.view]);
 
@@ -340,11 +409,10 @@ export function DocumentsSidebar({
         setExpandedState(next);
     };
     const queues = useRef(new Map<string, Promise<unknown>>());
-    /** Operations on one node run in order, so each one sees the previous result. */
     const enqueue = (key: string, operation: () => Promise<void>) => {
-        const next = (queues.current.get(key) ?? Promise.resolve()).then(
-            operation,
-        ).catch(() => {});
+        const next = (queues.current.get(key) ?? Promise.resolve())
+            .then(operation)
+            .catch(() => {});
         queues.current.set(key, next);
         return next;
     };
@@ -361,70 +429,49 @@ export function DocumentsSidebar({
     const loadNode = (key: string) =>
         enqueue(key, async () => {
             const existing = pagesRef.current.get(key);
-            if (existing?.status === "loaded") {
-                // Re-read what is shown, keeping as many notes as were loaded.
-                const wanted = existing.items.length;
-                try {
-                    const items: DocumentSummaryDto[] = [];
-                    let cursor: string | null = null;
-                    do {
-                        const data = await fetchPage(
-                            key,
-                            cursor,
-                            Math.min(
-                                Math.max(wanted - items.length, TREE_PAGE_SIZE),
-                                DOCUMENT_PAGE_MAX_LIMIT,
-                            ),
-                        );
-                        items.push(...data.items);
-                        cursor = data.nextCursor;
-                    } while (cursor && items.length < wanted);
-                    commitPage(key, {
-                        items,
+            const refreshing = existing?.status === "loaded";
+            const wanted = refreshing ? existing.items.length : 0;
+            if (!refreshing) {
+                commitPage(key, makeNodePage({ status: "loading" }));
+            }
+            try {
+                const loaded: DocumentSummaryDto[] = [];
+                let cursor: string | null = null;
+                do {
+                    const limit = Math.min(
+                        Math.max(wanted - loaded.length, TREE_PAGE_SIZE),
+                        DOCUMENT_PAGE_MAX_LIMIT,
+                    );
+                    const data = await fetchPage(key, cursor, limit);
+                    loaded.push(...data.items);
+                    cursor = data.nextCursor;
+                } while (cursor && loaded.length < wanted);
+                commitPage(
+                    key,
+                    makeNodePage({
+                        items: loaded,
                         nextCursor: cursor,
                         status: "loaded",
-                        error: null,
-                        loadingMore: false,
-                        loadMoreError: null,
-                    });
-                } catch { /* the stale page stays until the next refresh */ }
-                return;
-            }
-            commitPage(key, {
-                items: [],
-                nextCursor: null,
-                status: "loading",
-                error: null,
-                loadingMore: false,
-                loadMoreError: null,
-            });
-            try {
-                const data = await fetchPage(key, null, TREE_PAGE_SIZE);
-                commitPage(key, {
-                    items: data.items,
-                    nextCursor: data.nextCursor,
-                    status: "loaded",
-                    error: null,
-                    loadingMore: false,
-                    loadMoreError: null,
-                });
+                    }),
+                );
             } catch (cause) {
-                commitPage(key, {
-                    items: [],
-                    nextCursor: null,
-                    status: "error",
-                    error: errorText(cause, "加载笔记失败"),
-                    loadingMore: false,
-                    loadMoreError: null,
-                });
+                if (!refreshing) {
+                    commitPage(
+                        key,
+                        makeNodePage({
+                            status: "error",
+                            error: errorText(cause, "加载笔记失败"),
+                        }),
+                    );
+                }
             }
         });
     const loadMoreNode = (key: string) =>
         enqueue(key, async () => {
             const page = pagesRef.current.get(key);
-            if (
-                !page || page.status !== "loaded" || page.nextCursor === null
-            ) return;
+            if (!page || page.status !== "loaded" || page.nextCursor === null) {
+                return;
+            }
             commitPage(key, {
                 ...page,
                 loadingMore: true,
@@ -436,21 +483,21 @@ export function DocumentsSidebar({
                     page.nextCursor,
                     TREE_PAGE_SIZE,
                 );
-                const current = pagesRef.current.get(key) ?? page;
-                const known = new Set(current.items.map((item) => item.id));
+                const cur = pagesRef.current.get(key) ?? page;
+                const known = new Set(cur.items.map((item) => item.id));
                 commitPage(key, {
-                    ...current,
+                    ...cur,
                     items: [
-                        ...current.items,
+                        ...cur.items,
                         ...data.items.filter((item) => !known.has(item.id)),
                     ],
                     nextCursor: data.nextCursor,
                     loadingMore: false,
                 });
             } catch (cause) {
-                const current = pagesRef.current.get(key) ?? page;
+                const cur = pagesRef.current.get(key) ?? page;
                 commitPage(key, {
-                    ...current,
+                    ...cur,
                     loadingMore: false,
                     loadMoreError: errorText(cause, "加载更多失败"),
                 });
@@ -463,7 +510,6 @@ export function DocumentsSidebar({
         commitExpanded(next);
         if (open) void loadNode(key);
     };
-    // Every refresh re-reads the open nodes; closed ones reload when reopened.
     useEffect(() => {
         void loadNode(ROOT_KEY);
         for (const key of expandedRef.current) void loadNode(key);
@@ -530,57 +576,59 @@ export function DocumentsSidebar({
         };
     }, [treeMode, notebooksLoaded, selectedNoteId]);
 
-    // ---- List mode: the flat list of a fixed entry, tag filter, or search results.
+    // ---- List mode: flat list of a fixed entry, tag filter, or search results.
     const listKey = isSearching
         ? `search:${trimmedQuery}`
         : scope.type === "tag"
         ? `tag:${scope.tag}`
         : scope.type;
     const activeListKey = `${userId}/${listKey}`;
-    const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
-    const [items, setItems] = useState<DocumentSummaryDto[]>([]);
-    const [nextCursor, setNextCursor] = useState<string | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [loadingMore, setLoadingMore] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+    const [list, setList] = useState<ListState>(INITIAL_LIST_STATE);
     const activeRequestRef = useRef<AbortController | null>(null);
+
+    const buildListUrl = (cursor?: string) => {
+        const params = new URLSearchParams();
+        if (cursor) params.set("cursor", cursor);
+        if (isSearching) {
+            params.set("q", trimmedQuery);
+            return `/api/documents/search?${params}`;
+        }
+        params.set("scope", scope.type);
+        if (scope.type === "tag") params.set("tag", scope.tag);
+        return `/api/documents?${params}`;
+    };
+
     useEffect(() => {
         if (treeMode) {
             activeRequestRef.current?.abort();
-            setLoadedListKey(null);
+            setList((cur) => ({ ...cur, loadedKey: null }));
             return;
         }
         let cancelled = false;
         const controller = new AbortController();
         activeRequestRef.current = controller;
-        const changedList = loadedListKey !== activeListKey;
-        setLoading(changedList);
-        setLoadingMore(false);
-        setError(null);
-        setLoadMoreError(null);
-        if (changedList) setItems([]);
-        setNextCursor(null);
-        const params = new URLSearchParams();
-        let url: string;
-        if (isSearching) {
-            params.set("q", trimmedQuery);
-            url = `/api/documents/search?${params}`;
-        } else if (scope.type === "tag") {
-            params.set("scope", "tag");
-            params.set("tag", scope.tag);
-            url = `/api/documents?${params}`;
-        } else {
-            params.set("scope", scope.type);
-            url = `/api/documents?${params}`;
-        }
-        api<DocumentPageDto>(url, { signal: controller.signal })
+        setList((cur) => {
+            const changed = cur.loadedKey !== activeListKey;
+            return {
+                ...cur,
+                loading: changed,
+                loadingMore: false,
+                error: null,
+                loadMoreError: null,
+                items: changed ? [] : cur.items,
+                nextCursor: null,
+            };
+        });
+        api<DocumentPageDto>(buildListUrl(), { signal: controller.signal })
             .then((data) => {
                 if (cancelled || controller.signal.aborted) return;
-                setLoadedListKey(activeListKey);
-                setItems(data.items ?? []);
-                setNextCursor(data.nextCursor ?? null);
-                setLoading(false);
+                setList((cur) => ({
+                    ...cur,
+                    loadedKey: activeListKey,
+                    items: data.items ?? [],
+                    nextCursor: data.nextCursor ?? null,
+                    loading: false,
+                }));
             })
             .catch((cause: unknown) => {
                 if (
@@ -588,44 +636,48 @@ export function DocumentsSidebar({
                     (cause instanceof DOMException &&
                         cause.name === "AbortError")
                 ) return;
-                setError(errorText(cause, "加载笔记失败"));
-                setLoading(false);
+                setList((cur) => ({
+                    ...cur,
+                    error: errorText(cause, "加载笔记失败"),
+                    loading: false,
+                }));
             });
         return () => {
             cancelled = true;
             controller.abort();
         };
     }, [userId, treeMode, listKey, retryCount]);
-    const listLoading = loading ||
-        (!treeMode && !error && loadedListKey !== activeListKey);
+
+    const listLoading = list.loading ||
+        (!treeMode && !list.error && list.loadedKey !== activeListKey);
 
     const handleLoadMore = async () => {
         const controller = activeRequestRef.current;
         if (
-            !nextCursor || loadingMore || !controller ||
+            !list.nextCursor || list.loadingMore || !controller ||
             controller.signal.aborted
         ) return;
-        setLoadingMore(true);
-        setLoadMoreError(null);
-        const params = new URLSearchParams({ cursor: nextCursor });
-        if (isSearching) params.set("q", trimmedQuery);
-        else if (scope.type === "tag") {
-            params.set("scope", "tag");
-            params.set("tag", scope.tag);
-        } else params.set("scope", scope.type);
+        setList((cur) => ({ ...cur, loadingMore: true, loadMoreError: null }));
         try {
             const data = await api<DocumentPageDto>(
-                `/api/documents${isSearching ? "/search" : ""}?${params}`,
+                buildListUrl(list.nextCursor),
                 { signal: controller.signal },
             );
             if (controller.signal.aborted) return;
-            setItems((previous) => [...previous, ...data.items]);
-            setNextCursor(data.nextCursor);
+            setList((cur) => ({
+                ...cur,
+                items: [...cur.items, ...data.items],
+                nextCursor: data.nextCursor,
+                loadingMore: false,
+            }));
         } catch (cause: unknown) {
-            if (controller.signal.aborted) return;
-            setLoadMoreError(errorText(cause, "加载更多失败"));
-        } finally {
-            if (!controller.signal.aborted) setLoadingMore(false);
+            if (!controller.signal.aborted) {
+                setList((cur) => ({
+                    ...cur,
+                    loadingMore: false,
+                    loadMoreError: errorText(cause, "加载更多失败"),
+                }));
+            }
         }
     };
 
@@ -649,10 +701,8 @@ export function DocumentsSidebar({
             next.delete(notebookKey(id));
             commitExpanded(next);
             commitPage(notebookKey(id), null);
-            setSelection((current) =>
-                current?.kind === "notebook" && current.id === id
-                    ? null
-                    : current
+            setSelection((cur) =>
+                cur?.kind === "notebook" && cur.id === id ? null : cur
             );
         },
         onNotebookCreated: (parentId) => {
@@ -667,8 +717,8 @@ export function DocumentsSidebar({
             if (treeMode) setScrollTarget(noteItemId(id));
         }
     };
-    const showFixedEntry = (type: "recent" | "favorite") => {
-        onScopeChange({ type });
+    const selectScope = (next: DocumentsScope) => {
+        onScopeChange(next);
         if (isSearching) onQueryChange("");
     };
     const showTag = (tag: string) => {
@@ -676,12 +726,10 @@ export function DocumentsSidebar({
             onScopeChange({ type: "tree" });
             return;
         }
-        onScopeChange({ type: "tag", tag });
-        if (isSearching) onQueryChange("");
+        selectScope({ type: "tag", tag });
     };
-    const showTree = () => {
-        onScopeChange({ type: "tree" });
-        if (isSearching) onQueryChange("");
+    const handleTrashed = (id: string) => {
+        if (routeNoteId === id) onDocumentTrashed(id);
     };
 
     // ---- Tree rendering state
@@ -715,17 +763,15 @@ export function DocumentsSidebar({
                 : notebookKey(move.notebookId);
             const target = next.get(key);
             if (target && moving) {
-                const items = [...target.items];
-                const anchor = move.beforeId ?? move.afterId;
-                const index = anchor
-                    ? items.findIndex((item) => item.id === anchor)
-                    : 0;
-                items.splice(
-                    index < 0 ? items.length : index + (move.afterId ? 1 : 0),
-                    0,
+                const nextItems = [...target.items];
+                insertRelative(
+                    nextItems,
                     { ...moving, notebookId: move.notebookId },
+                    move.beforeId,
+                    move.afterId,
+                    0,
                 );
-                next.set(key, { ...target, items });
+                next.set(key, { ...target, items: nextItems });
             }
             pagesRef.current = next;
             setPages(next);
@@ -733,28 +779,25 @@ export function DocumentsSidebar({
         } else {
             const moving = notebooks.find((item) => item.id === move.id);
             if (moving) {
-                const siblings = notebooks.filter((item) =>
-                    item.parentId === move.parentId && item.id !== move.id
-                )
+                const siblings = notebooks
+                    .filter((item) =>
+                        item.parentId === move.parentId && item.id !== move.id
+                    )
                     .sort((a, b) =>
                         a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)
                     );
-                const anchor = move.beforeId ?? move.afterId;
-                const index = anchor
-                    ? siblings.findIndex((item) => item.id === anchor)
-                    : siblings.length;
-                siblings.splice(
-                    index < 0
-                        ? siblings.length
-                        : index + (move.afterId ? 1 : 0),
-                    0,
+                insertRelative(
+                    siblings,
                     { ...moving, parentId: move.parentId },
+                    move.beforeId,
+                    move.afterId,
+                    siblings.length,
                 );
                 const updated = new Map(
-                    siblings.map((
-                        item,
-                        sortOrder,
-                    ) => [item.id, { ...item, sortOrder }]),
+                    siblings.map((item, sortOrder) => [
+                        item.id,
+                        { ...item, sortOrder },
+                    ]),
                 );
                 setNotebooks(
                     notebooks.map((item) => updated.get(item.id) ?? item),
@@ -762,25 +805,21 @@ export function DocumentsSidebar({
             }
         }
         try {
-            if (move.kind === "note") {
-                await api(
-                    `/api/documents/${move.id}/position`,
-                    json("POST", {
-                        notebookId: move.notebookId,
-                        beforeId: move.beforeId,
-                        afterId: move.afterId,
-                    }),
-                );
-            } else {
-                await api(
-                    `/api/document-notebooks/${move.id}/move`,
-                    json("POST", {
-                        parentId: move.parentId,
-                        beforeId: move.beforeId,
-                        afterId: move.afterId,
-                    }),
-                );
-            }
+            const endpoint = move.kind === "note"
+                ? `/api/documents/${move.id}/position`
+                : `/api/document-notebooks/${move.id}/move`;
+            const body = move.kind === "note"
+                ? {
+                    notebookId: move.notebookId,
+                    beforeId: move.beforeId,
+                    afterId: move.afterId,
+                }
+                : {
+                    parentId: move.parentId,
+                    beforeId: move.beforeId,
+                    afterId: move.afterId,
+                };
+            await api(endpoint, json("POST", body));
             refresh();
         } catch (cause) {
             pagesRef.current = oldPages;
@@ -834,6 +873,7 @@ export function DocumentsSidebar({
             case "notebook": {
                 const { notebook, depth, hasChildren, siblingIndex, siblings } =
                     entry.node;
+                const Icon = entry.expanded ? ChevronDown : ChevronRight;
                 return (
                     <NotesTreeRow
                         key={entry.id}
@@ -849,26 +889,20 @@ export function DocumentsSidebar({
                                 : DropdownMenuSeparator;
                             return (
                                 <>
-                                    <Item
-                                        onClick={() => newNote(notebook.id)}
-                                    >
+                                    <Item onClick={() => newNote(notebook.id)}>
                                         <Plus className="icon-md" />
                                         <span>新建笔记</span>
                                     </Item>
                                     {depth === 0 && (
                                         <Item
                                             onClick={() =>
-                                                ops.createNotebook(
-                                                    notebook.id,
-                                                )}
+                                                ops.createNotebook(notebook.id)}
                                         >
                                             <FolderPlus className="icon-md" />
                                             <span>新建子笔记本</span>
                                         </Item>
                                     )}
-                                    <Item
-                                        onClick={() => ops.rename(notebook)}
-                                    >
+                                    <Item onClick={() => ops.rename(notebook)}>
                                         <Pencil className="icon-md" />
                                         <span>重命名</span>
                                     </Item>
@@ -908,7 +942,10 @@ export function DocumentsSidebar({
                             );
                         }}
                     >
-                        <Chevron expanded={entry.expanded} />
+                        <Icon
+                            className="icon-sm documents-tree-chevron"
+                            aria-hidden="true"
+                        />
                         <span className="documents-tree-label">
                             {notebook.name}
                         </span>
@@ -925,39 +962,29 @@ export function DocumentsSidebar({
                 );
                 const up = index > 0 ? siblings[index - 1] : undefined;
                 const down = index >= 0 ? siblings[index + 1] : undefined;
+                const moveNote = (
+                    anchor: { beforeId: string } | { afterId: string },
+                ) => void moveTreeItem({
+                    valid: true,
+                    kind: "note",
+                    id: entry.note.id,
+                    notebookId: entry.note.notebookId,
+                    ...anchor,
+                });
                 return (
                     <TreeNoteRow
                         key={entry.id}
                         entry={entry}
                         notebooks={notebooks}
                         onMoveUp={up
-                            ? () =>
-                                void moveTreeItem({
-                                    valid: true,
-                                    kind: "note",
-                                    id: entry.note.id,
-                                    notebookId: entry.note.notebookId,
-                                    beforeId: up.id,
-                                })
+                            ? () => moveNote({ beforeId: up.id })
                             : undefined}
                         onMoveDown={down
-                            ? () =>
-                                void moveTreeItem({
-                                    valid: true,
-                                    kind: "note",
-                                    id: entry.note.id,
-                                    notebookId: entry.note.notebookId,
-                                    afterId: down.id,
-                                })
+                            ? () => moveNote({ afterId: down.id })
                             : undefined}
                         onChanged={refresh}
                         onActionError={setActionError}
-                        onTrashed={(id) => {
-                            if (
-                                state.view === "documents/edit" &&
-                                state.id === id
-                            ) onDocumentTrashed(id);
-                        }}
+                        onTrashed={handleTrashed}
                     />
                 );
             }
@@ -988,26 +1015,100 @@ export function DocumentsSidebar({
         }
     };
 
-    // Only the tree's label is a heading; a list names itself through its own (hidden) heading.
     const HeadingTag = treeMode ? "h3" : "div";
-    const listLabel = isSearching
-        ? "搜索结果"
+    const [listLabel, scopeName] = isSearching
+        ? ["搜索结果", "搜索结果"]
         : scope.type === "recent"
-        ? "最近笔记"
+        ? ["最近笔记", "最近"]
         : scope.type === "favorite"
-        ? "收藏笔记"
+        ? ["收藏笔记", "收藏"]
         : scope.type === "tag"
-        ? `标签：#${scope.tag}`
-        : "笔记列表";
-    const scopeName = isSearching
-        ? "搜索结果"
-        : scope.type === "recent"
-        ? "最近"
-        : scope.type === "favorite"
-        ? "收藏"
-        : scope.type === "tag"
-        ? `#${scope.tag}`
-        : "笔记本";
+        ? [`标签：#${scope.tag}`, `#${scope.tag}`]
+        : ["笔记列表", "笔记本"];
+
+    const listView = (
+        <section className="documents-list" aria-labelledby={listHeadingId}>
+            <h3 id={listHeadingId} className="sr-only">{listLabel}</h3>
+            {listLoading && (
+                <LoadingState density="compact">正在加载笔记…</LoadingState>
+            )}
+            {list.error && (
+                <AlertRow
+                    message={list.error}
+                    actionLabel="重试"
+                    onAction={refresh}
+                />
+            )}
+            {!listLoading && !list.error && list.items.length === 0 && (
+                isSearching
+                    ? (
+                        <EmptyState
+                            headingLevel={3}
+                            density="inline"
+                            title="没有匹配的笔记"
+                            action={
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => onQueryChange("")}
+                                >
+                                    清空搜索
+                                </Button>
+                            }
+                        />
+                    )
+                    : (
+                        <EmptyState
+                            headingLevel={3}
+                            density="inline"
+                            title={scope.type === "recent"
+                                ? "暂无最近笔记"
+                                : scope.type === "tag"
+                                ? "该标签下暂无笔记"
+                                : "暂无收藏笔记"}
+                        />
+                    )
+            )}
+            {list.items.length > 0 && (
+                <div className="documents-workspace-list">
+                    {list.items.map((item) => (
+                        <DocumentSummaryRow
+                            key={item.id}
+                            item={item}
+                            selected={routeNoteId === item.id}
+                            notebooks={notebooks}
+                            onChanged={refresh}
+                            onActionError={setActionError}
+                            onOpenDocument={(id) => void openNote(id)}
+                            onTrashed={handleTrashed}
+                        />
+                    ))}
+                </div>
+            )}
+            {list.loadMoreError && (
+                <AlertRow
+                    message={list.loadMoreError}
+                    actionLabel="重试"
+                    onAction={() => void handleLoadMore()}
+                />
+            )}
+            {list.loadingMore && (
+                <LoadingState density="compact">正在加载更多…</LoadingState>
+            )}
+            {!list.loading && !list.loadingMore && list.nextCursor && (
+                <div className="documents-workspace-more">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                            void handleLoadMore()}
+                    >
+                        加载更多
+                    </Button>
+                </div>
+            )}
+        </section>
+    );
 
     return (
         <div
@@ -1025,64 +1126,33 @@ export function DocumentsSidebar({
                     />
                 </div>
                 {onCollapse && (
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    ref={collapseRef}
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="documents-heading-action"
-                                    aria-label="笔记侧栏"
-                                    aria-expanded
-                                    aria-pressed
-                                    aria-controls="notes-sidebar"
-                                    onClick={onCollapse}
-                                />
-                            }
-                        >
-                            <PanelLeftClose className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>收起笔记侧栏</TooltipContent>
-                    </Tooltip>
+                    <SidebarIconButton
+                        buttonRef={collapseRef}
+                        label="笔记侧栏"
+                        tooltip="收起笔记侧栏"
+                        icon={<PanelLeftClose className="icon-md" />}
+                        expanded
+                        controls="notes-sidebar"
+                        onClick={onCollapse}
+                    />
                 )}
             </div>
             {(notebookError || moveError || actionError) && (
                 <div className="documents-sidebar-alerts">
                     {notebookError && (
-                        <StatusBanner tone="error" density="compact">
-                            <div className="documents-status-row">
-                                <span>{notebookError}</span>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={refresh}
-                                >
-                                    重试
-                                </Button>
-                            </div>
-                        </StatusBanner>
+                        <AlertRow
+                            message={notebookError}
+                            actionLabel="重试"
+                            onAction={refresh}
+                        />
                     )}
-                    {moveError && (
-                        <StatusBanner tone="error" density="compact">
-                            {moveError}
-                        </StatusBanner>
-                    )}
+                    {moveError && <AlertRow message={moveError} />}
                     {actionError && (
-                        <StatusBanner tone="error" density="compact">
-                            <div className="documents-status-row">
-                                <span>{actionError}</span>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() =>
-                                        setActionError(null)}
-                                >
-                                    关闭
-                                </Button>
-                            </div>
-                        </StatusBanner>
+                        <AlertRow
+                            message={actionError}
+                            actionLabel="关闭"
+                            onAction={() => setActionError(null)}
+                        />
                     )}
                 </div>
             )}
@@ -1091,24 +1161,23 @@ export function DocumentsSidebar({
                 role="group"
                 aria-label="快捷视图"
             >
-                <Button
-                    variant="ghost"
-                    className="documents-entry"
-                    aria-pressed={!isSearching && scope.type === "recent"}
-                    onClick={() => showFixedEntry("recent")}
-                >
-                    <Clock className="icon-md" aria-hidden="true" />
-                    <span>最近</span>
-                </Button>
-                <Button
-                    variant="ghost"
-                    className="documents-entry"
-                    aria-pressed={!isSearching && scope.type === "favorite"}
-                    onClick={() => showFixedEntry("favorite")}
-                >
-                    <Star className="icon-md" aria-hidden="true" />
-                    <span>收藏</span>
-                </Button>
+                {(
+                    [
+                        { type: "recent", label: "最近", Icon: Clock },
+                        { type: "favorite", label: "收藏", Icon: Star },
+                    ] as const
+                ).map(({ type, label, Icon }) => (
+                    <Button
+                        key={type}
+                        variant="ghost"
+                        className="documents-entry"
+                        aria-pressed={!isSearching && scope.type === type}
+                        onClick={() => selectScope({ type })}
+                    >
+                        <Icon className="icon-md" aria-hidden="true" />
+                        <span>{label}</span>
+                    </Button>
+                ))}
             </div>
             {tags.length > 0 && (
                 <div
@@ -1116,35 +1185,29 @@ export function DocumentsSidebar({
                     role="group"
                     aria-label="标签筛选"
                 >
-                    {tags.map((item) => {
-                        const activeTag = !isSearching &&
-                            scope.type === "tag" &&
-                            scope.tag === item.tag;
-                        return (
-                            <Button
-                                key={item.tag}
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="documents-tag-chip"
-                                aria-pressed={activeTag}
-                                onClick={() => showTag(item.tag)}
-                            >
-                                <span className="documents-tag-name">
-                                    #{item.tag}
-                                </span>
-                                <span className="documents-tag-count">
-                                    {item.count}
-                                </span>
-                            </Button>
-                        );
-                    })}
+                    {tags.map((item) => (
+                        <Button
+                            key={item.tag}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="documents-tag-chip"
+                            aria-pressed={!isSearching &&
+                                scope.type === "tag" &&
+                                scope.tag === item.tag}
+                            onClick={() => showTag(item.tag)}
+                        >
+                            <span className="documents-tag-name">
+                                #{item.tag}
+                            </span>
+                            <span className="documents-tag-count">
+                                {item.count}
+                            </span>
+                        </Button>
+                    ))}
                 </div>
             )}
-            <section
-                className="documents-notebook-area"
-                aria-label="笔记本"
-            >
+            <section className="documents-notebook-area" aria-label="笔记本">
                 <div className="documents-notebooks-row">
                     <HeadingTag className="documents-notebooks-heading">
                         <Button
@@ -1155,7 +1218,7 @@ export function DocumentsSidebar({
                                 ? undefined
                                 : `返回笔记本，当前：${scopeName}`}
                             title={treeMode ? undefined : "返回笔记本"}
-                            onClick={showTree}
+                            onClick={() => selectScope({ type: "tree" })}
                         >
                             {treeMode ? "笔记本" : (
                                 <>
@@ -1168,50 +1231,22 @@ export function DocumentsSidebar({
                             )}
                         </Button>
                     </HeadingTag>
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="documents-heading-action"
-                                    aria-label="新建笔记"
-                                    onClick={() =>
-                                        newNote(createTarget.notebookId)}
-                                />
-                            }
-                        >
-                            <Plus className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                            {createTargetTitle(createTarget)}
-                        </TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="documents-heading-action"
-                                    aria-label="新建笔记本"
-                                    disabled={ops.isPending}
-                                    onClick={() =>
-                                        ops.createNotebook(
-                                            newNotebookParent ?? "",
-                                        )}
-                                />
-                            }
-                        >
-                            <FolderPlus className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                            {parentName
-                                ? `在“${parentName}”下新建子笔记本`
-                                : "新建笔记本"}
-                        </TooltipContent>
-                    </Tooltip>
+                    <SidebarIconButton
+                        label="新建笔记"
+                        tooltip={createTargetTitle(createTarget)}
+                        icon={<Plus className="icon-md" />}
+                        onClick={() => newNote(createTarget.notebookId)}
+                    />
+                    <SidebarIconButton
+                        label="新建笔记本"
+                        tooltip={parentName
+                            ? `在“${parentName}”下新建子笔记本`
+                            : "新建笔记本"}
+                        icon={<FolderPlus className="icon-md" />}
+                        disabled={ops.isPending}
+                        onClick={() =>
+                            ops.createNotebook(newNotebookParent ?? "")}
+                    />
                 </div>
                 <div className="documents-sidebar-scroll">
                     {treeMode
@@ -1223,8 +1258,7 @@ export function DocumentsSidebar({
                                     activeId={rovingId}
                                     selectedId={selectedTreeId}
                                     onActiveChange={setActiveId}
-                                    onToggle={(id, open) =>
-                                        setExpanded(id, open)}
+                                    onToggle={setExpanded}
                                     onActivate={activateEntry}
                                     onClearSelection={() => setSelection(null)}
                                     resolveDrop={resolveDrop}
@@ -1236,8 +1270,6 @@ export function DocumentsSidebar({
                                             zone,
                                         );
                                         if (!result.valid) return;
-                                        // The moved item stays in view: its
-                                        // destination notebook opens.
                                         const destination =
                                             result.kind === "note"
                                                 ? result.notebookId
@@ -1261,131 +1293,7 @@ export function DocumentsSidebar({
                                 </NotesTree>
                             </div>
                         )
-                        : (
-                            <section
-                                className="documents-list"
-                                aria-labelledby={listHeadingId}
-                            >
-                                <h3 id={listHeadingId} className="sr-only">
-                                    {listLabel}
-                                </h3>
-                                {listLoading && (
-                                    <LoadingState density="compact">
-                                        正在加载笔记…
-                                    </LoadingState>
-                                )}
-                                {error && (
-                                    <StatusBanner
-                                        tone="error"
-                                        density="compact"
-                                    >
-                                        <div className="documents-status-row">
-                                            <span>{error}</span>
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={refresh}
-                                            >
-                                                重试
-                                            </Button>
-                                        </div>
-                                    </StatusBanner>
-                                )}
-                                {!listLoading && !error && items.length === 0 &&
-                                    (
-                                        isSearching
-                                            ? (
-                                                <EmptyState
-                                                    headingLevel={3}
-                                                    density="inline"
-                                                    title="没有匹配的笔记"
-                                                    action={
-                                                        <Button
-                                                            variant="outline"
-                                                            size="sm"
-                                                            onClick={() =>
-                                                                onQueryChange(
-                                                                    "",
-                                                                )}
-                                                        >
-                                                            清空搜索
-                                                        </Button>
-                                                    }
-                                                />
-                                            )
-                                            : (
-                                                <EmptyState
-                                                    headingLevel={3}
-                                                    density="inline"
-                                                    title={scope.type ===
-                                                            "recent"
-                                                        ? "暂无最近笔记"
-                                                        : scope.type === "tag"
-                                                        ? "该标签下暂无笔记"
-                                                        : "暂无收藏笔记"}
-                                                />
-                                            )
-                                    )}
-                                {items.length > 0 && (
-                                    <div className="documents-workspace-list">
-                                        {items.map((item) => (
-                                            <DocumentSummaryRow
-                                                key={item.id}
-                                                item={item}
-                                                selected={state.view ===
-                                                        "documents/edit" &&
-                                                    state.id === item.id}
-                                                notebooks={notebooks}
-                                                onChanged={refresh}
-                                                onActionError={setActionError}
-                                                onOpenDocument={(id) =>
-                                                    void openNote(id)}
-                                                onTrashed={(id) => {
-                                                    if (
-                                                        state.view ===
-                                                            "documents/edit" &&
-                                                        state.id === id
-                                                    ) onDocumentTrashed(id);
-                                                }}
-                                            />
-                                        ))}
-                                    </div>
-                                )}
-                                {loadMoreError && (
-                                    <StatusBanner
-                                        tone="error"
-                                        density="compact"
-                                    >
-                                        <div className="documents-status-row">
-                                            <span>{loadMoreError}</span>
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={handleLoadMore}
-                                            >
-                                                重试
-                                            </Button>
-                                        </div>
-                                    </StatusBanner>
-                                )}
-                                {loadingMore && (
-                                    <LoadingState density="compact">
-                                        正在加载更多…
-                                    </LoadingState>
-                                )}
-                                {!loading && !loadingMore && nextCursor && (
-                                    <div className="documents-workspace-more">
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={handleLoadMore}
-                                        >
-                                            加载更多
-                                        </Button>
-                                    </div>
-                                )}
-                            </section>
-                        )}
+                        : listView}
                 </div>
             </section>
             <div className="documents-sidebar-footer">
@@ -1403,47 +1311,30 @@ export function DocumentsSidebar({
     );
 }
 
-function Chevron({ expanded }: { expanded: boolean }) {
-    const Icon = expanded ? ChevronDown : ChevronRight;
-    return (
-        <Icon className="icon-sm documents-tree-chevron" aria-hidden="true" />
-    );
-}
-
 /** A note node: its own row, the shared note menu and the dialogs those actions open. */
-function TreeNoteRow(
-    {
-        entry,
-        notebooks,
-        onChanged,
-        onTrashed,
-        onActionError,
-        onMoveUp,
-        onMoveDown,
-    }: {
-        entry: Extract<TreeEntry, { kind: "note" }>;
-        notebooks: DocumentNotebookDto[];
-        onChanged: () => void;
-        onTrashed: (id: string) => void;
-        onActionError?: (message: string) => void;
-        onMoveUp?: () => void;
-        onMoveDown?: () => void;
-    },
-) {
-    const item = entry.note;
+function TreeNoteRow(p: {
+    entry: Extract<TreeEntry, { kind: "note" }>;
+    notebooks: DocumentNotebookDto[];
+    onChanged: () => void;
+    onTrashed: (id: string) => void;
+    onActionError?: (message: string) => void;
+    onMoveUp?: () => void;
+    onMoveDown?: () => void;
+}) {
+    const item = p.entry.note;
     const actions = useDocumentActions({
         item,
-        notebooks,
-        onChanged,
-        onTrashed,
-        onError: onActionError,
+        notebooks: p.notebooks,
+        onChanged: p.onChanged,
+        onTrashed: p.onTrashed,
+        onError: p.onActionError,
         showReorderActions: true,
-        onMoveUp,
-        onMoveDown,
+        onMoveUp: p.onMoveUp,
+        onMoveDown: p.onMoveDown,
     });
     return (
         <NotesTreeRow
-            entry={entry}
+            entry={p.entry}
             label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}${
                 item.isHomeFixed ? "，已固定到首页" : ""
             }`}
@@ -1453,7 +1344,6 @@ function TreeNoteRow(
             )}
             after={actions.dialogs}
         >
-            {/* Holds a notebook chevron's place, so names at one level share a column. */}
             <span className="documents-tree-chevron-slot" aria-hidden="true" />
             <span className="documents-tree-label">{item.displayTitle}</span>
             <NoteMarkers item={item} />

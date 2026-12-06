@@ -1,10 +1,21 @@
-import { clamp, easeOutCubic, lerp, sampleBranch } from "../physics.ts";
-import { strokeGongbiOutline, strokeWaterline } from "../strokes.ts";
+import {
+    branchIndex,
+    branchTime,
+    clamp,
+    easeOutCubic,
+    lerp,
+    sampleBranch,
+} from "../physics.ts";
+import {
+    drawLeafStem,
+    fillRadialWash,
+    strokeGongbiOutline,
+    strokeWaterline,
+} from "../strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
     BotanicalRewardAnchor,
-    BotanicalScene,
     BotanicalSceneGenContext,
     BotanicalSpeciesModule,
     BotanicalVisitorAnchor,
@@ -12,8 +23,10 @@ import type {
     FireflySeed,
     MapleLeafOrnament,
     TintRole,
-    WorldSample,
 } from "../types.ts";
+
+const MAPLE_LOBES = [-2.02, -1.42, -0.72, 0, 0.72, 1.42, 2.02] as const;
+const MAPLE_LOBE_LENS = [0.34, 0.62, 0.88, 1.04, 0.88, 0.62, 0.34] as const;
 
 function drawMapleLeaf(
     ctx: CanvasRenderingContext2D,
@@ -34,14 +47,7 @@ function drawMapleLeaf(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(stem, 0);
-    ctx.strokeStyle = pal.stroke("ink", 0.72 * layerA);
-    ctx.lineWidth = o.ghost ? 0.55 : 0.85;
-    ctx.lineCap = "round";
-    ctx.stroke();
+    drawLeafStem(ctx, stem, pal, 0.72 * layerA, o.ghost ? 0.55 : 0.85);
 
     if (washP <= 0.05) {
         ctx.restore();
@@ -53,17 +59,15 @@ function drawMapleLeaf(
     if (o.profile) ctx.scale(1, 0.72);
 
     // 经典七裂鸡爪槭（5 主裂 + 2 微小基裂，裂尖修长锐美）
-    const lobes = [-2.02, -1.42, -0.72, 0, 0.72, 1.42, 2.02];
-    const lobeLens = [0.34, 0.62, 0.88, 1.04, 0.88, 0.62, 0.34];
     const traceMaple = () => {
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        for (let i = 0; i < lobes.length; i++) {
-            const la = lobes[i];
-            const ll = s * lobeLens[i];
+        for (let i = 0; i < MAPLE_LOBES.length; i++) {
+            const la = MAPLE_LOBES[i];
+            const ll = s * MAPLE_LOBE_LENS[i];
             const tipX = Math.cos(la) * ll;
             const tipY = Math.sin(la) * ll;
-            const prevA = i === 0 ? -2.28 : (lobes[i - 1] + la) * 0.5;
+            const prevA = i === 0 ? -2.28 : (MAPLE_LOBES[i - 1] + la) * 0.5;
             const notchR = s * (i === 0 || i === 1 ? 0.19 : 0.32);
             const nx = Math.cos(prevA) * notchR;
             const ny = Math.sin(prevA) * notchR;
@@ -90,7 +94,6 @@ function drawMapleLeaf(
         ctx.closePath();
     };
 
-    // Off-register Mokuhanga base print
     if (!o.ghost) {
         ctx.save();
         ctx.translate(1.0, 0.75);
@@ -100,36 +103,38 @@ function drawMapleLeaf(
         ctx.restore();
     }
 
-    const grad = ctx.createRadialGradient(
+    traceMaple();
+    fillRadialWash(
+        ctx,
         s * 0.25,
         0,
         Math.max(0.5, s * 0.08),
         s * 0.45,
         0,
         Math.max(2, s * 1.05),
+        [
+            [0, pal.wash(o.tint, 1.32 * washP * layerA)],
+            [0.65, pal.fill(o.tint, 1.12 * washP * layerA)],
+            [1, pal.fill(o.tint, 0.34 * washP * layerA)],
+        ],
     );
-    grad.addColorStop(0, pal.wash(o.tint, 1.32 * washP * layerA));
-    grad.addColorStop(0.65, pal.fill(o.tint, 1.12 * washP * layerA));
-    grad.addColorStop(1, pal.fill(o.tint, 0.34 * washP * layerA));
-    traceMaple();
-    ctx.fillStyle = grad;
-    ctx.fill();
 
     // 掌心暖金赭撞色晕染，自然向深绯裂尖过渡
     if (!o.ghost) {
-        const coreGrad = ctx.createRadialGradient(
+        traceMaple();
+        fillRadialWash(
+            ctx,
             s * 0.14,
             0,
             0.5,
             s * 0.22,
             0,
             Math.max(2, s * 0.62),
+            [
+                [0, pal.wash("sub", 0.78 * washP * layerA)],
+                [1, pal.fill("sub", 0)],
+            ],
         );
-        coreGrad.addColorStop(0, pal.wash("sub", 0.78 * washP * layerA));
-        coreGrad.addColorStop(1, pal.fill("sub", 0));
-        traceMaple();
-        ctx.fillStyle = coreGrad;
-        ctx.fill();
     }
 
     if (!o.ghost && washP > 0.4) {
@@ -141,9 +146,9 @@ function drawMapleLeaf(
     // 放射掌脉与细微侧脉
     ctx.strokeStyle = pal.vein("ink", 0.56 * washP * layerA);
     ctx.lineCap = "round";
-    for (let i = 0; i < lobes.length; i++) {
-        const la = lobes[i];
-        const ll = s * lobeLens[i] * 0.76;
+    for (let i = 0; i < MAPLE_LOBES.length; i++) {
+        const la = MAPLE_LOBES[i];
+        const ll = s * MAPLE_LOBE_LENS[i] * 0.76;
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(Math.cos(la) * ll, Math.sin(la) * ll);
@@ -151,6 +156,13 @@ function drawMapleLeaf(
         ctx.stroke();
     }
     ctx.restore();
+}
+
+function pushMaple(
+    ornaments: BotanicalOrnament[],
+    opts: Omit<MapleLeafOrnament, "kind" | "push" | "vel">,
+): void {
+    ornaments.push({ kind: "mapleLeaf", ...opts, push: 0, vel: 0 });
 }
 
 export const mapleSpecies: BotanicalSpeciesModule = {
@@ -162,34 +174,27 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         echoScale: number,
     ): void {
         const { S, rand, ornaments } = gen;
-        const echoMaples: ReadonlyArray<{
-            u: number;
-            ang: number;
-            sz: number;
-            tint: TintRole;
-        }> = [
-            { u: 0.45, ang: 0.55, sz: 20, tint: "ink" },
-            { u: 0.78, ang: -0.42, sz: 24, tint: "sub" },
-            { u: 0.98, ang: 0.15, sz: 18, tint: "accent" },
+        const echoMaples: ReadonlyArray<
+            readonly [number, number, number, TintRole]
+        > = [
+            [0.45, 0.55, 20, "ink"],
+            [0.78, -0.42, 24, "sub"],
+            [0.98, 0.15, 18, "accent"],
         ];
-        for (const em of echoMaples) {
-            const idx = Math.round(em.u * (echo.points.length - 1));
-            ornaments.push({
-                kind: "mapleLeaf",
+        for (const [u, angleOffset, sz, tint] of echoMaples) {
+            pushMaple(ornaments, {
                 ghost: true,
                 branch: echo,
-                idx,
-                angleOffset: em.ang,
-                size: em.sz * S * echoScale,
+                idx: branchIndex(echo, u),
+                angleOffset,
+                size: sz * S * echoScale,
                 stemLen: 10 * S * echoScale,
                 rotation: rand(-0.4, 0.4),
-                tint: em.tint,
+                tint,
                 profile: false,
-                t0: lerp(echo.t0, echo.t1, em.u) + 0.05,
-                t1: lerp(echo.t0, echo.t1, em.u) + 0.32,
+                t0: branchTime(echo, u, 0.05),
+                t1: branchTime(echo, u, 0.32),
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         }
     },
@@ -261,7 +266,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 { u: 0.84, ang: 1.72, len: 165 * S },
             ];
         subCfgs.forEach((sc, si) => {
-            const pIdx = Math.round(sc.u * (main.points.length - 1));
+            const pIdx = branchIndex(main, sc.u);
             const anc = main.points[pIdx];
             const sp3 = {
                 x: anc.x + Math.cos(sc.ang) * sc.len,
@@ -269,7 +274,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     ? anc.y + Math.sin(sc.ang) * sc.len
                     : Math.max(54, anc.y + Math.sin(sc.ang) * sc.len),
             };
-            const ts = lerp(main.t0, main.t1, sc.u);
+            const ts = branchTime(main, sc.u);
             const sub = sampleBranch(
                 { x: anc.x, y: anc.y },
                 {
@@ -281,10 +286,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 },
                 {
                     x: lerp(anc.x, sp3.x, 0.72) + 8 * S,
-                    y: Math.max(
-                        54,
-                        lerp(anc.y, sp3.y, 0.72) + 6 * S,
-                    ),
+                    y: Math.max(54, lerp(anc.y, sp3.y, 0.72) + 6 * S),
                 },
                 sp3,
                 {
@@ -302,59 +304,46 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             );
             branches.push(sub);
 
-            const leafOffsets = [
-                { u: 0.36, ang: -0.62, sz: 24, rot: -0.25, profile: true },
-                { u: 0.56, ang: 0.38, sz: 31, rot: 0.18, profile: false },
-                { u: 0.84, ang: -0.42, sz: 28, rot: -0.14, profile: false },
-                {
-                    u: 0.97,
-                    ang: 0.22,
-                    sz: 35,
-                    rot: 0.22,
-                    profile: si % 2 === 1,
-                },
+            const leafOffsets: ReadonlyArray<
+                readonly [number, number, number, number, boolean]
+            > = [
+                [0.36, -0.62, 24, -0.25, true],
+                [0.56, 0.38, 31, 0.18, false],
+                [0.84, -0.42, 28, -0.14, false],
+                [0.97, 0.22, 35, 0.22, si % 2 === 1],
             ];
-            leafOffsets.forEach((lf, li) => {
-                const lIdx = Math.round(lf.u * (sub.points.length - 1));
-                const lt = lerp(sub.t0, sub.t1, lf.u) + 0.03;
-                const mapleTint: TintRole = solar.phenologyStage === "frost"
-                    ? ((si + li) % 4 === 0
-                        ? "ink"
-                        : (si + li) % 3 === 0
-                        ? "sub"
-                        : "accent")
-                    : (si + li) % 3 === 0
+            leafOffsets.forEach(([u, ang, sz, rot, profile], li) => {
+                const lt = branchTime(sub, u, 0.03);
+                const k = si + li;
+                const tint: TintRole = solar.phenologyStage === "frost"
+                    ? (k % 4 === 0 ? "ink" : k % 3 === 0 ? "sub" : "accent")
+                    : k % 3 === 0
                     ? "accent"
-                    : (si + li) % 2 === 0
+                    : k % 2 === 0
                     ? "sub"
                     : "ink";
-                ornaments.push({
-                    kind: "mapleLeaf",
+                pushMaple(ornaments, {
                     ghost: false,
                     branch: sub,
-                    idx: lIdx,
-                    angleOffset: lf.ang + rand(-0.12, 0.12),
-                    size: lf.sz * rand(0.90, 1.12) * S * mapleScale,
+                    idx: branchIndex(sub, u),
+                    angleOffset: ang + rand(-0.12, 0.12),
+                    size: sz * rand(0.90, 1.12) * S * mapleScale,
                     stemLen: rand(10, 14) * S * mapleScale,
-                    rotation: lf.rot + rand(-0.2, 0.2),
-                    tint: mapleTint,
-                    profile: lf.profile,
+                    rotation: rot + rand(-0.2, 0.2),
+                    tint,
+                    profile,
                     t0: lt,
                     t1: lt + 0.32,
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
         });
 
         [0.44, 0.68, 0.88, 1.0].forEach((u, mi) => {
-            const mIdx = Math.round(u * (main.points.length - 1));
-            ornaments.push({
-                kind: "mapleLeaf",
+            pushMaple(ornaments, {
                 ghost: false,
                 branch: main,
-                idx: mIdx,
+                idx: branchIndex(main, u),
                 angleOffset: mi % 2 === 0 ? -0.52 : 0.24,
                 size: (mi === 3 ? 38 : mi === 1 ? 32 : 26) * S * mapleScale,
                 stemLen: 12 * S * mapleScale,
@@ -368,8 +357,6 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 t0: main.t1 - 0.08 + mi * 0.04,
                 t1: main.t1 + 0.26 + mi * 0.04,
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         });
 
@@ -400,61 +387,58 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             );
             branches.push(midMaple);
             [0.48, 0.74, 0.96].forEach((mu, mi) => {
-                const mIdx = Math.round(mu * (midMaple.points.length - 1));
-                ornaments.push({
-                    kind: "mapleLeaf",
+                pushMaple(ornaments, {
                     ghost: false,
                     midground: true,
                     branch: midMaple,
-                    idx: mIdx,
+                    idx: branchIndex(midMaple, mu),
                     angleOffset: mi === 1 ? 0.42 : -0.48,
                     size: rand(24, 32) * S,
                     stemLen: 10 * S,
                     rotation: rand(-0.3, 0.3),
                     tint: mi === 2 ? "accent" : "sub",
                     profile: mi === 0,
-                    t0: lerp(midMaple.t0, midMaple.t1, mu) + 0.04,
-                    t1: lerp(midMaple.t0, midMaple.t1, mu) + 0.32,
+                    t0: branchTime(midMaple, mu, 0.04),
+                    t1: branchTime(midMaple, mu, 0.32),
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
 
             // 红枫主干中上段繁叶画眼簇（红黄墨三色层叠）+ 高空探空独叶细梢
-            const focalIdx = Math.round(0.42 * (main.points.length - 1));
-            const focalT = lerp(main.t0, main.t1, 0.42) + 0.04;
-            [
-                { ang: -0.78, sz: 34, tint: "accent" as TintRole, mid: false },
-                { ang: -0.22, sz: 28, tint: "sub" as TintRole, mid: true },
-                { ang: 0.52, sz: 30, tint: "ink" as TintRole, mid: false },
-            ].forEach((fl, li) => {
-                ornaments.push({
-                    kind: "mapleLeaf",
+            const focalIdx = branchIndex(main, 0.42);
+            const focalT = branchTime(main, 0.42, 0.04);
+            const focalLeaves: ReadonlyArray<
+                readonly [number, number, TintRole, boolean]
+            > = [
+                [-0.78, 34, "accent", false],
+                [-0.22, 28, "sub", true],
+                [0.52, 30, "ink", false],
+            ];
+            focalLeaves.forEach(([angleOffset, sz, tint, midground], li) => {
+                pushMaple(ornaments, {
                     ghost: false,
-                    midground: fl.mid,
+                    midground,
                     branch: main,
                     idx: focalIdx,
-                    angleOffset: fl.ang,
-                    size: fl.sz * S,
+                    angleOffset,
+                    size: sz * S,
                     stemLen: 11 * S,
                     rotation: rand(-0.28, 0.28),
-                    tint: fl.tint,
+                    tint,
                     profile: li === 1,
                     t0: focalT + li * 0.04,
                     t1: focalT + 0.30 + li * 0.04,
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
 
-            const skyIdx = Math.round(0.88 * (main.points.length - 1));
+            const skyIdx = branchIndex(main, 0.88);
             const skyAnc = main.points[skyIdx];
             const skyEnd = {
                 x: skyAnc.x - 135 * S,
                 y: Math.max(60, skyAnc.y - 52 * S),
             };
+            const skyT0 = branchTime(main, 0.88);
             const skyMaple = sampleBranch(
                 { x: skyAnc.x, y: skyAnc.y },
                 {
@@ -470,8 +454,8 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     steps: 18,
                     widthStart: 1.15 * S,
                     widthEnd: 0.30 * S,
-                    t0: lerp(main.t0, main.t1, 0.88),
-                    t1: lerp(main.t0, main.t1, 0.88) + 0.22,
+                    t0: skyT0,
+                    t1: skyT0 + 0.22,
                     flexSpan: 0.72,
                     phase: 2.5,
                     wobble: 0.8 * S,
@@ -480,8 +464,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 rng,
             );
             branches.push(skyMaple);
-            ornaments.push({
-                kind: "mapleLeaf",
+            pushMaple(ornaments, {
                 ghost: false,
                 branch: skyMaple,
                 idx: skyMaple.points.length - 1,
@@ -494,8 +477,6 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 t0: skyMaple.t1 - 0.02,
                 t1: skyMaple.t1 + 0.28,
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         }
     },
@@ -508,39 +489,24 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         visitorAnchor: BotanicalVisitorAnchor | null;
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
-        const { branches } = gen;
-        let visitorAnchor: BotanicalVisitorAnchor | null = null;
-        let rewardAnchor: BotanicalRewardAnchor | null = null;
-        const perchBranch = fgBranches[0] ?? branches[0];
-        const perchIdx = Math.max(
-            2,
-            Math.round((perchBranch.points.length - 1) * 0.45),
-        );
-        visitorAnchor = {
-            kind: "sparrow",
-            branch: perchBranch,
-            idx: perchIdx,
-            fireflies,
+        const perchBranch = fgBranches[0] ?? gen.branches[0];
+        return {
+            visitorAnchor: {
+                kind: "sparrow",
+                branch: perchBranch,
+                idx: Math.max(2, branchIndex(perchBranch, 0.45)),
+                fireflies,
+            },
+            rewardAnchor: {
+                kind: "maple",
+                branch: perchBranch,
+                idx: Math.max(1, perchBranch.points.length - 1),
+                budIndices: [],
+            },
         };
-        rewardAnchor = {
-            kind: "maple",
-            branch: perchBranch,
-            idx: Math.max(1, perchBranch.points.length - 1),
-            budIndices: [],
-        };
-        return { visitorAnchor, rewardAnchor };
     },
 
-    drawOrnament(
-        ctx: CanvasRenderingContext2D,
-        o: BotanicalOrnament,
-        wx: number,
-        wy: number,
-        angle: number,
-        op: number,
-        pal: BotanicalPalette,
-        layerA: number,
-    ): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
         if (o.kind !== "mapleLeaf") return;
         drawMapleLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
     },
@@ -561,38 +527,30 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         ctx.closePath();
     },
 
-    drawReward(
-        ctx: CanvasRenderingContext2D,
-        scene: BotanicalScene,
-        reward: BotanicalRewardAnchor,
-        tipPt: WorldSample,
-        bloomP: number,
-        pal: BotanicalPalette,
-    ): void {
+    drawReward(ctx, scene, reward, tipPt, bloomP, pal): void {
         const s = scene.scale;
-        const leaf: MapleLeafOrnament = {
-            kind: "mapleLeaf",
-            branch: reward.branch,
-            idx: reward.idx,
-            ghost: false,
-            t0: 0,
-            t1: 1,
-            phase: 0.5,
-            angleOffset: 0.1,
-            tint: "accent",
-            profile: false,
-            push: 0,
-            vel: 0,
-            size: 36 * s * bloomP,
-            stemLen: 12 * s,
-            rotation: 0.15,
-        };
         drawMapleLeaf(
             ctx,
             tipPt.x,
             tipPt.y,
             tipPt.angle + 0.15,
-            leaf,
+            {
+                kind: "mapleLeaf",
+                branch: reward.branch,
+                idx: reward.idx,
+                ghost: false,
+                t0: 0,
+                t1: 1,
+                phase: 0.5,
+                angleOffset: 0.1,
+                tint: "accent",
+                profile: false,
+                push: 0,
+                vel: 0,
+                size: 36 * s * bloomP,
+                stemLen: 12 * s,
+                rotation: 0.15,
+            },
             bloomP,
             pal,
             1.0,

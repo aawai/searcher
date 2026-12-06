@@ -1,5 +1,6 @@
 import type { BotanicalResonanceKind } from "../botanical-resonance.ts";
 import { clamp, computeBranchWorldPoints, easeOutCubic } from "./physics.ts";
+import { fillRadialWash } from "./strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
@@ -92,16 +93,12 @@ export function drawDrifters(
         ctx.translate(d.x, d.y);
         ctx.rotate(d.rot);
         ctx.scale(1, flipY);
-
         scene.module.traceDrifterPath(ctx, d.size);
-
-        const rGrad = Math.max(2, d.size);
-        const grad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, rGrad);
-        grad.addColorStop(0, pal.wash(d.tint, alpha * 1.3));
-        grad.addColorStop(0.65, pal.fill(d.tint, alpha * 0.9));
-        grad.addColorStop(1, pal.fill(d.tint, 0));
-        ctx.fillStyle = grad;
-        ctx.fill();
+        fillRadialWash(ctx, 0, 0, 0.5, 0, 0, Math.max(2, d.size), [
+            [0, pal.wash(d.tint, alpha * 1.3)],
+            [0.65, pal.fill(d.tint, alpha * 0.9)],
+            [1, pal.fill(d.tint, 0)],
+        ]);
         ctx.restore();
     }
 }
@@ -117,15 +114,28 @@ export function triggerBotanicalResonance(
     options?: { isDark?: boolean },
 ): void {
     const canScareVisitor = Boolean(
-        scene?.visitorAnchor &&
-            scene.visitorAnchor.kind !== "dew-or-firefly",
+        scene?.visitorAnchor && scene.visitorAnchor.kind !== "dew-or-firefly",
     );
     const canDropDew = Boolean(
         scene?.visitorAnchor?.kind === "dew-or-firefly" && !options?.isDark,
     );
+    const applyBreeze = (
+        strength: number,
+        dv: number,
+        boostFireflies = true,
+    ) => {
+        runtime.breezeImpulseStartSec = timeSec;
+        runtime.breezeImpulseStrength = strength;
+        runtime.windVel = clamp(runtime.windVel + dv, -6.5, 6.5);
+        if (boostFireflies) runtime.fireflyBoostStartSec = timeSec;
+    };
     const scareVisitor = (speed: number, vy: number) => {
-        if (!canScareVisitor || !scene?.visitorAnchor) return;
-        if (runtime.visitorMode !== "perched") return;
+        if (
+            !canScareVisitor || !scene?.visitorAnchor ||
+            runtime.visitorMode !== "perched"
+        ) {
+            return;
+        }
         const flyDir = scene.side === "left" ? 1 : -1;
         runtime.visitorMode = "departing";
         runtime.visitorStateStartSec = timeSec;
@@ -142,19 +152,15 @@ export function triggerBotanicalResonance(
         runtime.visitorVy = vy;
     };
     const dropDew = () => {
-        if (!canDropDew) return;
-        if (runtime.dewState !== "hanging") return;
+        if (!canDropDew || runtime.dewState !== "hanging") return;
         runtime.dewState = "falling";
         runtime.dewStateStartSec = timeSec;
         runtime.dewFallDist = 0;
     };
 
     switch (kind) {
-        case "quick-capture": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 1.15;
-            runtime.windVel = clamp(runtime.windVel + 3.8, -6.5, 6.5);
-            runtime.fireflyBoostStartSec = timeSec;
+        case "quick-capture":
+            applyBreeze(1.15, 3.8);
             if (scene && drifters.length < 4) {
                 spawnDrifter(
                     scene,
@@ -168,54 +174,33 @@ export function triggerBotanicalResonance(
             scareVisitor(74, -62);
             dropDew();
             break;
-        }
-        case "task-completed": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 0.72;
-            runtime.windVel = clamp(runtime.windVel + 2.4, -6.5, 6.5);
-            runtime.fireflyBoostStartSec = timeSec;
+        case "task-completed":
+            applyBreeze(0.72, 2.4);
             dropDew();
             break;
-        }
-        case "tasks-cleared": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 1.35;
-            runtime.windVel = clamp(runtime.windVel + 4.4, -6.5, 6.5);
+        case "tasks-cleared":
+            applyBreeze(1.35, 4.4);
             runtime.awakened = true;
             runtime.awakenStartSec = timeSec;
             runtime.haloPulseStartSec = timeSec;
-            runtime.fireflyBoostStartSec = timeSec;
             break;
-        }
-        case "theme-ripple": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 0.9;
-            runtime.windVel = clamp(runtime.windVel + 3.0, -6.5, 6.5);
+        case "theme-ripple":
+            applyBreeze(0.9, 3.0, false);
             break;
-        }
-        case "search-submit": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 0.8;
-            runtime.windVel = clamp(runtime.windVel + 2.7, -6.5, 6.5);
-            runtime.fireflyBoostStartSec = timeSec;
+        case "search-submit":
+            applyBreeze(0.8, 2.7);
             scareVisitor(70, -58);
             dropDew();
             break;
-        }
-        case "ai-thinking": {
+        case "ai-thinking":
             runtime.gustDurationSec = 0;
             runtime.breezeImpulseStrength = 0;
             runtime.windVel *= 0.25;
             break;
-        }
-        case "ai-complete": {
-            runtime.breezeImpulseStartSec = timeSec;
-            runtime.breezeImpulseStrength = 0.42;
-            runtime.windVel = clamp(runtime.windVel + 1.5, -6.5, 6.5);
+        case "ai-complete":
+            applyBreeze(0.42, 1.5);
             runtime.haloPulseStartSec = timeSec;
-            runtime.fireflyBoostStartSec = timeSec;
             break;
-        }
     }
 }
 
@@ -270,21 +255,13 @@ export function drawSparrow(
     ctx.restore();
 
     // Stroke 2: Boneless pale-ink belly wash
-    const bellyGrad = ctx.createRadialGradient(
-        -2 * s,
-        -9 * s,
-        0.5,
-        0,
-        -8 * s,
-        11 * s,
-    );
-    bellyGrad.addColorStop(0, pal.wash("ink", 1.15 * alpha));
-    bellyGrad.addColorStop(0.7, pal.fill("ink", 0.9 * alpha));
-    bellyGrad.addColorStop(1, pal.fill("ink", 0.25 * alpha));
     ctx.beginPath();
     ctx.ellipse(0, -8 * s, 8.8 * s, 6.2 * s, -0.22, 0, Math.PI * 2);
-    ctx.fillStyle = bellyGrad;
-    ctx.fill();
+    fillRadialWash(ctx, -2 * s, -9 * s, 0.5, 0, -8 * s, 11 * s, [
+        [0, pal.wash("ink", 1.15 * alpha)],
+        [0.7, pal.fill("ink", 0.9 * alpha)],
+        [1, pal.fill("ink", 0.25 * alpha)],
+    ]);
 
     // Warm ochre/accent throat dab
     ctx.beginPath();
@@ -379,20 +356,12 @@ export function drawLadybug(
     }
 
     // Accent/vermilion shell
-    const shellGrad = ctx.createRadialGradient(
-        -0.5 * s,
-        -0.5 * s,
-        0.3,
-        0,
-        0,
-        4.6 * s,
-    );
-    shellGrad.addColorStop(0, pal.wash("accent", 1.35 * alpha));
-    shellGrad.addColorStop(1, pal.stroke("accent", 0.92 * alpha));
     ctx.beginPath();
     ctx.ellipse(0, 0, 4.2 * s, 3.3 * s, 0, 0, Math.PI * 2);
-    ctx.fillStyle = shellGrad;
-    ctx.fill();
+    fillRadialWash(ctx, -0.5 * s, -0.5 * s, 0.3, 0, 0, 4.6 * s, [
+        [0, pal.wash("accent", 1.35 * alpha)],
+        [1, pal.stroke("accent", 0.92 * alpha)],
+    ]);
     ctx.strokeStyle = pal.stroke("ink", 0.72 * alpha);
     ctx.lineWidth = Math.max(0.55, 0.7 * s);
     ctx.stroke();
@@ -412,17 +381,15 @@ export function drawLadybug(
     ctx.strokeStyle = pal.inkGrade("nong", 0.65 * alpha);
     ctx.lineWidth = Math.max(0.4, 0.5 * s);
     ctx.beginPath();
-    ctx.moveTo(-1.2 * s, -2.8 * s);
-    ctx.lineTo(-2.4 * s, -4.4 * s);
-    ctx.moveTo(1.2 * s, -2.8 * s);
-    ctx.lineTo(1.8 * s, -4.4 * s);
-    ctx.moveTo(-1.2 * s, 2.8 * s);
-    ctx.lineTo(-2.4 * s, 4.4 * s);
-    ctx.moveTo(1.2 * s, 2.8 * s);
-    ctx.lineTo(1.8 * s, 4.4 * s);
+    for (const side of [-1, 1] as const) {
+        ctx.moveTo(-1.2 * s, side * 2.8 * s);
+        ctx.lineTo(-2.4 * s, side * 4.4 * s);
+        ctx.moveTo(1.2 * s, side * 2.8 * s);
+        ctx.lineTo(1.8 * s, side * 4.4 * s);
+    }
     ctx.stroke();
 
-    // Antennae
+    // Antennae & center suture
     ctx.strokeStyle = pal.stroke("ink", 0.8 * alpha);
     ctx.lineWidth = Math.max(0.45, 0.55 * s);
     ctx.lineCap = "round";
@@ -433,7 +400,6 @@ export function drawLadybug(
     ctx.lineTo(-6.8 * s, (1.6 - antTwitch) * s);
     ctx.stroke();
 
-    // Center suture & spots
     ctx.beginPath();
     ctx.moveTo(-2.2 * s, 0);
     ctx.lineTo(4.0 * s, 0);
@@ -472,34 +438,59 @@ export function drawDewdropAndRipple(
     pal: BotanicalPalette,
     reducedMotion: boolean,
 ): void {
-    if (reducedMotion) {
-        // Static crystal dewdrop at leaf tip
+    const drawTeardrop = (
+        x: number,
+        y: number,
+        ds: number,
+        growScale: number,
+        staticDrop: boolean,
+    ) => {
+        const [topY, c1x, c1y, c2x, c2y, botY] = staticDrop
+            ? [-3.5, 2.5, -0.5, 2.6, 3.2, 3.6]
+            : [-3.2, 2.4, -0.4, 2.5, 3.0, 3.4];
         ctx.save();
-        ctx.translate(tipX, tipY + 2 * scale);
+        ctx.translate(x, y);
         ctx.beginPath();
-        ctx.moveTo(0, -3.5 * scale);
+        ctx.moveTo(0, topY * ds);
+        ctx.bezierCurveTo(c1x * ds, c1y * ds, c2x * ds, c2y * ds, 0, botY * ds);
         ctx.bezierCurveTo(
-            2.5 * scale,
-            -0.5 * scale,
-            2.6 * scale,
-            3.2 * scale,
+            -c2x * ds,
+            c2y * ds,
+            -c1x * ds,
+            c1y * ds,
             0,
-            3.6 * scale,
+            topY * ds,
         );
-        ctx.bezierCurveTo(
-            -2.6 * scale,
-            3.2 * scale,
-            -2.5 * scale,
-            -0.5 * scale,
-            0,
-            -3.5 * scale,
+        ctx.fillStyle = pal.luminous(
+            staticDrop ? 0.85 : 0.86 * growScale,
         );
-        ctx.fillStyle = pal.luminous(0.85);
         ctx.fill();
-        ctx.strokeStyle = pal.stroke("accent", 0.65);
-        ctx.lineWidth = Math.max(0.55, 0.75 * scale);
+        ctx.strokeStyle = pal.stroke(
+            "accent",
+            staticDrop ? 0.65 : 0.68 * growScale,
+        );
+        ctx.lineWidth = Math.max(
+            staticDrop ? 0.55 : 0.5,
+            (staticDrop ? 0.75 : 0.72) * ds,
+        );
         ctx.stroke();
+        if (!staticDrop) {
+            ctx.beginPath();
+            ctx.arc(
+                -0.7 * ds,
+                0.8 * ds,
+                Math.max(0.35, 0.7 * ds),
+                0,
+                Math.PI * 2,
+            );
+            ctx.fillStyle = pal.luminous(0.95 * growScale);
+            ctx.fill();
+        }
         ctx.restore();
+    };
+
+    if (reducedMotion) {
+        drawTeardrop(tipX, tipY + 2 * scale, scale, 1, true);
         return;
     }
 
@@ -551,14 +542,13 @@ export function drawDewdropAndRipple(
                 const kp = clamp((p - k * 0.22) / (1 - k * 0.22), 0, 1);
                 if (kp <= 0) continue;
                 const rx = (4 + easeOutCubic(kp) * 26) * scale;
-                const ry = rx * 0.3;
                 const a = (1 - kp) * 0.58;
                 ctx.beginPath();
                 ctx.ellipse(
                     runtime.dewImpactX,
                     runtime.dewImpactY,
                     rx,
-                    ry,
+                    rx * 0.3,
                     0,
                     0,
                     Math.PI * 2,
@@ -579,7 +569,6 @@ export function drawDewdropAndRipple(
         if (gAge >= 6.0) {
             runtime.dewState = "hanging";
             runtime.dewStateStartSec = timeSec;
-            growScale = 1;
         } else {
             growScale = easeOutCubic(clamp(gAge / 6.0, 0.05, 1));
         }
@@ -587,22 +576,7 @@ export function drawDewdropAndRipple(
 
     const tremble = Math.sin(timeSec * 3.2) * 0.35 * scale * growScale;
     const ds = scale * growScale;
-    ctx.save();
-    ctx.translate(tipX + tremble, tipY + 2 * ds);
-    ctx.beginPath();
-    ctx.moveTo(0, -3.2 * ds);
-    ctx.bezierCurveTo(2.4 * ds, -0.4 * ds, 2.5 * ds, 3.0 * ds, 0, 3.4 * ds);
-    ctx.bezierCurveTo(-2.5 * ds, 3.0 * ds, -2.4 * ds, -0.4 * ds, 0, -3.2 * ds);
-    ctx.fillStyle = pal.luminous(0.86 * growScale);
-    ctx.fill();
-    ctx.strokeStyle = pal.stroke("accent", 0.68 * growScale);
-    ctx.lineWidth = Math.max(0.5, 0.72 * ds);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(-0.7 * ds, 0.8 * ds, Math.max(0.35, 0.7 * ds), 0, Math.PI * 2);
-    ctx.fillStyle = pal.luminous(0.95 * growScale);
-    ctx.fill();
-    ctx.restore();
+    drawTeardrop(tipX + tremble, tipY + 2 * ds, ds, growScale, false);
 }
 
 export function drawFireflies(
@@ -622,14 +596,15 @@ export function drawFireflies(
 
     const fTime = runtime.fireflySimSec;
     for (const f of seeds) {
-        const driftX = reducedMotion
-            ? 0
-            : Math.sin(fTime * f.speed + f.phase) * 22 * scale;
-        const driftY = reducedMotion
-            ? 0
-            : Math.cos(fTime * f.speed * 0.82 + f.phase * 1.3) * 16 * scale;
-        let fx = f.x + driftX;
-        let fy = f.y + driftY;
+        let fx = f.x +
+            (reducedMotion
+                ? 0
+                : Math.sin(fTime * f.speed + f.phase) * 22 * scale);
+        let fy = f.y +
+            (reducedMotion
+                ? 0
+                : Math.cos(fTime * f.speed * 0.82 + f.phase * 1.3) * 16 *
+                    scale);
 
         if (!reducedMotion && pointer.x > -1000) {
             const dx = fx - pointer.x;
@@ -646,29 +621,18 @@ export function drawFireflies(
         const breath = reducedMotion ? 0.75 : 0.42 +
             0.58 *
                 (0.5 +
-                    0.5 *
-                        Math.sin(
-                            fTime * f.speed * Math.PI * 2 + f.phase,
-                        ));
+                    0.5 * Math.sin(fTime * f.speed * Math.PI * 2 + f.phase));
         const glowR = Math.max(4, 16 * scale * breath * boost);
-
-        const glow = ctx.createRadialGradient(fx, fy, 0.5, fx, fy, glowR);
-        glow.addColorStop(
-            0,
-            pal.wash("accent", clamp(0.85 * breath * boost, 0, 1)),
-        );
-        glow.addColorStop(
-            0.4,
-            pal.fill("accent", clamp(0.45 * breath * boost, 0, 1)),
-        );
-        glow.addColorStop(1, pal.fill("accent", 0));
 
         ctx.save();
         ctx.globalCompositeOperation = "screen";
-        ctx.fillStyle = glow;
         ctx.beginPath();
         ctx.arc(fx, fy, glowR, 0, Math.PI * 2);
-        ctx.fill();
+        fillRadialWash(ctx, fx, fy, 0.5, fx, fy, glowR, [
+            [0, pal.wash("accent", clamp(0.85 * breath * boost, 0, 1))],
+            [0.4, pal.fill("accent", clamp(0.45 * breath * boost, 0, 1))],
+            [1, pal.fill("accent", 0)],
+        ]);
         ctx.restore();
 
         ctx.beginPath();
@@ -713,9 +677,14 @@ export function drawRewardBloom(
     const haloAge = timeSec - runtime.haloPulseStartSec;
     if (!reducedMotion && haloAge >= 0 && haloAge < 1.4) {
         const hp = haloAge / 1.4;
-        const hr = (10 + easeOutCubic(hp) * 48) * s;
         ctx.beginPath();
-        ctx.arc(tipPt.x, tipPt.y, hr, 0, Math.PI * 2);
+        ctx.arc(
+            tipPt.x,
+            tipPt.y,
+            (10 + easeOutCubic(hp) * 48) * s,
+            0,
+            Math.PI * 2,
+        );
         ctx.strokeStyle = pal.stroke("accent", (1 - hp) * 0.42);
         ctx.lineWidth = Math.max(0.6, (1.4 - hp) * s);
         ctx.stroke();

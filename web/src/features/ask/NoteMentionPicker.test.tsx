@@ -1,160 +1,114 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import type { DocumentDto, DocumentPageDto } from "@shared/documents.ts";
-import { setupUiSdkDom } from "../../components/ui/test-dom.ts";
+import type { DocumentPageDto } from "@shared/documents.ts";
+import { makeDocumentDto } from "../../testing/helpers.ts";
+import { withMounted } from "../../testing/react.ts";
 import type {
     MentionedNoteItem,
     NoteMentionFetcher,
 } from "./NoteMentionPicker.tsx";
-
-function setupDom() {
-    const env = setupUiSdkDom();
-    return {
-        window: env.win,
-        document: env.win.document,
-        restore: env.restore,
-    };
-}
+import { setInputValue } from "./test-helpers.ts";
 
 function makeSummary(id: string, title: string, snippet = "") {
-    return {
+    const { body: _b, version: _v, ...summary } = makeDocumentDto({
         id,
         title,
         displayTitle: title,
         snippet,
-        notebookId: null,
-        isFavorite: false,
-        isHomeFixed: false,
-        homeSortOrder: 0,
         createdAt: 1,
         updatedAt: 2,
-    };
+    });
+    return summary;
 }
 
 Deno.test("NoteMentionPicker: renders trigger button, loads recent notes, toggles and searches", async () => {
-    const dom = setupDom();
-    const { NoteMentionPicker } = await import("./NoteMentionPicker.tsx");
-    const { EscapeLayerProvider } = await import(
-        "../../components/ui/escape-layer-stack.tsx"
-    );
-    const requested: string[] = [];
-    const fetcher: NoteMentionFetcher = <T,>(path: string) => {
-        requested.push(path);
-        const page: DocumentPageDto = {
-            items: [
-                makeSummary("n1", "周报草稿", "本周完成了…"),
-                makeSummary("n2", "设计文档", "架构图说明"),
-            ],
-            nextCursor: null,
+    await withMounted(async (ctx) => {
+        const { NoteMentionPicker } = await import("./NoteMentionPicker.tsx");
+        const { EscapeLayerProvider } = await import(
+            "../../components/ui/escape-layer-stack.tsx"
+        );
+        const requested: string[] = [];
+        const fetcher: NoteMentionFetcher = <T,>(path: string) => {
+            requested.push(path);
+            const page: DocumentPageDto = {
+                items: [
+                    makeSummary("n1", "周报草稿", "本周完成了…"),
+                    makeSummary("n2", "设计文档", "架构图说明"),
+                ],
+                nextCursor: null,
+            };
+            return Promise.resolve(page as T);
         };
-        return Promise.resolve(page as T);
-    };
-
-    try {
-        const container = dom.document.createElement("div");
-        dom.document.body.appendChild(container);
-        const root = createRoot(container as unknown as Element);
 
         const toggled: MentionedNoteItem[] = [];
-        await act(() => {
-            root.render(
-                <EscapeLayerProvider>
-                    <NoteMentionPicker
-                        selectedNotes={[]}
-                        onToggleNote={(note) => toggled.push(note)}
-                        defaultOpen
-                        fetcher={fetcher}
-                    />
-                </EscapeLayerProvider>,
+        await ctx.render(
+            <EscapeLayerProvider>
+                <NoteMentionPicker
+                    selectedNotes={[]}
+                    onToggleNote={(note) => toggled.push(note)}
+                    defaultOpen
+                    fetcher={fetcher}
+                />
+            </EscapeLayerProvider>,
+        );
+        await ctx.actFlush(() => {}, 30);
+
+        ctx.mustQuery('button[aria-label="引用笔记"]', ctx.host);
+        assertEquals(
+            requested.includes("/api/documents?scope=recent&limit=8"),
+            true,
+        );
+
+        const options = ctx.document.querySelectorAll('[role="option"]');
+        assertEquals(options.length, 2);
+
+        await ctx.actFlush(() => {
+            (options[0] as unknown as HTMLButtonElement).click();
+        });
+        assertEquals(toggled, [{
+            id: "n1",
+            displayTitle: "周报草稿",
+            snippet: "本周完成了…",
+        }]);
+
+        const searchInput = ctx.mustQuery<HTMLInputElement>(
+            'input[type="search"]',
+        );
+        await ctx.actFlush(() => {
+            setInputValue(searchInput, "架构", ctx.env.win);
+            searchInput.dispatchEvent(
+                new ctx.env.win.KeyboardEvent("keyup", {
+                    bubbles: true,
+                    key: "构",
+                }) as unknown as Event,
             );
         });
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 30));
-        });
+        await ctx.actFlush(() => {}, 260);
 
-        try {
-            const trigger = container.querySelector(
-                'button[aria-label="引用笔记"]',
-            ) as HTMLButtonElement | null;
-            assertEquals(trigger !== null, true);
-
-            assertEquals(
-                requested.includes("/api/documents?scope=recent&limit=8"),
-                true,
-            );
-
-            const options = dom.document.querySelectorAll('[role="option"]');
-            assertEquals(options.length, 2);
-
-            await act(() => {
-                (options[0] as unknown as HTMLButtonElement).click();
-            });
-            assertEquals(toggled.length, 1);
-            assertEquals(toggled[0].id, "n1");
-            assertEquals(toggled[0].displayTitle, "周报草稿");
-
-            // Test search endpoint when typing a query
-            const searchInput = dom.document.querySelector(
-                'input[type="search"]',
-            ) as unknown as HTMLInputElement | null;
-            assertEquals(searchInput !== null, true);
-
-            await act(() => {
-                const setter = Object.getOwnPropertyDescriptor(
-                    dom.window.HTMLInputElement.prototype,
-                    "value",
-                )?.set;
-                setter?.call(searchInput, "架构");
-                searchInput!.dispatchEvent(
-                    new dom.window.Event("input", {
-                        bubbles: true,
-                    }) as unknown as Event,
-                );
-                searchInput!.dispatchEvent(
-                    new dom.window.KeyboardEvent("keyup", {
-                        bubbles: true,
-                        key: "构",
-                    }) as unknown as Event,
-                );
-            });
-            await act(async () => {
-                await new Promise((r) => setTimeout(r, 260));
-            });
-
-            assertEquals(
-                requested.some((url) =>
-                    url.startsWith("/api/documents/search?q=")
-                ),
-                true,
-            );
-        } finally {
-            await act(() => {
-                root.unmount();
-            });
-        }
-    } finally {
-        dom.restore();
-    }
+        assertEquals(
+            requested.some((url) => url.startsWith("/api/documents/search?q=")),
+            true,
+        );
+    });
 });
 
-Deno.test("NoteMentionPicker helpers: truncateNoteBody caps at MAX_MENTION_NOTE_CHARS", async () => {
-    const { MAX_MENTION_NOTE_CHARS, truncateNoteBody } = await import(
-        "./NoteMentionPicker.tsx"
-    );
-    const short = truncateNoteBody("短正文", 10);
-    assertEquals(short, { text: "短正文", truncated: false });
+Deno.test("NoteMentionPicker helpers: truncate, format structured context, and fetch capped bodies", async () => {
+    const {
+        fetchMentionedNoteBodies,
+        formatMentionedNotesMessage,
+        MAX_MENTION_NOTE_CHARS,
+        MAX_MENTIONED_NOTES,
+        truncateNoteBody,
+    } = await import("./NoteMentionPicker.tsx");
 
+    assertEquals(truncateNoteBody("短正文", 10), {
+        text: "短正文",
+        truncated: false,
+    });
     const long = truncateNoteBody("A".repeat(MAX_MENTION_NOTE_CHARS + 500));
     assertEquals(long.text.length, MAX_MENTION_NOTE_CHARS);
     assertEquals(long.truncated, true);
-});
 
-Deno.test("NoteMentionPicker helpers: formatMentionedNotesMessage wraps structured context", async () => {
-    const { formatMentionedNotesMessage, MAX_MENTION_NOTE_CHARS } =
-        await import("./NoteMentionPicker.tsx");
     assertEquals(formatMentionedNotesMessage([], "  你好  "), "你好");
-
     const formatted = formatMentionedNotesMessage(
         [
             {
@@ -172,42 +126,42 @@ Deno.test("NoteMentionPicker helpers: formatMentionedNotesMessage wraps structur
         ],
         "请对比这两篇笔记",
     );
+    for (
+        const fragment of [
+            "<referenced_notes>",
+            "[引用笔记 1] 架构笔记",
+            "第一段内容",
+            "[引用笔记 2] 长文笔记",
+            `[内容已截断，仅包含前 ${MAX_MENTION_NOTE_CHARS} 字符]`,
+            "</referenced_notes>\n\n请对比这两篇笔记",
+        ]
+    ) {
+        assertStringIncludes(formatted, fragment);
+    }
 
-    assertStringIncludes(formatted, "<referenced_notes>");
-    assertStringIncludes(formatted, "[引用笔记 1] 架构笔记");
-    assertStringIncludes(formatted, "第一段内容");
-    assertStringIncludes(formatted, "[引用笔记 2] 长文笔记");
-    assertStringIncludes(
-        formatted,
-        `[内容已截断，仅包含前 ${MAX_MENTION_NOTE_CHARS} 字符]`,
-    );
-    assertStringIncludes(formatted, "</referenced_notes>\n\n请对比这两篇笔记");
-});
-
-Deno.test("NoteMentionPicker helpers: fetchMentionedNoteBodies caps at 3 notes and truncates", async () => {
-    const { fetchMentionedNoteBodies, MAX_MENTIONED_NOTES } = await import(
-        "./NoteMentionPicker.tsx"
-    );
     const requestedPaths: string[] = [];
     const fetcher: NoteMentionFetcher = <T,>(path: string) => {
         requestedPaths.push(path);
         const id = path.split("/").pop() ?? "";
-        const doc: DocumentDto = {
-            ...makeSummary(id, `标题-${id}`),
-            body: id === "doc-2" ? "X".repeat(200) : `正文-${id}`,
-            version: 1,
-        };
-        return Promise.resolve(doc as T);
+        return Promise.resolve(
+            makeDocumentDto({
+                id,
+                title: `标题-${id}`,
+                displayTitle: `标题-${id}`,
+                body: id === "doc-2" ? "X".repeat(200) : `正文-${id}`,
+            }) as T,
+        );
     };
-
-    const fourNotes: MentionedNoteItem[] = [
-        { id: "doc-1", displayTitle: "一" },
-        { id: "doc-2", displayTitle: "二" },
-        { id: "doc-3", displayTitle: "三" },
-        { id: "doc-4", displayTitle: "四" },
-    ];
-
-    const resolved = await fetchMentionedNoteBodies(fourNotes, fetcher, 50);
+    const resolved = await fetchMentionedNoteBodies(
+        [
+            { id: "doc-1", displayTitle: "一" },
+            { id: "doc-2", displayTitle: "二" },
+            { id: "doc-3", displayTitle: "三" },
+            { id: "doc-4", displayTitle: "四" },
+        ],
+        fetcher,
+        50,
+    );
     assertEquals(resolved.length, MAX_MENTIONED_NOTES);
     assertEquals(requestedPaths, [
         "/api/documents/doc-1",

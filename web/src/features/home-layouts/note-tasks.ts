@@ -68,6 +68,12 @@ export function taskProgress(
     return progress.total > 0 ? progress : null;
 }
 
+function taskLine(body: string, start: number): string {
+    const end = body.indexOf("\n", start);
+    return body.slice(start, end === -1 ? undefined : end).replace(/\r$/u, "")
+        .trim();
+}
+
 /**
  * Returns the text of the `index`-th task row, without the list marker and
  * checkbox, so that a toggle can be matched against a newer body. Null when the
@@ -75,11 +81,7 @@ export function taskProgress(
  */
 export function taskRowText(body: string, index: number): string | null {
     const task = taskAt(body, index);
-    if (!task) return null;
-    const start = task.offset + task.marker[0].length;
-    const end = body.indexOf("\n", start);
-    const line = body.slice(start, end === -1 ? undefined : end);
-    return line.replace(/\r$/u, "").trim();
+    return task ? taskLine(body, task.offset + task.marker[0].length) : null;
 }
 
 /** A checkbox change, identified by ordinal plus the row text it was made on. */
@@ -100,12 +102,9 @@ export function listTasks(body: string): TaskToggle[] {
         const offset = offsets[index];
         const marker = TASK_MARKER.exec(body.slice(offset));
         if (!marker) continue;
-        const start = offset + marker[0].length;
-        const end = body.indexOf("\n", start);
-        const line = body.slice(start, end === -1 ? undefined : end);
         items.push({
             index,
-            text: line.replace(/\r$/u, "").trim(),
+            text: taskLine(body, offset + marker[0].length),
             checked: marker[1] !== " ",
         });
     }

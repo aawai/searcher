@@ -24,45 +24,22 @@ const LazyInlineAnswerCard = lazy(() =>
     }))
 );
 
-export function ZenLayout(
-    props: HomeLayoutProps & {
-        viewportWidth: number;
-        availableRect: SafeRect;
-    },
-) {
-    const { active } = usePageHost();
+export function ZenLayout(props: HomeLayoutProps) {
     const {
         user,
-        engine,
-        setEngine,
-        reachability,
-        isCheckingConnections,
-        onCheckConnections,
-        search,
         apps,
         groups,
-        appsStatus,
-        appsError,
-        onReloadApps,
-        homeNotes,
-        notesLoading,
-        isManagingApps,
-        setIsManagingApps,
+        appearance,
+        inlineAnswer,
         openApp,
-        openEditApp,
-        openCreateApp,
-        softDeleteApp,
-        openNote,
-        deleteNote,
-        updateNote,
         openLibrary,
-        showAppLabels,
-        showHomeApps,
-        showHomeAppPlate,
+        openDocument,
+        viewport,
     } = props;
+    const { active } = usePageHost();
+    const { viewportWidth, availableRect } = viewport;
     const heroRef = useRef<HTMLElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
-    const { inlineAnswer } = props;
     const [inlineAnswerEverOpened, setInlineAnswerEverOpened] = useState(
         () => inlineAnswer.view !== null,
     );
@@ -128,7 +105,7 @@ export function ZenLayout(
             observer.disconnect();
             removeEventListener("resize", measure);
         };
-    }, [props.availableRect, props.viewportWidth]);
+    }, [availableRect, viewportWidth]);
 
     const libraryRef = useRef<HomeAppLibraryHandle>(null);
     const webFolders = useMemo(
@@ -140,19 +117,19 @@ export function ZenLayout(
             ref={libraryRef}
             apps={apps}
             groups={groups}
-            status={appsStatus}
-            error={appsError}
-            onRetry={onReloadApps}
-            showGrid={showHomeApps}
-            showPlate={showHomeAppPlate}
-            showAppLabels={showAppLabels}
-            managing={isManagingApps}
-            onManagingChange={setIsManagingApps}
+            status={props.appsStatus}
+            error={props.appsError}
+            onRetry={props.onReloadApps}
+            showGrid={appearance.showHomeApps}
+            showPlate={appearance.showHomeAppPlate}
+            showAppLabels={appearance.showAppLabels}
+            managing={props.isManagingApps}
+            onManagingChange={props.setIsManagingApps}
             library={props.library}
             onOpenApp={openApp}
-            onEditApp={openEditApp}
-            onCreateApp={openCreateApp}
-            onDeleteApp={(app) => void softDeleteApp(app)}
+            onEditApp={props.openEditApp}
+            onCreateApp={props.openCreateApp}
+            onDeleteApp={(app) => void props.softDeleteApp(app)}
             onOpenLibraryApps={() => openLibrary("apps")}
         />
     );
@@ -175,22 +152,22 @@ export function ZenLayout(
             >
                 <SearcherSearchInput
                     active={active}
-                    engine={engine}
-                    onEngineChange={setEngine}
+                    engine={props.engine}
+                    onEngineChange={props.setEngine}
                     inputRef={searchInputRef}
-                    onSubmit={search}
+                    onSubmit={props.search}
                     onAskAi={(text) => void inlineAnswer.ask(text)}
-                    disabled={isManagingApps}
-                    reachability={reachability}
-                    onCheck={onCheckConnections}
-                    isChecking={isCheckingConnections}
+                    disabled={props.isManagingApps}
+                    reachability={props.reachability}
+                    onCheck={props.onCheckConnections}
+                    isChecking={props.isCheckingConnections}
                     signedIn={Boolean(user)}
                     aiAvailable={props.aiAvailable}
                     webApps={apps}
                     webFolders={webFolders}
                     onOpenApp={openApp}
                     onOpenFolder={(id) => libraryRef.current?.openFolder(id)}
-                    onOpenDocument={props.openDocument}
+                    onOpenDocument={openDocument}
                     onCommand={(command) => {
                         if (command.target.type === "apps") {
                             openLibrary("apps");
@@ -204,13 +181,13 @@ export function ZenLayout(
                             view={inlineAnswer.view}
                             conversation={inlineAnswer.conversation}
                             onClose={inlineAnswer.close}
-                            onOpenDocument={props.openDocument}
+                            onOpenDocument={openDocument}
                         />
                     </Suspense>
                 )}
             </section>
 
-            {user && showHomeApps && (
+            {user && appearance.showHomeApps && (
                 <section
                     className="pinned-area"
                     aria-label="首页应用"
@@ -222,28 +199,28 @@ export function ZenLayout(
                     {libraryView}
                 </section>
             )}
-            {user && !showHomeApps && libraryView}
+            {user && !appearance.showHomeApps && libraryView}
             <HomeMasthead
                 user={user}
-                notes={homeNotes}
-                notesLoading={notesLoading}
-                showDate={props.calm.showDate}
-                showTime={props.calm.showTime}
-                showContinue={props.calm.showContinue}
-                continueCandidates={props.calm.candidates}
-                collapsedByDefault={props.homeMastheadCollapsed}
+                notes={props.homeNotes}
+                notesLoading={props.notesLoading}
+                showDate={appearance.showHomeDate}
+                showTime={appearance.showHomeTime}
+                showContinue={props.showContinue}
+                continueCandidates={props.continueCandidates}
+                collapsedByDefault={appearance.homeMastheadCollapsed}
                 scheme={props.scheme}
                 wallpaper={props.wallpaper}
-                viewportWidth={props.viewportWidth}
-                availableRect={props.availableRect}
+                viewportWidth={viewportWidth}
+                availableRect={availableRect}
                 searchRect={searchRect}
-                onOpenNote={openNote}
-                onOpenDocument={props.openDocument}
+                onOpenNote={props.openNote}
+                onOpenDocument={openDocument}
                 onOpenNotes={() => openLibrary("notes")}
                 onToggleTask={props.toggleTask}
                 onUnpin={(note) =>
-                    void updateNote(note, { isHomeFixed: false })}
-                onDelete={deleteNote}
+                    void props.updateNote(note, { isHomeFixed: false })}
+                onDelete={props.deleteNote}
                 onReorder={props.reorderNotes}
                 onSearchDockChange={setSearchDock}
             />

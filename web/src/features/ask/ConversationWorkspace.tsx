@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
-import type { ModelOption } from "../../components/searcher/ModelSelector.tsx";
 import type {
-    AiCapabilitiesDto,
     AiConversationDto,
     AiMessageDto,
     AttachmentInput,
-    GenerationConfig,
-    ToolsConfig,
 } from "./types.ts";
 import { ConversationHeader } from "./ConversationHeader.tsx";
 import { ASK_SHARED_TARGET } from "./shared-target.ts";
+import type { SearcherComposerProps } from "./SearcherComposer.tsx";
 import { SearcherThread } from "./SearcherThread.tsx";
 import {
     type ComposerDraftCommand,
@@ -28,23 +24,11 @@ import {
     SHORTCUTS,
 } from "../shortcuts/shortcut-catalog.ts";
 
-interface ConversationWorkspaceProps {
+interface ConversationWorkspaceProps extends SearcherComposerProps {
     conversation: AiConversationDto | null;
     allMessages: AiMessageDto[];
     isStreaming: boolean;
-    models: AiModelDto[];
     modelsLoaded?: boolean;
-    modelOptions: ModelOption[];
-    selectedModelId: string | null;
-    onSelectModel: (id: string) => void;
-    generationConfig: GenerationConfig;
-    onChangeGenerationConfig: (cfg: GenerationConfig) => void;
-    onSaveDefaultGenerationConfig: (cfg: GenerationConfig) => Promise<void>;
-    onResetDefaultGenerationConfig: () => Promise<void>;
-    isDefaultGenerationConfig: boolean;
-    toolsConfig: ToolsConfig;
-    onChangeToolsConfig: (cfg: ToolsConfig) => void;
-    capabilities: AiCapabilitiesDto | null;
     draftCommand: ComposerDraftCommand;
     draftKey: number;
     onDraftChange: (text: string) => void;
@@ -71,19 +55,7 @@ export function ConversationWorkspace({
     conversation,
     allMessages,
     isStreaming,
-    models,
     modelsLoaded = true,
-    modelOptions,
-    selectedModelId,
-    onSelectModel,
-    generationConfig,
-    onChangeGenerationConfig,
-    onSaveDefaultGenerationConfig,
-    onResetDefaultGenerationConfig,
-    isDefaultGenerationConfig,
-    toolsConfig,
-    onChangeToolsConfig,
-    capabilities,
     onSend,
     draftCommand,
     draftKey,
@@ -103,51 +75,47 @@ export function ConversationWorkspace({
     newConversationInstruction = null,
     platform,
     onAttachmentCountChange,
+    ...composerProps
 }: ConversationWorkspaceProps) {
     const { active } = usePageHost();
     const [searchOpen, setSearchOpen] = useState(false);
-    const scrollTimersRef = useRef<number[]>([]);
+    const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-    useEffect(() => {
-        return () => {
-            for (const timer of scrollTimersRef.current) {
-                globalThis.clearTimeout(timer);
-            }
-            scrollTimersRef.current = [];
-        };
-    }, []);
+    const clearScrollTimers = () => {
+        for (const timer of scrollTimersRef.current) {
+            globalThis.clearTimeout(timer);
+        }
+        scrollTimersRef.current = [];
+    };
+    useEffect(() => clearScrollTimers, []);
 
-    // Compute the active branch from the active leaf ID or latest messages
-    const branchMessages = useMemo(() => {
-        return getActiveBranchMessages(
-            allMessages,
-            conversation?.activeLeafMessageId,
-        );
-    }, [allMessages, conversation?.activeLeafMessageId]);
+    const branchMessages = useMemo(
+        () =>
+            getActiveBranchMessages(
+                allMessages,
+                conversation?.activeLeafMessageId,
+            ),
+        [allMessages, conversation?.activeLeafMessageId],
+    );
     const latestAssistantMessage = branchMessages.findLast((message) =>
         message.role === "assistant"
     );
-
-    const activeModel = models.find((m) => m.id === selectedModelId);
+    const activeModel = composerProps.models.find((m) =>
+        m.id === composerProps.selectedModelId
+    );
 
     // Keyboard shortcut for conversation search (Cmd/Ctrl + F)
     useEffect(() => {
         if (!active) return;
-        function handleKeyDown(e: KeyboardEvent) {
+        const handleKeyDown = (e: KeyboardEvent) => {
             if (matchesShortcut(e, SHORTCUTS.askFind.binding)) {
                 e.preventDefault();
                 setSearchOpen(true);
             }
-        }
+        };
         globalThis.addEventListener("keydown", handleKeyDown);
         return () => globalThis.removeEventListener("keydown", handleKeyDown);
     }, [active]);
-
-    // Handle switching branch when user clicks branch pager
-    function handleSwitchBranch(siblingId: string) {
-        const nextLeafId = resolveLeafForSibling(allMessages, siblingId);
-        void onSelectLeafMessage(nextLeafId);
-    }
 
     return (
         <SearcherAssistantRuntimeProvider
@@ -159,20 +127,17 @@ export function ConversationWorkspace({
             messages={allMessages}
             activeLeafMessageId={conversation?.activeLeafMessageId}
             supportsVision={activeModel?.supportsVision ?? false}
-            onNewMessage={async (text, atts) => {
-                return await onSend(text, atts);
-            }}
-            onEditMessage={async (messageId, text) => {
-                await onEditAndResend(messageId, text);
-            }}
-            onReloadMessage={async (messageId) => {
-                await onRegenerate(messageId);
-            }}
+            onNewMessage={onSend}
+            onEditMessage={onEditAndResend}
+            onReloadMessage={onRegenerate}
             onCancel={() => {
                 onStop();
                 return Promise.resolve();
             }}
-            onBranchChange={(targetId) => handleSwitchBranch(targetId)}
+            onBranchChange={(targetId) =>
+                void onSelectLeafMessage(
+                    resolveLeafForSibling(allMessages, targetId),
+                )}
         >
             <section
                 className="ask-workspace"
@@ -196,6 +161,7 @@ export function ConversationWorkspace({
                 />
 
                 <SearcherThread
+                    {...composerProps}
                     isStreaming={isStreaming}
                     isAwaitingMeta={isStreaming &&
                         latestAssistantMessage?.status !== "streaming"}
@@ -205,19 +171,7 @@ export function ConversationWorkspace({
                         : 0}
                     terminalMessageStatus={latestAssistantMessage?.status ??
                         null}
-                    models={models}
                     modelsLoaded={modelsLoaded}
-                    modelOptions={modelOptions}
-                    selectedModelId={selectedModelId}
-                    onSelectModel={onSelectModel}
-                    generationConfig={generationConfig}
-                    onChangeGenerationConfig={onChangeGenerationConfig}
-                    onSaveDefaultGenerationConfig={onSaveDefaultGenerationConfig}
-                    onResetDefaultGenerationConfig={onResetDefaultGenerationConfig}
-                    isDefaultGenerationConfig={isDefaultGenerationConfig}
-                    toolsConfig={toolsConfig}
-                    onChangeToolsConfig={onChangeToolsConfig}
-                    capabilities={capabilities}
                 />
 
                 <ConversationSearchDialog
@@ -226,15 +180,10 @@ export function ConversationWorkspace({
                     messages={allMessages}
                     platform={platform}
                     onSelectMessage={(msgId) => {
-                        const targetLeaf = resolveLeafForSibling(
-                            allMessages,
-                            msgId,
+                        void onSelectLeafMessage(
+                            resolveLeafForSibling(allMessages, msgId),
                         );
-                        void onSelectLeafMessage(targetLeaf);
-                        for (const timer of scrollTimersRef.current) {
-                            globalThis.clearTimeout(timer);
-                        }
-                        scrollTimersRef.current = [];
+                        clearScrollTimers();
 
                         const escapedId = typeof CSS !== "undefined" &&
                                 typeof CSS.escape === "function"
@@ -255,25 +204,25 @@ export function ConversationWorkspace({
                                 el.classList.remove("is-search-target");
                                 void el.offsetWidth;
                                 el.classList.add("is-search-target");
-                                const clearTimer = globalThis.setTimeout(() => {
-                                    el.classList.remove("is-search-target");
-                                }, 1800);
-                                scrollTimersRef.current.push(clearTimer);
+                                scrollTimersRef.current.push(
+                                    globalThis.setTimeout(() => {
+                                        el.classList.remove("is-search-target");
+                                    }, 1800),
+                                );
                                 return;
                             }
                             if (attempt < 6) {
-                                const retryTimer = globalThis.setTimeout(
-                                    () => scrollToTarget(attempt + 1),
-                                    80,
+                                scrollTimersRef.current.push(
+                                    globalThis.setTimeout(
+                                        () => scrollToTarget(attempt + 1),
+                                        80,
+                                    ),
                                 );
-                                scrollTimersRef.current.push(retryTimer);
                             }
                         };
-                        const initialTimer = globalThis.setTimeout(
-                            () => scrollToTarget(0),
-                            80,
+                        scrollTimersRef.current.push(
+                            globalThis.setTimeout(() => scrollToTarget(0), 80),
                         );
-                        scrollTimersRef.current.push(initialTimer);
                     }}
                 />
             </section>

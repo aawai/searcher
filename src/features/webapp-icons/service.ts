@@ -6,6 +6,7 @@
  */
 
 import { dirname, join } from "@std/path";
+import { bufferToHex } from "@internal/tool/encoding.ts";
 import { ManifestCorruptionError } from "../wallpaper/service.ts";
 import {
     extractCandidateIconsFromHtml,
@@ -137,12 +138,7 @@ export class WebAppIconService {
         const input = bytes.buffer instanceof ArrayBuffer
             ? bytes as Uint8Array<ArrayBuffer>
             : new Uint8Array(bytes);
-        const digest = new Uint8Array(
-            await crypto.subtle.digest("SHA-256", input),
-        );
-        let hash = "";
-        for (const byte of digest) hash += byte.toString(16).padStart(2, "0");
-        return hash;
+        return bufferToHex(await crypto.subtle.digest("SHA-256", input));
     }
 
     /**

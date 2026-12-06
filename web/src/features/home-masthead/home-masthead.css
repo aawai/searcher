@@ -1,11 +1,7 @@
-/* Home Masthead: frameless editorial typography column with local-backdrop
-   adaptive cushion (`clean` / `textured` / `contrast`), four-step ink hierarchy,
-   collapsible wide date stamp, and narrow rounded thick-glass sheet.
-   Contract: docs/design/VISUAL_LANGUAGE.md */
+/* Home Masthead: frameless editorial typography column, adaptive backdrop
+   cushion (`clean` / `textured` / `contrast`), collapsible wide stamp, and
+   narrow rounded thick-glass sheet. Contract: docs/design/VISUAL_LANGUAGE.md */
 
-/* Regular (400) Latin subset for slender editorial display numerals (`25`,
-   `01`–`09`), scoped strictly to Basic Latin so CJK glyphs keep the bundled
-   600 weight cleanly without bloating dist. */
 @font-face {
     font-family: "Noto Serif SC";
     font-style: normal;
@@ -13,17 +9,32 @@
     font-weight: 400;
     src: url("@fontsource/noto-serif-sc/files/noto-serif-sc-latin-400-normal.woff2")
         format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6,
+        U+02DA,
         U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
         U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 .home-masthead {
-    --masthead-in-oklab: ;
+    --masthead-in-oklab:;
     --masthead-summary-mix: 72%;
     --masthead-task-source-opacity: 0.78;
     --masthead-done-task-mix: 46%;
     --masthead-divider: var(--masthead-border-clean);
+    --masthead-dek-rule-light: linear-gradient(
+        90deg,
+        color-mix(in oklab, var(--accent) 48%, var(--foreground)) 0%,
+        color-mix(in oklab, var(--foreground) 22%, transparent) 38%,
+        color-mix(in oklab, var(--foreground) 8%, transparent) 72%,
+        transparent 100%
+    );
+    --masthead-dek-rule-dark: linear-gradient(
+        90deg,
+        color-mix(in oklab, var(--accent) 42%, #f7f5ef) 0%,
+        rgb(240 237 230 / 0.18) 32%,
+        rgb(240 237 230 / 0.08) 68%,
+        transparent 100%
+    );
     color: var(--foreground);
     font-kerning: normal;
     text-rendering: optimizeLegibility;
@@ -36,12 +47,57 @@
     }
 }
 
-/* Three-tier adaptive ink & hairline calibration for translucent wide image
-   wallpapers (`glass != off`, standard contrast):
-   - `clean` (and frameless canvas / opaque solid fallbacks): keeps standard
-     --muted and --accent, zero cushion, zero text shadow, crisp 4-step ink.
-   - `textured`: mid-step muted ink + light separable cushion.
-   - `contrast`: reinforced high-contrast muted/accent ink + standard cushion. */
+/* Shared typography, truncation, touch-link & focus primitives */
+.home-masthead__weekday,
+.home-masthead__time,
+.home-masthead__dek-row,
+.home-masthead__section-head,
+.home-masthead__task-source,
+.home-masthead__quick-todo-error,
+[data-slot="button"].home-masthead__quick-todo-open,
+.home-masthead__entry-meta,
+[data-slot="button"].home-masthead__copy-btn,
+[data-slot="button"].home-masthead__collapse {
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.home-masthead__continue-title,
+.home-masthead__task-text,
+.home-masthead__task-source,
+.home-masthead__entry[data-kind="code"] .home-masthead__entry-summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item),
+[data-slot="button"].home-masthead__copy-btn,
+[data-slot="button"].home-masthead__all-notes {
+    position: relative;
+    --touch-target-size: var(--space-6);
+    display: inline-flex;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    cursor: pointer;
+}
+
+[data-slot="button"].home-masthead__side-collapse:focus-visible,
+:is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item):focus-visible,
+.home-masthead__entry:focus-visible,
+.home-masthead__entry-menu-btn:focus-visible,
+[data-slot="button"].home-masthead__copy-btn:focus-visible,
+[data-slot="button"].home-masthead__all-notes:focus-visible,
+[data-slot="button"].home-masthead__peek:focus-visible,
+[data-slot="button"].home-masthead__collapse:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+/* Three-tier adaptive ink & hairline calibration */
 :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] :is(.home-masthead__column, .home-masthead__stamp) {
     --muted: var(--masthead-textured-muted);
     --masthead-summary-mix: 76%;
@@ -63,8 +119,6 @@
     --masthead-summary-mix: 88%;
 }
 
-/* Expanded narrow sheet (over --material-thick glass) uses high-contrast
-   masthead ink while translucent; opaque solid fallbacks keep standard 4-step ink. */
 :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="narrow"][data-collapsed="false"] {
     --muted: var(--masthead-muted);
     --accent: var(--masthead-accent-text);
@@ -78,28 +132,32 @@
 }
 
 @media (forced-colors: none) {
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek,
-    [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek {
+    :is(:root:not([data-theme="dark"]), [data-theme="dark"]):not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek {
         position: relative;
         border-block-start: 0;
     }
 
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]):is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before,
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead[data-mode="narrow"][data-collapsed="false"] .home-masthead__dek::before,
-    :root:not([data-theme="dark"])[data-glass="off"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before {
+    :is(:root:not([data-theme="dark"]), [data-theme="dark"]):not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]):is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before,
+    :is(:root:not([data-theme="dark"]), [data-theme="dark"]):not([data-contrast="more"]) .home-masthead[data-mode="narrow"][data-collapsed="false"] .home-masthead__dek::before,
+    :is(:root:not([data-theme="dark"]), [data-theme="dark"])[data-glass="off"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before {
         content: "";
         position: absolute;
         inset-block-start: 0;
         inset-inline: 0;
         height: 1px;
-        background: linear-gradient(
-            90deg,
-            color-mix(in oklab, var(--accent) 48%, var(--foreground)) 0%,
-            color-mix(in oklab, var(--foreground) 22%, transparent) 38%,
-            color-mix(in oklab, var(--foreground) 8%, transparent) 72%,
-            transparent 100%
-        );
         pointer-events: none;
+    }
+
+    :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]):is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before,
+    :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead[data-mode="narrow"][data-collapsed="false"] .home-masthead__dek::before,
+    :root:not([data-theme="dark"])[data-glass="off"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before {
+        background: var(--masthead-dek-rule-light);
+    }
+
+    [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]):is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before,
+    [data-theme="dark"]:not([data-contrast="more"]) .home-masthead[data-mode="narrow"][data-collapsed="false"] .home-masthead__dek::before,
+    [data-theme="dark"][data-glass="off"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before {
+        background: var(--masthead-dek-rule-dark);
     }
 
     :root:not([data-contrast="more"]) .home-masthead__day {
@@ -107,7 +165,8 @@
     }
 
     :root:not([data-theme="dark"]):not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__time {
-        color: color-mix(in oklab, var(--accent) 30%, color-mix(in oklab, var(--foreground) 78%, transparent));
+        color: color-mix(in oklab, var(--accent) 30%, color-mix(in oklab,
+            var(--foreground) 78%, transparent));
     }
 
     [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day {
@@ -126,66 +185,34 @@
     }
 
     [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__month {
-        color: color-mix(in oklab, var(--masthead-display-ink) 92%, transparent);
+        color: color-mix(in oklab, var(--masthead-display-ink) 92%,
+            transparent);
     }
 
     [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__time {
-        color: color-mix(in oklab, var(--accent) 28%, color-mix(in oklab, var(--masthead-display-ink) 78%, transparent));
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]):is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before,
-    [data-theme="dark"]:not([data-contrast="more"]) .home-masthead[data-mode="narrow"][data-collapsed="false"] .home-masthead__dek::before,
-    [data-theme="dark"][data-glass="off"]:not([data-contrast="more"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__dek::before {
-        content: "";
-        position: absolute;
-        inset-block-start: 0;
-        inset-inline: 0;
-        height: 1px;
-        background: linear-gradient(
-            90deg,
-            color-mix(in oklab, var(--accent) 42%, #f7f5ef) 0%,
-            rgb(240 237 230 / 0.18) 32%,
-            rgb(240 237 230 / 0.08) 68%,
-            transparent 100%
-        );
-        pointer-events: none;
+        color: color-mix(in oklab, var(--accent) 28%, color-mix(in oklab,
+            var(--masthead-display-ink) 78%, transparent));
     }
 }
 
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__column[data-ink-polarity="light"] .home-masthead__dek::before {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__column:is([data-ink-polarity="light"], [data-ink-polarity="dark"]) .home-masthead__dek::before {
         content: "";
         position: absolute;
         inset-block-start: 0;
         inset-inline: 0;
         height: 1px;
-        background: linear-gradient(
-            90deg,
-            color-mix(in oklab, var(--accent) 48%, var(--foreground)) 0%,
-            color-mix(in oklab, var(--foreground) 22%, transparent) 38%,
-            color-mix(in oklab, var(--foreground) 8%, transparent) 72%,
-            transparent 100%
-        );
         pointer-events: none;
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__column[data-ink-polarity="light"] .home-masthead__dek::before {
+        background: var(--masthead-dek-rule-light);
     }
 
     :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead:is([data-mode="side"], [data-mode="narrow"][data-collapsed="false"]) .home-masthead__column[data-ink-polarity="dark"] .home-masthead__dek::before {
-        content: "";
-        position: absolute;
-        inset-block-start: 0;
-        inset-inline: 0;
-        height: 1px;
-        background: linear-gradient(
-            90deg,
-            color-mix(in oklab, var(--accent) 42%, #f7f5ef) 0%,
-            rgb(240 237 230 / 0.18) 32%,
-            rgb(240 237 230 / 0.08) 68%,
-            transparent 100%
-        );
-        pointer-events: none;
+        background: var(--masthead-dek-rule-dark);
     }
 
-    /* Warm ivory vertical gradient on `clean` dark-polarity backdrops (zero shadow conflict). */
     :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead[data-mode="side"][data-backdrop-tone="clean"] .home-masthead__column[data-ink-polarity="dark"] .home-masthead__day {
         padding-block-end: 0.12em;
         margin-block-end: -0.12em;
@@ -202,9 +229,7 @@
     }
 }
 
-/* Column shell: wide mode stays completely frameless (no card box, no blur,
-   no drop shadow) under soft / regular / clear so typography floats directly
-   over the wallpaper while Search & Dock remain the tactile glass instruments. */
+/* Column shell & adaptive zero-blur cushion */
 .home-masthead__column {
     position: fixed;
     z-index: var(--elevation-canvas);
@@ -227,21 +252,24 @@
     min-width: var(--layout-masthead-compact-min);
 }
 
-/* Zero-blur, content-hugging ambient cushion: active ONLY on `textured` and
-   `contrast` image wallpapers (`clean` and canvas modes emit no cushion at all).
-   Full column uses a single pure tonal fill shaped by orthogonal separable
-   S-curve horizontal × top/bottom vertical masks (`mask-composite: intersect`),
-   so peak opacity never compounds and all four corners dissolve organically.
-   Outer edge expands by `--masthead-edge-gap` to join flush with the viewport
-   margin even when the frontispiece column insets inward. */
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] .home-masthead__column {
+.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] :is(.home-masthead__column, .home-masthead__stamp) {
     --cushion-peak: var(--masthead-cushion-textured-peak);
     --cushion-compact-scale: var(--masthead-cushion-textured-compact-scale);
+    text-shadow: var(--masthead-textured-text-shadow);
 }
 
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] .home-masthead__column {
+.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] :is(.home-masthead__column, .home-masthead__stamp) {
     --cushion-peak: var(--masthead-cushion-contrast-peak);
     --cushion-compact-scale: var(--masthead-cushion-contrast-compact-scale);
+    text-shadow: var(--masthead-contrast-text-shadow);
+}
+
+.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] .home-masthead__day {
+    text-shadow: var(--masthead-textured-day-text-shadow);
+}
+
+.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] .home-masthead__day {
+    text-shadow: var(--masthead-contrast-day-text-shadow);
 }
 
 .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__column::before {
@@ -269,10 +297,8 @@
     );
     content: "";
     position: absolute;
-    inset-block-start: -32px;
-    inset-block-end: -88px;
-    inset-inline-start: calc(-1 * var(--masthead-edge-gap, 32px));
-    inset-inline-end: -104px;
+    inset-block: -32px -88px;
+    inset-inline: calc(-1 * var(--masthead-edge-gap, 32px)) -104px;
     z-index: -1;
     pointer-events: none;
     background-color: color-mix(
@@ -288,8 +314,7 @@
 
 .home-masthead[data-mode="side"][data-side="right"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__column::before {
     --cushion-dir: to left;
-    inset-inline-start: -104px;
-    inset-inline-end: calc(-1 * var(--masthead-edge-gap, 32px));
+    inset-inline: -104px calc(-1 * var(--masthead-edge-gap, 32px));
 }
 
 @supports not ((mask-composite: intersect) or (-webkit-mask-composite:
@@ -299,11 +324,16 @@
         background-color: transparent;
         background-image: radial-gradient(
             ellipse 66% 50% at var(--cushion-fallback-x) 50%,
-            color-mix(in oklab, var(--masthead-cushion-base) var(--cushion-peak), transparent) 0%,
-            color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-peak) * 0.82), transparent) 30%,
-            color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-peak) * 0.56), transparent) 52%,
-            color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-peak) * 0.28), transparent) 72%,
-            color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-peak) * 0.08), transparent) 88%,
+            color-mix(in oklab, var(--masthead-cushion-base)
+            var(--cushion-peak), transparent) 0%,
+            color-mix(in oklab, var(--masthead-cushion-base)
+            calc(var(--cushion-peak) * 0.82), transparent) 30%,
+            color-mix(in oklab, var(--masthead-cushion-base)
+            calc(var(--cushion-peak) * 0.56), transparent) 52%,
+            color-mix(in oklab, var(--masthead-cushion-base)
+            calc(var(--cushion-peak) * 0.28), transparent) 72%,
+            color-mix(in oklab, var(--masthead-cushion-base)
+            calc(var(--cushion-peak) * 0.08), transparent) 88%,
             transparent 100%
         );
         -webkit-mask-image: none;
@@ -315,57 +345,40 @@
     }
 }
 
-/* Compact date-only mode (`textured` / `contrast` only): pure bell-curve corner
-   aura (no flat top, gentler peak, wide feathering) so large sculptural
-   numerals float organically with zero oval silhouette. */
 .home-masthead[data-mode="side"][data-compact="true"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__column::before {
     --cushion-x: 35%;
     --cushion-compact-peak: calc(
         var(--cushion-peak) * var(--cushion-compact-scale)
     );
-    inset-block-start: -44px;
-    inset-block-end: -76px;
-    inset-inline-start: calc(-1 * var(--masthead-edge-gap, 32px));
-    inset-inline-end: -168px;
+    inset-block: -44px -76px;
+    inset-inline: calc(-1 * var(--masthead-edge-gap, 32px)) -168px;
     background-color: transparent;
     -webkit-mask-image: none;
     mask-image: none;
     background-image: radial-gradient(
         ellipse 64% 48% at var(--cushion-x) 48%,
-        color-mix(in oklab, var(--masthead-cushion-base) var(--cushion-compact-peak), transparent) 0%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.82), transparent) 18%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.56), transparent) 38%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.30), transparent) 58%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.11), transparent) 78%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.03), transparent) 92%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        var(--cushion-compact-peak), transparent) 0%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.82), transparent) 18%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.56), transparent) 38%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.30), transparent) 58%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.11), transparent) 78%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.03), transparent) 92%,
         transparent 100%
     );
 }
 
 .home-masthead[data-mode="side"][data-side="right"][data-compact="true"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__column::before {
     --cushion-x: 65%;
-    inset-inline-start: -168px;
-    inset-inline-end: calc(-1 * var(--masthead-edge-gap, 32px));
+    inset-inline: -168px calc(-1 * var(--masthead-edge-gap, 32px));
 }
 
-/* Tier-specific optical text soft shadows (`clean` has zero text shadow). */
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] .home-masthead__column {
-    text-shadow: var(--masthead-textured-text-shadow);
-}
-
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] .home-masthead__day {
-    text-shadow: var(--masthead-textured-day-text-shadow);
-}
-
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] .home-masthead__column {
-    text-shadow: var(--masthead-contrast-text-shadow);
-}
-
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] .home-masthead__day {
-    text-shadow: var(--masthead-contrast-day-text-shadow);
-}
-
-:where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) :is([data-slot="button"].home-masthead__side-collapse, .home-masthead__stamp-toggle) svg {
+:where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) :is([data-slot="button"].home-masthead__side-collapse svg, .home-masthead__stamp-toggle svg, .home-masthead__stamp-chevron) {
     filter: var(--masthead-icon-shadow);
 }
 
@@ -377,15 +390,11 @@
     box-shadow: 0 1px 4px rgb(0 0 0 / 0.44);
 }
 
-/* Scroll region: fits content height up to max-height; fades softly at bottom
-   only when overflowing. Balanced negative-margin buffer keeps body text
-   aligned with the column origin while preventing clip of single-row hover
-   pills, focus outlines, coarse touch targets and tall serif ink. */
+/* Scroll region */
 .home-masthead__scroll {
     flex: 0 1 auto;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden auto;
     scrollbar-width: none;
 }
 
@@ -398,9 +407,6 @@
     margin: -10px calc(-1 * var(--space-4));
 }
 
-/* Pure date/time compact mode never needs internal scrolling: keep overflow
-   visible and suppress the scroll-fade mask so tall serif numerals (7.25rem /
-   8rem) never trigger phantom scroll or get faded along their baseline. */
 .home-masthead[data-mode="side"][data-compact="true"] .home-masthead__scroll {
     overflow: visible;
     -webkit-mask-image: none;
@@ -408,23 +414,17 @@
 }
 
 .home-masthead__scroll[data-overflow-bottom="true"] {
-    -webkit-mask-image: linear-gradient(
+    --masthead-scroll-mask: linear-gradient(
         to bottom,
         var(--foreground) calc(100% - var(--space-5)),
-        color-mix(in srgb, var(--foreground) 65%, transparent)
-        calc(100% - var(--space-2)),
+        color-mix(in srgb, var(--foreground) 65%, transparent) calc(100% - var(--space-2)),
         transparent 100%
     );
-    mask-image: linear-gradient(
-        to bottom,
-        var(--foreground) calc(100% - var(--space-5)),
-        color-mix(in srgb, var(--foreground) 65%, transparent)
-        calc(100% - var(--space-2)),
-        transparent 100%
-    );
+    -webkit-mask-image: var(--masthead-scroll-mask);
+    mask-image: var(--masthead-scroll-mask);
 }
 
-/* 1. Masthead date / time header & wide-mode collapse button */
+/* 1. Date / time header & wide-mode collapse button */
 .home-masthead__header {
     margin: 0;
     display: flex;
@@ -458,8 +458,6 @@
 }
 
 .home-masthead__weekday {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-body-weight);
     color: var(--muted);
     letter-spacing: 0.16em;
@@ -473,8 +471,6 @@
 }
 
 .home-masthead__time {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     font-variant-numeric: tabular-nums;
     color: color-mix(in oklab, var(--foreground) 78%, transparent);
@@ -490,74 +486,32 @@
     color: var(--foreground);
 }
 
-/* Wide-mode collapse icon button: sits optically beside the weekday line;
-   invisible on fine hover pointers until the masthead is hovered or focused. */
-[data-slot="button"].home-masthead__side-collapse {
+[data-slot="button"].home-masthead__side-collapse,
+.home-masthead__stamp-toggle {
     flex-shrink: 0;
     width: var(--control-compact-height);
     height: var(--control-compact-height);
-    min-width: var(--control-compact-height);
-    min-height: var(--control-compact-height);
     margin-block-start: var(--space-2);
-    padding: 0;
-    border: 0;
     border-radius: var(--shape-button-radius);
-    background: transparent;
     color: var(--muted);
-    opacity: 0.72;
     transition: opacity var(--motion-fast) var(--ease-standard),
         background-color var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
+}
+
+[data-slot="button"].home-masthead__side-collapse {
+    min-width: var(--control-compact-height);
+    min-height: var(--control-compact-height);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    opacity: 0.72;
 }
 
 .home-masthead__dek [data-slot="button"].home-masthead__side-collapse {
     margin-block-start: 0;
 }
 
-@media (hover: hover) and (pointer: fine) {
-    /* On fine hover pointers, remove the invisible collapse trigger from flex
-       flow in compact date-only mode so the resting layout stays pure. */
-    .home-masthead[data-mode="side"][data-compact="true"] .home-masthead__header {
-        position: relative;
-    }
-
-    .home-masthead[data-mode="side"][data-compact="true"] [data-slot="button"].home-masthead__side-collapse {
-        position: absolute;
-        inset-block-start: var(--space-2);
-        inset-inline-end: -10px;
-        margin-block-start: 0;
-    }
-
-    [data-slot="button"].home-masthead__side-collapse {
-        opacity: 0;
-    }
-
-    .home-masthead__column:hover [data-slot="button"].home-masthead__side-collapse,
-    .home-masthead__column:has(:focus-visible) [data-slot="button"].home-masthead__side-collapse,
-    [data-slot="button"].home-masthead__side-collapse:focus-visible {
-        opacity: 0.85;
-    }
-
-    [data-slot="button"].home-masthead__side-collapse:hover,
-    [data-slot="button"].home-masthead__side-collapse:focus-visible {
-        opacity: 1;
-        background-color: var(--surface-hover);
-        color: var(--foreground);
-    }
-
-    :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) [data-slot="button"].home-masthead__side-collapse:hover,
-    :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) [data-slot="button"].home-masthead__side-collapse:focus-visible {
-        background-color: var(--masthead-collapse-hover);
-    }
-}
-
-[data-slot="button"].home-masthead__side-collapse:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Collapsed wide-mode header button: keeps the full editorial date block at
-   its original scale & anchor, only lighting up the expand chevron on hover. */
 .home-masthead__stamp-header {
     display: flex;
     align-items: flex-start;
@@ -580,45 +534,14 @@
 }
 
 .home-masthead__stamp-toggle {
-    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: var(--control-compact-height);
-    height: var(--control-compact-height);
-    margin-block-start: var(--space-2);
-    border-radius: var(--shape-button-radius);
-    color: var(--muted);
     opacity: 0.42;
-    transition: opacity var(--motion-fast) var(--ease-standard),
-        background-color var(--motion-fast) var(--ease-standard),
-        color var(--motion-fast) var(--ease-standard);
 }
 
 .home-masthead__stamp-toggle svg {
     transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-@media (hover: hover) and (pointer: fine) {
-    .home-masthead__stamp-toggle {
-        opacity: 0;
-    }
-}
-
-@media (hover: hover) {
-    .home-masthead__stamp-header:hover .home-masthead__stamp-toggle {
-        opacity: 1;
-        background-color: var(--surface-hover);
-        color: var(--foreground);
-    }
-
-    .home-masthead__stamp-header:hover .home-masthead__stamp-toggle svg {
-        transform: translateY(1px);
-    }
-
-    :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp-header:hover .home-masthead__stamp-toggle {
-        background-color: var(--masthead-collapse-hover);
-    }
 }
 
 .home-masthead__stamp-header:focus-visible .home-masthead__stamp-toggle {
@@ -634,7 +557,8 @@
 :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp-header:focus-visible .home-masthead__stamp-toggle {
     background-color: var(--masthead-collapse-hover);
 }
-/* Fallback collapsed stamp when both date and time are hidden ("今日"). */
+
+/* Fallback collapsed stamp ("今日") */
 .home-masthead__stamp {
     position: fixed;
     z-index: var(--elevation-canvas);
@@ -660,17 +584,6 @@
         color var(--motion-fast) var(--ease-standard);
 }
 
-@media (hover: hover) {
-    .home-masthead__stamp:hover {
-        background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
-    }
-
-    [data-theme="dark"]:not([data-wallpaper-image="true"]) .home-masthead__stamp:hover,
-    .home-masthead__stamp[data-ink-polarity="dark"]:hover {
-        background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
-    }
-}
-
 .home-masthead__stamp:focus-visible {
     background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
     outline: 2px solid var(--ring);
@@ -682,19 +595,6 @@
     background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
 
-/* Textured / contrast image wallpaper: zero-blur bell-curve aura + optical text shadow. */
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="textured"] .home-masthead__stamp {
-    --cushion-peak: var(--masthead-cushion-textured-peak);
-    --cushion-compact-scale: var(--masthead-cushion-textured-compact-scale);
-    text-shadow: var(--masthead-textured-text-shadow);
-}
-
-.home-masthead[data-mode="side"][data-wallpaper-image="true"][data-backdrop-tone="contrast"] .home-masthead__stamp {
-    --cushion-peak: var(--masthead-cushion-contrast-peak);
-    --cushion-compact-scale: var(--masthead-cushion-contrast-compact-scale);
-    text-shadow: var(--masthead-contrast-text-shadow);
-}
-
 :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp::before {
     --cushion-x: 35%;
     --cushion-compact-peak: calc(
@@ -702,87 +602,40 @@
     );
     content: "";
     position: absolute;
-    inset-block-start: -16px;
-    inset-block-end: -20px;
-    inset-inline-start: -24px;
-    inset-inline-end: -32px;
+    inset-block: -16px -20px;
+    inset-inline: -24px -32px;
     z-index: -1;
     pointer-events: none;
     background-image: radial-gradient(
         ellipse 66% 52% at var(--cushion-x) 50%,
-        color-mix(in oklab, var(--masthead-cushion-base) var(--cushion-compact-peak), transparent) 0%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.80), transparent) 22%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.50), transparent) 46%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.22), transparent) 70%,
-        color-mix(in oklab, var(--masthead-cushion-base) calc(var(--cushion-compact-peak) * 0.05), transparent) 88%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        var(--cushion-compact-peak), transparent) 0%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.80), transparent) 22%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.50), transparent) 46%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.22), transparent) 70%,
+        color-mix(in oklab, var(--masthead-cushion-base)
+        calc(var(--cushion-compact-peak) * 0.05), transparent) 88%,
         transparent 100%
     );
 }
 
 :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-side="right"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp::before {
     --cushion-x: 65%;
-    inset-inline-start: -32px;
-    inset-inline-end: -24px;
+    inset-inline: -32px -24px;
 }
 
-:where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp-chevron {
-    filter: var(--masthead-icon-shadow);
-}
-
-/* Solid accessibility fallbacks for the collapsed wide mini folio. */
-[data-glass="off"] .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp,
-[data-contrast="more"] .home-masthead__stamp {
-    margin: 0;
-    padding: 8px 12px;
-    border-radius: var(--control-radius);
-    background-color: var(--surface-solid);
-    box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
-    text-shadow: none;
-}
-
-[data-contrast="more"] .home-masthead__stamp {
-    box-shadow: var(--shadow-frame);
-}
-
-[data-glass="off"] .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp::before,
-[data-contrast="more"] .home-masthead__stamp::before {
-    display: none;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
-        margin: 0;
-        padding: 8px 12px;
-        border-radius: var(--control-radius);
-        background-color: var(--surface-solid);
-        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
-        text-shadow: none;
-    }
-
-    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp::before {
-        display: none;
-    }
-}
-
-@media (forced-colors: active) {
-    .home-masthead__stamp,
-    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
-        margin: 0;
-        padding: 8px 12px;
-        border-radius: var(--control-radius);
-        background-color: Canvas;
-        box-shadow: none;
-        border: 1px solid CanvasText;
-        text-shadow: none;
-    }
-
-    .home-masthead__stamp::before {
-        display: none;
-    }
+.home-masthead__stamp-primary,
+.home-masthead__stamp-sep,
+.home-masthead__stamp-tasks,
+.home-masthead__stamp-notes,
+.home-masthead__stamp-chevron {
+    flex-shrink: 0;
 }
 
 .home-masthead__stamp-primary {
-    flex-shrink: 0;
     font-variant-numeric: tabular-nums;
     color: var(--masthead-display-ink);
 }
@@ -804,28 +657,26 @@
 }
 
 .home-masthead__stamp-sep {
-    flex-shrink: 0;
     color: var(--muted);
     opacity: 0.45;
 }
 
-.home-masthead__stamp-tasks {
-    flex-shrink: 0;
-    color: var(--accent);
+.home-masthead__stamp-tasks,
+.home-masthead__stamp-notes {
     font-size: var(--font-metadata-size);
-    font-weight: var(--font-label-weight);
     font-variant-numeric: tabular-nums;
+}
+
+.home-masthead__stamp-tasks {
+    color: var(--accent);
+    font-weight: var(--font-label-weight);
 }
 
 .home-masthead__stamp-notes {
-    flex-shrink: 0;
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    font-variant-numeric: tabular-nums;
 }
 
 .home-masthead__stamp-chevron {
-    flex-shrink: 0;
     margin-inline-start: 2px;
     color: var(--muted);
     opacity: 0.36;
@@ -834,31 +685,10 @@
         color var(--motion-fast) var(--ease-standard);
 }
 
-@media (hover: hover) and (pointer: fine) {
-    .home-masthead__stamp-chevron {
-        opacity: 0;
-    }
-}
-
 .home-masthead__stamp:is(:hover, :focus-visible) .home-masthead__stamp-chevron {
     opacity: 0.9;
     color: var(--foreground);
     transform: translateY(1px);
-}
-
-/* Entrance transitions on user-triggered wide collapse / expand only. */
-@media (prefers-reduced-motion: no-preference) {
-    .home-masthead[data-mode="side"] .home-masthead__column[data-animate="true"] {
-        animation: masthead-folio-enter var(--motion-base) var(--ease-out-expo) backwards;
-    }
-
-    .home-masthead[data-mode="side"] .home-masthead__column[data-animate="body"] :is(.home-masthead__dek, .home-masthead__section, .home-masthead__footer) {
-        animation: masthead-folio-enter var(--motion-base) var(--ease-out-expo) backwards;
-    }
-
-    .home-masthead__stamp[data-animate="true"] {
-        animation: masthead-stamp-enter var(--motion-fast) var(--ease-out-expo) backwards;
-    }
 }
 
 @keyframes masthead-folio-enter {
@@ -875,7 +705,7 @@
     }
 }
 
-/* 2. Rule + dek: continue (or “今日”) on the left, today's counts on the right */
+/* 2. Rule + dek */
 .home-masthead__dek {
     margin-block-start: var(--space-4);
     border-block-start: 2px solid var(--foreground);
@@ -896,8 +726,6 @@
     justify-content: space-between;
     gap: var(--space-2);
     padding-block-start: var(--space-3);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .home-masthead__dek:first-child .home-masthead__dek-row {
@@ -924,37 +752,17 @@
 }
 
 :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item) {
-    position: relative;
-    --touch-target-size: var(--space-6);
-    display: inline-flex;
     align-items: baseline;
     gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
     color: var(--muted);
     font: inherit;
     text-decoration: none;
-    cursor: pointer;
 }
 
 .home-masthead__continue-item::after {
     inset-inline: min(0px, calc((100% - var(--touch-target-size)) / 2));
-}
-
-@media (hover: hover) {
-    :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item):hover {
-        color: var(--foreground);
-    }
-}
-
-:is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item):focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
 }
 
 .home-masthead__continue-verb {
@@ -963,14 +771,11 @@
 
 .home-masthead__continue-title {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     color: var(--foreground);
     font-weight: var(--font-label-weight);
 }
 
-/* 3. Section headings (待办 / 固定笔记) */
+/* 3. Section headings */
 .home-masthead__section {
     margin-block-start: var(--space-6);
 }
@@ -979,8 +784,6 @@
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-title-weight);
     letter-spacing: 0.16em;
     color: var(--accent);
@@ -1001,11 +804,15 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 4. Tasks list (L1 open tasks, L3 de-noised source & recessed completed rows) */
-.home-masthead__tasks {
-    margin: var(--space-2) 0 0;
+/* 4. Tasks list */
+.home-masthead__tasks,
+.home-masthead__entries {
     padding: 0;
     list-style: none;
+}
+
+.home-masthead__tasks {
+    margin: var(--space-2) 0 0;
 }
 
 .home-masthead__task {
@@ -1027,9 +834,6 @@
 .home-masthead__task-text {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .home-masthead__task[data-checked="true"] .home-masthead__task-text {
@@ -1050,11 +854,6 @@
 .home-masthead__task-source {
     flex-shrink: 0;
     max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-body-weight);
     color: var(--muted);
     opacity: var(--masthead-task-source-opacity);
@@ -1112,8 +911,6 @@
     align-items: center;
     gap: var(--space-2);
     margin-block-start: var(--space-1);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     color: var(--danger);
 }
 
@@ -1121,15 +918,11 @@
     height: auto;
     min-height: 0;
     padding: 0;
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 /* 5. Pinned note entries */
 .home-masthead__entries {
     margin: var(--space-1) 0 0;
-    padding: 0;
-    list-style: none;
 }
 
 .home-masthead__entry-item + .home-masthead__entry-item {
@@ -1159,13 +952,6 @@
     transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.home-masthead__entry:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Inset 2px rounded accent bar + airy single-row translucent hover pill on
-   keyboard focus or fine hover pointer (touch taps never leave sticky hover). */
 .home-masthead__entry:focus-within {
     background-color: var(--surface-hover);
 }
@@ -1184,7 +970,6 @@
     background: var(--accent);
 }
 
-/* L4 restrained editorial ordinal: slender 400 serif + desaturated mix aligned optically with title baseline. */
 .home-masthead__entry-no {
     padding-block-start: var(--space-1);
     font-family: var(--font-serif);
@@ -1236,7 +1021,6 @@
     color: var(--accent);
 }
 
-/* ⋯ floats at the title's end so it never adds height to the title line. */
 .home-masthead__entry-actions {
     position: absolute;
     inset-inline-end: 0;
@@ -1253,7 +1037,306 @@
     opacity: 1;
 }
 
+.home-masthead__entry-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-compact-height);
+    height: var(--control-compact-height);
+    padding: 0;
+    border: 0;
+    border-radius: var(--control-radius);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.home-masthead__entry-summary {
+    margin: 5px 0 0;
+    font-size: var(--font-body-size);
+    line-height: 1.56;
+    color: color-mix(
+        in oklab,
+        var(--foreground) var(--masthead-summary-mix),
+        transparent
+    );
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.home-masthead__entry-summary code {
+    font-family: var(--font-mono);
+    font-size: var(--font-code-size);
+    line-height: var(--font-code-line-height);
+    color: var(--foreground);
+}
+
+.home-masthead__entry[data-kind="code"] .home-masthead__entry-summary {
+    display: block;
+}
+
+.home-masthead__entry-meta {
+    margin-block-start: 6px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--muted);
+}
+
+[data-slot="button"].home-masthead__copy-btn {
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--accent);
+    font-weight: var(--font-title-weight);
+}
+
+.home-masthead__copy-btn::after,
+.home-masthead__all-notes::after {
+    inset-block: calc((100% - var(--touch-target-size)) / 2);
+    inset-inline: min(0px, calc((100% - var(--touch-target-size)) / 2));
+}
+
+.home-masthead__all-notes::after {
+    min-height: var(--touch-target-size);
+}
+
+/* 6. Footer */
+.home-masthead__footer {
+    flex-shrink: 0;
+    margin-block-start: var(--space-3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+}
+
+[data-slot="button"].home-masthead__all-notes {
+    align-items: center;
+    color: var(--accent);
+    font: inherit;
+    font-weight: var(--font-title-weight);
+}
+
+/* 7. Narrow mode */
+.home-masthead[data-mode="narrow"] {
+    --font-masthead-day-size: 5.5rem;
+    --font-masthead-day-line-height: 4.5rem;
+    --masthead-divider: var(--border);
+}
+
+.home-masthead[data-mode="narrow"][data-collapsed="true"][data-wallpaper-image="true"] :is(.home-masthead__header, .home-masthead__dek) {
+    -webkit-text-stroke: var(--masthead-text-stroke);
+    paint-order: stroke fill;
+    text-shadow: var(--masthead-text-halo);
+}
+
+.home-masthead__sheet {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.home-masthead__sheet[data-open="true"] {
+    max-width: calc(var(--layout-masthead-panel-max) + 2 * var(--space-6));
+    right: calc(var(--space-page-inline) + var(--dock-inset-right, 0px));
+    margin-inline: auto;
+    padding: var(--space-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sheet);
+    background-color: var(--material-thick);
+    background-image: var(--material-thick-sheen);
+    -webkit-backdrop-filter: var(--material-thick-filter);
+    backdrop-filter: var(--material-thick-filter);
+    box-shadow: var(--shadow-elevation-floating);
+}
+
+.home-masthead__sheet[data-open="true"] .home-masthead__scroll {
+    padding: var(--space-1) var(--space-3);
+    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-3));
+}
+
+.home-masthead__sheet[data-open="false"] {
+    --peek-fade-tail: var(--space-4);
+    --masthead-peek-mask: linear-gradient(
+        to bottom,
+        var(--foreground) 0 calc(100% - var(--peek-fade-tail)),
+        transparent 100%
+    );
+    padding-inline: max(
+        0px,
+        calc((100% - var(--layout-masthead-panel-max)) / 2)
+    );
+    pointer-events: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    -webkit-mask-image: var(--masthead-peek-mask);
+    mask-image: var(--masthead-peek-mask);
+}
+
+.home-masthead[data-peek-hidden="true"] .home-masthead__sheet[data-open="false"],
+.home-masthead__sheet[data-open="false"] .home-masthead__content > :not(:first-child) {
+    opacity: 0;
+}
+
+.home-masthead__sheet[data-open="false"] .home-masthead__scroll {
+    flex: 1 1 auto;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+.home-masthead__sheet[data-open="false"] .home-masthead__dek {
+    border-block-start-color: transparent;
+}
+
+.home-masthead__sheet-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block-start: var(--space-4);
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+}
+
+.home-masthead__sheet[data-open="false"] .home-masthead__sheet-bar {
+    height: 0;
+    padding-block-start: 0;
+    overflow: hidden;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+[data-slot="button"].home-masthead__peek {
+    position: fixed;
+    z-index: var(--elevation-canvas);
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    cursor: pointer;
+}
+
+.home-masthead__time-sep {
+    margin-inline: var(--space-1);
+    color: var(--muted);
+}
+
+.home-masthead__peek-tasks {
+    color: var(--accent);
+}
+
+.hero .search-form-wrap {
+    transition: transform var(--motion-panel) var(--ease-out-expo);
+}
+
+.hero[data-masthead-sheet="open"] .search-form-wrap {
+    transform: translateY(var(--masthead-dock-shift));
+}
+
+[data-slot="button"].home-masthead__collapse {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control-compact-height);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--shape-button-radius);
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-weight: var(--font-label-weight);
+    cursor: pointer;
+}
+
+/* Hover & fine-pointer interactions */
+@media (hover: hover) {
+    .home-masthead__stamp-header:hover .home-masthead__stamp-toggle {
+        opacity: 1;
+        background-color: var(--surface-hover);
+        color: var(--foreground);
+    }
+
+    .home-masthead__stamp-header:hover .home-masthead__stamp-toggle svg {
+        transform: translateY(1px);
+    }
+
+    :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__stamp-header:hover .home-masthead__stamp-toggle {
+        background-color: var(--masthead-collapse-hover);
+    }
+
+    .home-masthead__stamp:hover {
+        background-color: color-mix(in oklab, var(--foreground) 6%,
+            transparent);
+    }
+
+    [data-theme="dark"]:not([data-wallpaper-image="true"]) .home-masthead__stamp:hover,
+    .home-masthead__stamp[data-ink-polarity="dark"]:hover {
+        background-color: color-mix(in oklab, var(--foreground) 10%,
+            transparent);
+    }
+
+    :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item):hover,
+    [data-slot="button"].home-masthead__collapse:hover {
+        color: var(--foreground);
+    }
+
+    .home-masthead__entry-menu-btn:hover {
+        background: var(--surface-soft);
+        color: var(--foreground);
+    }
+
+    [data-slot="button"].home-masthead__copy-btn:hover,
+    [data-slot="button"].home-masthead__all-notes:hover {
+        text-decoration: underline;
+    }
+}
+
 @media (hover: hover) and (pointer: fine) {
+    .home-masthead[data-mode="side"][data-compact="true"] .home-masthead__header {
+        position: relative;
+    }
+
+    .home-masthead[data-mode="side"][data-compact="true"] [data-slot="button"].home-masthead__side-collapse {
+        position: absolute;
+        inset-block-start: var(--space-2);
+        inset-inline-end: -10px;
+        margin-block-start: 0;
+    }
+
+    [data-slot="button"].home-masthead__side-collapse,
+    .home-masthead__stamp-toggle,
+    .home-masthead__stamp-chevron {
+        opacity: 0;
+    }
+
+    .home-masthead__column:hover [data-slot="button"].home-masthead__side-collapse,
+    .home-masthead__column:has(:focus-visible) [data-slot="button"].home-masthead__side-collapse,
+    [data-slot="button"].home-masthead__side-collapse:focus-visible {
+        opacity: 0.85;
+    }
+
+    [data-slot="button"].home-masthead__side-collapse:hover,
+    [data-slot="button"].home-masthead__side-collapse:focus-visible {
+        opacity: 1;
+        background-color: var(--surface-hover);
+        color: var(--foreground);
+    }
+
+    :where(:root:not([data-glass="off"]):not([data-contrast="more"])) .home-masthead[data-mode="side"][data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) [data-slot="button"].home-masthead__side-collapse:is(:hover, :focus-visible) {
+        background-color: var(--masthead-collapse-hover);
+    }
+
     .home-masthead__entry-item:has(.home-masthead__entry:hover),
     .home-masthead__entry-item:has(.home-masthead__entry:hover) + .home-masthead__entry-item {
         border-block-start-color: transparent;
@@ -1297,163 +1380,28 @@
     }
 }
 
-@media (forced-colors: active) {
-    .home-masthead__entry:is(:hover, :focus-within)::before {
-        background: Highlight;
-    }
-}
-
-.home-masthead__entry-menu-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-compact-height);
-    height: var(--control-compact-height);
-    padding: 0;
-    border: 0;
+/* Solid accessibility fallbacks */
+[data-glass="off"] .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp,
+[data-contrast="more"] .home-masthead__stamp {
+    margin: 0;
+    padding: 8px 12px;
     border-radius: var(--control-radius);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
+    background-color: var(--surface-solid);
+    box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
+    text-shadow: none;
 }
 
-@media (hover: hover) {
-    .home-masthead__entry-menu-btn:hover {
-        background: var(--surface-soft);
-        color: var(--foreground);
-    }
+[data-contrast="more"] .home-masthead__stamp {
+    box-shadow: var(--shadow-frame);
 }
 
-.home-masthead__entry-menu-btn:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+[data-glass="off"] .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp::before,
+[data-contrast="more"] .home-masthead__stamp::before,
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column::before {
+    display: none;
 }
 
-/* L2 companion body summary: clearly recessed below L1 titles across all tiers. */
-.home-masthead__entry-summary {
-    margin: 5px 0 0;
-    font-size: var(--font-body-size);
-    line-height: 1.56;
-    color: color-mix(
-        in oklab,
-        var(--foreground) var(--masthead-summary-mix),
-        transparent
-    );
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-.home-masthead__entry-summary code {
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
-    color: var(--foreground);
-}
-
-/* A command reads as one line; the full block is one click away via 复制命令.
-   Inline code inside prose wraps with the text. */
-.home-masthead__entry[data-kind="code"] .home-masthead__entry-summary {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.home-masthead__entry-meta {
-    margin-block-start: 6px;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    color: var(--muted);
-}
-
-[data-slot="button"].home-masthead__copy-btn {
-    position: relative;
-    --touch-target-size: var(--space-6);
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--accent);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-weight: var(--font-title-weight);
-    cursor: pointer;
-}
-
-.home-masthead__copy-btn::after {
-    inset-block: calc((100% - var(--touch-target-size)) / 2);
-    inset-inline: min(0px, calc((100% - var(--touch-target-size)) / 2));
-}
-
-@media (hover: hover) {
-    [data-slot="button"].home-masthead__copy-btn:hover {
-        text-decoration: underline;
-    }
-}
-
-[data-slot="button"].home-masthead__copy-btn:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* 6. Footer */
-.home-masthead__footer {
-    flex-shrink: 0;
-    margin-block-start: var(--space-3);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-}
-
-[data-slot="button"].home-masthead__all-notes {
-    position: relative;
-    --touch-target-size: var(--space-6);
-    display: inline-flex;
-    align-items: center;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--accent);
-    font: inherit;
-    font-weight: var(--font-title-weight);
-    cursor: pointer;
-}
-
-.home-masthead__all-notes::after {
-    min-height: var(--touch-target-size);
-    inset-block: calc((100% - var(--touch-target-size)) / 2);
-    inset-inline: min(0px, calc((100% - var(--touch-target-size)) / 2));
-}
-
-@media (hover: hover) {
-    [data-slot="button"].home-masthead__all-notes:hover {
-        text-decoration: underline;
-    }
-}
-
-[data-slot="button"].home-masthead__all-notes:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Opaque accessibility fallback for wide mode over image wallpapers: ONLY when
-   glass is explicitly off, high contrast is active, reduced transparency is
-   requested, or forced colors are active. */
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column {
     --font-masthead-day-size: 5.5rem;
     --font-masthead-day-line-height: 4.5rem;
     border-radius: var(--shape-plate-radius);
@@ -1466,41 +1414,68 @@
     box-shadow: var(--shadow-frame);
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column::before,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column::before {
-    display: none;
-}
-
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__day,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__day {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__day {
     text-shadow: none;
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__scroll,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__scroll {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__scroll {
     padding: var(--space-5) var(--space-5) var(--space-1);
     margin: 0;
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column:not(:has(.home-masthead__footer)) .home-masthead__scroll,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column:not(:has(.home-masthead__footer)) .home-masthead__scroll {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column:not(:has(.home-masthead__footer)) .home-masthead__scroll {
     padding: var(--space-5) var(--space-5) 18px;
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"][data-compact="true"] .home-masthead__scroll,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"][data-compact="true"] .home-masthead__scroll {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"][data-compact="true"] .home-masthead__scroll {
     padding: var(--space-4) var(--space-5);
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__footer,
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__footer {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__footer {
     margin-block-start: 0;
     padding: var(--space-3) var(--space-5) 18px;
 }
 
-[data-glass="off"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__entry:is(:hover, :focus-within),
-[data-contrast="more"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__entry:is(:hover, :focus-within) {
+:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__entry:is(:hover, :focus-within) {
     background-color: var(--surface-hover);
+}
+
+[data-glass="off"] .home-masthead__sheet[data-open="true"] {
+    background-image: none;
+    box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
+}
+
+[data-contrast="more"] .home-masthead__sheet[data-open="true"] {
+    background-image: none;
+    box-shadow: var(--shadow-l2);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
+    blur(1px))) {
+    .home-masthead__sheet[data-open="true"] {
+        background-image: none;
+        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
+    }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
+        margin: 0;
+        padding: 8px 12px;
+        border-radius: var(--control-radius);
+        background-color: var(--surface-solid);
+        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
+        text-shadow: none;
+    }
+
+    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp::before {
+        display: none;
+    }
+
+    .home-masthead__sheet[data-open="true"] {
+        background-image: none;
+        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
+    }
 }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
@@ -1557,251 +1532,44 @@
         padding: var(--space-3) var(--space-5) 18px;
     }
 
-    .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__entry:is(:hover, :focus-within) {
-        background-color: var(--surface-hover);
-    }
-
+    .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__entry:is(:hover, :focus-within),
     .home-masthead[data-mode="side"][data-wallpaper-image="true"] [data-slot="button"].home-masthead__side-collapse:is(:hover, :focus-visible) {
         background-color: var(--surface-hover);
     }
 }
 
 @media (forced-colors: active) {
-    .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column {
+    .home-masthead__stamp,
+    .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
+        margin: 0;
+        padding: 8px 12px;
+        border-radius: var(--control-radius);
+        background-color: Canvas;
+        box-shadow: none;
+        border: 1px solid CanvasText;
+        text-shadow: none;
+    }
+
+    .home-masthead__stamp::before {
+        display: none;
+    }
+
+    .home-masthead__entry:is(:hover, :focus-within)::before {
+        background: Highlight;
+    }
+
+    .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__column,
+    .home-masthead__sheet[data-open="true"] {
         box-shadow: none;
         outline: 1px solid CanvasText;
     }
-}
 
-/* 7. Narrow mode: collapsed peek sits directly over the wallpaper; expanded
-   sheet renders as a rounded thick-glass floating layer above the docked search box. */
-.home-masthead[data-mode="narrow"] {
-    --font-masthead-day-size: 5.5rem;
-    --font-masthead-day-line-height: 4.5rem;
-    --masthead-divider: var(--border);
-}
-
-.home-masthead[data-mode="narrow"][data-collapsed="true"][data-wallpaper-image="true"] :is(.home-masthead__header, .home-masthead__dek) {
-    -webkit-text-stroke: var(--masthead-text-stroke);
-    paint-order: stroke fill;
-    text-shadow: var(--masthead-text-halo);
-}
-
-.home-masthead__sheet {
-    padding: 0;
-    border-radius: 0;
-    background: transparent;
-}
-
-.home-masthead__sheet[data-open="true"] {
-    max-width: calc(var(--layout-masthead-panel-max) + 2 * var(--space-6));
-    right: calc(var(--space-page-inline) + var(--dock-inset-right, 0px));
-    margin-inline: auto;
-    padding: var(--space-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sheet);
-    background-color: var(--material-thick);
-    background-image: var(--material-thick-sheen);
-    -webkit-backdrop-filter: var(--material-thick-filter);
-    backdrop-filter: var(--material-thick-filter);
-    box-shadow: var(--shadow-elevation-floating);
-}
-
-.home-masthead__sheet[data-open="true"] .home-masthead__scroll {
-    flex: 0 1 auto;
-    padding: var(--space-1) var(--space-3);
-    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-3));
-}
-
-/* Solid fallbacks for the expanded narrow sheet: opaque fill with a crisp 1px border. */
-[data-glass="off"] .home-masthead__sheet[data-open="true"] {
-    background-image: none;
-    box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
-}
-
-@media (prefers-reduced-transparency: reduce) {
     .home-masthead__sheet[data-open="true"] {
         background-image: none;
-        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
     }
 }
 
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
-    blur(1px))) {
-    .home-masthead__sheet[data-open="true"] {
-        background-image: none;
-        box-shadow: 0 0 0 1px var(--border), var(--shadow-l2);
-    }
-}
-
-[data-contrast="more"] .home-masthead__sheet[data-open="true"] {
-    background-image: none;
-    box-shadow: var(--shadow-l2);
-}
-
-@media (forced-colors: active) {
-    .home-masthead__sheet[data-open="true"] {
-        background-image: none;
-        box-shadow: none;
-        outline: 1px solid CanvasText;
-    }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .home-masthead__sheet {
-        transition: transform var(--motion-panel) var(--ease-out-expo),
-            opacity var(--motion-panel) var(--ease-out-expo),
-            background-color var(--motion-base) var(--ease-standard),
-            box-shadow var(--motion-base) var(--ease-standard);
-    }
-
-    .home-masthead__sheet .home-masthead__content > * {
-        transition: opacity var(--motion-panel) var(--ease-out-expo);
-    }
-
-    .home-masthead__sheet-bar {
-        transition: opacity var(--motion-panel) var(--ease-out-expo),
-            visibility var(--motion-panel) var(--ease-out-expo);
-    }
-}
-
-/* Collapsed: only the first block (the date block, or the dek without a date
-   and time) shows; the dek's rule and everything below it are hidden. The
-   peek reaches MASTHEAD_PEEK_HALO_ROOM (--space-6) below the block and fades
-   only within the measured slack (--peek-fade-tail <= --space-4) so tight
-   viewports never fade into the day glyph baseline. */
-.home-masthead__sheet[data-open="false"] {
-    --peek-fade-tail: var(--space-4);
-    padding-inline: max(
-        0px,
-        calc((100% - var(--layout-masthead-panel-max)) / 2)
-    );
-    pointer-events: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow: none;
-    -webkit-mask-image: linear-gradient(
-        to bottom,
-        var(--foreground) 0 calc(100% - var(--peek-fade-tail)),
-        transparent 100%
-    );
-    mask-image: linear-gradient(
-        to bottom,
-        var(--foreground) 0 calc(100% - var(--peek-fade-tail)),
-        transparent 100%
-    );
-}
-
-.home-masthead[data-peek-hidden="true"] .home-masthead__sheet[data-open="false"] {
-    opacity: 0;
-}
-
-.home-masthead__sheet[data-open="false"] .home-masthead__scroll {
-    flex: 1 1 auto;
-    padding: 0;
-    margin: 0;
-    overflow: hidden;
-    -webkit-mask-image: none;
-    mask-image: none;
-}
-
-.home-masthead__sheet[data-open="false"] .home-masthead__content > :not(:first-child) {
-    opacity: 0;
-}
-
-/* Without a date block the dek leads the peek, without its rule. */
-.home-masthead__sheet[data-open="false"] .home-masthead__dek {
-    border-block-start-color: transparent;
-}
-
-.home-masthead__sheet-bar {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding-block-start: var(--space-4);
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-}
-
-.home-masthead__sheet[data-open="false"] .home-masthead__sheet-bar {
-    height: 0;
-    padding-block-start: 0;
-    overflow: hidden;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-}
-
-[data-slot="button"].home-masthead__peek {
-    position: fixed;
-    z-index: var(--elevation-canvas);
-    min-width: 0;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    cursor: pointer;
-}
-
-[data-slot="button"].home-masthead__peek:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-.home-masthead__time-sep {
-    margin-inline: var(--space-1);
-    color: var(--muted);
-}
-
-.home-masthead__peek-tasks {
-    color: var(--accent);
-}
-
-/* While the sheet is open the search box slides down above the bottom edge
-   (ZenLayout's --masthead-dock-shift, re-measured from the box's untranslated
-   anchor whenever the viewport or the anchor changes). Only a transform: the
-   hero keeps its box, so nothing else on the home moves. Focusing the box
-   closes the sheet and it slides back. */
-.hero .search-form-wrap {
-    transition: transform var(--motion-panel) var(--ease-out-expo);
-}
-
-.hero[data-masthead-sheet="open"] .search-form-wrap {
-    transform: translateY(var(--masthead-dock-shift));
-}
-
-[data-slot="button"].home-masthead__collapse {
-    margin-inline-start: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-height: var(--control-compact-height);
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--shape-button-radius);
-    background: var(--surface-soft);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-weight: var(--font-label-weight);
-    cursor: pointer;
-}
-
-@media (hover: hover) {
-    [data-slot="button"].home-masthead__collapse:hover {
-        color: var(--foreground);
-    }
-}
-
-[data-slot="button"].home-masthead__collapse:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Coarse pointer: >=44px hit areas and always-visible controls */
+/* Coarse pointer */
 @media (pointer: coarse) {
     :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item),
     [data-slot="button"].home-masthead__copy-btn,
@@ -1835,8 +1603,6 @@
         opacity: 0.68;
     }
 
-    /* The 44px hit area grows around the 16px box without widening the row's
-       visual rhythm: the box stays on the column edge, the text 12px after it. */
     .home-masthead__task-check-hit {
         min-width: var(--control-touch-target);
         min-height: var(--control-touch-target);
@@ -1853,28 +1619,47 @@
     }
 }
 
-/* Reduced motion: no translation on hover or for the narrow sheet / search dock */
+/* Motion preferences */
+@media (prefers-reduced-motion: no-preference) {
+    .home-masthead[data-mode="side"] .home-masthead__column[data-animate="true"],
+    .home-masthead[data-mode="side"] .home-masthead__column[data-animate="body"] :is(.home-masthead__dek, .home-masthead__section, .home-masthead__footer) {
+        animation: masthead-folio-enter var(--motion-base) var(--ease-out-expo)
+            backwards;
+    }
+
+    .home-masthead__stamp[data-animate="true"] {
+        animation: masthead-stamp-enter var(--motion-fast) var(--ease-out-expo)
+            backwards;
+    }
+
+    .home-masthead__sheet {
+        transition: transform var(--motion-panel) var(--ease-out-expo),
+            opacity var(--motion-panel) var(--ease-out-expo),
+            background-color var(--motion-base) var(--ease-standard),
+            box-shadow var(--motion-base) var(--ease-standard);
+    }
+
+    .home-masthead__sheet .home-masthead__content > * {
+        transition: opacity var(--motion-panel) var(--ease-out-expo);
+    }
+
+    .home-masthead__sheet-bar {
+        transition: opacity var(--motion-panel) var(--ease-out-expo),
+            visibility var(--motion-panel) var(--ease-out-expo);
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .home-masthead__entry-title {
-        transition: none;
-    }
-
-    .home-masthead__entry:is(:hover, :focus-within) .home-masthead__entry-title {
-        transform: none;
-    }
-
+    .home-masthead__entry-title,
     .home-masthead__stamp-chevron,
-    .home-masthead__stamp-toggle svg {
+    .home-masthead__stamp-toggle svg,
+    .hero .search-form-wrap {
         transition: none;
     }
 
+    .home-masthead__entry:is(:hover, :focus-within) .home-masthead__entry-title,
     .home-masthead__stamp:is(:hover, :focus-visible) .home-masthead__stamp-chevron,
     .home-masthead__stamp-header:is(:hover, :focus-visible) .home-masthead__stamp-toggle svg {
         transform: none;
-    }
-
-    /* The search box still docks, without sliding. */
-    .hero .search-form-wrap {
-        transition: none;
     }
 }

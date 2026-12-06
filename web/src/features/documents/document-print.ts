@@ -18,18 +18,14 @@ async function waitForImages(root: HTMLElement): Promise<void> {
                 : Promise.reject(new Error("图片加载失败，无法打印"));
         }
         return new Promise<void>((resolve, reject) => {
-            const cleanup = () => {
+            const onDone = (ok: boolean) => {
                 image.removeEventListener("load", loaded);
                 image.removeEventListener("error", failed);
+                if (ok) resolve();
+                else reject(new Error("图片加载失败，无法打印"));
             };
-            const loaded = () => {
-                cleanup();
-                resolve();
-            };
-            const failed = () => {
-                cleanup();
-                reject(new Error("图片加载失败，无法打印"));
-            };
+            const loaded = () => onDone(true);
+            const failed = () => onDone(false);
             image.addEventListener("load", loaded, { once: true });
             image.addEventListener("error", failed, { once: true });
         });
@@ -49,32 +45,28 @@ export async function prepareDocumentPrint(
     const root = document.createElement("div");
     root.className = "document-print-root";
     root.setAttribute("aria-hidden", "true");
-    const metrics = paperMetrics(settings);
     root.style.setProperty(
         "--page-content-height",
-        `${metrics.contentHeight}px`,
+        `${paperMetrics(settings).contentHeight}px`,
     );
+
     const body = bodyElement.cloneNode(true) as HTMLElement;
     body.className = "document-print-body";
     body.removeAttribute("style");
     body.removeAttribute("contenteditable");
-    body.querySelectorAll("[contenteditable]").forEach((node) =>
-        node.removeAttribute("contenteditable")
+    body.querySelectorAll("[contenteditable]").forEach((n) =>
+        n.removeAttribute("contenteditable")
     );
     body.querySelectorAll(
         ".pagination-gap, .ProseMirror-cursor, .ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak",
-    )
-        .forEach((node) => node.remove());
+    ).forEach((n) => n.remove());
     // Selection is a class on real image/table nodes, not disposable decoration.
-    body.querySelectorAll(".ProseMirror-selectednode").forEach((node) =>
-        node.classList.remove("ProseMirror-selectednode")
+    body.querySelectorAll(".ProseMirror-selectednode").forEach((n) =>
+        n.classList.remove("ProseMirror-selectednode")
     );
     for (const image of body.querySelectorAll("img")) image.loading = "eager";
 
-    const breaks = Array.from(
-        body.querySelectorAll<HTMLElement>("[data-pagebreak]"),
-    );
-    for (const node of breaks) {
+    for (const node of body.querySelectorAll<HTMLElement>("[data-pagebreak]")) {
         node.className = "document-print-pagebreak";
         node.removeAttribute("style");
         // Non-zero flow boxes preserve consecutive/trailing blank pages in Chromium.
@@ -85,6 +77,7 @@ export async function prepareDocumentPrint(
         leading.classList.add("document-print-pagebreak-leading");
         root.appendChild(leading);
     }
+
     const header = document.createElement("header");
     header.className = "document-print-header";
     const heading = document.createElement("h1");
@@ -104,20 +97,13 @@ export async function prepareDocumentPrint(
     let disposed = false;
     let previousTitle: string | null = null;
     const activate = () => {
-        for (
-            const other of document.querySelectorAll(
-                ".document-print-root[data-print-active]",
-            )
-        ) {
-            other.removeAttribute("data-print-active");
-        }
-        for (
-            const other of document.querySelectorAll<HTMLStyleElement>(
-                "style[data-document-print-settings]",
-            )
-        ) {
-            other.media = "not all";
-        }
+        document.querySelectorAll(".document-print-root[data-print-active]")
+            .forEach((n) => n.removeAttribute("data-print-active"));
+        document.querySelectorAll<HTMLStyleElement>(
+            "style[data-document-print-settings]",
+        ).forEach((n) => {
+            n.media = "not all";
+        });
         root.setAttribute("data-print-active", "");
         style.media = "print";
     };

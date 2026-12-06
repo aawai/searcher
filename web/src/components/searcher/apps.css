@@ -15,11 +15,15 @@
 }
 
 /* App Form 内容：由 Workspace 承担标题与关闭导航 */
-.app-dialog-form {
+.app-dialog-form,
+.app-panel-form-container {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
+}
+
+.app-dialog-form {
     overflow: hidden;
 }
 
@@ -43,11 +47,6 @@
     align-items: center;
     gap: var(--space-inline-gap);
     min-height: var(--control-compact-height);
-}
-@media (pointer: coarse) {
-    .app-dialog-url-status {
-        min-height: var(--control-touch-target);
-    }
 }
 
 .app-dialog-url-status[data-tone="success"] {
@@ -81,12 +80,6 @@
     transition: background var(--motion-fast) var(--ease-standard);
 }
 
-@media (hover: hover) {
-    .app-upload-dropzone:hover {
-        background: color-mix(in srgb, var(--surface-soft) 92%,
-            var(--foreground));
-    }
-}
 .app-upload-input {
     position: absolute;
     inset: 0;
@@ -150,12 +143,6 @@
     text-decoration: none;
 }
 
-@media (hover: hover) {
-    .app-ai-settings-link:hover {
-        text-decoration: underline;
-    }
-}
-
 .app-ai-prompt-textarea {
     width: 100%;
     min-height: 132px;
@@ -200,9 +187,13 @@
 }
 
 @media (hover: hover) {
+    .app-upload-dropzone:hover,
     [data-slot="radio"].app-ai-candidate-card:hover {
         background: color-mix(in srgb, var(--surface-soft) 92%,
             var(--foreground));
+    }
+    .app-ai-settings-link:hover {
+        text-decoration: underline;
     }
 }
 
@@ -279,8 +270,8 @@
 
 /* The footer shares the dialog's grouped canvas: a hairline, no band. */
 .app-dialog-footer {
-    padding: var(--space-3) var(--space-5);
-    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+    padding: var(--space-3) var(--space-5)
+        max(var(--space-3), env(safe-area-inset-bottom));
     border-top: 1px solid var(--border);
     display: flex;
     justify-content: flex-end;
@@ -294,13 +285,10 @@
     }
 }
 
-.app-panel-form-container {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-}
 @media (pointer: coarse) {
+    .app-dialog-url-status {
+        min-height: var(--control-touch-target);
+    }
     .app-upload-dropzone,
     .app-ai-candidate-card {
         min-width: var(--control-touch-target);

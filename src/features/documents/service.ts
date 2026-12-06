@@ -5,13 +5,14 @@ import {
     eq,
     gt,
     inArray,
+    isNotNull,
     isNull,
     lt,
     ne,
     or,
     sql,
 } from "drizzle-orm";
-import type { DatabaseStore } from "../../db/database.ts";
+import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import {
     documentNotebooks,
     documents,
@@ -60,6 +61,52 @@ import { DocumentsEvents } from "./events.ts";
 // SQLite trim defaults to ASCII space; match ECMAScript String.trim for titles.
 const TITLE_WHITESPACE =
     "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+const INVALID_CURSOR_ERROR = "分页参数无效，请刷新页面重试";
+
+type DbTx = Parameters<Parameters<SearchDatabase["transaction"]>[0]>[0];
+type DbHandle = SearchDatabase | DbTx;
+type DocRow = typeof documents.$inferSelect;
+type DocWithNotebook = { doc: DocRow; notebookName: string | null };
+
+const SUMMARY_COLUMNS = {
+    id: documents.id,
+    title: documents.title,
+    notebookId: documents.notebookId,
+    notebookName: documentNotebooks.name,
+    isFavorite: documents.isFavorite,
+    isHomeFixed: documents.isHomeFixed,
+    homeSortOrder: documents.homeSortOrder,
+    createdAt: documents.createdAt,
+    updatedAt: documents.updatedAt,
+} as const;
+
+function docWhere(userId: string, id: string, liveOnly = false) {
+    return and(
+        eq(documents.id, id),
+        eq(documents.userId, userId),
+        liveOnly ? isNull(documents.deletedAt) : undefined,
+    );
+}
+
+function bodyPreviewExpr() {
+    return sql<
+        string
+    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
+        .as("body_preview");
+}
+
+function updatedAtCursorCondition(upd: number, id: string) {
+    return or(
+        lt(documents.updatedAt, upd),
+        and(eq(documents.updatedAt, upd), lt(documents.id, id)),
+    );
+}
+
+function notebookScopeFilter(notebookId: string | null) {
+    return notebookId === null
+        ? isNull(documents.notebookId)
+        : eq(documents.notebookId, notebookId);
+}
 
 interface ListCursorPayload {
     readonly u: string;
@@ -84,8 +131,7 @@ interface SearchCursorPayload {
 }
 
 function encodeCursor(data: unknown): string {
-    const json = JSON.stringify(data);
-    const bytes = new TextEncoder().encode(json);
+    const bytes = new TextEncoder().encode(JSON.stringify(data));
     let binary = "";
     for (let i = 0; i < bytes.length; i++) {
         binary += String.fromCharCode(bytes[i]);
@@ -99,28 +145,34 @@ function encodeCursor(data: unknown): string {
 function decodeCursor<T>(cursor: string): T {
     try {
         let base64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-        while (base64.length % 4 !== 0) {
-            base64 += "=";
-        }
+        while (base64.length % 4 !== 0) base64 += "=";
         const binary = atob(base64);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) {
             bytes[i] = binary.charCodeAt(i);
         }
-        const json = new TextDecoder().decode(bytes);
-        return JSON.parse(json) as T;
+        return JSON.parse(new TextDecoder().decode(bytes)) as T;
     } catch {
-        throw new DocumentValidationError("分页参数无效，请刷新页面重试");
+        throw new DocumentValidationError(INVALID_CURSOR_ERROR);
     }
 }
 
+function paginate<T>(
+    rows: T[],
+    limit: number,
+    buildCursor: (last: T) => unknown,
+): { items: T[]; nextCursor: string | null } {
+    const hasNext = rows.length > limit;
+    const items = hasNext ? rows.slice(0, limit) : rows;
+    const nextCursor = hasNext && items.length > 0
+        ? encodeCursor(buildCursor(items[items.length - 1]))
+        : null;
+    return { items, nextCursor };
+}
+
 function scopeToKey(scope: DocumentScope): string {
-    if (scope.type === "notebook") {
-        return `notebook:${scope.notebookId}`;
-    }
-    if (scope.type === "tag") {
-        return `tag:${normalizeTag(scope.tag)}`;
-    }
+    if (scope.type === "notebook") return `notebook:${scope.notebookId}`;
+    if (scope.type === "tag") return `tag:${normalizeTag(scope.tag)}`;
     return scope.type;
 }
 
@@ -164,36 +216,46 @@ export class DocumentsService {
         private readonly now: () => number = Date.now,
     ) {}
 
-    private validateTitle(title: string | null | undefined): void {
-        if (title !== undefined && title !== null) {
-            if (typeof title !== "string") {
-                throw new DocumentValidationError("标题必须是字符串");
-            }
-            if (title.length > DOCUMENT_TITLE_MAX_LENGTH) {
-                throw new DocumentValidationError(
-                    `笔记标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
-                );
-            }
+    #tx<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+        return this.store.run((db) => db.transaction(fn));
+    }
+
+    #assertVersion(version: number, label = "版本号"): void {
+        if (
+            typeof version !== "number" ||
+            !Number.isInteger(version) ||
+            version < 1
+        ) {
+            throw new DocumentValidationError(`${label}必须是正整数`);
         }
     }
 
-    private validateBody(body: string | undefined): void {
-        if (body !== undefined) {
-            if (typeof body !== "string") {
-                throw new DocumentValidationError("正文必须是字符串");
-            }
-            if (body.length > DOCUMENT_BODY_MAX_LENGTH) {
-                throw new DocumentValidationError(
-                    `笔记正文不能超过 ${DOCUMENT_BODY_MAX_LENGTH} 个字符`,
-                );
-            }
+    #validateTitle(title: string | null | undefined): void {
+        if (title === undefined || title === null) return;
+        if (typeof title !== "string") {
+            throw new DocumentValidationError("标题必须是字符串");
+        }
+        if (title.length > DOCUMENT_TITLE_MAX_LENGTH) {
+            throw new DocumentValidationError(
+                `笔记标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
+            );
         }
     }
 
-    private validateLimit(limit: number | undefined): number {
-        if (limit === undefined) {
-            return DOCUMENT_PAGE_DEFAULT_LIMIT;
+    #validateBody(body: string | undefined): void {
+        if (body === undefined) return;
+        if (typeof body !== "string") {
+            throw new DocumentValidationError("正文必须是字符串");
         }
+        if (body.length > DOCUMENT_BODY_MAX_LENGTH) {
+            throw new DocumentValidationError(
+                `笔记正文不能超过 ${DOCUMENT_BODY_MAX_LENGTH} 个字符`,
+            );
+        }
+    }
+
+    #validateLimit(limit: number | undefined): number {
+        if (limit === undefined) return DOCUMENT_PAGE_DEFAULT_LIMIT;
         if (
             typeof limit !== "number" ||
             !Number.isInteger(limit) ||
@@ -207,7 +269,7 @@ export class DocumentsService {
         return limit;
     }
 
-    private toSummaryDto(row: {
+    #toSummaryDto(row: {
         id: string;
         title: string | null;
         notebookId: string | null;
@@ -234,80 +296,218 @@ export class DocumentsService {
         };
     }
 
-    private toDocumentDto(
-        doc: typeof documents.$inferSelect,
+    #toDocumentDto(
+        doc: DocRow,
         notebookName?: string | null,
     ): DocumentDto {
         return {
-            id: doc.id,
-            title: doc.title,
-            displayTitle: documentDisplayTitle(doc.title, doc.currentBody),
-            snippet: documentSnippet(doc.currentBody),
+            ...this.#toSummaryDto({
+                ...doc,
+                notebookName,
+                bodyPreview: doc.currentBody,
+            }),
             body: doc.currentBody,
             version: doc.currentVersion,
-            notebookId: doc.notebookId,
-            ...(notebookName ? { notebookName } : {}),
-            isFavorite: Boolean(doc.isFavorite),
-            isHomeFixed: Boolean(doc.isHomeFixed),
-            homeSortOrder: doc.homeSortOrder,
-            createdAt: doc.createdAt,
-            updatedAt: doc.updatedAt,
         };
+    }
+
+    async #findDocWithNotebook(
+        db: DbHandle,
+        userId: string,
+        id: string,
+        liveOnly = false,
+    ): Promise<DocWithNotebook> {
+        const [row] = await db
+            .select({ doc: documents, notebookName: documentNotebooks.name })
+            .from(documents)
+            .leftJoin(
+                documentNotebooks,
+                eq(documents.notebookId, documentNotebooks.id),
+            )
+            .where(docWhere(userId, id, liveOnly))
+            .limit(1);
+        if (!row) throw new DocumentNotFoundError();
+        return row;
+    }
+
+    #assertCurrentVersion(existing: DocWithNotebook, version: number): void {
+        if (existing.doc.currentVersion !== version) {
+            throw new DocumentConflictError(
+                this.#toDocumentDto(existing.doc, existing.notebookName),
+            );
+        }
+    }
+
+    async #requireLiveDocForVersion(
+        tx: DbHandle,
+        userId: string,
+        id: string,
+        version: number,
+    ): Promise<DocWithNotebook> {
+        const existing = await this.#findDocWithNotebook(tx, userId, id, true);
+        this.#assertCurrentVersion(existing, version);
+        return existing;
+    }
+
+    async #findNotebookName(
+        tx: DbHandle,
+        userId: string,
+        notebookId: string,
+    ): Promise<string | null> {
+        const rows = await tx
+            .select({ name: documentNotebooks.name })
+            .from(documentNotebooks)
+            .where(
+                and(
+                    eq(documentNotebooks.id, notebookId),
+                    eq(documentNotebooks.userId, userId),
+                ),
+            )
+            .limit(1);
+        return rows[0]?.name ?? null;
+    }
+
+    async #requireNotebookName(
+        tx: DbHandle,
+        userId: string,
+        notebookId: string,
+    ): Promise<string> {
+        const name = await this.#findNotebookName(tx, userId, notebookId);
+        if (name === null) throw new DocumentNotFoundError("笔记本不存在");
+        return name;
+    }
+
+    async #nextSortOrder(
+        tx: DbHandle,
+        userId: string,
+        notebookId: string | null,
+    ): Promise<number> {
+        const first = await tx
+            .select({ sort: documents.sortOrder })
+            .from(documents)
+            .where(
+                and(
+                    eq(documents.userId, userId),
+                    notebookScopeFilter(notebookId),
+                    isNull(documents.deletedAt),
+                ),
+            )
+            .orderBy(asc(documents.sortOrder))
+            .limit(1);
+        return (first[0]?.sort ?? 0) - 1;
+    }
+
+    async #nextHomeSortOrder(
+        tx: DbHandle,
+        userId: string,
+        excludeId?: string,
+    ): Promise<number> {
+        const lastHome = await tx
+            .select({ homeSortOrder: documents.homeSortOrder })
+            .from(documents)
+            .where(
+                and(
+                    eq(documents.userId, userId),
+                    eq(documents.isHomeFixed, true),
+                    excludeId ? ne(documents.id, excludeId) : undefined,
+                    isNull(documents.deletedAt),
+                ),
+            )
+            .orderBy(desc(documents.homeSortOrder))
+            .limit(1);
+        return lastHome.length > 0 ? lastHome[0].homeSortOrder + 1 : 0;
+    }
+
+    async #insertVersion(
+        tx: DbHandle,
+        row: {
+            documentId: string;
+            userId: string;
+            version: number;
+            title: string | null;
+            body: string;
+            reason: DocumentVersionReason;
+            createdAt: number;
+        },
+    ): Promise<void> {
+        await tx.insert(documentVersions).values({
+            id: crypto.randomUUID(),
+            ...row,
+        }).run();
+    }
+
+    #emitUpdated(
+        userId: string,
+        documentId: string,
+        version: number,
+        updatedAt: number,
+    ): void {
+        this.events.emit(userId, { documentId, version, updatedAt });
+    }
+
+    #parseListCursor(
+        cursor: string | undefined,
+        userId: string,
+        scopeKey: string,
+        scopeType?: DocumentScope["type"],
+    ): ListCursorPayload | null {
+        if (!cursor) return null;
+        const payload = decodeCursor<ListCursorPayload>(cursor);
+        const v = payload?.v;
+        const valid = payload &&
+            typeof payload === "object" &&
+            payload.u === userId &&
+            payload.s === scopeKey &&
+            v &&
+            typeof v.upd === "number" &&
+            typeof v.id === "string" &&
+            (scopeType !== "all" || typeof v.fav === "number") &&
+            (scopeType !== "home" ||
+                (typeof v.home === "number" &&
+                    typeof v.created === "number")) &&
+            ((scopeType !== "notebook" && scopeType !== "uncategorized") ||
+                typeof v.sort === "number");
+        if (!valid) throw new DocumentValidationError(INVALID_CURSOR_ERROR);
+        return payload;
     }
 
     async get(userId: string, id: string): Promise<DocumentDto> {
         return await this.store.run(async (db) => {
-            const rows = await db
-                .select({
-                    doc: documents,
-                    notebookName: documentNotebooks.name,
-                })
-                .from(documents)
-                .leftJoin(
-                    documentNotebooks,
-                    eq(documents.notebookId, documentNotebooks.id),
-                )
-                .where(
-                    and(
-                        eq(documents.id, id),
-                        eq(documents.userId, userId),
-                    ),
-                )
-                .limit(1);
-
-            if (rows.length === 0) {
-                throw new DocumentNotFoundError();
-            }
-
-            return this.toDocumentDto(rows[0].doc, rows[0].notebookName);
+            const { doc, notebookName } = await this.#findDocWithNotebook(
+                db,
+                userId,
+                id,
+            );
+            return this.#toDocumentDto(doc, notebookName);
         });
     }
 
     async markOpened(userId: string, id: string): Promise<void> {
         await this.store.run(async (db) => {
-            const rows = await db.select({ id: documents.id }).from(documents)
-                .where(
-                    and(
-                        eq(documents.id, id),
-                        eq(documents.userId, userId),
-                        sql`${documents.deletedAt} IS NULL`,
-                    ),
-                ).limit(1);
+            const rows = await db
+                .select({ id: documents.id })
+                .from(documents)
+                .where(docWhere(userId, id, true))
+                .limit(1);
             if (!rows.length) throw new DocumentNotFoundError();
-            await db.update(documents).set({ lastOpenedAt: this.now() })
-                .where(and(eq(documents.id, id), eq(documents.userId, userId)))
+            await db
+                .update(documents)
+                .set({ lastOpenedAt: this.now() })
+                .where(docWhere(userId, id))
                 .run();
         });
     }
 
     async lastOpened(userId: string): Promise<{ id: string } | null> {
         return await this.store.run(async (db) => {
-            const rows = await db.select({ id: documents.id }).from(documents)
+            const rows = await db
+                .select({ id: documents.id })
+                .from(documents)
                 .where(
                     and(
                         eq(documents.userId, userId),
-                        sql`${documents.deletedAt} IS NULL`,
-                        sql`${documents.lastOpenedAt} IS NOT NULL`,
+                        isNull(documents.deletedAt),
+                        isNotNull(documents.lastOpenedAt),
                     ),
                 )
                 .orderBy(desc(documents.lastOpenedAt), desc(documents.id))
@@ -324,113 +524,91 @@ export class DocumentsService {
         if (input.beforeId !== undefined && input.afterId !== undefined) {
             throw new DocumentValidationError("不能同时指定前后位置");
         }
-        const result = await this.store.run(async (db) =>
-            await db.transaction(async (tx) => {
-                const rows = await tx.select().from(documents)
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    ).limit(1);
-                const current = rows[0];
-                if (!current) throw new DocumentNotFoundError();
-                let notebookName: string | null = null;
-                if (input.notebookId !== null) {
-                    const notebooks = await tx.select({
-                        name: documentNotebooks.name,
-                    })
-                        .from(documentNotebooks).where(
-                            and(
-                                eq(documentNotebooks.id, input.notebookId),
-                                eq(documentNotebooks.userId, userId),
-                            ),
-                        ).limit(1);
-                    if (!notebooks.length) {
-                        throw new DocumentNotFoundError("笔记本不存在");
-                    }
-                    notebookName = notebooks[0].name;
-                }
-                const anchor = input.beforeId ?? input.afterId;
-                if (anchor !== undefined) {
-                    const anchors = await tx.select({
+        const result = await this.#tx(async (tx) => {
+            const [current] = await tx
+                .select()
+                .from(documents)
+                .where(docWhere(userId, id, true))
+                .limit(1);
+            if (!current) throw new DocumentNotFoundError();
+
+            const notebookName = input.notebookId !== null
+                ? await this.#requireNotebookName(tx, userId, input.notebookId)
+                : null;
+
+            const anchor = input.beforeId ?? input.afterId;
+            if (anchor !== undefined) {
+                const [anchorRow] = await tx
+                    .select({
                         id: documents.id,
                         notebookId: documents.notebookId,
                     })
-                        .from(documents).where(
-                            and(
-                                eq(documents.id, anchor),
-                                eq(documents.userId, userId),
-                                sql`${documents.deletedAt} IS NULL`,
-                            ),
-                        ).limit(1);
-                    if (!anchors.length) throw new DocumentNotFoundError();
-                    if (
-                        anchors[0].notebookId !== input.notebookId ||
-                        anchor === id
-                    ) {
-                        throw new DocumentValidationError(
-                            "目标笔记不在目标笔记本中",
-                        );
-                    }
+                    .from(documents)
+                    .where(docWhere(userId, anchor, true))
+                    .limit(1);
+                if (!anchorRow) throw new DocumentNotFoundError();
+                if (
+                    anchorRow.notebookId !== input.notebookId || anchor === id
+                ) {
+                    throw new DocumentValidationError(
+                        "目标笔记不在目标笔记本中",
+                    );
                 }
-                const siblings = await tx.select({
-                    id: documents.id,
-                    sortOrder: documents.sortOrder,
-                }).from(documents)
-                    .where(
-                        and(
-                            eq(documents.userId, userId),
-                            sql`${documents.deletedAt} IS NULL`,
-                            input.notebookId === null
-                                ? sql`${documents.notebookId} IS NULL`
-                                : eq(documents.notebookId, input.notebookId),
-                        ),
-                    )
-                    .orderBy(asc(documents.sortOrder), asc(documents.id)).all();
-                const previous = new Map(
-                    siblings.map((row) => [row.id, row.sortOrder]),
-                );
-                const ids = siblings.map((row) => row.id).filter((siblingId) =>
-                    siblingId !== id
-                );
-                const index = anchor === undefined ? 0 : ids.indexOf(anchor) +
-                    (input.afterId !== undefined ? 1 : 0);
-                ids.splice(index, 0, id);
-                for (const [sortOrder, siblingId] of ids.entries()) {
-                    const moved = siblingId === id;
-                    if (!moved && previous.get(siblingId) === sortOrder) {
-                        continue;
-                    }
-                    await tx.update(documents).set(
+            }
+
+            const siblings = await tx
+                .select({ id: documents.id, sortOrder: documents.sortOrder })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        notebookScopeFilter(input.notebookId),
+                    ),
+                )
+                .orderBy(asc(documents.sortOrder), asc(documents.id))
+                .all();
+
+            const previous = new Map(
+                siblings.map((row) => [row.id, row.sortOrder]),
+            );
+            const ids = siblings
+                .map((row) => row.id)
+                .filter((siblingId) => siblingId !== id);
+            const index = anchor === undefined ? 0 : ids.indexOf(anchor) +
+                (input.afterId !== undefined ? 1 : 0);
+            ids.splice(index, 0, id);
+
+            for (const [sortOrder, siblingId] of ids.entries()) {
+                const moved = siblingId === id;
+                if (!moved && previous.get(siblingId) === sortOrder) continue;
+                await tx
+                    .update(documents)
+                    .set(
                         moved
                             ? { notebookId: input.notebookId, sortOrder }
                             : { sortOrder },
                     )
-                        .where(
-                            and(
-                                eq(documents.userId, userId),
-                                eq(documents.id, siblingId),
-                            ),
-                        ).run();
-                }
-                return {
-                    summary: this.toSummaryDto({
-                        ...current,
-                        notebookId: input.notebookId,
-                        notebookName,
-                        bodyPreview: current.currentBody,
-                    }),
-                    version: current.currentVersion,
-                };
-            })
-        );
-        this.events.emit(userId, {
-            documentId: id,
-            version: result.version,
-            updatedAt: result.summary.updatedAt,
+                    .where(docWhere(userId, siblingId))
+                    .run();
+            }
+
+            return {
+                summary: this.#toSummaryDto({
+                    ...current,
+                    notebookId: input.notebookId,
+                    notebookName,
+                    bodyPreview: current.currentBody,
+                }),
+                version: current.currentVersion,
+            };
         });
+        this.#emitUpdated(
+            userId,
+            id,
+            result.version,
+            result.summary.updatedAt,
+        );
         return result.summary;
     }
 
@@ -438,123 +616,56 @@ export class DocumentsService {
         userId: string,
         input: CreateDocumentInput,
     ): Promise<DocumentDto> {
-        this.validateTitle(input.title);
-        this.validateBody(input.body);
+        this.#validateTitle(input.title);
+        this.#validateBody(input.body);
 
         const currentTime = this.now();
         const documentId = crypto.randomUUID();
-        const versionId = crypto.randomUUID();
         const initialTitle = input.title ?? null;
         const initialBody = input.body ?? "";
+        const notebookId = input.notebookId ?? null;
 
-        const result = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                let notebookName: string | null = null;
-                if (
-                    input.notebookId !== undefined && input.notebookId !== null
-                ) {
-                    const nbRows = await tx
-                        .select({ name: documentNotebooks.name })
-                        .from(documentNotebooks)
-                        .where(
-                            and(
-                                eq(documentNotebooks.id, input.notebookId),
-                                eq(documentNotebooks.userId, userId),
-                            ),
-                        )
-                        .limit(1);
-                    if (nbRows.length === 0) {
-                        throw new DocumentNotFoundError("笔记本不存在");
-                    }
-                    notebookName = nbRows[0].name;
-                }
-                const scope = input.notebookId ?? null;
-                const first = await tx.select({ sort: documents.sortOrder })
-                    .from(documents)
-                    .where(and(
-                        eq(documents.userId, userId),
-                        scope === null
-                            ? sql`${documents.notebookId} IS NULL`
-                            : eq(documents.notebookId, scope),
-                        sql`${documents.deletedAt} IS NULL`,
-                    )).orderBy(asc(documents.sortOrder)).limit(1);
-                const sortOrder = (first[0]?.sort ?? 0) - 1;
+        const result = await this.#tx(async (tx) => {
+            const notebookName = notebookId !== null
+                ? await this.#requireNotebookName(tx, userId, notebookId)
+                : null;
+            const sortOrder = await this.#nextSortOrder(tx, userId, notebookId);
+            const isHomeFixed = input.isHomeFixed ?? false;
+            const homeSortOrder =
+                isHomeFixed && input.homeSortOrder === undefined
+                    ? await this.#nextHomeSortOrder(tx, userId)
+                    : (input.homeSortOrder ?? 0);
 
-                const isHomeFixed = input.isHomeFixed ?? false;
-                let homeSortOrder = input.homeSortOrder ?? 0;
-                if (isHomeFixed && input.homeSortOrder === undefined) {
-                    const lastHome = await tx
-                        .select({ homeSortOrder: documents.homeSortOrder })
-                        .from(documents)
-                        .where(
-                            and(
-                                eq(documents.userId, userId),
-                                eq(documents.isHomeFixed, true),
-                                sql`${documents.deletedAt} IS NULL`,
-                            ),
-                        )
-                        .orderBy(desc(documents.homeSortOrder))
-                        .limit(1);
-                    homeSortOrder = lastHome.length > 0
-                        ? lastHome[0].homeSortOrder + 1
-                        : 0;
-                }
+            const docRow: DocRow = {
+                id: documentId,
+                userId,
+                notebookId,
+                title: initialTitle,
+                currentBody: initialBody,
+                currentVersion: 1,
+                isFavorite: input.isFavorite ?? false,
+                isHomeFixed,
+                homeSortOrder,
+                sortOrder,
+                lastOpenedAt: null,
+                deletedAt: null,
+                createdAt: currentTime,
+                updatedAt: currentTime,
+            };
 
-                const docRow: typeof documents.$inferInsert = {
-                    id: documentId,
-                    userId,
-                    notebookId: input.notebookId ?? null,
-                    title: initialTitle,
-                    currentBody: initialBody,
-                    currentVersion: 1,
-                    isFavorite: input.isFavorite ?? false,
-                    isHomeFixed,
-                    homeSortOrder,
-                    sortOrder,
-                    deletedAt: null,
-                    createdAt: currentTime,
-                    updatedAt: currentTime,
-                };
-
-                await tx.insert(documents).values(docRow).run();
-
-                await tx.insert(documentVersions).values({
-                    id: versionId,
-                    documentId,
-                    userId,
-                    version: 1,
-                    title: initialTitle,
-                    body: initialBody,
-                    reason: "snapshot",
-                    createdAt: currentTime,
-                }).run();
-
-                return this.toDocumentDto(
-                    {
-                        id: documentId,
-                        userId,
-                        notebookId: input.notebookId ?? null,
-                        title: initialTitle,
-                        currentBody: initialBody,
-                        currentVersion: 1,
-                        isFavorite: input.isFavorite ?? false,
-                        isHomeFixed,
-                        homeSortOrder,
-                        sortOrder,
-                        lastOpenedAt: null,
-                        deletedAt: null,
-                        createdAt: currentTime,
-                        updatedAt: currentTime,
-                    },
-                    notebookName,
-                );
+            await tx.insert(documents).values(docRow).run();
+            await this.#insertVersion(tx, {
+                documentId,
+                userId,
+                version: 1,
+                title: initialTitle,
+                body: initialBody,
+                reason: "snapshot",
+                createdAt: currentTime,
             });
+            return this.#toDocumentDto(docRow, notebookName);
         });
-        this.events.emit(userId, {
-            documentId: result.id,
-            version: result.version,
-            updatedAt: result.updatedAt,
-        });
+        this.#emitUpdated(userId, result.id, result.version, result.updatedAt);
         return result;
     }
 
@@ -563,189 +674,97 @@ export class DocumentsService {
         id: string,
         input: UpdateDocumentInput,
     ): Promise<DocumentDto> {
-        if (
-            typeof input.version !== "number" ||
-            !Number.isInteger(input.version) ||
-            input.version < 1
-        ) {
-            throw new DocumentValidationError("版本号必须是正整数");
-        }
-        this.validateTitle(input.title);
-        this.validateBody(input.body);
+        this.#assertVersion(input.version);
+        this.#validateTitle(input.title);
+        this.#validateBody(input.body);
 
-        const result = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const existingRows = await tx
-                    .select({
-                        doc: documents,
-                        notebookName: documentNotebooks.name,
-                    })
-                    .from(documents)
-                    .leftJoin(
-                        documentNotebooks,
-                        eq(documents.notebookId, documentNotebooks.id),
-                    )
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    )
-                    .limit(1);
+        const result = await this.#tx(async (tx) => {
+            const { doc: current, notebookName } = await this
+                .#requireLiveDocForVersion(tx, userId, id, input.version);
+            const currentTime = this.now();
+            const nextVersion = current.currentVersion + 1;
+            const updatedIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
+            const patch = {
+                title: input.title !== undefined ? input.title : current.title,
+                currentBody: input.body ?? current.currentBody,
+                isFavorite: input.isFavorite ?? current.isFavorite,
+                isHomeFixed: updatedIsHomeFixed,
+                homeSortOrder: !current.isHomeFixed &&
+                        updatedIsHomeFixed &&
+                        input.homeSortOrder === undefined
+                    ? await this.#nextHomeSortOrder(tx, userId, id)
+                    : (input.homeSortOrder ?? current.homeSortOrder),
+                currentVersion: nextVersion,
+                updatedAt: currentTime,
+            };
 
-                if (existingRows.length === 0) {
-                    throw new DocumentNotFoundError();
-                }
+            await tx
+                .update(documents)
+                .set(patch)
+                .where(
+                    and(
+                        docWhere(userId, id, true),
+                        eq(documents.currentVersion, input.version),
+                    ),
+                )
+                .run();
 
-                const current = existingRows[0].doc;
-                const currentNotebookName = existingRows[0].notebookName;
+            if (
+                patch.title !== current.title ||
+                patch.currentBody !== current.currentBody
+            ) {
+                const origin = input.origin ?? "autosave";
+                let shouldSnapshot = origin !== "autosave";
 
-                if (current.currentVersion !== input.version) {
-                    throw new DocumentConflictError(
-                        this.toDocumentDto(current, currentNotebookName),
-                    );
-                }
-
-                const currentTime = this.now();
-                const nextVersion = current.currentVersion + 1;
-                const updatedTitle = input.title !== undefined
-                    ? input.title
-                    : current.title;
-                const updatedBody = input.body !== undefined
-                    ? input.body
-                    : current.currentBody;
-                const updatedIsFavorite = input.isFavorite !== undefined
-                    ? input.isFavorite
-                    : current.isFavorite;
-                const updatedIsHomeFixed = input.isHomeFixed ??
-                    current.isHomeFixed;
-                let updatedHomeSortOrder = input.homeSortOrder ??
-                    current.homeSortOrder;
-                if (
-                    !current.isHomeFixed &&
-                    updatedIsHomeFixed &&
-                    input.homeSortOrder === undefined
-                ) {
-                    const lastHome = await tx
-                        .select({ homeSortOrder: documents.homeSortOrder })
-                        .from(documents)
+                if (origin === "autosave") {
+                    const lastSnapshots = await tx
+                        .select({ createdAt: documentVersions.createdAt })
+                        .from(documentVersions)
                         .where(
                             and(
-                                eq(documents.userId, userId),
-                                eq(documents.isHomeFixed, true),
-                                ne(documents.id, id),
-                                sql`${documents.deletedAt} IS NULL`,
+                                eq(documentVersions.documentId, id),
+                                eq(documentVersions.userId, userId),
                             ),
                         )
-                        .orderBy(desc(documents.homeSortOrder))
+                        .orderBy(desc(documentVersions.createdAt))
                         .limit(1);
-                    updatedHomeSortOrder = lastHome.length > 0
-                        ? lastHome[0].homeSortOrder + 1
-                        : 0;
+                    const lastSnapshotAt = lastSnapshots[0]?.createdAt ?? 0;
+                    shouldSnapshot = currentTime - lastSnapshotAt >=
+                        DOCUMENT_SNAPSHOT_INTERVAL_MS;
                 }
 
-                await tx
-                    .update(documents)
-                    .set({
-                        title: updatedTitle,
-                        currentBody: updatedBody,
-                        isFavorite: updatedIsFavorite,
-                        isHomeFixed: updatedIsHomeFixed,
-                        homeSortOrder: updatedHomeSortOrder,
-                        currentVersion: nextVersion,
-                        updatedAt: currentTime,
-                    })
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            eq(documents.currentVersion, input.version),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    )
-                    .run();
-
-                const contentChanged = updatedTitle !== current.title ||
-                    updatedBody !== current.currentBody;
-
-                if (contentChanged) {
-                    const origin = input.origin ?? "autosave";
-                    let shouldSnapshot = origin !== "autosave";
-
-                    if (origin === "autosave") {
-                        const lastSnapshots = await tx
-                            .select({ createdAt: documentVersions.createdAt })
-                            .from(documentVersions)
-                            .where(
-                                and(
-                                    eq(documentVersions.documentId, id),
-                                    eq(documentVersions.userId, userId),
-                                ),
-                            )
-                            .orderBy(desc(documentVersions.createdAt))
-                            .limit(1);
-
-                        const lastSnapshotAt = lastSnapshots[0]?.createdAt ?? 0;
-                        if (
-                            currentTime - lastSnapshotAt >=
-                                DOCUMENT_SNAPSHOT_INTERVAL_MS
-                        ) {
-                            shouldSnapshot = true;
-                        }
-                    }
-
-                    if (shouldSnapshot) {
-                        const versionReason: DocumentVersionReason =
-                            origin === "autosave" ? "snapshot" : origin;
-
-                        await tx.insert(documentVersions).values({
-                            id: crypto.randomUUID(),
-                            documentId: id,
-                            userId,
-                            version: nextVersion,
-                            title: updatedTitle,
-                            body: updatedBody,
-                            reason: versionReason,
-                            createdAt: currentTime,
-                        }).run();
-
-                        if (versionReason === "snapshot") {
-                            await tx.run(sql`
-                                DELETE FROM document_versions
-                                WHERE document_id = ${id}
-                                  AND reason = 'snapshot'
-                                  AND id NOT IN (
-                                    SELECT id FROM document_versions
-                                    WHERE document_id = ${id} AND reason = 'snapshot'
-                                    ORDER BY created_at DESC, version DESC
-                                    LIMIT ${DOCUMENT_SNAPSHOT_RETENTION}
-                                  )
-                            `);
-                        }
+                if (shouldSnapshot) {
+                    const reason: DocumentVersionReason = origin === "autosave"
+                        ? "snapshot"
+                        : origin;
+                    await this.#insertVersion(tx, {
+                        documentId: id,
+                        userId,
+                        version: nextVersion,
+                        title: patch.title,
+                        body: patch.currentBody,
+                        reason,
+                        createdAt: currentTime,
+                    });
+                    if (reason === "snapshot") {
+                        await tx.run(sql`
+                            DELETE FROM document_versions
+                            WHERE document_id = ${id}
+                              AND reason = 'snapshot'
+                              AND id NOT IN (
+                                SELECT id FROM document_versions
+                                WHERE document_id = ${id} AND reason = 'snapshot'
+                                ORDER BY created_at DESC, version DESC
+                                LIMIT ${DOCUMENT_SNAPSHOT_RETENTION}
+                              )
+                        `);
                     }
                 }
+            }
 
-                return this.toDocumentDto(
-                    {
-                        ...current,
-                        title: updatedTitle,
-                        currentBody: updatedBody,
-                        isFavorite: updatedIsFavorite,
-                        isHomeFixed: updatedIsHomeFixed,
-                        homeSortOrder: updatedHomeSortOrder,
-                        currentVersion: nextVersion,
-                        updatedAt: currentTime,
-                    },
-                    currentNotebookName,
-                );
-            });
+            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
         });
-        this.events.emit(userId, {
-            documentId: id,
-            version: result.version,
-            updatedAt: result.updatedAt,
-        });
+        this.#emitUpdated(userId, id, result.version, result.updatedAt);
         return result;
     }
 
@@ -766,10 +785,7 @@ export class DocumentsService {
         const ids: string[] = [];
         const seen = new Set<string>();
         for (const rawId of input.ids) {
-            if (typeof rawId !== "string") {
-                throw new DocumentValidationError("ID 不能为空");
-            }
-            const id = rawId.trim();
+            const id = typeof rawId === "string" ? rawId.trim() : "";
             if (id.length === 0) {
                 throw new DocumentValidationError("ID 不能为空");
             }
@@ -780,66 +796,56 @@ export class DocumentsService {
             ids.push(id);
         }
 
-        return await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const ownedRows = await tx
-                    .select({
-                        id: documents.id,
-                        isHomeFixed: documents.isHomeFixed,
-                    })
-                    .from(documents)
-                    .where(
-                        and(
-                            eq(documents.userId, userId),
-                            isNull(documents.deletedAt),
-                            inArray(documents.id, ids),
-                        ),
-                    )
-                    .all();
+        return await this.#tx(async (tx) => {
+            const ownedRows = await tx
+                .select({
+                    id: documents.id,
+                    isHomeFixed: documents.isHomeFixed,
+                })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        inArray(documents.id, ids),
+                    ),
+                )
+                .all();
 
-                if (ownedRows.length !== ids.length) {
-                    throw new DocumentNotFoundError();
-                }
-                for (const row of ownedRows) {
-                    if (!row.isHomeFixed) {
-                        throw new DocumentHomeOrderConflictError();
-                    }
-                }
+            if (ownedRows.length !== ids.length) {
+                throw new DocumentNotFoundError();
+            }
+            if (ownedRows.some((row) => !row.isHomeFixed)) {
+                throw new DocumentHomeOrderConflictError();
+            }
 
-                const homeRows = await tx
-                    .select({ id: documents.id })
-                    .from(documents)
-                    .where(
-                        and(
-                            eq(documents.userId, userId),
-                            isNull(documents.deletedAt),
-                            eq(documents.isHomeFixed, true),
-                        ),
-                    )
-                    .all();
+            const homeRows = await tx
+                .select({ id: documents.id })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        eq(documents.isHomeFixed, true),
+                    ),
+                )
+                .all();
 
-                if (homeRows.length !== ids.length) {
-                    throw new DocumentHomeOrderConflictError();
-                }
+            if (homeRows.length !== ids.length) {
+                throw new DocumentHomeOrderConflictError();
+            }
 
-                const items: Array<{ id: string; homeSortOrder: number }> = [];
-                for (let index = 0; index < ids.length; index++) {
-                    const id = ids[index];
-                    await tx
-                        .update(documents)
-                        .set({ homeSortOrder: index })
-                        .where(
-                            and(
-                                eq(documents.id, id),
-                                eq(documents.userId, userId),
-                                isNull(documents.deletedAt),
-                            ),
-                        )
-                        .run();
-                    items.push({ id, homeSortOrder: index });
-                }
-                return { items };
-            });
+            const items: Array<{ id: string; homeSortOrder: number }> = [];
+            for (let index = 0; index < ids.length; index++) {
+                const id = ids[index];
+                await tx
+                    .update(documents)
+                    .set({ homeSortOrder: index })
+                    .where(docWhere(userId, id, true))
+                    .run();
+                items.push({ id, homeSortOrder: index });
+            }
+            return { items };
         });
     }
 
@@ -848,170 +854,81 @@ export class DocumentsService {
         id: string,
         version: number,
     ): Promise<void> {
-        if (
-            typeof version !== "number" ||
-            !Number.isInteger(version) ||
-            version < 1
-        ) {
-            throw new DocumentValidationError("版本号必须是正整数");
-        }
+        this.#assertVersion(version);
 
-        const event = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const existingRows = await tx
-                    .select({
-                        doc: documents,
-                        notebookName: documentNotebooks.name,
-                    })
-                    .from(documents)
-                    .leftJoin(
-                        documentNotebooks,
-                        eq(documents.notebookId, documentNotebooks.id),
-                    )
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    )
-                    .limit(1);
-
-                if (existingRows.length === 0) {
-                    throw new DocumentNotFoundError();
-                }
-
-                const current = existingRows[0].doc;
-                if (current.currentVersion !== version) {
-                    throw new DocumentConflictError(
-                        this.toDocumentDto(
-                            current,
-                            existingRows[0].notebookName,
-                        ),
-                    );
-                }
-
-                const currentTime = this.now();
-                await tx
-                    .update(documents)
-                    .set({
-                        deletedAt: currentTime,
-                        currentVersion: current.currentVersion + 1,
-                        updatedAt: currentTime,
-                    })
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            eq(documents.currentVersion, version),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    )
-                    .run();
-                return {
-                    documentId: id,
-                    version: current.currentVersion + 1,
+        const event = await this.#tx(async (tx) => {
+            const existing = await this.#requireLiveDocForVersion(
+                tx,
+                userId,
+                id,
+                version,
+            );
+            const currentTime = this.now();
+            const nextVersion = existing.doc.currentVersion + 1;
+            await tx
+                .update(documents)
+                .set({
+                    deletedAt: currentTime,
+                    currentVersion: nextVersion,
                     updatedAt: currentTime,
-                };
-            });
+                })
+                .where(
+                    and(
+                        docWhere(userId, id, true),
+                        eq(documents.currentVersion, version),
+                    ),
+                )
+                .run();
+            return { version: nextVersion, updatedAt: currentTime };
         });
-        this.events.emit(userId, event);
+        this.#emitUpdated(userId, id, event.version, event.updatedAt);
     }
 
     async restore(userId: string, id: string): Promise<DocumentDto> {
-        const result = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const existingRows = await tx
-                    .select({
-                        doc: documents,
-                        notebookName: documentNotebooks.name,
-                    })
-                    .from(documents)
-                    .leftJoin(
-                        documentNotebooks,
-                        eq(documents.notebookId, documentNotebooks.id),
-                    )
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                        ),
-                    )
-                    .limit(1);
+        const result = await this.#tx(async (tx) => {
+            const { doc: current, notebookName } = await this
+                .#findDocWithNotebook(tx, userId, id);
+            let finalNotebookId = current.notebookId;
+            let finalNotebookName = notebookName;
 
-                if (existingRows.length === 0) {
-                    throw new DocumentNotFoundError();
-                }
-
-                const current = existingRows[0].doc;
-                let finalNotebookId = current.notebookId;
-                let finalNotebookName = existingRows[0].notebookName;
-
-                if (finalNotebookId !== null) {
-                    const nbRows = await tx
-                        .select({ name: documentNotebooks.name })
-                        .from(documentNotebooks)
-                        .where(
-                            and(
-                                eq(documentNotebooks.id, finalNotebookId),
-                                eq(documentNotebooks.userId, userId),
-                            ),
-                        )
-                        .limit(1);
-                    if (nbRows.length === 0) {
-                        finalNotebookId = null;
-                        finalNotebookName = null;
-                    } else {
-                        finalNotebookName = nbRows[0].name;
-                    }
-                }
-                const first = await tx.select({ sort: documents.sortOrder })
-                    .from(documents)
-                    .where(and(
-                        eq(documents.userId, userId),
-                        finalNotebookId === null
-                            ? sql`${documents.notebookId} IS NULL`
-                            : eq(documents.notebookId, finalNotebookId),
-                        sql`${documents.deletedAt} IS NULL`,
-                    )).orderBy(asc(documents.sortOrder)).limit(1);
-                const sortOrder = (first[0]?.sort ?? 0) - 1;
-
-                const currentTime = this.now();
-                await tx
-                    .update(documents)
-                    .set({
-                        deletedAt: null,
-                        notebookId: finalNotebookId,
-                        sortOrder,
-                        updatedAt: currentTime,
-                        currentVersion: current.currentVersion + 1,
-                    })
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                        ),
-                    )
-                    .run();
-
-                return this.toDocumentDto(
-                    {
-                        ...current,
-                        deletedAt: null,
-                        notebookId: finalNotebookId,
-                        sortOrder,
-                        updatedAt: currentTime,
-                        currentVersion: current.currentVersion + 1,
-                    },
-                    finalNotebookName,
+            if (finalNotebookId !== null) {
+                const foundName = await this.#findNotebookName(
+                    tx,
+                    userId,
+                    finalNotebookId,
                 );
-            });
+                if (foundName === null) {
+                    finalNotebookId = null;
+                    finalNotebookName = null;
+                } else {
+                    finalNotebookName = foundName;
+                }
+            }
+
+            const patch = {
+                deletedAt: null,
+                notebookId: finalNotebookId,
+                sortOrder: await this.#nextSortOrder(
+                    tx,
+                    userId,
+                    finalNotebookId,
+                ),
+                updatedAt: this.now(),
+                currentVersion: current.currentVersion + 1,
+            };
+
+            await tx
+                .update(documents)
+                .set(patch)
+                .where(docWhere(userId, id))
+                .run();
+
+            return this.#toDocumentDto(
+                { ...current, ...patch },
+                finalNotebookName,
+            );
         });
-        this.events.emit(userId, {
-            documentId: id,
-            version: result.version,
-            updatedAt: result.updatedAt,
-        });
+        this.#emitUpdated(userId, id, result.version, result.updatedAt);
         return result;
     }
 
@@ -1020,69 +937,20 @@ export class DocumentsService {
         id: string,
         version?: number,
     ): Promise<void> {
-        if (version !== undefined) {
-            if (
-                typeof version !== "number" ||
-                !Number.isInteger(version) ||
-                version < 1
-            ) {
-                throw new DocumentValidationError("版本号必须是正整数");
+        if (version !== undefined) this.#assertVersion(version);
+
+        const event = await this.#tx(async (tx) => {
+            const existing = await this.#findDocWithNotebook(tx, userId, id);
+            if (version !== undefined) {
+                this.#assertCurrentVersion(existing, version);
             }
-        }
-
-        const event = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const existingRows = await tx
-                    .select({
-                        doc: documents,
-                        notebookName: documentNotebooks.name,
-                    })
-                    .from(documents)
-                    .leftJoin(
-                        documentNotebooks,
-                        eq(documents.notebookId, documentNotebooks.id),
-                    )
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                        ),
-                    )
-                    .limit(1);
-
-                if (existingRows.length === 0) {
-                    throw new DocumentNotFoundError();
-                }
-
-                const current = existingRows[0].doc;
-                if (
-                    version !== undefined && current.currentVersion !== version
-                ) {
-                    throw new DocumentConflictError(
-                        this.toDocumentDto(
-                            current,
-                            existingRows[0].notebookName,
-                        ),
-                    );
-                }
-
-                await tx
-                    .delete(documents)
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                        ),
-                    )
-                    .run();
-                return {
-                    documentId: id,
-                    version: current.currentVersion + 1,
-                    updatedAt: this.now(),
-                };
-            });
+            await tx.delete(documents).where(docWhere(userId, id)).run();
+            return {
+                version: existing.doc.currentVersion + 1,
+                updatedAt: this.now(),
+            };
         });
-        this.events.emit(userId, event);
+        this.#emitUpdated(userId, id, event.version, event.updatedAt);
     }
 
     async versions(userId: string, id: string): Promise<DocumentVersionDto[]> {
@@ -1090,17 +958,9 @@ export class DocumentsService {
             const docExists = await db
                 .select({ id: documents.id })
                 .from(documents)
-                .where(
-                    and(
-                        eq(documents.id, id),
-                        eq(documents.userId, userId),
-                    ),
-                )
+                .where(docWhere(userId, id))
                 .limit(1);
-
-            if (docExists.length === 0) {
-                throw new DocumentNotFoundError();
-            }
+            if (docExists.length === 0) throw new DocumentNotFoundError();
 
             const rows = await db
                 .select()
@@ -1111,7 +971,8 @@ export class DocumentsService {
                         eq(documentVersions.userId, userId),
                     ),
                 )
-                .orderBy(desc(documentVersions.version));
+                .orderBy(desc(documentVersions.version))
+                .all();
 
             return rows.map((r) => ({
                 id: r.id,
@@ -1131,120 +992,59 @@ export class DocumentsService {
         targetVersion: number,
         version: number,
     ): Promise<DocumentDto> {
-        if (
-            typeof version !== "number" ||
-            !Number.isInteger(version) ||
-            version < 1
-        ) {
-            throw new DocumentValidationError("版本号必须是正整数");
-        }
-        if (
-            typeof targetVersion !== "number" ||
-            !Number.isInteger(targetVersion) ||
-            targetVersion < 1
-        ) {
-            throw new DocumentValidationError("目标版本号必须是正整数");
-        }
+        this.#assertVersion(version);
+        this.#assertVersion(targetVersion, "目标版本号");
 
-        const result = await this.store.run(async (db) => {
-            return await db.transaction(async (tx) => {
-                const existingRows = await tx
-                    .select({
-                        doc: documents,
-                        notebookName: documentNotebooks.name,
-                    })
-                    .from(documents)
-                    .leftJoin(
-                        documentNotebooks,
-                        eq(documents.notebookId, documentNotebooks.id),
-                    )
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            sql`${documents.deletedAt} IS NULL`,
-                        ),
-                    )
-                    .limit(1);
+        const result = await this.#tx(async (tx) => {
+            const { doc: current, notebookName } = await this
+                .#requireLiveDocForVersion(tx, userId, id, version);
 
-                if (existingRows.length === 0) {
-                    throw new DocumentNotFoundError();
-                }
+            const [target] = await tx
+                .select()
+                .from(documentVersions)
+                .where(
+                    and(
+                        eq(documentVersions.documentId, id),
+                        eq(documentVersions.userId, userId),
+                        eq(documentVersions.version, targetVersion),
+                    ),
+                )
+                .limit(1);
+            if (!target) {
+                throw new DocumentNotFoundError("指定历史版本不存在");
+            }
 
-                const current = existingRows[0].doc;
-                const currentNotebookName = existingRows[0].notebookName;
+            const patch = {
+                title: target.title,
+                currentBody: target.body,
+                currentVersion: current.currentVersion + 1,
+                updatedAt: this.now(),
+            };
 
-                if (current.currentVersion !== version) {
-                    throw new DocumentConflictError(
-                        this.toDocumentDto(current, currentNotebookName),
-                    );
-                }
+            await tx
+                .update(documents)
+                .set(patch)
+                .where(
+                    and(
+                        docWhere(userId, id),
+                        eq(documents.currentVersion, version),
+                    ),
+                )
+                .run();
 
-                const targetRows = await tx
-                    .select()
-                    .from(documentVersions)
-                    .where(
-                        and(
-                            eq(documentVersions.documentId, id),
-                            eq(documentVersions.userId, userId),
-                            eq(documentVersions.version, targetVersion),
-                        ),
-                    )
-                    .limit(1);
-
-                if (targetRows.length === 0) {
-                    throw new DocumentNotFoundError("指定历史版本不存在");
-                }
-
-                const target = targetRows[0];
-                const currentTime = this.now();
-                const nextVersion = current.currentVersion + 1;
-
-                await tx
-                    .update(documents)
-                    .set({
-                        title: target.title,
-                        currentBody: target.body,
-                        currentVersion: nextVersion,
-                        updatedAt: currentTime,
-                    })
-                    .where(
-                        and(
-                            eq(documents.id, id),
-                            eq(documents.userId, userId),
-                            eq(documents.currentVersion, version),
-                        ),
-                    )
-                    .run();
-
-                await tx.insert(documentVersions).values({
-                    id: crypto.randomUUID(),
-                    documentId: id,
-                    userId,
-                    version: nextVersion,
-                    title: target.title,
-                    body: target.body,
-                    reason: "restore",
-                    createdAt: currentTime,
-                }).run();
-
-                return this.toDocumentDto(
-                    {
-                        ...current,
-                        title: target.title,
-                        currentBody: target.body,
-                        currentVersion: nextVersion,
-                        updatedAt: currentTime,
-                    },
-                    currentNotebookName,
-                );
+            await this.#insertVersion(tx, {
+                documentId: id,
+                userId,
+                version: patch.currentVersion,
+                title: target.title,
+                body: target.body,
+                reason: "restore",
+                createdAt: patch.updatedAt,
             });
+
+            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
         });
-        this.events.emit(userId, {
-            documentId: id,
-            version: result.version,
-            updatedAt: result.updatedAt,
-        });
+        this.#emitUpdated(userId, id, result.version, result.updatedAt);
         return result;
     }
 
@@ -1262,77 +1062,39 @@ export class DocumentsService {
     ): Promise<
         DocumentPageDto | { items: DocumentDto[]; nextCursor: string | null }
     > {
-        const limit = this.validateLimit(input.limit);
+        const limit = this.#validateLimit(input.limit);
         const scope = input.scope ?? { type: "all" };
         if (scope.type === "tag") {
-            return await this.listByTag(userId, scope.tag, {
+            return await this.#listByTag(userId, scope.tag, {
                 limit,
                 cursor: input.cursor,
             });
         }
         const scopeKey = scopeToKey(scope);
         const includeBody = Boolean(input.includeBody);
-
-        let cursorPayload: ListCursorPayload | null = null;
-        if (input.cursor) {
-            cursorPayload = decodeCursor<ListCursorPayload>(input.cursor);
-            if (
-                !cursorPayload ||
-                typeof cursorPayload !== "object" ||
-                cursorPayload.u !== userId ||
-                cursorPayload.s !== scopeKey ||
-                !cursorPayload.v ||
-                typeof cursorPayload.v.upd !== "number" ||
-                typeof cursorPayload.v.id !== "string"
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-            if (
-                scope.type === "all" &&
-                typeof cursorPayload.v.fav !== "number"
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-            if (
-                scope.type === "home" &&
-                (typeof cursorPayload.v.home !== "number" ||
-                    typeof cursorPayload.v.created !== "number")
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-            if (
-                (scope.type === "notebook" || scope.type === "uncategorized") &&
-                typeof cursorPayload.v.sort !== "number"
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-        }
+        const cursorPayload = this.#parseListCursor(
+            input.cursor,
+            userId,
+            scopeKey,
+            scope.type,
+        );
 
         return await this.store.run(async (db) => {
             const baseWhere = and(
                 eq(documents.userId, userId),
-                sql`${documents.deletedAt} IS NULL`,
+                isNull(documents.deletedAt),
                 scope.type === "home"
                     ? eq(documents.isHomeFixed, true)
-                    : undefined,
-                scope.type === "favorite"
+                    : scope.type === "favorite"
                     ? eq(documents.isFavorite, true)
                     : scope.type === "notebook"
                     ? eq(documents.notebookId, scope.notebookId)
                     : scope.type === "uncategorized"
-                    ? sql`${documents.notebookId} IS NULL`
+                    ? isNull(documents.notebookId)
                     : undefined,
             );
 
-            let cursorCondition = undefined;
+            let cursorCondition;
             if (cursorPayload) {
                 const { fav, home, created, upd, id, sort } = cursorPayload.v;
                 if (
@@ -1364,64 +1126,20 @@ export class DocumentsService {
                         ),
                     );
                 } else if (scope.type === "all" && fav !== undefined) {
+                    const favExpr = sql<
+                        number
+                    >`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`;
                     cursorCondition = or(
-                        lt(
-                            sql<number>`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`,
-                            fav,
-                        ),
+                        lt(favExpr, fav),
                         and(
-                            eq(
-                                sql<number>`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`,
-                                fav,
-                            ),
-                            lt(documents.updatedAt, upd),
-                        ),
-                        and(
-                            eq(
-                                sql<number>`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`,
-                                fav,
-                            ),
-                            eq(documents.updatedAt, upd),
-                            lt(documents.id, id),
+                            eq(favExpr, fav),
+                            updatedAtCursorCondition(upd, id),
                         ),
                     );
                 } else {
-                    cursorCondition = or(
-                        lt(documents.updatedAt, upd),
-                        and(
-                            eq(documents.updatedAt, upd),
-                            lt(documents.id, id),
-                        ),
-                    );
+                    cursorCondition = updatedAtCursorCondition(upd, id);
                 }
             }
-
-            const bodyProjection = includeBody ? documents.currentBody : sql<
-                string
-            >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
-                .as("body_preview");
-
-            const query = db
-                .select({
-                    id: documents.id,
-                    title: documents.title,
-                    notebookId: documents.notebookId,
-                    notebookName: documentNotebooks.name,
-                    isFavorite: documents.isFavorite,
-                    isHomeFixed: documents.isHomeFixed,
-                    homeSortOrder: documents.homeSortOrder,
-                    sortOrder: documents.sortOrder,
-                    createdAt: documents.createdAt,
-                    updatedAt: documents.updatedAt,
-                    bodyPreview: bodyProjection,
-                    currentVersion: documents.currentVersion,
-                })
-                .from(documents)
-                .leftJoin(
-                    documentNotebooks,
-                    eq(documents.notebookId, documentNotebooks.id),
-                )
-                .where(and(baseWhere, cursorCondition));
 
             const order = scope.type === "home"
                 ? [
@@ -1438,17 +1156,29 @@ export class DocumentsService {
                     desc(documents.updatedAt),
                     desc(documents.id),
                 ];
-            const orderedQuery = query.orderBy(...order);
 
-            const rows = await orderedQuery.limit(limit + 1);
+            const rows = await db
+                .select({
+                    ...SUMMARY_COLUMNS,
+                    sortOrder: documents.sortOrder,
+                    bodyPreview: includeBody
+                        ? documents.currentBody
+                        : bodyPreviewExpr(),
+                    currentVersion: documents.currentVersion,
+                })
+                .from(documents)
+                .leftJoin(
+                    documentNotebooks,
+                    eq(documents.notebookId, documentNotebooks.id),
+                )
+                .where(and(baseWhere, cursorCondition))
+                .orderBy(...order)
+                .limit(limit + 1);
 
-            const hasNextPage = rows.length > limit;
-            const items = hasNextPage ? rows.slice(0, limit) : rows;
-
-            let nextCursor: string | null = null;
-            if (hasNextPage && items.length > 0) {
-                const last = items[items.length - 1];
-                const nextPayload: ListCursorPayload = {
+            const { items, nextCursor } = paginate(
+                rows,
+                limit,
+                (last): ListCursorPayload => ({
                     u: userId,
                     s: scopeKey,
                     v: {
@@ -1468,23 +1198,21 @@ export class DocumentsService {
                         upd: last.updatedAt,
                         id: last.id,
                     },
-                };
-                nextCursor = encodeCursor(nextPayload);
-            }
+                }),
+            );
 
             if (includeBody) {
                 return {
                     items: items.map((r): DocumentDto => ({
-                        ...this.toSummaryDto(r),
+                        ...this.#toSummaryDto(r),
                         body: r.bodyPreview,
                         version: r.currentVersion,
                     })),
                     nextCursor,
                 };
             }
-
             return {
-                items: items.map((r) => this.toSummaryDto(r)),
+                items: items.map((r) => this.#toSummaryDto(r)),
                 nextCursor,
             };
         });
@@ -1494,91 +1222,53 @@ export class DocumentsService {
         userId: string,
         input: { limit?: number; cursor?: string } = {},
     ): Promise<DocumentPageDto> {
-        const limit = this.validateLimit(input.limit);
+        const limit = this.#validateLimit(input.limit);
         const scopeKey = "trash";
-
-        let cursorPayload: ListCursorPayload | null = null;
-        if (input.cursor) {
-            cursorPayload = decodeCursor<ListCursorPayload>(input.cursor);
-            if (
-                !cursorPayload ||
-                typeof cursorPayload !== "object" ||
-                cursorPayload.u !== userId ||
-                cursorPayload.s !== scopeKey ||
-                !cursorPayload.v ||
-                typeof cursorPayload.v.upd !== "number" ||
-                typeof cursorPayload.v.id !== "string"
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-        }
+        const cursorPayload = this.#parseListCursor(
+            input.cursor,
+            userId,
+            scopeKey,
+        );
 
         return await this.store.run(async (db) => {
-            const baseWhere = and(
-                eq(documents.userId, userId),
-                sql`${documents.deletedAt} IS NOT NULL`,
-            );
-
-            let cursorCondition = undefined;
-            if (cursorPayload) {
-                const { upd, id } = cursorPayload.v;
-                cursorCondition = or(
-                    lt(documents.updatedAt, upd),
-                    and(
-                        eq(documents.updatedAt, upd),
-                        lt(documents.id, id),
-                    ),
-                );
-            }
+            const cursorCondition = cursorPayload
+                ? updatedAtCursorCondition(
+                    cursorPayload.v.upd,
+                    cursorPayload.v.id,
+                )
+                : undefined;
 
             const rows = await db
                 .select({
-                    id: documents.id,
-                    title: documents.title,
-                    notebookId: documents.notebookId,
-                    notebookName: documentNotebooks.name,
-                    isFavorite: documents.isFavorite,
-                    isHomeFixed: documents.isHomeFixed,
-                    homeSortOrder: documents.homeSortOrder,
-                    createdAt: documents.createdAt,
-                    updatedAt: documents.updatedAt,
-                    bodyPreview: sql<
-                        string
-                    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
-                        .as(
-                            "body_preview",
-                        ),
+                    ...SUMMARY_COLUMNS,
+                    bodyPreview: bodyPreviewExpr(),
                 })
                 .from(documents)
                 .leftJoin(
                     documentNotebooks,
                     eq(documents.notebookId, documentNotebooks.id),
                 )
-                .where(and(baseWhere, cursorCondition))
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNotNull(documents.deletedAt),
+                        cursorCondition,
+                    ),
+                )
                 .orderBy(desc(documents.updatedAt), desc(documents.id))
                 .limit(limit + 1);
 
-            const hasNextPage = rows.length > limit;
-            const items = hasNextPage ? rows.slice(0, limit) : rows;
-
-            let nextCursor: string | null = null;
-            if (hasNextPage && items.length > 0) {
-                const last = items[items.length - 1];
-                const nextPayload: ListCursorPayload = {
+            const { items, nextCursor } = paginate(
+                rows,
+                limit,
+                (last): ListCursorPayload => ({
                     u: userId,
                     s: scopeKey,
-                    v: {
-                        upd: last.updatedAt,
-                        id: last.id,
-                    },
-                };
-                nextCursor = encodeCursor(nextPayload);
-            }
-
+                    v: { upd: last.updatedAt, id: last.id },
+                }),
+            );
             return {
-                items: items.map((r) => this.toSummaryDto(r)),
+                items: items.map((r) => this.#toSummaryDto(r)),
                 nextCursor,
             };
         });
@@ -1589,15 +1279,11 @@ export class DocumentsService {
         q: string,
         input: { limit?: number; cursor?: string } = {},
     ): Promise<DocumentPageDto> {
-        const limit = this.validateLimit(input.limit);
+        const limit = this.#validateLimit(input.limit);
         const cleanQuery = q.trim();
-
-        if (cleanQuery.length === 0) {
-            return { items: [], nextCursor: null };
-        }
+        if (cleanQuery.length === 0) return { items: [], nextCursor: null };
 
         const terms = parseSearchTerms(cleanQuery);
-
         let cursorPayload: SearchCursorPayload | null = null;
         if (input.cursor) {
             cursorPayload = decodeCursor<SearchCursorPayload>(input.cursor);
@@ -1610,9 +1296,7 @@ export class DocumentsService {
                 typeof cursorPayload.v.rank !== "number" ||
                 typeof cursorPayload.v.id !== "string"
             ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
+                throw new DocumentValidationError(INVALID_CURSOR_ERROR);
             }
         }
 
@@ -1644,34 +1328,9 @@ export class DocumentsService {
                 : sql`FROM documents d
                 LEFT JOIN document_notebooks nb ON nb.id = d.notebook_id
                 WHERE d.user_id = ${userId}`;
-            let cursorSql = sql``;
-            if (cursorPayload) {
-                const { rank, id } = cursorPayload.v;
-                cursorSql = sql`
-                    AND (${rankExpr} > ${rank} OR (${rankExpr} = ${rank} AND d.id < ${id}))
-                `;
-            }
-
-            const querySql = sql`
-                SELECT
-                    d.id,
-                    d.title,
-                    d.notebook_id,
-                    d.is_favorite,
-                    d.is_home_fixed,
-                    d.home_sort_order,
-                    d.created_at,
-                    d.updated_at,
-                    CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(d.current_body, 1, 4096) ELSE substr(d.current_body, 1, 300) END AS body_preview,
-                    nb.name AS notebook_name,
-                    ${rankExpr} AS rank
-                ${sourceSql}
-                  AND d.deleted_at IS NULL
-                  ${scanSql}
-                  ${cursorSql}
-                ORDER BY rank ASC, d.id DESC
-                LIMIT ${limit + 1}
-            `;
+            const cursorSql = cursorPayload
+                ? sql`AND (${rankExpr} > ${cursorPayload.v.rank} OR (${rankExpr} = ${cursorPayload.v.rank} AND d.id < ${cursorPayload.v.id}))`
+                : sql``;
 
             type RawRow = [
                 string,
@@ -1687,7 +1346,21 @@ export class DocumentsService {
                 number,
             ];
 
-            const rawRows = await db.all<RawRow>(querySql);
+            const rawRows = await db.all<RawRow>(sql`
+                SELECT
+                    d.id, d.title, d.notebook_id, d.is_favorite, d.is_home_fixed,
+                    d.home_sort_order, d.created_at, d.updated_at,
+                    CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(d.current_body, 1, 4096) ELSE substr(d.current_body, 1, 300) END AS body_preview,
+                    nb.name AS notebook_name,
+                    ${rankExpr} AS rank
+                ${sourceSql}
+                  AND d.deleted_at IS NULL
+                  ${scanSql}
+                  ${cursorSql}
+                ORDER BY rank ASC, d.id DESC
+                LIMIT ${limit + 1}
+            `);
+
             const rows = rawRows.map((r) => ({
                 id: String(r[0]),
                 title: r[1] === null ? null : String(r[1]),
@@ -1702,31 +1375,23 @@ export class DocumentsService {
                 rank: Number(r[10]),
             }));
 
-            const hasNextPage = rows.length > limit;
-            const items = hasNextPage ? rows.slice(0, limit) : rows;
-
-            let nextCursor: string | null = null;
-            if (hasNextPage && items.length > 0) {
-                const last = items[items.length - 1];
-                const nextPayload: SearchCursorPayload = {
+            const { items, nextCursor } = paginate(
+                rows,
+                limit,
+                (last): SearchCursorPayload => ({
                     u: userId,
                     q: cleanQuery,
-                    v: {
-                        rank: last.rank,
-                        id: last.id,
-                    },
-                };
-                nextCursor = encodeCursor(nextPayload);
-            }
-
+                    v: { rank: last.rank, id: last.id },
+                }),
+            );
             return {
-                items: items.map((r) => this.toSummaryDto(r)),
+                items: items.map((r) => this.#toSummaryDto(r)),
                 nextCursor,
             };
         });
     }
 
-    private async listByTag(
+    async #listByTag(
         userId: string,
         rawTag: string,
         input: { limit: number; cursor?: string },
@@ -1737,47 +1402,23 @@ export class DocumentsService {
         }
         const scopeKey = `tag:${normalizedTag}`;
         const { limit } = input;
-
-        let cursorPayload: ListCursorPayload | null = null;
-        if (input.cursor) {
-            cursorPayload = decodeCursor<ListCursorPayload>(input.cursor);
-            if (
-                !cursorPayload ||
-                typeof cursorPayload !== "object" ||
-                cursorPayload.u !== userId ||
-                cursorPayload.s !== scopeKey ||
-                !cursorPayload.v ||
-                typeof cursorPayload.v.upd !== "number" ||
-                typeof cursorPayload.v.id !== "string"
-            ) {
-                throw new DocumentValidationError(
-                    "分页参数无效，请刷新页面重试",
-                );
-            }
-        }
+        const cursorPayload = this.#parseListCursor(
+            input.cursor,
+            userId,
+            scopeKey,
+        );
 
         return await this.store.run(async (db) => {
             const cursorCondition = cursorPayload
-                ? or(
-                    lt(documents.updatedAt, cursorPayload.v.upd),
-                    and(
-                        eq(documents.updatedAt, cursorPayload.v.upd),
-                        lt(documents.id, cursorPayload.v.id),
-                    ),
+                ? updatedAtCursorCondition(
+                    cursorPayload.v.upd,
+                    cursorPayload.v.id,
                 )
                 : undefined;
 
             const candidates = await db
                 .select({
-                    id: documents.id,
-                    title: documents.title,
-                    notebookId: documents.notebookId,
-                    notebookName: documentNotebooks.name,
-                    isFavorite: documents.isFavorite,
-                    isHomeFixed: documents.isHomeFixed,
-                    homeSortOrder: documents.homeSortOrder,
-                    createdAt: documents.createdAt,
-                    updatedAt: documents.updatedAt,
+                    ...SUMMARY_COLUMNS,
                     currentBody: documents.currentBody,
                 })
                 .from(documents)
@@ -1804,29 +1445,18 @@ export class DocumentsService {
                 }
             }
 
-            const hasNextPage = matched.length > limit;
-            const items = hasNextPage ? matched.slice(0, limit) : matched;
-
-            let nextCursor: string | null = null;
-            if (hasNextPage && items.length > 0) {
-                const last = items[items.length - 1];
-                const nextPayload: ListCursorPayload = {
+            const { items, nextCursor } = paginate(
+                matched,
+                limit,
+                (last): ListCursorPayload => ({
                     u: userId,
                     s: scopeKey,
-                    v: {
-                        upd: last.updatedAt,
-                        id: last.id,
-                    },
-                };
-                nextCursor = encodeCursor(nextPayload);
-            }
-
+                    v: { upd: last.updatedAt, id: last.id },
+                }),
+            );
             return {
                 items: items.map((row) =>
-                    this.toSummaryDto({
-                        ...row,
-                        bodyPreview: row.currentBody,
-                    })
+                    this.#toSummaryDto({ ...row, bodyPreview: row.currentBody })
                 ),
                 nextCursor,
             };
@@ -1836,9 +1466,7 @@ export class DocumentsService {
     async listTags(userId: string): Promise<DocumentTagsDto> {
         return await this.store.run(async (db) => {
             const rows = await db
-                .select({
-                    currentBody: documents.currentBody,
-                })
+                .select({ currentBody: documents.currentBody })
                 .from(documents)
                 .where(
                     and(
@@ -1858,7 +1486,9 @@ export class DocumentsService {
 
             const items = [...counts.entries()]
                 .map(([tag, count]) => ({ tag, count }))
-                .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+                .sort((a, b) =>
+                    b.count - a.count || a.tag.localeCompare(b.tag)
+                );
 
             return { items };
         });
@@ -1885,8 +1515,7 @@ export class DocumentsService {
                 )
                 .all();
 
-            const current = rows.find((row) => row.id === id);
-            if (!current) {
+            if (!rows.some((row) => row.id === id)) {
                 throw new DocumentNotFoundError();
             }
 
@@ -1894,6 +1523,7 @@ export class DocumentsService {
                 ...row,
                 displayTitle: documentDisplayTitle(row.title, row.currentBody),
             }));
+            const current = enriched.find((row) => row.id === id)!;
 
             const byTitle = new Map<string, typeof enriched>();
             for (const row of enriched) {
@@ -1904,10 +1534,7 @@ export class DocumentsService {
                 else byTitle.set(key, [row]);
             }
 
-            const currentEnriched = enriched.find((row) => row.id === id)!;
-            const currentTitleKey = normalizeLinkTarget(
-                currentEnriched.displayTitle,
-            );
+            const currentTitleKey = normalizeLinkTarget(current.displayTitle);
             const { tags, links } = extractDocumentMetadata(
                 current.currentBody,
             );
@@ -1915,8 +1542,7 @@ export class DocumentsService {
             const outlinks: DocumentLinkItemDto[] = [];
             const seenOutlinkIds = new Set<string>();
             for (const link of links) {
-                const key = normalizeLinkTarget(link.target);
-                const targets = byTitle.get(key);
+                const targets = byTitle.get(normalizeLinkTarget(link.target));
                 if (!targets) continue;
                 for (const target of targets) {
                     if (target.id === id || seenOutlinkIds.has(target.id)) {
@@ -1938,19 +1564,19 @@ export class DocumentsService {
                     if (other.id === id || !other.currentBody.includes("[[")) {
                         continue;
                     }
-                    const otherLinks = extractWikiLinks(other.currentBody);
-                    const matchesCurrent = otherLinks.some(
-                        (link) =>
-                            normalizeLinkTarget(link.target) ===
-                                currentTitleKey,
-                    );
+                    const matchesCurrent = extractWikiLinks(other.currentBody)
+                        .some(
+                            (link) =>
+                                normalizeLinkTarget(link.target) ===
+                                    currentTitleKey,
+                        );
                     if (!matchesCurrent) continue;
                     backlinks.push({
                         id: other.id,
                         displayTitle: other.displayTitle,
                         snippet: extractBacklinkSnippet(
                             other.currentBody,
-                            currentEnriched.displayTitle,
+                            current.displayTitle,
                         ),
                         updatedAt: other.updatedAt,
                     });

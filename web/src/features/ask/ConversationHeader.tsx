@@ -51,6 +51,54 @@ interface ConversationHeaderProps {
     platform?: ShortcutPlatform;
 }
 
+export function AskHeaderNavControls({
+    sidebarCollapsed,
+    onExpandSidebar,
+    onOpenDrawer,
+}: {
+    sidebarCollapsed?: boolean;
+    onExpandSidebar?: () => void;
+    onOpenDrawer: () => void;
+}) {
+    return (
+        <>
+            <Button
+                variant="ghost"
+                size="icon"
+                className="ask-header__drawer-toggle"
+                onClick={onOpenDrawer}
+                aria-label="打开历史对话"
+            >
+                <Menu size="1em" className="icon-md" aria-hidden="true" />
+            </Button>
+
+            {sidebarCollapsed && onExpandSidebar && (
+                <Tooltip>
+                    <TooltipTrigger
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="ask-header__icon-btn ask-header__sidebar-expand"
+                                onClick={onExpandSidebar}
+                                aria-label="展开历史侧栏"
+                            />
+                        }
+                    >
+                        <PanelLeftOpen
+                            size="1em"
+                            className="icon-md"
+                            aria-hidden="true"
+                        />
+                    </TooltipTrigger>
+                    <TooltipContent>展开历史侧栏</TooltipContent>
+                </Tooltip>
+            )}
+        </>
+    );
+}
+
 export function ConversationHeader({
     conversation,
     messages,
@@ -79,78 +127,51 @@ export function ConversationHeader({
             : newConversationInstruction)?.trim() || "";
 
     const searchHint = formatShortcut(SHORTCUTS.askFind.binding, platform);
+    const HistoryIcon = isTemporary ? Bookmark : Clock;
     function handleExport(format: "markdown" | "json") {
         if (!messages.length) return;
-        if (format === "markdown") {
-            let md = `# ${title}\n\n`;
-            for (const m of messages) {
-                const roleName = m.role === "user" ? "用户" : "AI";
-                const timeStr = new Date(m.createdAt).toLocaleString();
-                md += `### ${roleName} (${timeStr})\n\n${m.content}\n\n---\n\n`;
-            }
-            const blob = new Blob([md], {
-                type: "text/markdown;charset=utf-8",
-            });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `${title.replace(/[\/\\?%*:|"<>]/g, "_")}.md`;
-            a.click();
-            URL.revokeObjectURL(url);
-        } else {
-            const data = {
-                conversation,
-                messages,
-                exportedAt: new Date().toISOString(),
-            };
-            const blob = new Blob([JSON.stringify(data, null, 2)], {
-                type: "application/json;charset=utf-8",
-            });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `${title.replace(/[\/\\?%*:|"<>]/g, "_")}.json`;
-            a.click();
-            URL.revokeObjectURL(url);
-        }
+        const isMd = format === "markdown";
+        const content = isMd
+            ? `# ${title}\n\n${
+                messages.map((m) =>
+                    `### ${m.role === "user" ? "用户" : "AI"} (${
+                        new Date(m.createdAt).toLocaleString()
+                    })\n\n${m.content}\n\n---\n\n`
+                ).join("")
+            }`
+            : JSON.stringify(
+                {
+                    conversation,
+                    messages,
+                    exportedAt: new Date().toISOString(),
+                },
+                null,
+                2,
+            );
+        const url = URL.createObjectURL(
+            new Blob([content], {
+                type: isMd
+                    ? "text/markdown;charset=utf-8"
+                    : "application/json;charset=utf-8",
+            }),
+        );
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${title.replace(/[\/\\?%*:|"<>]/g, "_")}.${
+            isMd ? "md" : "json"
+        }`;
+        a.click();
+        URL.revokeObjectURL(url);
     }
 
     return (
         <header className="ask-header" aria-label="对话标题与操作">
             <div className="ask-header__left">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className="ask-header__drawer-toggle"
-                    onClick={onOpenDrawer}
-                    aria-label="打开历史对话"
-                >
-                    <Menu size="1em" className="icon-md" />
-                </Button>
-
-                {sidebarCollapsed && onExpandSidebar && (
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="ask-header__icon-btn ask-header__sidebar-expand"
-                                    onClick={onExpandSidebar}
-                                    aria-label="展开历史侧栏"
-                                />
-                            }
-                        >
-                            <PanelLeftOpen
-                                size="1em"
-                                className="icon-md"
-                                aria-hidden="true"
-                            />
-                        </TooltipTrigger>
-                        <TooltipContent>展开历史侧栏</TooltipContent>
-                    </Tooltip>
-                )}
+                <AskHeaderNavControls
+                    sidebarCollapsed={sidebarCollapsed}
+                    onExpandSidebar={onExpandSidebar}
+                    onOpenDrawer={onOpenDrawer}
+                />
 
                 <div className="ask-header__title-row">
                     {conversation
@@ -303,21 +324,11 @@ export function ConversationHeader({
                         <DropdownMenuItem
                             onClick={() => void onToggleHistory(isTemporary)}
                         >
-                            {isTemporary
-                                ? (
-                                    <Bookmark
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )
-                                : (
-                                    <Clock
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )}
+                            <HistoryIcon
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
                             <span>
                                 {isTemporary ? "保存到历史" : "转为临时对话"}
                             </span>

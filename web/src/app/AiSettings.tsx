@@ -8,16 +8,6 @@ import type { ReasoningOverride } from "../../../src/features/ai/model-capabilit
 import type { PageHost } from "./page-host.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "../components/ui/alert-dialog.tsx";
-import {
     SettingsGroup,
     SettingsRow,
     StatusBanner,
@@ -25,6 +15,11 @@ import {
 import { api, json } from "../lib/api.ts";
 import { notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
 import { errorMessage, useAppState } from "./state.tsx";
+import {
+    ConfirmAlertDialog,
+    useAutoClear,
+    useLastDefined,
+} from "./shared-ui.tsx";
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
 import { authPath } from "./routes.ts";
 import {
@@ -43,6 +38,29 @@ import "./ai-settings.css";
 type ChangeModelResult =
     | { ok: true }
     | { ok: false; message: string };
+
+function modelEnablePatch(
+    scope: AiProviderDto["scope"],
+    enabled: boolean,
+): Record<string, unknown> {
+    return scope === "user"
+        ? { enabled, visibleToUsers: enabled }
+        : { enabled };
+}
+
+function updateSet(
+    prev: Set<string>,
+    id: string,
+    mode: "add" | "delete" | "toggle",
+): Set<string> {
+    const next = new Set(prev);
+    if (mode === "add" || (mode === "toggle" && !next.has(id))) {
+        next.add(id);
+    } else {
+        next.delete(id);
+    }
+    return next;
+}
 
 export function AiSettings({ host }: { host: PageHost }) {
     const { user } = useAppState();
@@ -72,13 +90,9 @@ export function AiSettings({ host }: { host: PageHost }) {
     );
     const [isDeleting, setIsDeleting] = useState(false);
     const deleteTriggerRef = useRef<HTMLElement | null>(null);
-    const lastDeleteTargetRef = useRef<AiProviderDto | null>(null);
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
     const headerHeadingRef = useRef<HTMLHeadingElement | null>(null);
-    if (deleteTarget) {
-        lastDeleteTargetRef.current = deleteTarget;
-    }
-    const activeDeleteTarget = deleteTarget ?? lastDeleteTargetRef.current;
+    const activeDeleteTarget = useLastDefined(deleteTarget);
 
     async function load() {
         const [p, m] = await Promise.all([
@@ -94,11 +108,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         void load().catch((e) => setError(errorMessage(e)));
     }, [user?.id]);
 
-    useEffect(() => {
-        if (!status) return;
-        const timer = setTimeout(() => setStatus(""), 4000);
-        return () => clearTimeout(timer);
-    }, [status]);
+    useAutoClear(status !== "", () => setStatus(""), 4000);
 
     if (!user) {
         return (
@@ -115,19 +125,9 @@ export function AiSettings({ host }: { host: PageHost }) {
         );
     }
 
-    function openAdd() {
-        setEditing(null);
+    function openProviderModal(providerId: string | null) {
+        setEditing(providerId);
         setIsModalOpen(true);
-    }
-
-    function openEdit(provider: AiProviderDto) {
-        setEditing(provider.id);
-        setIsModalOpen(true);
-    }
-
-    function closeProviderModal() {
-        if (working) return;
-        setIsModalOpen(false);
     }
 
     async function changeModel(
@@ -138,11 +138,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         const showPageError = options?.showPageError ?? true;
         const reload = options?.reload ?? true;
         if (showPageError) setError("");
-        setPendingModelIds((prev) => {
-            const next = new Set(prev);
-            next.add(id);
-            return next;
-        });
+        setPendingModelIds((prev) => updateSet(prev, id, "add"));
         try {
             await api(
                 "/api/ai/models/" + encodeURIComponent(id),
@@ -158,47 +154,26 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (showPageError) setError(message);
             return { ok: false, message };
         } finally {
-            setPendingModelIds((prev) => {
-                const next = new Set(prev);
-                next.delete(id);
-                return next;
-            });
+            setPendingModelIds((prev) => updateSet(prev, id, "delete"));
         }
     }
 
-    async function saveModelConfig(
+    async function updateModelReasoning(
         modelId: string,
-        override: ReasoningOverride,
+        reasoningOverride: ReasoningOverride | null,
+        successMessage: string,
     ): Promise<string | null> {
         setWorking(true);
         setStatus("");
         try {
             const result = await changeModel(
                 modelId,
-                { reasoningOverride: override },
+                { reasoningOverride },
                 { showPageError: false },
             );
             if (!result.ok) return result.message;
             setConfiguringModel(null);
-            setStatus("模型推理配置已保存");
-            return null;
-        } finally {
-            setWorking(false);
-        }
-    }
-
-    async function revertModelConfig(modelId: string): Promise<string | null> {
-        setWorking(true);
-        setStatus("");
-        try {
-            const result = await changeModel(
-                modelId,
-                { reasoningOverride: null },
-                { showPageError: false },
-            );
-            if (!result.ok) return result.message;
-            setConfiguringModel(null);
-            setStatus("已恢复该模型的自动识别配置");
+            setStatus(successMessage);
             return null;
         } finally {
             setWorking(false);
@@ -211,32 +186,27 @@ export function AiSettings({ host }: { host: PageHost }) {
         setStatus("");
         setWorking(true);
         try {
-            await api(
-                payload.editingId
-                    ? "/api/ai/providers/" +
-                        encodeURIComponent(payload.editingId)
-                    : "/api/ai/providers",
-                json(
-                    payload.editingId ? "PUT" : "POST",
-                    payload.editingId
-                        ? {
-                            name: payload.name,
-                            baseUrl: payload.baseUrl,
-                            ...(payload.apiKey.trim()
-                                ? { apiKey: payload.apiKey.trim() }
-                                : {}),
-                            discoveryMode: payload.discoveryMode,
-                            enabled: payload.enabled,
-                        }
-                        : {
-                            name: payload.name,
-                            baseUrl: payload.baseUrl,
-                            apiKey: payload.apiKey,
-                            scope: payload.scope,
-                            discoveryMode: payload.discoveryMode,
-                        },
-                ),
-            );
+            const url = payload.editingId
+                ? "/api/ai/providers/" + encodeURIComponent(payload.editingId)
+                : "/api/ai/providers";
+            const body = payload.editingId
+                ? {
+                    name: payload.name,
+                    baseUrl: payload.baseUrl,
+                    ...(payload.apiKey.trim()
+                        ? { apiKey: payload.apiKey.trim() }
+                        : {}),
+                    discoveryMode: payload.discoveryMode,
+                    enabled: payload.enabled,
+                }
+                : {
+                    name: payload.name,
+                    baseUrl: payload.baseUrl,
+                    apiKey: payload.apiKey,
+                    scope: payload.scope,
+                    discoveryMode: payload.discoveryMode,
+                };
+            await api(url, json(payload.editingId ? "PUT" : "POST", body));
             await load();
             notifyAiModelsChanged();
             setEditing(null);
@@ -254,24 +224,20 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
-    async function toggleProviderEnabled(provider: AiProviderDto) {
+    async function runProviderAction(
+        request: () => Promise<unknown>,
+        successMessage: string,
+        clearStatus = false,
+    ) {
         if (working) return;
-        const nextEnabled = !provider.enabled;
         setWorking(true);
         setError("");
-        setStatus("");
+        if (clearStatus) setStatus("");
         try {
-            await api(
-                "/api/ai/providers/" + encodeURIComponent(provider.id),
-                json("PUT", { enabled: nextEnabled }),
-            );
+            await request();
             await load();
             notifyAiModelsChanged();
-            setStatus(
-                nextEnabled
-                    ? `已启用服务商“${provider.name}”`
-                    : `已禁用服务商“${provider.name}”`,
-            );
+            setStatus(successMessage);
         } catch (e) {
             setError(errorMessage(e));
         } finally {
@@ -284,12 +250,11 @@ export function AiSettings({ host }: { host: PageHost }) {
         model: AiModelDto,
         checked: boolean,
     ) {
-        const wasDefault = model.isDefault;
-        const patch: Record<string, unknown> = provider.scope === "user"
-            ? { enabled: checked, visibleToUsers: checked }
-            : { enabled: checked };
-        const result = await changeModel(model.id, patch);
-        if (result.ok && !checked && wasDefault) {
+        const result = await changeModel(
+            model.id,
+            modelEnablePatch(provider.scope, checked),
+        );
+        if (result.ok && !checked && model.isDefault) {
             setStatus("已停用该模型，并取消其默认设置");
         }
     }
@@ -298,11 +263,8 @@ export function AiSettings({ host }: { host: PageHost }) {
         model: AiModelDto,
         checked: boolean,
     ) {
-        const wasDefault = model.isDefault;
-        const result = await changeModel(model.id, {
-            visibleToUsers: checked,
-        });
-        if (result.ok && !checked && wasDefault) {
+        const result = await changeModel(model.id, { visibleToUsers: checked });
+        if (result.ok && !checked && model.isDefault) {
             setStatus("已对用户隐藏该模型，并取消其默认设置");
         }
     }
@@ -326,19 +288,14 @@ export function AiSettings({ host }: { host: PageHost }) {
         let changed = 0;
         let firstError = "";
         try {
+            const patch = modelEnablePatch(provider.scope, enable);
             for (const model of candidates) {
-                const patch: Record<string, unknown> = provider.scope === "user"
-                    ? { enabled: enable, visibleToUsers: enable }
-                    : { enabled: enable };
                 const result = await changeModel(model.id, patch, {
                     showPageError: false,
                     reload: false,
                 });
-                if (result.ok) {
-                    changed++;
-                } else if (!firstError) {
-                    firstError = result.message;
-                }
+                if (result.ok) changed++;
+                else if (!firstError) firstError = result.message;
             }
             await load();
             if (changed > 0) notifyAiModelsChanged();
@@ -356,34 +313,6 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
-    async function refreshProvider(id: string) {
-        if (working) return;
-        setWorking(true);
-        setError("");
-        try {
-            await api(
-                "/api/ai/providers/" + encodeURIComponent(id) + "/refresh",
-                { method: "POST" },
-            );
-            await load();
-            notifyAiModelsChanged();
-            setStatus("模型列表已刷新");
-        } catch (e) {
-            setError(errorMessage(e));
-        } finally {
-            setWorking(false);
-        }
-    }
-
-    function toggleProviderCollapse(id: string) {
-        setCollapsedProviders((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-    }
-
     function openDelete(provider: AiProviderDto) {
         deleteTriggerRef.current =
             document.getElementById("provider-menu-" + provider.id) ??
@@ -394,9 +323,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     function handleCloseDelete() {
         if (isDeleting) return;
         setDeleteTarget(null);
-        requestAnimationFrame(() => {
-            deleteTriggerRef.current?.focus();
-        });
+        requestAnimationFrame(() => deleteTriggerRef.current?.focus());
     }
 
     async function handleConfirmDelete() {
@@ -428,6 +355,19 @@ export function AiSettings({ host }: { host: PageHost }) {
         ? providers.find((p) => p.id === editing) ?? null
         : null;
     const totalUsableModels = countTotalUsableModels(providers, models);
+    const addProviderButton = (
+        <Button
+            ref={addButtonRef}
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={working}
+            onClick={() => openProviderModal(null)}
+        >
+            <Plus size="1em" className="icon-sm" aria-hidden="true" />
+            <span>添加服务商</span>
+        </Button>
+    );
 
     return (
         <div className="ai-settings-root">
@@ -446,23 +386,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                         </span>
                     )}
                 </div>
-                {providers.length > 0 && (
-                    <Button
-                        ref={addButtonRef}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={working}
-                        onClick={openAdd}
-                    >
-                        <Plus
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                        <span>添加服务商</span>
-                    </Button>
-                )}
+                {providers.length > 0 && addProviderButton}
             </header>
 
             <StatusBanner
@@ -476,21 +400,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             {providers.length === 0 && (
                 <SettingsGroup footer="添加 OpenAI 兼容服务商并启用模型即可使用 AI 问答。">
                     <SettingsRow title="尚未添加 AI 服务商">
-                        <Button
-                            ref={addButtonRef}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={working}
-                            onClick={openAdd}
-                        >
-                            <Plus
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>添加服务商</span>
-                        </Button>
+                        {addProviderButton}
                     </SettingsRow>
                 </SettingsGroup>
             )}
@@ -508,16 +418,39 @@ export function AiSettings({ host }: { host: PageHost }) {
                     isBatchBusy={batchProviderId === provider.id}
                     isDeleting={isDeleting}
                     pendingModelIds={pendingModelIds}
-                    onToggleCollapse={toggleProviderCollapse}
+                    onToggleCollapse={(id) =>
+                        setCollapsedProviders((prev) =>
+                            updateSet(prev, id, "toggle")
+                        )}
                     onFilterChange={(providerId, value) =>
                         setModelFilters((prev) => ({
                             ...prev,
                             [providerId]: value,
                         }))}
-                    onEditProvider={openEdit}
+                    onEditProvider={(p) => openProviderModal(p.id)}
                     onToggleProviderEnabled={(p) =>
-                        void toggleProviderEnabled(p)}
-                    onRefreshProvider={(id) => void refreshProvider(id)}
+                        void runProviderAction(
+                            () =>
+                                api(
+                                    "/api/ai/providers/" +
+                                        encodeURIComponent(p.id),
+                                    json("PUT", { enabled: !p.enabled }),
+                                ),
+                            !p.enabled
+                                ? `已启用服务商“${p.name}”`
+                                : `已禁用服务商“${p.name}”`,
+                            true,
+                        )}
+                    onRefreshProvider={(id) =>
+                        void runProviderAction(
+                            () =>
+                                api(
+                                    "/api/ai/providers/" +
+                                        encodeURIComponent(id) + "/refresh",
+                                    { method: "POST" },
+                                ),
+                            "模型列表已刷新",
+                        )}
                     onDeleteProvider={openDelete}
                     onToggleModelEnabled={(p, m, checked) =>
                         void handleToggleModelEnabled(p, m, checked)}
@@ -531,17 +464,16 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
-            <AiIconPromptSettings
-                onStatus={setStatus}
-                onError={setError}
-            />
+            <AiIconPromptSettings onStatus={setStatus} onError={setError} />
 
             <ProviderDialog
                 open={host.active && isModalOpen}
                 editingProvider={editingProvider}
                 isAdmin={user.role === "admin"}
                 working={working}
-                onClose={closeProviderModal}
+                onClose={() => {
+                    if (!working) setIsModalOpen(false);
+                }}
                 onSave={saveProvider}
             />
 
@@ -552,42 +484,34 @@ export function AiSettings({ host }: { host: PageHost }) {
                 onClose={() => {
                     if (!working) setConfiguringModel(null);
                 }}
-                onSave={saveModelConfig}
-                onRevert={revertModelConfig}
+                onSave={(modelId, override) =>
+                    updateModelReasoning(
+                        modelId,
+                        override,
+                        "模型推理配置已保存",
+                    )}
+                onRevert={(modelId) =>
+                    updateModelReasoning(
+                        modelId,
+                        null,
+                        "已恢复该模型的自动识别配置",
+                    )}
             />
 
-            <AlertDialog
+            <ConfirmAlertDialog
                 open={host.active && deleteTarget !== null}
                 onOpenChange={(open) => {
-                    if (!open) {
-                        handleCloseDelete();
-                    }
+                    if (!open) handleCloseDelete();
                 }}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>删除服务商？</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {activeDeleteTarget
-                                ? `“${activeDeleteTarget.name}”及其模型将被永久删除。`
-                                : "该服务商及其模型将被永久删除。"}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel disabled={isDeleting}>
-                            取消
-                        </AlertDialogCancel>
-                        <AlertDialogAction
-                            variant="destructive"
-                            disabled={isDeleting}
-                            data-agent-confirm="永久删除该 AI 服务商及其模型配置"
-                            onClick={() => void handleConfirmDelete()}
-                        >
-                            {isDeleting ? "删除中…" : "删除"}
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+                title="删除服务商？"
+                description={activeDeleteTarget
+                    ? `“${activeDeleteTarget.name}”及其模型将被永久删除。`
+                    : "该服务商及其模型将被永久删除。"}
+                confirmLabel={isDeleting ? "删除中…" : "删除"}
+                agentConfirm="永久删除该 AI 服务商及其模型配置"
+                busy={isDeleting}
+                onConfirm={() => void handleConfirmDelete()}
+            />
 
             <StatusBanner
                 tone="success"

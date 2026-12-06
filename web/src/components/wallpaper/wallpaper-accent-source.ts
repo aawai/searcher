@@ -5,6 +5,7 @@ import {
     type WallpaperPixels,
 } from "../../design-system/wallpaper-accent.ts";
 import { formatWallpaperCss } from "./WallpaperSurface.tsx";
+import { hashFnv1a } from "./solar-terms.ts";
 
 /** Longest side of the downsampled image; enough for a hue histogram. */
 const SAMPLE_SIZE = 64;
@@ -16,12 +17,7 @@ export interface WallpaperSample {
 }
 
 function hashSourceKey(source: string): string {
-    let hash = 2166136261;
-    for (let i = 0; i < source.length; i++) {
-        hash ^= source.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
-    }
-    return `${source.length}:${(hash >>> 0).toString(36)}`;
+    return `${source.length}:${hashFnv1a(source).toString(36)}`;
 }
 
 function readAccentCacheMap(): Record<string, WallpaperAccent> {
@@ -187,21 +183,22 @@ export function applyWallpaperAccent(
     element: HTMLElement,
     accent: WallpaperAccent | null,
 ): void {
+    const s = element.style;
     for (
         const [slot, property] of Object.entries(WALLPAPER_ACCENT_PROPERTIES)
     ) {
         const key = slot as keyof typeof WALLPAPER_ACCENT_PROPERTIES;
         if (accent) {
-            element.style.setProperty(
+            s.setProperty(
                 property,
                 `light-dark(${accent.light[key]}, ${accent.dark[key]})`,
             );
-            element.style.setProperty(`${property}-light`, accent.light[key]);
-            element.style.setProperty(`${property}-dark`, accent.dark[key]);
+            s.setProperty(`${property}-light`, accent.light[key]);
+            s.setProperty(`${property}-dark`, accent.dark[key]);
         } else {
-            element.style.removeProperty(property);
-            element.style.removeProperty(`${property}-light`);
-            element.style.removeProperty(`${property}-dark`);
+            s.removeProperty(property);
+            s.removeProperty(`${property}-light`);
+            s.removeProperty(`${property}-dark`);
         }
     }
     for (
@@ -212,23 +209,20 @@ export function applyWallpaperAccent(
         const key = slot as keyof typeof WALLPAPER_HIGH_CONTRAST_PROPERTIES;
         if (accent) {
             const { light, dark } = accent.highContrast;
-            element.style.setProperty(
-                property,
-                `light-dark(${light[key]}, ${dark[key]})`,
-            );
-        } else element.style.removeProperty(property);
+            s.setProperty(property, `light-dark(${light[key]}, ${dark[key]})`);
+        } else s.removeProperty(property);
     }
     if (accent) {
-        element.style.setProperty(
+        s.setProperty(
             "--wallpaper-ambient-primary",
             accent.darkTone.ambientPrimary,
         );
-        element.style.setProperty(
+        s.setProperty(
             "--wallpaper-ambient-secondary",
             accent.darkTone.ambientSecondary,
         );
     } else {
-        element.style.removeProperty("--wallpaper-ambient-primary");
-        element.style.removeProperty("--wallpaper-ambient-secondary");
+        s.removeProperty("--wallpaper-ambient-primary");
+        s.removeProperty("--wallpaper-ambient-secondary");
     }
 }

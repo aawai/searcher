@@ -1,4 +1,5 @@
 import {
+    type ButtonHTMLAttributes,
     type CSSProperties,
     type KeyboardEvent as ReactKeyboardEvent,
     type MouseEvent as ReactMouseEvent,
@@ -59,7 +60,7 @@ import {
     type DockSystemId,
 } from "@shared/dock.ts";
 import { routes } from "../../app/routes.ts";
-import { useAppState } from "../../app/state.tsx";
+import { openWebAppUrl, useAppState } from "../../app/state.tsx";
 import {
     SettingsGroup,
     SettingsRow,
@@ -125,6 +126,173 @@ const DOCK_EDGE_OPTIONS: ReadonlyArray<{
     { edge: "right", label: "右侧", icon: PanelRight },
 ];
 
+const OPPOSITE_SIDE: Record<DockEdge, DockEdge> = {
+    bottom: "top",
+    top: "bottom",
+    left: "right",
+    right: "left",
+};
+
+const BALL_SIDE_OPTIONS: ReadonlyArray<readonly [DockBallSide, string]> = [
+    ["left", "停靠左侧"],
+    ["right", "停靠右侧"],
+];
+
+const BALL_Y_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+    ["0", "上"],
+    ["0.5", "中"],
+    ["1", "下"],
+];
+
+function MenuIcon(
+    { icon: Icon, className = "icon-sm", strokeWidth }: {
+        icon: typeof Home;
+        className?: string;
+        strokeWidth?: number;
+    },
+) {
+    return (
+        <Icon
+            size="1em"
+            strokeWidth={strokeWidth}
+            className={className}
+            aria-hidden="true"
+        />
+    );
+}
+
+function parseDockSortableId(raw: string): DockItem | null {
+    if (raw.startsWith("system:")) {
+        return {
+            kind: "system",
+            id: raw.slice("system:".length) as DockSystemId,
+        };
+    }
+    if (raw.startsWith("app:")) {
+        return { kind: "app", id: raw.slice("app:".length) };
+    }
+    return null;
+}
+
+function reorderInOrder<T>(
+    order: readonly T[],
+    fromId: T,
+    toId: T,
+    persist: (next: T[]) => Promise<void>,
+) {
+    const from = order.indexOf(fromId);
+    const to = order.indexOf(toId);
+    if (from !== -1 && to !== -1 && from !== to) {
+        void persist(arrayMove([...order], from, to));
+    }
+}
+
+function moveInOrder<T>(
+    visible: readonly T[],
+    order: readonly T[],
+    id: T,
+    delta: -1 | 1,
+    persist: (next: T[]) => Promise<void>,
+) {
+    const visibleIndex = visible.indexOf(id);
+    const neighbor = visible[visibleIndex + delta];
+    if (visibleIndex >= 0 && neighbor !== undefined) {
+        reorderInOrder(order, id, neighbor, persist);
+    }
+}
+
+function useDockGroupOverflow(
+    ref: { current: HTMLDivElement | null },
+    {
+        enabled,
+        itemCount,
+        vertical,
+        trackVertical,
+        onOverflowChange,
+    }: {
+        enabled: boolean;
+        itemCount: number;
+        vertical: boolean;
+        trackVertical: boolean;
+        onOverflowChange?: (overflowing: boolean) => void;
+    },
+) {
+    useLayoutEffect(() => {
+        const group = ref.current;
+        if (
+            !group || !enabled || itemCount === 0 ||
+            (vertical && !trackVertical)
+        ) {
+            if (group && !trackVertical) {
+                group.removeAttribute("data-overflow-start");
+                group.removeAttribute("data-overflow-end");
+            }
+            onOverflowChange?.(false);
+            return;
+        }
+        const markEdges = () => {
+            const scroll = vertical ? group.scrollTop : group.scrollLeft;
+            const end = vertical
+                ? group.scrollHeight - group.clientHeight
+                : group.scrollWidth - group.clientWidth;
+            const startOverflow = scroll > 1;
+            const endOverflow = scroll < end - 1;
+            group.toggleAttribute("data-overflow-start", startOverflow);
+            group.toggleAttribute("data-overflow-end", endOverflow);
+            onOverflowChange?.(startOverflow || endOverflow);
+        };
+        markEdges();
+        const observer = new ResizeObserver(markEdges);
+        observer.observe(group);
+        for (const child of group.children) observer.observe(child);
+        const onWheel = (event: WheelEvent) => {
+            if (
+                Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+                group.scrollWidth > group.clientWidth
+            ) {
+                event.preventDefault();
+                group.scrollLeft += event.deltaY;
+            }
+        };
+        if (!vertical) {
+            group.addEventListener("wheel", onWheel, { passive: false });
+        }
+        group.addEventListener("scroll", markEdges, { passive: true });
+        return () => {
+            observer.disconnect();
+            group.removeEventListener("scroll", markEdges);
+            if (!vertical) group.removeEventListener("wheel", onWheel);
+        };
+    }, [ref, enabled, itemCount, vertical, trackVertical, onOverflowChange]);
+}
+
+function DockMoveMenuItems({
+    vertical,
+    disablePrev,
+    disableNext,
+    onMovePrev,
+    onMoveNext,
+}: {
+    vertical: boolean;
+    disablePrev: boolean;
+    disableNext: boolean;
+    onMovePrev: () => void;
+    onMoveNext: () => void;
+}) {
+    return (
+        <>
+            <DropdownMenuItem disabled={disablePrev} onClick={onMovePrev}>
+                <MenuIcon icon={vertical ? ArrowUp : ArrowLeft} />
+                {vertical ? "向上移动" : "向左移动"}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={disableNext} onClick={onMoveNext}>
+                <MenuIcon icon={vertical ? ArrowDown : ArrowRight} />
+                {vertical ? "向下移动" : "向右移动"}
+            </DropdownMenuItem>
+        </>
+    );
+}
+
 function mayComeFromTouch(event: MouseEvent): boolean {
     const capabilities = "sourceCapabilities" in event
         ? event.sourceCapabilities
@@ -139,26 +307,25 @@ type DockItem =
     | { kind: "app"; id: string };
 type DockItemMenu = DockItem & { anchor: HTMLElement; touch: boolean };
 
-function SortableSystemItem({
-    id,
-    label,
-    icon: Icon,
-    isActive,
-    windowStatus,
-    aiDisabled,
+function SortableDockItem({
+    sortableId,
+    className,
+    tooltipText,
     tooltipSide,
-    onClick,
-    onContextMenu,
+    buttonProps,
+    children,
 }: {
-    id: DockSystemId;
-    label: string;
-    icon: typeof Home;
-    isActive: boolean;
-    windowStatus?: "visible" | "minimized";
-    aiDisabled: boolean;
-    tooltipSide: "top" | "bottom" | "left" | "right";
-    onClick: () => void;
-    onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+    sortableId: string;
+    className: string;
+    tooltipText: string;
+    tooltipSide: DockEdge;
+    buttonProps: ButtonHTMLAttributes<HTMLButtonElement> & {
+        "data-dock-id"?: DockSystemId;
+        "data-dock-app-id"?: string;
+        "data-active"?: string;
+        "data-window-status"?: "visible" | "minimized";
+    };
+    children: ReactNode;
 }) {
     const {
         attributes,
@@ -167,13 +334,55 @@ function SortableSystemItem({
         transform,
         transition,
         isDragging,
-    } = useSortable({ id: `system:${id}` });
+    } = useSortable({ id: sortableId });
 
-    const style: CSSProperties = {
-        transform: CSS.Transform.toString(transform),
-        transition,
-    };
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <button
+                        ref={setNodeRef}
+                        style={{
+                            transform: CSS.Transform.toString(transform),
+                            transition,
+                        }}
+                        {...attributes}
+                        {...listeners}
+                        type="button"
+                        className={`${className}${
+                            isDragging ? " is-dragging" : ""
+                        }`}
+                        {...buttonProps}
+                    >
+                        {children}
+                    </button>
+                }
+            />
+            <TooltipContent side={tooltipSide} sideOffset={10}>
+                {tooltipText}
+            </TooltipContent>
+        </Tooltip>
+    );
+}
 
+function SortableSystemItem({
+    id,
+    isActive,
+    windowStatus,
+    aiDisabled,
+    tooltipSide,
+    onClick,
+    onContextMenu,
+}: {
+    id: DockSystemId;
+    isActive: boolean;
+    windowStatus?: "visible" | "minimized";
+    aiDisabled: boolean;
+    tooltipSide: DockEdge;
+    onClick: () => void;
+    onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+}) {
+    const { label, icon } = DOCK_SYSTEM_ITEMS[id];
     const tooltipText = id === "ai" && aiDisabled
         ? "AI 问答（暂无可用模型）"
         : windowStatus
@@ -187,44 +396,26 @@ function SortableSystemItem({
         : label;
 
     return (
-        <Tooltip>
-            <TooltipTrigger
-                render={
-                    <button
-                        ref={setNodeRef}
-                        style={style}
-                        {...attributes}
-                        {...listeners}
-                        type="button"
-                        className={`dock-item dock-item--system${
-                            isDragging ? " is-dragging" : ""
-                        }`}
-                        data-dock-id={id}
-                        data-active={isActive ? "true" : undefined}
-                        data-window-status={windowStatus}
-                        aria-current={isActive ? "page" : undefined}
-                        aria-label={windowStatus ? tooltipText : label}
-                        onPointerEnter={id === "ai"
-                            ? preloadAskWindow
-                            : undefined}
-                        onFocus={id === "ai" ? preloadAskWindow : undefined}
-                        onClick={onClick}
-                        onContextMenu={onContextMenu}
-                    >
-                        <Icon
-                            size="1em"
-                            strokeWidth={1.75}
-                            className="icon-lg"
-                            aria-hidden="true"
-                        />
-                        <span className="dock-item-label">{label}</span>
-                    </button>
-                }
-            />
-            <TooltipContent side={tooltipSide} sideOffset={10}>
-                {tooltipText}
-            </TooltipContent>
-        </Tooltip>
+        <SortableDockItem
+            sortableId={`system:${id}`}
+            className="dock-item dock-item--system"
+            tooltipText={tooltipText}
+            tooltipSide={tooltipSide}
+            buttonProps={{
+                "data-dock-id": id,
+                "data-active": isActive ? "true" : undefined,
+                "data-window-status": windowStatus,
+                "aria-current": isActive ? "page" : undefined,
+                "aria-label": windowStatus ? tooltipText : label,
+                onPointerEnter: id === "ai" ? preloadAskWindow : undefined,
+                onFocus: id === "ai" ? preloadAskWindow : undefined,
+                onClick,
+                onContextMenu,
+            }}
+        >
+            <MenuIcon icon={icon} className="icon-lg" strokeWidth={1.75} />
+            <span className="dock-item-label">{label}</span>
+        </SortableDockItem>
     );
 }
 
@@ -235,51 +426,26 @@ function SortableAppItem({
     onContextMenu,
 }: {
     app: ExtendedWebApp;
-    tooltipSide: "top" | "bottom" | "left" | "right";
+    tooltipSide: DockEdge;
     onOpen: (app: ExtendedWebApp) => void;
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-    const {
-        attributes,
-        listeners,
-        setNodeRef,
-        transform,
-        transition,
-        isDragging,
-    } = useSortable({ id: `app:${app.id}` });
-
-    const style: CSSProperties = {
-        transform: CSS.Transform.toString(transform),
-        transition,
-    };
-
     return (
-        <Tooltip>
-            <TooltipTrigger
-                render={
-                    <button
-                        ref={setNodeRef}
-                        style={style}
-                        {...attributes}
-                        {...listeners}
-                        type="button"
-                        className={`dock-item dock-item--app${
-                            isDragging ? " is-dragging" : ""
-                        }`}
-                        data-dock-app-id={app.id}
-                        aria-label={app.name}
-                        onClick={() => onOpen(app)}
-                        onContextMenu={onContextMenu}
-                    >
-                        <WebAppGlyph app={app} className="dock-glyph" />
-                        <span className="dock-item-label">{app.name}</span>
-                    </button>
-                }
-            />
-            <TooltipContent side={tooltipSide} sideOffset={10}>
-                {app.name}
-            </TooltipContent>
-        </Tooltip>
+        <SortableDockItem
+            sortableId={`app:${app.id}`}
+            className="dock-item dock-item--app"
+            tooltipText={app.name}
+            tooltipSide={tooltipSide}
+            buttonProps={{
+                "data-dock-app-id": app.id,
+                "aria-label": app.name,
+                onClick: () => onOpen(app),
+                onContextMenu,
+            }}
+        >
+            <WebAppGlyph app={app} className="dock-glyph" />
+            <span className="dock-item-label">{app.name}</span>
+        </SortableDockItem>
     );
 }
 
@@ -328,18 +494,23 @@ export function WorkspaceDock(
     const suppressTouchMouseRef = useRef(false);
     const touchMovedRef = useRef(false);
 
+    const isTouchCompatMouse = useCallback((event: Event): boolean => {
+        const release = touchReleaseRef.current;
+        return event instanceof MouseEvent &&
+            release !== null &&
+            Date.now() < touchContextDeadlineRef.current &&
+            mayComeFromTouch(event) &&
+            Math.hypot(
+                    event.clientX - release.x,
+                    event.clientY - release.y,
+                ) < TOUCH_TOLERANCE;
+    }, []);
+
     // The browser may synthesize mouse events on the menu backdrop after a touch drag.
     useEffect(() => {
         const suppressCompatibilityMouse = (event: MouseEvent) => {
-            const release = touchReleaseRef.current;
             if (
-                !suppressTouchMouseRef.current || !release ||
-                Date.now() >= touchContextDeadlineRef.current ||
-                !mayComeFromTouch(event) ||
-                Math.hypot(
-                        event.clientX - release.x,
-                        event.clientY - release.y,
-                    ) >= TOUCH_TOLERANCE
+                !suppressTouchMouseRef.current || !isTouchCompatMouse(event)
             ) return;
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -357,7 +528,7 @@ export function WorkspaceDock(
                 );
             }
         };
-    }, []);
+    }, [isTouchCompatMouse]);
 
     // Track mobile viewport using MEDIA_QUERIES.belowMedium
     const [isMobile, setIsMobile] = useState(() =>
@@ -376,25 +547,19 @@ export function WorkspaceDock(
 
     // Mobile visualViewport keyboard detection
     useEffect(() => {
-        if (typeof globalThis.window === "undefined") return;
-        const vv = globalThis.visualViewport;
+        const vv = typeof globalThis.window !== "undefined"
+            ? globalThis.visualViewport
+            : null;
         if (!vv) return;
-
-        const checkKeyboard = () => {
-            if (!isMobile) {
-                setKeyboardOpen(false);
-                return;
-            }
+        const checkKeyboard = () =>
             setKeyboardOpen(
-                vv ? vv.height < globalThis.innerHeight - 80 : false,
+                isMobile && vv.height < globalThis.innerHeight - 80,
             );
-        };
-
         checkKeyboard();
-        vv?.addEventListener("resize", checkKeyboard);
+        vv.addEventListener("resize", checkKeyboard);
         globalThis.addEventListener("resize", checkKeyboard);
         return () => {
-            vv?.removeEventListener("resize", checkKeyboard);
+            vv.removeEventListener("resize", checkKeyboard);
             globalThis.removeEventListener("resize", checkKeyboard);
         };
     }, [isMobile]);
@@ -443,28 +608,21 @@ export function WorkspaceDock(
         setAutoHidden(false);
     }, [clearHideTimer]);
 
+    const canAutoHide = useCallback(
+        () =>
+            effectiveAutoHide && !keepDockRevealed &&
+            !dockHoveredRef.current && !dockFocusedRef.current,
+        [effectiveAutoHide, keepDockRevealed],
+    );
+
     const scheduleHide = useCallback((delay = 320) => {
         clearHideTimer();
-        if (
-            !effectiveAutoHide ||
-            keepDockRevealed ||
-            dockHoveredRef.current ||
-            dockFocusedRef.current
-        ) {
-            return;
-        }
+        if (!canAutoHide()) return;
         hideTimerRef.current = setTimeout(() => {
             hideTimerRef.current = null;
-            if (
-                effectiveAutoHide &&
-                !keepDockRevealed &&
-                !dockHoveredRef.current &&
-                !dockFocusedRef.current
-            ) {
-                setAutoHidden(true);
-            }
+            if (canAutoHide()) setAutoHidden(true);
         }, delay);
-    }, [clearHideTimer, effectiveAutoHide, keepDockRevealed]);
+    }, [clearHideTimer, canAutoHide]);
 
     useEffect(() => {
         if (!effectiveAutoHide) {
@@ -472,14 +630,12 @@ export function WorkspaceDock(
             setAutoHidden(false);
             return;
         }
-        if (keepDockRevealed) {
-            revealDock();
-        } else if (!dockHoveredRef.current && !dockFocusedRef.current) {
-            scheduleHide(400);
-        }
+        if (keepDockRevealed) revealDock();
+        else if (canAutoHide()) scheduleHide(400);
     }, [
         effectiveAutoHide,
         keepDockRevealed,
+        canAutoHide,
         clearHideTimer,
         revealDock,
         scheduleHide,
@@ -514,105 +670,20 @@ export function WorkspaceDock(
         }
     }, [itemMenu, isMounted, isCollapsed, pinnedApps, visibleSystemIds]);
 
-    useLayoutEffect(() => {
-        const group = systemGroupRef.current;
-        if (!group) return;
-        const isVertical = effectiveEdge === "left" ||
-            effectiveEdge === "right";
-        if (
-            !barPresence.mounted || visibleSystemIds.length === 0 || isVertical
-        ) {
-            group.removeAttribute("data-overflow-start");
-            group.removeAttribute("data-overflow-end");
-            return;
-        }
-        const markEdges = () => {
-            const end = group.scrollWidth - group.clientWidth;
-            const startOverflow = group.scrollLeft > 1;
-            const endOverflow = group.scrollLeft < end - 1;
-            group.toggleAttribute("data-overflow-start", startOverflow);
-            group.toggleAttribute("data-overflow-end", endOverflow);
-        };
-        markEdges();
-        const observer = new ResizeObserver(markEdges);
-        observer.observe(group);
-        for (const child of group.children) {
-            observer.observe(child);
-        }
-        const onWheel = (event: WheelEvent) => {
-            if (
-                Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
-                group.scrollWidth > group.clientWidth
-            ) {
-                event.preventDefault();
-                group.scrollLeft += event.deltaY;
-            }
-        };
-        if (!isVertical) {
-            group.addEventListener("wheel", onWheel, { passive: false });
-        }
-        group.addEventListener("scroll", markEdges, { passive: true });
-        return () => {
-            observer.disconnect();
-            group.removeEventListener("scroll", markEdges);
-            if (!isVertical) {
-                group.removeEventListener("wheel", onWheel);
-            }
-        };
-    }, [barPresence.mounted, visibleSystemIds.length, effectiveEdge]);
-
-    useLayoutEffect(() => {
-        const group = appsGroupRef.current;
-        if (!barPresence.mounted || pinnedApps.length === 0 || !group) {
-            setAppsOverflowing(false);
-            return;
-        }
-        const isVertical = effectiveEdge === "left" ||
-            effectiveEdge === "right";
-        const markEdges = () => {
-            if (isVertical) {
-                const end = group.scrollHeight - group.clientHeight;
-                const startOverflow = group.scrollTop > 1;
-                const endOverflow = group.scrollTop < end - 1;
-                group.toggleAttribute("data-overflow-start", startOverflow);
-                group.toggleAttribute("data-overflow-end", endOverflow);
-                setAppsOverflowing(startOverflow || endOverflow);
-            } else {
-                const end = group.scrollWidth - group.clientWidth;
-                const startOverflow = group.scrollLeft > 1;
-                const endOverflow = group.scrollLeft < end - 1;
-                group.toggleAttribute("data-overflow-start", startOverflow);
-                group.toggleAttribute("data-overflow-end", endOverflow);
-                setAppsOverflowing(startOverflow || endOverflow);
-            }
-        };
-        markEdges();
-        const observer = new ResizeObserver(markEdges);
-        observer.observe(group);
-        for (const child of group.children) {
-            observer.observe(child);
-        }
-        const onWheel = (event: WheelEvent) => {
-            if (
-                Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
-                group.scrollWidth > group.clientWidth
-            ) {
-                event.preventDefault();
-                group.scrollLeft += event.deltaY;
-            }
-        };
-        if (!isVertical) {
-            group.addEventListener("wheel", onWheel, { passive: false });
-        }
-        group.addEventListener("scroll", markEdges, { passive: true });
-        return () => {
-            observer.disconnect();
-            group.removeEventListener("scroll", markEdges);
-            if (!isVertical) {
-                group.removeEventListener("wheel", onWheel);
-            }
-        };
-    }, [barPresence.mounted, pinnedApps.length, effectiveEdge]);
+    const vertical = effectiveEdge === "left" || effectiveEdge === "right";
+    useDockGroupOverflow(systemGroupRef, {
+        enabled: barPresence.mounted,
+        itemCount: visibleSystemIds.length,
+        vertical,
+        trackVertical: false,
+    });
+    useDockGroupOverflow(appsGroupRef, {
+        enabled: barPresence.mounted,
+        itemCount: pinnedApps.length,
+        vertical,
+        trackVertical: true,
+        onOverflowChange: setAppsOverflowing,
+    });
 
     // Portalled mobile panels inherit geometry from :root, not AppShell.
     useEffect(() => {
@@ -634,29 +705,22 @@ export function WorkspaceDock(
         );
         if (!container) return clear;
         const measure = () => {
-            if (effectiveAutoHide) {
-                for (const edge of edges) {
-                    root.style.setProperty(`--dock-inset-${edge}`, "0px");
+            const rect = effectiveAutoHide
+                ? null
+                : container.getBoundingClientRect();
+            const insets = rect
+                ? {
+                    top: rect.bottom,
+                    right: globalThis.innerWidth - rect.left,
+                    bottom: globalThis.innerHeight - rect.top,
+                    left: rect.right,
                 }
-                shell?.setAttribute("data-dock-edge", effectiveEdge);
-                return;
-            }
-            const rect = container.getBoundingClientRect();
-            const insets = {
-                top: rect.bottom,
-                right: globalThis.innerWidth - rect.left,
-                bottom: globalThis.innerHeight - rect.top,
-                left: rect.right,
-            };
+                : null;
             for (const edge of edges) {
-                root.style.setProperty(
-                    `--dock-inset-${edge}`,
-                    `${
-                        edge === effectiveEdge
-                            ? Math.max(0, insets[edge])
-                            : 0
-                    }px`,
-                );
+                const px = insets && edge === effectiveEdge
+                    ? Math.max(0, insets[edge])
+                    : 0;
+                root.style.setProperty(`--dock-inset-${edge}`, `${px}px`);
             }
             shell?.setAttribute("data-dock-edge", effectiveEdge);
         };
@@ -767,28 +831,7 @@ export function WorkspaceDock(
     // App open handler
     const handleOpenApp = useCallback(
         (app: ExtendedWebApp, explicitTarget?: "current" | "new_tab") => {
-            const urlStr = /^https?:\/\//i.test(app.url)
-                ? app.url
-                : `https://${app.url}`;
-            try {
-                const url = new URL(urlStr);
-                if (url.protocol !== "http:" && url.protocol !== "https:") {
-                    return;
-                }
-                const target = explicitTarget ??
-                    ((app.openMode ?? "global") === "global"
-                        ? appearance.target
-                        : app.openMode === "new_tab"
-                        ? "new_tab"
-                        : "current");
-                if (target === "new_tab") {
-                    globalThis.open(url.href, "_blank", "noopener,noreferrer");
-                } else {
-                    globalThis.location.assign(url.href);
-                }
-            } catch {
-                // Ignore invalid URL
-            }
+            openWebAppUrl(app, appearance.target, explicitTarget);
         },
         [appearance.target],
     );
@@ -815,36 +858,37 @@ export function WorkspaceDock(
         });
     };
 
-    const handleMoveApp = useCallback((id: string, delta: -1 | 1) => {
-        const visibleIndex = pinnedApps.findIndex((app) => app.id === id);
-        const neighbor = pinnedApps[visibleIndex + delta];
-        if (visibleIndex < 0 || !neighbor) return;
-        const from = preferences.appIds.indexOf(id);
-        const to = preferences.appIds.indexOf(neighbor.id);
-        if (from !== -1 && to !== -1) {
-            void setAppOrder(arrayMove(preferences.appIds, from, to));
-        }
-    }, [pinnedApps, preferences.appIds, setAppOrder]);
+    const handleMoveApp = useCallback(
+        (id: string, delta: -1 | 1) =>
+            moveInOrder(
+                pinnedApps.map((a) => a.id),
+                preferences.appIds,
+                id,
+                delta,
+                setAppOrder,
+            ),
+        [pinnedApps, preferences.appIds, setAppOrder],
+    );
 
-    const handleMoveSystem = useCallback((id: DockSystemId, delta: -1 | 1) => {
-        const visibleIndex = visibleSystemIds.indexOf(id);
-        const neighbor = visibleSystemIds[visibleIndex + delta];
-        if (visibleIndex < 0 || !neighbor) return;
-        const from = preferences.systemOrder.indexOf(id);
-        const to = preferences.systemOrder.indexOf(neighbor);
-        if (from !== -1 && to !== -1) {
-            void setSystemOrder(arrayMove(preferences.systemOrder, from, to));
-        }
-    }, [visibleSystemIds, preferences.systemOrder, setSystemOrder]);
+    const handleMoveSystem = useCallback(
+        (id: DockSystemId, delta: -1 | 1) =>
+            moveInOrder(
+                visibleSystemIds,
+                preferences.systemOrder,
+                id,
+                delta,
+                setSystemOrder,
+            ),
+        [visibleSystemIds, preferences.systemOrder, setSystemOrder],
+    );
 
     const handleDragEnd = useCallback((event: DragEndEvent) => {
         const { active, over } = event;
-        const activeIdStr = String(active.id);
-        if (event.activatorEvent.type === "touchstart") {
-            suppressTouchMouseRef.current = true;
-        }
+        const activeItem = parseDockSortableId(String(active.id));
+        const isTouch = event.activatorEvent.type === "touchstart";
+        if (isTouch) suppressTouchMouseRef.current = true;
         if (
-            event.activatorEvent.type === "touchstart" &&
+            isTouch &&
             !multipleTouchRef.current &&
             !touchMovedRef.current &&
             Math.hypot(event.delta.x, event.delta.y) < TOUCH_TOLERANCE
@@ -853,60 +897,32 @@ export function WorkspaceDock(
             const anchor = target instanceof Element
                 ? target.closest("button")
                 : null;
-            if (anchor && activeIdStr.startsWith("system:")) {
-                setItemMenu({
-                    kind: "system",
-                    id: activeIdStr.slice("system:".length) as DockSystemId,
-                    anchor,
-                    touch: true,
-                });
-            } else if (anchor && activeIdStr.startsWith("app:")) {
-                setItemMenu({
-                    kind: "app",
-                    id: activeIdStr.slice("app:".length),
-                    anchor,
-                    touch: true,
-                });
+            if (anchor && activeItem) {
+                setItemMenu({ ...activeItem, anchor, touch: true });
             }
             return;
         }
         if (
-            (event.activatorEvent.type === "touchstart" &&
-                multipleTouchRef.current) ||
-            !over || active.id === over.id
+            (isTouch && multipleTouchRef.current) ||
+            !over || active.id === over.id || !activeItem
         ) return;
-        const overIdStr = String(over.id);
+        const overItem = parseDockSortableId(String(over.id));
+        if (!overItem || overItem.kind !== activeItem.kind) return;
 
-        if (
-            activeIdStr.startsWith("system:") &&
-            overIdStr.startsWith("system:")
-        ) {
-            const activeSys = activeIdStr.replace(
-                "system:",
-                "",
-            ) as DockSystemId;
-            const overSys = overIdStr.replace("system:", "") as DockSystemId;
-            const oldIdx = preferences.systemOrder.indexOf(activeSys);
-            const newIdx = preferences.systemOrder.indexOf(overSys);
-            if (oldIdx !== -1 && newIdx !== -1 && oldIdx !== newIdx) {
-                const reordered = arrayMove(
-                    preferences.systemOrder,
-                    oldIdx,
-                    newIdx,
-                );
-                void setSystemOrder(reordered);
-            }
-        } else if (
-            activeIdStr.startsWith("app:") && overIdStr.startsWith("app:")
-        ) {
-            const activeAppId = activeIdStr.replace("app:", "");
-            const overAppId = overIdStr.replace("app:", "");
-            const oldIdx = preferences.appIds.indexOf(activeAppId);
-            const newIdx = preferences.appIds.indexOf(overAppId);
-            if (oldIdx !== -1 && newIdx !== -1 && oldIdx !== newIdx) {
-                const reordered = arrayMove(preferences.appIds, oldIdx, newIdx);
-                void setAppOrder(reordered);
-            }
+        if (activeItem.kind === "system" && overItem.kind === "system") {
+            reorderInOrder(
+                preferences.systemOrder,
+                activeItem.id,
+                overItem.id,
+                setSystemOrder,
+            );
+        } else if (activeItem.kind === "app" && overItem.kind === "app") {
+            reorderInOrder(
+                preferences.appIds,
+                activeItem.id,
+                overItem.id,
+                setAppOrder,
+            );
         }
     }, [
         preferences.systemOrder,
@@ -997,25 +1013,17 @@ export function WorkspaceDock(
             ? "left"
             : "right";
         const ballSize = e.currentTarget.offsetHeight || 44;
-        const halfBall = ballSize / 2;
         const computed = globalThis.getComputedStyle(e.currentTarget);
-        const insetTop = Number.parseFloat(
-            computed.getPropertyValue("--dock-ball-inset-top"),
-        ) || 60;
-        const insetBottom = Number.parseFloat(
-            computed.getPropertyValue("--dock-ball-inset-bottom"),
-        ) || (ballSize + 12);
-        const minTop = insetTop;
+        const cssPx = (prop: string, fallback: number) =>
+            Number.parseFloat(computed.getPropertyValue(prop)) || fallback;
+        const minTop = cssPx("--dock-ball-inset-top", 60);
         const maxTop = Math.max(
             minTop + 1,
-            globalThis.innerHeight - insetBottom,
+            globalThis.innerHeight -
+                cssPx("--dock-ball-inset-bottom", ballSize + 12),
         );
-        const targetTop = Math.max(
-            minTop,
-            Math.min(maxTop, e.clientY - halfBall),
-        );
-        const normalizedY = (targetTop - minTop) / (maxTop - minTop);
-
+        const normalizedY = (e.clientY - ballSize / 2 - minTop) /
+            (maxTop - minTop);
         setLayout({
             ballSide: side,
             ballY: Math.max(0, Math.min(1, normalizedY)),
@@ -1063,11 +1071,9 @@ export function WorkspaceDock(
             top: `calc(var(--dock-ball-inset-top) + (100dvh - var(--dock-ball-inset-top) - var(--dock-ball-inset-bottom)) * ${topRatio})`,
         };
 
-    const sortableStrategy =
-        effectiveEdge === "left" || effectiveEdge === "right"
-            ? verticalListSortingStrategy
-            : horizontalListSortingStrategy;
-    const vertical = effectiveEdge === "left" || effectiveEdge === "right";
+    const sortableStrategy = vertical
+        ? verticalListSortingStrategy
+        : horizontalListSortingStrategy;
     const menuApp = itemMenu?.kind === "app"
         ? pinnedApps.find((app) => app.id === itemMenu.id)
         : undefined;
@@ -1080,845 +1086,615 @@ export function WorkspaceDock(
     const menuCount = itemMenu?.kind === "system"
         ? visibleSystemIds.length
         : pinnedApps.length;
-    const menuSide = effectiveEdge === "bottom"
-        ? "top"
-        : effectiveEdge === "top"
-        ? "bottom"
-        : effectiveEdge === "left"
-        ? "right"
-        : "left";
-    const PreviousIcon = vertical ? ArrowUp : ArrowLeft;
-    const NextIcon = vertical ? ArrowDown : ArrowRight;
-    const BallIcon = layout.edge === "left"
-        ? PanelLeft
-        : layout.edge === "right"
-        ? PanelRight
-        : layout.edge === "top"
-        ? PanelTop
-        : PanelBottom;
+    const menuSide = OPPOSITE_SIDE[effectiveEdge];
+    const activeEdgeOption =
+        DOCK_EDGE_OPTIONS.find((item) => item.edge === layout.edge) ??
+            DOCK_EDGE_OPTIONS[0];
+    const moveMenuItem = (delta: -1 | 1) => {
+        if (!itemMenu) return;
+        if (itemMenu.kind === "system") handleMoveSystem(itemMenu.id, delta);
+        else handleMoveApp(itemMenu.id, delta);
+    };
+
+    const ballButton = ballPresence.mounted && (
+        <button
+            ref={ballPresence.ref}
+            type="button"
+            className="dock-ball"
+            data-dock-action="expand"
+            data-ball-side={layout.ballSide}
+            data-dragging={ballDragState?.isDragging ? "true" : undefined}
+            data-modal-active={modalActive ? "true" : undefined}
+            data-ending-style={ballPresence.ending ? "" : undefined}
+            inert={ballPresence.ending || undefined}
+            style={ballStyle}
+            aria-label="展开任务栏"
+            aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+            onKeyDown={handleBallKeyDown}
+            onPointerDown={handleBallPointerDown}
+            onPointerMove={handleBallPointerMove}
+            onPointerUp={handleBallPointerUp}
+            onPointerCancel={handleBallPointerCancel}
+            onContextMenu={(event) => {
+                event.preventDefault();
+                if (
+                    ballDragRef.current?.touch ||
+                    Date.now() < touchContextDeadlineRef.current
+                ) return;
+                setBallMenuOpen(true);
+            }}
+            onClick={() => {
+                if (ballJustDraggedRef.current) {
+                    ballJustDraggedRef.current = false;
+                    return;
+                }
+                setBallMenuOpen(false);
+                setLayout({ collapsed: false });
+            }}
+        >
+            <MenuIcon icon={activeEdgeOption.icon} className="icon-lg" />
+        </button>
+    );
+
+    const ballMenu = isCollapsed && ballPresence.mounted && ballMenuOpen && (
+        <DropdownMenu
+            open
+            onOpenChange={(open, details) => {
+                if (!open && isTouchCompatMouse(details.event)) return;
+                setBallMenuOpen(open);
+            }}
+        >
+            <DropdownMenuContent
+                anchor={ballPresence.ref}
+                side={layout.ballSide === "left" ? "right" : "left"}
+                sideOffset={12}
+                aria-label="悬浮球位置"
+                className="dock-context-menu"
+            >
+                <DropdownMenuRadioGroup
+                    aria-label="停靠侧"
+                    value={layout.ballSide}
+                    onValueChange={(side) => {
+                        if (side === "left" || side === "right") {
+                            setLayout({ ballSide: side });
+                        }
+                    }}
+                >
+                    {BALL_SIDE_OPTIONS.map(([side, label]) => (
+                        <DropdownMenuRadioItem
+                            key={side}
+                            value={side}
+                            closeOnClick
+                        >
+                            {label}
+                        </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioGroup
+                    aria-label="纵向位置"
+                    value={String(layout.ballY ?? 0.5)}
+                    onValueChange={(value) =>
+                        setLayout({ ballY: Number(value) })}
+                >
+                    {BALL_Y_OPTIONS.map(([value, label]) => (
+                        <DropdownMenuRadioItem
+                            key={value}
+                            value={value}
+                            closeOnClick
+                        >
+                            {label}
+                        </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+
+    const dockSystemGroup = visibleSystemIds.length > 0 && (
+        <div ref={systemGroupRef} className="dock-group dock-group--system">
+            <SortableContext
+                items={visibleSystemIds.map((id) =>
+                    `system:${id}`
+                )}
+                strategy={sortableStrategy}
+            >
+                {visibleSystemIds.map((id) => (
+                    <SortableSystemItem
+                        key={id}
+                        id={id}
+                        isActive={activeSystemId === id}
+                        windowStatus={id !== "home"
+                            ? windowManager?.windows.find((w) => w.id === id)
+                                ?.status
+                            : undefined}
+                        aiDisabled={id === "ai" && !aiAvailable}
+                        tooltipSide={menuSide}
+                        onClick={() =>
+                            handleSystemNavigate(id)}
+                        onContextMenu={(event) =>
+                            openItemContextMenu(event, { kind: "system", id })}
+                    />
+                ))}
+            </SortableContext>
+        </div>
+    );
+
+    const dockAppsGroup = pinnedApps.length > 0 && (
+        <div ref={appsGroupRef} className="dock-group dock-group--apps">
+            <SortableContext
+                items={pinnedApps.map((a) =>
+                    `app:${a.id}`
+                )}
+                strategy={sortableStrategy}
+            >
+                {pinnedApps.map((app) => (
+                    <SortableAppItem
+                        key={app.id}
+                        app={app}
+                        tooltipSide={menuSide}
+                        onOpen={handleOpenApp}
+                        onContextMenu={(event) =>
+                            openItemContextMenu(event, {
+                                kind: "app",
+                                id: app.id,
+                            })}
+                    />
+                ))}
+            </SortableContext>
+        </div>
+    );
+
+    const dockAside = (
+        <aside
+            className="dock-container"
+            data-edge={effectiveEdge}
+            data-auto-hide={effectiveAutoHide ? "true" : undefined}
+            data-auto-hidden={effectiveAutoHide && autoHidden
+                ? "true"
+                : undefined}
+            data-modal-active={modalActive ? "true" : undefined}
+            aria-hidden={modalActive ? "true" : undefined}
+            inert={barPresence.ending || undefined}
+            onPointerEnter={() => {
+                dockHoveredRef.current = true;
+                if (effectiveAutoHide) revealDock();
+            }}
+            onPointerLeave={() => {
+                dockHoveredRef.current = false;
+                if (effectiveAutoHide) scheduleHide();
+            }}
+            onFocusCapture={() => {
+                dockFocusedRef.current = true;
+                if (effectiveAutoHide) revealDock();
+            }}
+            onBlurCapture={(event) => {
+                if (
+                    event.relatedTarget instanceof Node &&
+                    event.currentTarget.contains(event.relatedTarget)
+                ) return;
+                dockFocusedRef.current = false;
+                if (effectiveAutoHide) scheduleHide();
+            }}
+        >
+            {effectiveAutoHide && (
+                <div
+                    className="dock-edge-trigger"
+                    data-visible={autoHidden ? "true" : undefined}
+                    onPointerEnter={revealDock}
+                    onClick={revealDock}
+                    aria-hidden="true"
+                >
+                    <span className="dock-peek-handle" />
+                </div>
+            )}
+            <DndContext
+                accessibility={keyboardDragAccessibility}
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragStart={() => {
+                    touchMovedRef.current = false;
+                    setIsDraggingItem(true);
+                }}
+                onDragMove={(event) => {
+                    if (
+                        Math.hypot(event.delta.x, event.delta.y) >=
+                            TOUCH_TOLERANCE
+                    ) touchMovedRef.current = true;
+                }}
+                onDragCancel={() => setIsDraggingItem(false)}
+                onDragEnd={(event) => {
+                    setIsDraggingItem(false);
+                    handleDragEnd(event);
+                }}
+            >
+                <nav
+                    ref={barPresence.ref}
+                    className="dock-bar"
+                    data-ending-style={barPresence.ending ? "" : undefined}
+                    aria-label="任务栏"
+                    onTouchStartCapture={(event) => {
+                        if (event.touches.length === 1) {
+                            suppressTouchMouseRef.current = false;
+                        }
+                        touchActiveRef.current = true;
+                        multipleTouchRef.current = event.touches.length !== 1;
+                    }}
+                    onTouchEndCapture={(event) => {
+                        touchActiveRef.current = event.touches.length > 0;
+                        const touch = event.changedTouches[0];
+                        touchReleaseRef.current = touch
+                            ? { x: touch.clientX, y: touch.clientY }
+                            : null;
+                        touchContextDeadlineRef.current = Date.now() +
+                            COMPAT_MOUSE_WINDOW_MS;
+                    }}
+                    onTouchCancelCapture={() => {
+                        touchActiveRef.current = false;
+                        touchContextDeadlineRef.current = Date.now() +
+                            COMPAT_MOUSE_WINDOW_MS;
+                    }}
+                >
+                    {dockSystemGroup}
+                    {visibleSystemIds.length > 0 && pinnedApps.length > 0 && (
+                        <div className="dock-divider" />
+                    )}
+                    {dockAppsGroup}
+                    {(visibleSystemIds.length > 0 || pinnedApps.length > 0) && (
+                        <div className="dock-divider" />
+                    )}
+                    <DropdownMenuTrigger
+                        controller={optionsMenuController}
+                        render={
+                            <button
+                                ref={optionsRef}
+                                type="button"
+                                className="dock-item dock-item--action"
+                                aria-label="任务栏选项"
+                                data-dock-action="menu"
+                            >
+                                <MenuIcon
+                                    icon={MoreHorizontal}
+                                    className="icon-lg"
+                                />
+                            </button>
+                        }
+                    />
+                    {error && (
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <button
+                                        type="button"
+                                        className="dock-item dock-item--error"
+                                        role="alert"
+                                        aria-label={`任务栏同步错误：${error}，重试`}
+                                        onClick={() => void refreshApps()}
+                                    >
+                                        <MenuIcon
+                                            icon={AlertCircle}
+                                            className="icon-lg"
+                                        />
+                                    </button>
+                                }
+                            />
+                            <TooltipContent side={menuSide} sideOffset={10}>
+                                同步失败：{error}（点击重试）
+                            </TooltipContent>
+                        </Tooltip>
+                    )}
+                </nav>
+            </DndContext>
+        </aside>
+    );
+
+    const optionsMenu = (
+        <DropdownMenu
+            controller={optionsMenuController}
+            open={optionsMenuOpen}
+            onOpenChange={setOptionsMenuOpen}
+        >
+            <DropdownMenuContent
+                side={menuSide}
+                align="end"
+                sideOffset={12}
+                className="dock-options-menu dock-control-popover"
+            >
+                {!isMobile && (
+                    <>
+                        <div
+                            className="dock-control-section"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="dock-control-heading">
+                                <span>停靠位置</span>
+                                <span className="dock-control-value">
+                                    {activeEdgeOption.label}
+                                </span>
+                            </div>
+                            <div
+                                className="dock-edge-grid"
+                                role="group"
+                                aria-label="停靠位置"
+                            >
+                                {DOCK_EDGE_OPTIONS.map((
+                                    { edge, label, icon },
+                                ) => (
+                                    <button
+                                        key={edge}
+                                        type="button"
+                                        className="dock-edge-btn"
+                                        data-active={layout.edge === edge
+                                            ? "true"
+                                            : undefined}
+                                        data-dock-quick-edge={edge}
+                                        aria-label={`停靠${label}`}
+                                        aria-pressed={layout.edge === edge}
+                                        title={label}
+                                        onClick={() => setLayout({ edge })}
+                                    >
+                                        <MenuIcon
+                                            icon={icon}
+                                            className="icon-md"
+                                            strokeWidth={1.75}
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="dock-control-row">
+                                <span className="dock-control-row-label">
+                                    <MenuIcon icon={EyeOff} />
+                                    自动隐藏
+                                </span>
+                                <Switch
+                                    size="sm"
+                                    checked={layout.autoHide}
+                                    onCheckedChange={(autoHide) =>
+                                        setLayout({ autoHide })}
+                                    aria-label="自动隐藏任务栏"
+                                    data-dock-quick-auto-hide
+                                />
+                            </div>
+                        </div>
+                        <DropdownMenuSeparator />
+                    </>
+                )}
+                <DropdownMenuItem onClick={() => setManagementOpen(true)}>
+                    <MenuIcon icon={Settings2} />
+                    <span className="dock-menu-item-text">管理任务栏</span>
+                    <MenuIcon
+                        icon={ChevronRight}
+                        className="icon-sm dock-menu-item-trailing"
+                    />
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    data-dock-action="collapse"
+                    onClick={() => setLayout({ collapsed: true })}
+                >
+                    <MenuIcon icon={Minimize2} />
+                    收起为悬浮球
+                </DropdownMenuItem>
+                {appsOverflowing && pinnedApps.length > 0 && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                            <DropdownMenuLabel>已固定应用</DropdownMenuLabel>
+                            {pinnedApps.map((app, appIndex) => (
+                                <DropdownMenuSub key={app.id}>
+                                    <DropdownMenuSubTrigger
+                                        data-dock-overflow-app={app.id}
+                                    >
+                                        <WebAppGlyph
+                                            app={app}
+                                            className="dock-glyph"
+                                        />
+                                        <span className="dock-overflow-name">
+                                            {app.name}
+                                        </span>
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent>
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                handleOpenApp(app)}
+                                        >
+                                            <MenuIcon icon={ExternalLink} />
+                                            打开
+                                        </DropdownMenuItem>
+                                        <DockMoveMenuItems
+                                            vertical={vertical}
+                                            disablePrev={appIndex === 0}
+                                            disableNext={appIndex ===
+                                                pinnedApps.length - 1}
+                                            onMovePrev={() =>
+                                                handleMoveApp(app.id, -1)}
+                                            onMoveNext={() =>
+                                                handleMoveApp(app.id, 1)}
+                                        />
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                void setPinned(app.id, false)}
+                                        >
+                                            <MenuIcon icon={PinOff} />
+                                            取消固定
+                                        </DropdownMenuItem>
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            ))}
+                        </DropdownMenuGroup>
+                    </>
+                )}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+
+    const itemContextMenu = itemMenu && menuLabel && menuIndex >= 0 && (
+        <DropdownMenu
+            open
+            onOpenChange={(open, details) => {
+                const fromRelease = itemMenu.touch &&
+                    isTouchCompatMouse(details.event);
+                if (!open && !fromRelease) closeItemMenu();
+            }}
+        >
+            <DropdownMenuContent
+                anchor={itemMenu.anchor}
+                side={menuSide}
+                sideOffset={12}
+                aria-label={`${menuLabel} 的操作`}
+                className="dock-context-menu"
+                data-dock-item-menu
+            >
+                <div className="menu-label dock-item-menu-label">
+                    {menuApp && (
+                        <WebAppGlyph app={menuApp} className="dock-glyph" />
+                    )}
+                    <span>{menuLabel}</span>
+                </div>
+                {menuApp && !itemMenu.touch && (
+                    <>
+                        <DropdownMenuItem
+                            onClick={() => handleOpenApp(menuApp, "current")}
+                        >
+                            <MenuIcon icon={ExternalLink} />
+                            在当前标签页打开
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onClick={() =>
+                                handleOpenApp(menuApp, "new_tab")}
+                        >
+                            <MenuIcon icon={SquareArrowOutUpRight} />
+                            在新标签页打开
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                    </>
+                )}
+                <DockMoveMenuItems
+                    vertical={vertical}
+                    disablePrev={menuIndex === 0}
+                    disableNext={menuIndex === menuCount - 1}
+                    onMovePrev={() => moveMenuItem(-1)}
+                    onMoveNext={() => moveMenuItem(1)}
+                />
+                {menuApp && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            onClick={() => {
+                                closeItemMenu();
+                                void setPinned(menuApp.id, false);
+                            }}
+                        >
+                            <MenuIcon icon={PinOff} />
+                            取消固定
+                        </DropdownMenuItem>
+                    </>
+                )}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+
+    const managementDialog = (
+        <Dialog open={managementOpen} onOpenChange={setManagementOpen}>
+            <DialogContent
+                className="dock-management"
+                surface="grouped"
+                data-dock-modal="management"
+            >
+                <DialogHeader className="dock-management-header">
+                    <DialogTitle>任务栏</DialogTitle>
+                    <DialogClose
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label="关闭"
+                            />
+                        }
+                    >
+                        <MenuIcon icon={X} className="icon-md" />
+                    </DialogClose>
+                </DialogHeader>
+                <div className="dock-management-content">
+                    {!isMobile && (
+                        <SettingsGroup>
+                            <SettingsRow title="位置">
+                                <RadioGroup
+                                    variant="segmented"
+                                    value={layout.edge}
+                                    onValueChange={(value) =>
+                                        setLayout({ edge: value as DockEdge })}
+                                    aria-label="任务栏位置"
+                                >
+                                    {DOCK_EDGE_OPTIONS.map((
+                                        { edge, label },
+                                    ) => (
+                                        <RadioGroupItem key={edge} value={edge}>
+                                            {label}
+                                        </RadioGroupItem>
+                                    ))}
+                                </RadioGroup>
+                            </SettingsRow>
+                            <SettingsRow
+                                title="自动隐藏"
+                                description="空闲时贴边隐藏，光标移近边缘或按快捷键唤出"
+                            >
+                                <Switch
+                                    checked={layout.autoHide}
+                                    onCheckedChange={(autoHide) =>
+                                        setLayout({ autoHide })}
+                                    aria-label="自动隐藏任务栏"
+                                    data-dock-auto-hide-toggle
+                                />
+                            </SettingsRow>
+                        </SettingsGroup>
+                    )}
+                    <SettingsGroup title="系统入口" headingLevel={3}>
+                        {preferences.systemOrder.map((id) => {
+                            const { label, icon } = DOCK_SYSTEM_ITEMS[id];
+                            return (
+                                <SettingsRow
+                                    key={id}
+                                    title={
+                                        <span className="dock-management-system-label">
+                                            <MenuIcon
+                                                icon={icon}
+                                                className="icon-md"
+                                            />
+                                            {label}
+                                        </span>
+                                    }
+                                >
+                                    <Switch
+                                        checked={!preferences.hiddenSystemIds
+                                            .includes(id)}
+                                        onCheckedChange={(visible) =>
+                                            void setSystemVisible(id, visible)}
+                                        aria-label={`显示 ${label}`}
+                                        data-dock-system-toggle={id}
+                                    />
+                                </SettingsRow>
+                            );
+                        })}
+                    </SettingsGroup>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
 
     return (
         <>
-            {ballPresence.mounted && (
-                <button
-                    ref={ballPresence.ref}
-                    type="button"
-                    className="dock-ball"
-                    data-dock-action="expand"
-                    data-ball-side={layout.ballSide}
-                    data-dragging={ballDragState?.isDragging
-                        ? "true"
-                        : undefined}
-                    data-modal-active={modalActive ? "true" : undefined}
-                    data-ending-style={ballPresence.ending ? "" : undefined}
-                    inert={ballPresence.ending || undefined}
-                    style={ballStyle}
-                    aria-label="展开任务栏"
-                    aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-                    onKeyDown={handleBallKeyDown}
-                    onPointerDown={handleBallPointerDown}
-                    onPointerMove={handleBallPointerMove}
-                    onPointerUp={handleBallPointerUp}
-                    onPointerCancel={handleBallPointerCancel}
-                    onContextMenu={(event) => {
-                        event.preventDefault();
-                        if (
-                            ballDragRef.current?.touch ||
-                            Date.now() < touchContextDeadlineRef.current
-                        ) return;
-                        setBallMenuOpen(true);
-                    }}
-                    onClick={() => {
-                        if (ballJustDraggedRef.current) {
-                            ballJustDraggedRef.current = false;
-                            return;
-                        }
-                        setBallMenuOpen(false);
-                        setLayout({ collapsed: false });
-                    }}
-                >
-                    <BallIcon
-                        size="1em"
-                        className="icon-lg"
-                        aria-hidden="true"
-                    />
-                </button>
-            )}
-            {isCollapsed && ballPresence.mounted && ballMenuOpen && (
-                <DropdownMenu
-                    open
-                    onOpenChange={(open, details) => {
-                        const event = details.event;
-                        const release = touchReleaseRef.current;
-                        if (
-                            !open && event instanceof MouseEvent && release &&
-                            Date.now() < touchContextDeadlineRef.current &&
-                            mayComeFromTouch(event) &&
-                            Math.hypot(
-                                    event.clientX - release.x,
-                                    event.clientY - release.y,
-                                ) < TOUCH_TOLERANCE
-                        ) return;
-                        setBallMenuOpen(open);
-                    }}
-                >
-                    <DropdownMenuContent
-                        anchor={ballPresence.ref}
-                        side={layout.ballSide === "left" ? "right" : "left"}
-                        sideOffset={12}
-                        aria-label="悬浮球位置"
-                        className="dock-context-menu"
-                    >
-                        <DropdownMenuRadioGroup
-                            aria-label="停靠侧"
-                            value={layout.ballSide}
-                            onValueChange={(side) => {
-                                if (
-                                    side === "left" || side === "right"
-                                ) {
-                                    setLayout({ ballSide: side });
-                                }
-                            }}
-                        >
-                            <DropdownMenuRadioItem
-                                value="left"
-                                closeOnClick
-                            >
-                                停靠左侧
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem
-                                value="right"
-                                closeOnClick
-                            >
-                                停靠右侧
-                            </DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuRadioGroup
-                            aria-label="纵向位置"
-                            value={String(layout.ballY ?? 0.5)}
-                            onValueChange={(value) =>
-                                setLayout({ ballY: Number(value) })}
-                        >
-                            <DropdownMenuRadioItem
-                                value="0"
-                                closeOnClick
-                            >
-                                上
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem
-                                value="0.5"
-                                closeOnClick
-                            >
-                                中
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem
-                                value="1"
-                                closeOnClick
-                            >
-                                下
-                            </DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-            )}
-
+            {ballButton}
+            {ballMenu}
             {barPresence.mounted && (
                 <>
-                    <aside
-                        className="dock-container"
-                        data-edge={effectiveEdge}
-                        data-auto-hide={effectiveAutoHide ? "true" : undefined}
-                        data-auto-hidden={effectiveAutoHide && autoHidden
-                            ? "true"
-                            : undefined}
-                        data-modal-active={modalActive ? "true" : undefined}
-                        aria-hidden={modalActive ? "true" : undefined}
-                        inert={barPresence.ending || undefined}
-                        onPointerEnter={() => {
-                            dockHoveredRef.current = true;
-                            if (effectiveAutoHide) revealDock();
-                        }}
-                        onPointerLeave={() => {
-                            dockHoveredRef.current = false;
-                            if (effectiveAutoHide) scheduleHide();
-                        }}
-                        onFocusCapture={() => {
-                            dockFocusedRef.current = true;
-                            if (effectiveAutoHide) revealDock();
-                        }}
-                        onBlurCapture={(event) => {
-                            if (
-                                event.relatedTarget instanceof Node &&
-                                event.currentTarget.contains(
-                                    event.relatedTarget,
-                                )
-                            ) {
-                                return;
-                            }
-                            dockFocusedRef.current = false;
-                            if (effectiveAutoHide) scheduleHide();
-                        }}
-                    >
-                        {effectiveAutoHide && (
-                            <div
-                                className="dock-edge-trigger"
-                                data-visible={autoHidden ? "true" : undefined}
-                                onPointerEnter={revealDock}
-                                onClick={revealDock}
-                                aria-hidden="true"
-                            >
-                                <span className="dock-peek-handle" />
-                            </div>
-                        )}
-                        <DndContext
-                            accessibility={keyboardDragAccessibility}
-                            sensors={sensors}
-                            collisionDetection={closestCenter}
-                            onDragStart={() => {
-                                touchMovedRef.current = false;
-                                setIsDraggingItem(true);
-                            }}
-                            onDragMove={(event) => {
-                                if (
-                                    Math.hypot(event.delta.x, event.delta.y) >=
-                                        TOUCH_TOLERANCE
-                                ) {
-                                    touchMovedRef.current = true;
-                                }
-                            }}
-                            onDragCancel={() => {
-                                setIsDraggingItem(false);
-                            }}
-                            onDragEnd={(event) => {
-                                setIsDraggingItem(false);
-                                handleDragEnd(event);
-                            }}
-                        >
-                            <nav
-                                ref={barPresence.ref}
-                                className="dock-bar"
-                                data-ending-style={barPresence.ending
-                                    ? ""
-                                    : undefined}
-                                aria-label="任务栏"
-                                onTouchStartCapture={(event) => {
-                                    if (event.touches.length === 1) {
-                                        suppressTouchMouseRef.current = false;
-                                    }
-                                    touchActiveRef.current = true;
-                                    if (
-                                        event.touches.length === 1
-                                    ) multipleTouchRef.current = false;
-                                    else multipleTouchRef.current = true;
-                                }}
-                                onTouchEndCapture={(event) => {
-                                    touchActiveRef.current =
-                                        event.touches.length > 0;
-                                    const touch = event.changedTouches[0];
-                                    touchReleaseRef.current = touch
-                                        ? { x: touch.clientX, y: touch.clientY }
-                                        : null;
-                                    touchContextDeadlineRef.current =
-                                        Date.now() +
-                                        COMPAT_MOUSE_WINDOW_MS;
-                                }}
-                                onTouchCancelCapture={() => {
-                                    touchActiveRef.current = false;
-                                    touchContextDeadlineRef.current =
-                                        Date.now() +
-                                        COMPAT_MOUSE_WINDOW_MS;
-                                }}
-                            >
-                                {/* System items group */}
-                                {visibleSystemIds.length > 0 && (
-                                    <div
-                                        ref={systemGroupRef}
-                                        className="dock-group dock-group--system"
-                                    >
-                                        <SortableContext
-                                            items={visibleSystemIds.map((id) =>
-                                                `system:${id}`
-                                            )}
-                                            strategy={sortableStrategy}
-                                        >
-                                            {visibleSystemIds.map((id) => {
-                                                const config =
-                                                    DOCK_SYSTEM_ITEMS[id];
-                                                return (
-                                                    <SortableSystemItem
-                                                        key={id}
-                                                        id={id}
-                                                        label={config.label}
-                                                        icon={config.icon}
-                                                        isActive={activeSystemId ===
-                                                            id}
-                                                        windowStatus={id !==
-                                                                "home"
-                                                            ? windowManager
-                                                                ?.windows
-                                                                .find((item) =>
-                                                                    item.id ===
-                                                                        id
-                                                                )
-                                                                ?.status
-                                                            : undefined}
-                                                        aiDisabled={id ===
-                                                                "ai" &&
-                                                            !aiAvailable}
-                                                        tooltipSide={menuSide}
-                                                        onClick={() =>
-                                                            handleSystemNavigate(
-                                                                id,
-                                                            )}
-                                                        onContextMenu={(
-                                                            event,
-                                                        ) => openItemContextMenu(
-                                                            event,
-                                                            {
-                                                                kind: "system",
-                                                                id,
-                                                            },
-                                                        )}
-                                                    />
-                                                );
-                                            })}
-                                        </SortableContext>
-                                    </div>
-                                )}
-
-                                {/* Divider between system items and pinned apps */}
-                                {visibleSystemIds.length > 0 &&
-                                    pinnedApps.length > 0 && (
-                                    <div className="dock-divider" />
-                                )}
-
-                                {/* Pinned apps group */}
-                                {pinnedApps.length > 0 && (
-                                    <div
-                                        ref={appsGroupRef}
-                                        className="dock-group dock-group--apps"
-                                    >
-                                        <SortableContext
-                                            items={pinnedApps.map((a) =>
-                                                `app:${a.id}`
-                                            )}
-                                            strategy={sortableStrategy}
-                                        >
-                                            {pinnedApps.map((app) => (
-                                                <SortableAppItem
-                                                    key={app.id}
-                                                    app={app}
-                                                    tooltipSide={menuSide}
-                                                    onOpen={handleOpenApp}
-                                                    onContextMenu={(event) =>
-                                                        openItemContextMenu(
-                                                            event,
-                                                            {
-                                                                kind: "app",
-                                                                id: app.id,
-                                                            },
-                                                        )}
-                                                />
-                                            ))}
-                                        </SortableContext>
-                                    </div>
-                                )}
-
-                                {/* Divider before dock actions */}
-                                {(visibleSystemIds.length > 0 ||
-                                    pinnedApps.length > 0) && (
-                                    <div className="dock-divider" />
-                                )}
-
-                                {/* Options / Management menu trigger; content renders outside <aside aria-hidden>. */}
-                                <DropdownMenuTrigger
-                                    controller={optionsMenuController}
-                                    render={
-                                        <button
-                                            ref={optionsRef}
-                                            type="button"
-                                            className="dock-item dock-item--action"
-                                            aria-label="任务栏选项"
-                                            data-dock-action="menu"
-                                        >
-                                            <MoreHorizontal
-                                                size="1em"
-                                                className="icon-lg"
-                                                aria-hidden="true"
-                                            />
-                                        </button>
-                                    }
-                                />
-
-                                {/* Visible error indicator with retry on click */}
-                                {error && (
-                                    <Tooltip>
-                                        <TooltipTrigger
-                                            render={
-                                                <button
-                                                    type="button"
-                                                    className="dock-item dock-item--error"
-                                                    role="alert"
-                                                    aria-label={`任务栏同步错误：${error}，重试`}
-                                                    onClick={() =>
-                                                        void refreshApps()}
-                                                >
-                                                    <AlertCircle
-                                                        size="1em"
-                                                        className="icon-lg"
-                                                        aria-hidden="true"
-                                                    />
-                                                </button>
-                                            }
-                                        />
-                                        <TooltipContent
-                                            side={menuSide}
-                                            sideOffset={10}
-                                        >
-                                            同步失败：{error}（点击重试）
-                                        </TooltipContent>
-                                    </Tooltip>
-                                )}
-                            </nav>
-                        </DndContext>
-                    </aside>
-                    <DropdownMenu
-                        controller={optionsMenuController}
-                        open={optionsMenuOpen}
-                        onOpenChange={setOptionsMenuOpen}
-                    >
-                        <DropdownMenuContent
-                            side={menuSide}
-                            align="end"
-                            sideOffset={12}
-                            className="dock-options-menu dock-control-popover"
-                        >
-                            {!isMobile && (
-                                <>
-                                    <div
-                                        className="dock-control-section"
-                                        onClick={(e) => e.stopPropagation()}
-                                    >
-                                        <div className="dock-control-heading">
-                                            <span>停靠位置</span>
-                                            <span className="dock-control-value">
-                                                {DOCK_EDGE_OPTIONS.find((
-                                                    item,
-                                                ) => item.edge === layout.edge)
-                                                    ?.label ?? "底部"}
-                                            </span>
-                                        </div>
-                                        <div
-                                            className="dock-edge-grid"
-                                            role="group"
-                                            aria-label="停靠位置"
-                                        >
-                                            {DOCK_EDGE_OPTIONS.map((
-                                                {
-                                                    edge,
-                                                    label,
-                                                    icon: EdgeIcon,
-                                                },
-                                            ) => (
-                                                <button
-                                                    key={edge}
-                                                    type="button"
-                                                    className="dock-edge-btn"
-                                                    data-active={layout.edge ===
-                                                            edge
-                                                        ? "true"
-                                                        : undefined}
-                                                    data-dock-quick-edge={edge}
-                                                    aria-label={`停靠${label}`}
-                                                    aria-pressed={layout
-                                                        .edge ===
-                                                        edge}
-                                                    title={label}
-                                                    onClick={() =>
-                                                        setLayout({ edge })}
-                                                >
-                                                    <EdgeIcon
-                                                        size="1em"
-                                                        strokeWidth={1.75}
-                                                        className="icon-md"
-                                                        aria-hidden="true"
-                                                    />
-                                                </button>
-                                            ))}
-                                        </div>
-                                        <div className="dock-control-row">
-                                            <span className="dock-control-row-label">
-                                                <EyeOff
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                自动隐藏
-                                            </span>
-                                            <Switch
-                                                size="sm"
-                                                checked={layout.autoHide}
-                                                onCheckedChange={(checked) =>
-                                                    setLayout({
-                                                        autoHide: checked,
-                                                    })}
-                                                aria-label="自动隐藏任务栏"
-                                                data-dock-quick-auto-hide
-                                            />
-                                        </div>
-                                    </div>
-                                    <DropdownMenuSeparator />
-                                </>
-                            )}
-                            <DropdownMenuItem
-                                onClick={() => setManagementOpen(true)}
-                            >
-                                <Settings2
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span className="dock-menu-item-text">
-                                    管理任务栏
-                                </span>
-                                <ChevronRight
-                                    size="1em"
-                                    className="icon-sm dock-menu-item-trailing"
-                                    aria-hidden="true"
-                                />
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                                data-dock-action="collapse"
-                                onClick={() => setLayout({ collapsed: true })}
-                            >
-                                <Minimize2
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                收起为悬浮球
-                            </DropdownMenuItem>
-                            {appsOverflowing && pinnedApps.length > 0 && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuLabel>
-                                            已固定应用
-                                        </DropdownMenuLabel>
-                                        {pinnedApps.map((app, appIndex) => (
-                                            <DropdownMenuSub key={app.id}>
-                                                <DropdownMenuSubTrigger
-                                                    data-dock-overflow-app={app
-                                                        .id}
-                                                >
-                                                    <WebAppGlyph
-                                                        app={app}
-                                                        className="dock-glyph"
-                                                    />
-                                                    <span className="dock-overflow-name">
-                                                        {app.name}
-                                                    </span>
-                                                </DropdownMenuSubTrigger>
-                                                <DropdownMenuSubContent>
-                                                    <DropdownMenuItem
-                                                        onClick={() =>
-                                                            handleOpenApp(app)}
-                                                    >
-                                                        <ExternalLink
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                        打开
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem
-                                                        disabled={appIndex ===
-                                                            0}
-                                                        onClick={() =>
-                                                            handleMoveApp(
-                                                                app.id,
-                                                                -1,
-                                                            )}
-                                                    >
-                                                        <PreviousIcon
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                        {vertical
-                                                            ? "向上移动"
-                                                            : "向左移动"}
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem
-                                                        disabled={appIndex ===
-                                                            pinnedApps.length -
-                                                                1}
-                                                        onClick={() =>
-                                                            handleMoveApp(
-                                                                app.id,
-                                                                1,
-                                                            )}
-                                                    >
-                                                        <NextIcon
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                        {vertical
-                                                            ? "向下移动"
-                                                            : "向右移动"}
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuSeparator />
-                                                    <DropdownMenuItem
-                                                        onClick={() =>
-                                                            void setPinned(
-                                                                app.id,
-                                                                false,
-                                                            )}
-                                                    >
-                                                        <PinOff
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                        取消固定
-                                                    </DropdownMenuItem>
-                                                </DropdownMenuSubContent>
-                                            </DropdownMenuSub>
-                                        ))}
-                                    </DropdownMenuGroup>
-                                </>
-                            )}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+                    {dockAside}
+                    {optionsMenu}
                 </>
             )}
-            {itemMenu && menuLabel && menuIndex >= 0 && (
-                <DropdownMenu
-                    open
-                    onOpenChange={(open, details) => {
-                        const event = details.event;
-                        const release = touchReleaseRef.current;
-                        const fromRelease = itemMenu.touch &&
-                            event instanceof MouseEvent &&
-                            Date.now() < touchContextDeadlineRef.current &&
-                            mayComeFromTouch(event) &&
-                            release !== null &&
-                            Math.hypot(
-                                    event.clientX - release.x,
-                                    event.clientY - release.y,
-                                ) < TOUCH_TOLERANCE;
-                        if (!open && !fromRelease) closeItemMenu();
-                    }}
-                >
-                    <DropdownMenuContent
-                        anchor={itemMenu.anchor}
-                        side={menuSide}
-                        sideOffset={12}
-                        aria-label={`${menuLabel} 的操作`}
-                        className="dock-context-menu"
-                        data-dock-item-menu
-                    >
-                        <div className="menu-label dock-item-menu-label">
-                            {menuApp && (
-                                <WebAppGlyph
-                                    app={menuApp}
-                                    className="dock-glyph"
-                                />
-                            )}
-                            <span>{menuLabel}</span>
-                        </div>
-                        {menuApp && !itemMenu.touch && (
-                            <>
-                                <DropdownMenuItem
-                                    onClick={() =>
-                                        handleOpenApp(
-                                            menuApp,
-                                            "current",
-                                        )}
-                                >
-                                    <ExternalLink
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    在当前标签页打开
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onClick={() =>
-                                        handleOpenApp(
-                                            menuApp,
-                                            "new_tab",
-                                        )}
-                                >
-                                    <SquareArrowOutUpRight
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    在新标签页打开
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                            </>
-                        )}
-                        <DropdownMenuItem
-                            disabled={menuIndex === 0}
-                            onClick={() => {
-                                if (itemMenu.kind === "system") {
-                                    handleMoveSystem(itemMenu.id, -1);
-                                } else handleMoveApp(itemMenu.id, -1);
-                            }}
-                        >
-                            <PreviousIcon
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            {vertical ? "向上移动" : "向左移动"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                            disabled={menuIndex === menuCount - 1}
-                            onClick={() => {
-                                if (itemMenu.kind === "system") {
-                                    handleMoveSystem(itemMenu.id, 1);
-                                } else handleMoveApp(itemMenu.id, 1);
-                            }}
-                        >
-                            <NextIcon
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            {vertical ? "向下移动" : "向右移动"}
-                        </DropdownMenuItem>
-                        {menuApp && (
-                            <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                    onClick={() => {
-                                        closeItemMenu();
-                                        void setPinned(
-                                            menuApp.id,
-                                            false,
-                                        );
-                                    }}
-                                >
-                                    <PinOff
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    取消固定
-                                </DropdownMenuItem>
-                            </>
-                        )}
-                    </DropdownMenuContent>
-                </DropdownMenu>
-            )}
-            {/* Management Dialog */}
-            <Dialog open={managementOpen} onOpenChange={setManagementOpen}>
-                <DialogContent
-                    className="dock-management"
-                    surface="grouped"
-                    data-dock-modal="management"
-                >
-                    <DialogHeader className="dock-management-header">
-                        <DialogTitle>任务栏</DialogTitle>
-                        <DialogClose
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label="关闭"
-                                />
-                            }
-                        >
-                            <X
-                                size="1em"
-                                className="icon-md"
-                                aria-hidden="true"
-                            />
-                        </DialogClose>
-                    </DialogHeader>
-                    <div className="dock-management-content">
-                        {!isMobile && (
-                            <SettingsGroup>
-                                <SettingsRow title="位置">
-                                    <RadioGroup
-                                        variant="segmented"
-                                        value={layout.edge}
-                                        onValueChange={(value) =>
-                                            setLayout({
-                                                edge: value as DockEdge,
-                                            })}
-                                        aria-label="任务栏位置"
-                                    >
-                                        <RadioGroupItem value="bottom">
-                                            底部
-                                        </RadioGroupItem>
-                                        <RadioGroupItem value="top">
-                                            顶部
-                                        </RadioGroupItem>
-                                        <RadioGroupItem value="left">
-                                            左侧
-                                        </RadioGroupItem>
-                                        <RadioGroupItem value="right">
-                                            右侧
-                                        </RadioGroupItem>
-                                    </RadioGroup>
-                                </SettingsRow>
-                                <SettingsRow
-                                    title="自动隐藏"
-                                    description="空闲时贴边隐藏，光标移近边缘或按快捷键唤出"
-                                >
-                                    <Switch
-                                        checked={layout.autoHide}
-                                        onCheckedChange={(checked) =>
-                                            setLayout({ autoHide: checked })}
-                                        aria-label="自动隐藏任务栏"
-                                        data-dock-auto-hide-toggle
-                                    />
-                                </SettingsRow>
-                            </SettingsGroup>
-                        )}
-                        <SettingsGroup title="系统入口" headingLevel={3}>
-                            {preferences.systemOrder.map((id) => {
-                                const { label, icon: Icon } =
-                                    DOCK_SYSTEM_ITEMS[id];
-                                return (
-                                    <SettingsRow
-                                        key={id}
-                                        title={
-                                            <span className="dock-management-system-label">
-                                                <Icon
-                                                    size="1em"
-                                                    className="icon-md"
-                                                    aria-hidden="true"
-                                                />
-                                                {label}
-                                            </span>
-                                        }
-                                    >
-                                        <Switch
-                                            checked={!preferences
-                                                .hiddenSystemIds.includes(id)}
-                                            onCheckedChange={(visible) =>
-                                                void setSystemVisible(
-                                                    id,
-                                                    visible,
-                                                )}
-                                            aria-label={`显示 ${label}`}
-                                            data-dock-system-toggle={id}
-                                        />
-                                    </SettingsRow>
-                                );
-                            })}
-                        </SettingsGroup>
-                    </div>
-                </DialogContent>
-            </Dialog>
+            {itemContextMenu}
+            {managementDialog}
         </>
     );
 }

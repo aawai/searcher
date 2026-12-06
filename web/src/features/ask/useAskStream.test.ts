@@ -13,123 +13,100 @@ import {
     convertAiMessageToThreadMessageLike,
     sanitizeFailureReason,
 } from "./assistant-message-adapter.ts";
+import { makeAiMessage } from "./test-helpers.ts";
 
-function createMockMsg(
-    id: string,
-    parentMessageId: string | null,
-    role: "user" | "assistant",
-    content: string,
-    createdAt: number,
-    providerId: string | null = null,
-    modelId: string | null = null,
-): AiMessageDto {
+function makeConversation(
+    messages: AiMessageDto[],
+    overrides: Partial<ConversationFullData["conversation"]> = {},
+): ConversationFullData {
     return {
-        id,
-        conversationId: "c-1",
-        parentMessageId,
-        role,
-        content,
-        parts: [{ type: "text", text: content }],
-        providerId,
-        modelId,
-        status: "complete",
-        variantGroupId: null,
-        inputTokens: null,
-        outputTokens: null,
-        createdAt,
+        conversation: {
+            id: "c-1",
+            userId: "u1",
+            title: "Original",
+            historyEnabled: true,
+            systemInstruction: null,
+            activeLeafMessageId: messages.at(-1)?.id ?? null,
+            createdAt: 100,
+            updatedAt: 100,
+            ...overrides,
+        },
+        messages,
     };
 }
-Deno.test("useAskStream: parseSseBlock parses valid SSE events", () => {
-    const tokenBlock = 'event: token\ndata: "Hello, world!"';
-    const tokenRes = parseSseBlock(tokenBlock);
-    assertEquals(tokenRes, {
-        ok: true,
-        event: "token",
-        data: "Hello, world!",
-    });
 
-    const metaBlock =
-        'event: meta\ndata: {"conversationId":"c-123","userMessageId":"u-1","assistantMessageId":"a-1","title":"Test Title"}';
-    const metaRes = parseSseBlock(metaBlock);
-    assertEquals(metaRes, {
-        ok: true,
-        event: "meta",
-        data: {
+function makeSnapshot(
+    overrides:
+        & Partial<
+            Omit<Parameters<typeof createOptimisticStreamSnapshot>[0], "meta">
+        >
+        & { meta?: Partial<StreamMeta> } = {},
+) {
+    const { meta: metaOverride, ...rest } = overrides;
+    return createOptimisticStreamSnapshot({
+        previous: null,
+        meta: {
+            type: "meta",
+            conversationId: "conv-1",
+            userMessageId: "u-1",
+            assistantMessageId: "a-1",
+            ...metaOverride,
+        },
+        userId: "user-1",
+        submittedText: "Question",
+        attachments: [],
+        liveText: "Answer",
+        liveParts: [],
+        providerId: "p1",
+        modelId: "m1",
+        isAborted: false,
+        timestamp: 1000,
+        effectiveHistoryEnabled: true,
+        effectiveSystemInstruction: null,
+        ...rest,
+    });
+}
+
+Deno.test("useAskStream: parseSseBlock parses valid SSE events and handles invalid blocks", () => {
+    const expectOk = (block: string, event: string, data: unknown) =>
+        assertEquals(parseSseBlock(block), { ok: true, event, data });
+
+    expectOk('event: token\ndata: "Hello, world!"', "token", "Hello, world!");
+    expectOk(
+        'event: meta\ndata: {"conversationId":"c-123","userMessageId":"u-1","assistantMessageId":"a-1","title":"Test Title"}',
+        "meta",
+        {
             conversationId: "c-123",
             userMessageId: "u-1",
             assistantMessageId: "a-1",
             title: "Test Title",
         },
-    });
+    );
+    expectOk(
+        'event: tool-call\ndata: {"callId":"tc_1","toolName":"documents","args":{"query":"search"}}',
+        "tool-call",
+        { callId: "tc_1", toolName: "documents", args: { query: "search" } },
+    );
+    expectOk(
+        'event: tool-result\ndata: {"callId":"tc_1","toolName":"documents","result":"found 1 item"}',
+        "tool-result",
+        { callId: "tc_1", toolName: "documents", result: "found 1 item" },
+    );
+    expectOk(
+        'event: sources\ndata: {"sources":[{"title":"Source 1","url":"https://example.com"}]}',
+        "sources",
+        { sources: [{ title: "Source 1", url: "https://example.com" }] },
+    );
+    expectOk("event: done\ndata: {}", "done", {});
+    expectOk(
+        'event: error\ndata: "Upstream failure"',
+        "error",
+        "Upstream failure",
+    );
 
-    const toolCallBlock =
-        'event: tool-call\ndata: {"callId":"tc_1","toolName":"documents","args":{"query":"search"}}';
-    const toolCallRes = parseSseBlock(toolCallBlock);
-    assertEquals(toolCallRes, {
-        ok: true,
-        event: "tool-call",
-        data: {
-            callId: "tc_1",
-            toolName: "documents",
-            args: { query: "search" },
-        },
-    });
-
-    const toolResultBlock =
-        'event: tool-result\ndata: {"callId":"tc_1","toolName":"documents","result":"found 1 item"}';
-    const toolResultRes = parseSseBlock(toolResultBlock);
-    assertEquals(toolResultRes, {
-        ok: true,
-        event: "tool-result",
-        data: {
-            callId: "tc_1",
-            toolName: "documents",
-            result: "found 1 item",
-        },
-    });
-
-    const sourcesBlock =
-        'event: sources\ndata: {"sources":[{"title":"Source 1","url":"https://example.com"}]}';
-    const sourcesRes = parseSseBlock(sourcesBlock);
-    assertEquals(sourcesRes, {
-        ok: true,
-        event: "sources",
-        data: {
-            sources: [{
-                title: "Source 1",
-                url: "https://example.com",
-            }],
-        },
-    });
-
-    const doneBlock = "event: done\ndata: {}";
-    const doneRes = parseSseBlock(doneBlock);
-    assertEquals(doneRes, {
-        ok: true,
-        event: "done",
-        data: {},
-    });
-
-    const errorBlock = 'event: error\ndata: "Upstream failure"';
-    const errorRes = parseSseBlock(errorBlock);
-    assertEquals(errorRes, {
-        ok: true,
-        event: "error",
-        data: "Upstream failure",
-    });
-});
-
-Deno.test("useAskStream: parseSseBlock handles invalid or missing data", () => {
-    // Missing event
-    assertEquals(parseSseBlock('data: "hello"'), null);
-
-    // Missing data
-    assertEquals(parseSseBlock("event: token"), null);
-
-    // Empty block
-    assertEquals(parseSseBlock("   \n\n  "), null);
-
-    // Invalid JSON
+    for (const empty of ['data: "hello"', "event: token", "   \n\n  "]) {
+        assertEquals(parseSseBlock(empty), null);
+    }
     assertEquals(parseSseBlock("event: token\ndata: unquoted plain text"), {
         ok: false,
         error: "invalid_json",
@@ -145,137 +122,96 @@ Deno.test("useAskStream: applySseEvent updates accumulator correctly", () => {
         streamFailed: false,
     };
 
-    // 1. Meta event
-    applySseEvent(acc, "meta", {
+    const metaPayload = {
         conversationId: "conv-1",
         userMessageId: "user-1",
         assistantMessageId: "asst-1",
         title: "Hello Title",
-    });
-    assertEquals(acc.meta, {
-        type: "meta",
-        conversationId: "conv-1",
-        userMessageId: "user-1",
-        assistantMessageId: "asst-1",
-        title: "Hello Title",
-    });
+    };
+    applySseEvent(acc, "meta", metaPayload);
+    assertEquals(acc.meta, { type: "meta", ...metaPayload });
 
-    // 2. Token events
     applySseEvent(acc, "token", "Hello");
     applySseEvent(acc, "token", " world!");
     assertEquals(acc.liveText, "Hello world!");
 
-    // 3. Tool call
-    applySseEvent(acc, "tool-call", {
-        callId: "c_1",
-        toolName: "webSearch",
-        args: { q: "deno" },
-    });
-    assertEquals(acc.liveParts.length, 1);
-    assertEquals(acc.liveParts[0], {
-        type: "tool-call",
-        callId: "c_1",
-        toolName: "webSearch",
-        args: { q: "deno" },
-    });
-
-    // 4. Tool result
-    applySseEvent(acc, "tool-result", {
-        callId: "c_1",
-        toolName: "webSearch",
-        result: { hits: 3 },
-    });
-    assertEquals(acc.liveParts.length, 2);
-    assertEquals(acc.liveParts[1], {
-        type: "tool-result",
-        callId: "c_1",
-        toolName: "webSearch",
-        result: { hits: 3 },
-        error: undefined,
-    });
-
-    // 5. Sources
-    applySseEvent(acc, "sources", {
-        sources: [{ title: "Deno manual", url: "https://deno.land" }],
-    });
-    assertEquals(acc.liveParts.length, 3);
-    assertEquals(acc.liveParts[2], {
-        type: "sources",
-        sources: [{ title: "Deno manual", url: "https://deno.land" }],
-    });
-    // 5b. Documents tool and source events
-    applySseEvent(acc, "tool-call", {
-        callId: "doc-call",
-        toolName: "documents",
-        args: { query: "release notes" },
-    });
-    applySseEvent(acc, "tool-result", {
-        callId: "doc-call",
-        toolName: "documents",
-        result: [{ id: "doc-1", title: "Release notes" }],
-    });
-    applySseEvent(acc, "sources", {
-        sources: [{
-            type: "document",
-            documentId: "doc-1",
-            title: "Release notes",
-            snippet: "Updated product changes",
+    const events: Array<[string, Record<string, unknown>]> = [
+        ["tool-call", {
+            callId: "c_1",
+            toolName: "webSearch",
+            args: { q: "deno" },
         }],
-    });
-    assertEquals(acc.liveParts[3], {
-        type: "tool-call",
-        callId: "doc-call",
-        toolName: "documents",
-        args: { query: "release notes" },
-    });
-    assertEquals(acc.liveParts[4], {
-        type: "tool-result",
-        callId: "doc-call",
-        toolName: "documents",
-        result: [{ id: "doc-1", title: "Release notes" }],
-        error: undefined,
-    });
-    assertEquals(acc.liveParts[5], {
-        type: "sources",
-        sources: [{
-            type: "document",
-            documentId: "doc-1",
-            title: "Release notes",
-            snippet: "Updated product changes",
+        ["tool-result", {
+            callId: "c_1",
+            toolName: "webSearch",
+            result: { hits: 3 },
         }],
-    });
+        ["sources", {
+            sources: [{ title: "Deno manual", url: "https://deno.land" }],
+        }],
+        [
+            "tool-call",
+            {
+                callId: "doc-call",
+                toolName: "documents",
+                args: { query: "release notes" },
+            },
+        ],
+        [
+            "tool-result",
+            {
+                callId: "doc-call",
+                toolName: "documents",
+                result: [{ id: "doc-1", title: "Release notes" }],
+            },
+        ],
+        [
+            "sources",
+            {
+                sources: [{
+                    type: "document",
+                    documentId: "doc-1",
+                    title: "Release notes",
+                    snippet: "Updated product changes",
+                }],
+            },
+        ],
+    ];
+    for (const [event, payload] of events) applySseEvent(acc, event, payload);
+    assertEquals(
+        acc.liveParts,
+        events.map(([type, payload]) =>
+            type === "tool-result"
+                ? { type, ...payload, error: undefined }
+                : { type, ...payload }
+        ),
+    );
 
-    // 6. Done event
     assertEquals(acc.receivedDone, false);
     applySseEvent(acc, "done", {});
     assertEquals(acc.receivedDone, true);
 
-    // 7. Error event with string
-    applySseEvent(acc, "error", "Rate limit exceeded");
-    assertEquals(acc.streamFailed, true);
-    assertEquals(acc.errorMessage, "Rate limit exceeded");
-
-    // 8. Error event with object { message: ... }
-    applySseEvent(acc, "error", { message: "Upstream gateway error" });
-    assertEquals(acc.errorMessage, "Upstream gateway error");
-
-    // 9. Error event with object { error: ... }
-    applySseEvent(acc, "error", { error: "Custom provider failure" });
-    assertEquals(acc.errorMessage, "Custom provider failure");
+    for (
+        const [payload, expected] of [
+            ["Rate limit exceeded", "Rate limit exceeded"],
+            [{ message: "Upstream gateway error" }, "Upstream gateway error"],
+            [{ error: "Custom provider failure" }, "Custom provider failure"],
+        ] as const
+    ) {
+        applySseEvent(acc, "error", payload);
+        assertEquals(acc.streamFailed, true);
+        assertEquals(acc.errorMessage, expected);
+    }
 });
 
-Deno.test("useAskStream: createOptimisticStreamSnapshot builds new conversation and messages", () => {
-    const meta: StreamMeta = {
-        type: "meta",
-        conversationId: "conv-new",
-        userMessageId: "u-msg-1",
-        assistantMessageId: "a-msg-1",
-        title: "How to use Deno?",
-    };
-
-    const snapshot = createOptimisticStreamSnapshot({
-        previous: null,
-        meta,
+Deno.test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and failed snapshots", () => {
+    const fresh = makeSnapshot({
+        meta: {
+            conversationId: "conv-new",
+            userMessageId: "u-msg-1",
+            assistantMessageId: "a-msg-1",
+            title: "How to use Deno?",
+        },
         userId: "user-42",
         submittedText: "How to use Deno?",
         attachments: [{
@@ -286,301 +222,236 @@ Deno.test("useAskStream: createOptimisticStreamSnapshot builds new conversation 
             data: "console.log('hi')",
         }],
         liveText: "Deno is a secure runtime for JavaScript and TypeScript.",
-        liveParts: [],
         providerId: "prov-openai",
         modelId: "gpt-4o",
-        isAborted: false,
-        timestamp: 1000,
-        effectiveHistoryEnabled: true,
         effectiveSystemInstruction: "Be concise",
     });
-
-    assertEquals(snapshot.conversation.id, "conv-new");
-    assertEquals(snapshot.conversation.userId, "user-42");
-    assertEquals(snapshot.conversation.title, "How to use Deno?");
-    assertEquals(snapshot.conversation.activeLeafMessageId, "a-msg-1");
-    assertEquals(snapshot.conversation.historyEnabled, true);
-    assertEquals(snapshot.conversation.systemInstruction, "Be concise");
-
-    assertEquals(snapshot.messages.length, 2);
-
-    const userMsg = snapshot.messages[0];
-    assertEquals(userMsg.id, "u-msg-1");
-    assertEquals(userMsg.role, "user");
-    assertEquals(userMsg.content, "How to use Deno?");
-    assertEquals(userMsg.status, "complete");
-    assertEquals(userMsg.parts?.length, 2);
-    assertEquals(userMsg.parts?.[0], {
-        type: "text",
-        text: "How to use Deno?",
-    });
-    assertEquals(userMsg.parts?.[1], {
-        type: "attachment",
-        id: "att-1",
-        name: "code.ts",
-        mimeType: "text/plain",
-        data: "console.log('hi')",
-    });
-
-    const asstMsg = snapshot.messages[1];
-    assertEquals(asstMsg.id, "a-msg-1");
-    assertEquals(asstMsg.role, "assistant");
+    const c = fresh.conversation;
     assertEquals(
-        asstMsg.content,
-        "Deno is a secure runtime for JavaScript and TypeScript.",
+        [
+            c.id,
+            c.userId,
+            c.title,
+            c.activeLeafMessageId,
+            c.historyEnabled,
+            c.systemInstruction,
+        ],
+        [
+            "conv-new",
+            "user-42",
+            "How to use Deno?",
+            "a-msg-1",
+            true,
+            "Be concise",
+        ],
     );
-    assertEquals(asstMsg.parentMessageId, "u-msg-1");
-    assertEquals(asstMsg.status, "streaming");
-    assertEquals(asstMsg.providerId, "prov-openai");
-    assertEquals(asstMsg.modelId, "gpt-4o");
-});
+    assertEquals(fresh.messages.length, 2);
+    const [u, a] = fresh.messages;
+    assertEquals([u.id, u.role, u.content, u.status], [
+        "u-msg-1",
+        "user",
+        "How to use Deno?",
+        "complete",
+    ]);
+    assertEquals(u.parts, [
+        { type: "text", text: "How to use Deno?" },
+        {
+            type: "attachment",
+            id: "att-1",
+            name: "code.ts",
+            mimeType: "text/plain",
+            data: "console.log('hi')",
+        },
+    ]);
+    assertEquals(
+        [
+            a.id,
+            a.role,
+            a.content,
+            a.parentMessageId,
+            a.status,
+            a.providerId,
+            a.modelId,
+        ],
+        [
+            "a-msg-1",
+            "assistant",
+            "Deno is a secure runtime for JavaScript and TypeScript.",
+            "u-msg-1",
+            "streaming",
+            "prov-openai",
+            "gpt-4o",
+        ],
+    );
 
-Deno.test("useAskStream: createOptimisticStreamSnapshot preserves interrupted status on abort", () => {
-    const meta: StreamMeta = {
-        type: "meta",
-        conversationId: "conv-1",
-        userMessageId: "u-1",
-        assistantMessageId: "a-1",
-    };
-
-    const snapshot = createOptimisticStreamSnapshot({
-        previous: null,
-        meta,
-        userId: "user-1",
+    const aborted = makeSnapshot({
         submittedText: "Write a long story",
-        attachments: [],
         liveText: "Once upon a time in a faraway galaxy...",
-        liveParts: [],
-        providerId: "p1",
-        modelId: "m1",
-        isAborted: true, // User clicked Stop!
+        isAborted: true,
         timestamp: 5000,
         effectiveHistoryEnabled: false,
-        effectiveSystemInstruction: null,
-    });
-
-    const asstMsg = snapshot.messages.find((m) => m.id === "a-1");
-    assertEquals(asstMsg?.status, "interrupted");
-    assertEquals(asstMsg?.content, "Once upon a time in a faraway galaxy...");
-});
-
-Deno.test("useAskStream: createOptimisticStreamSnapshot handles editMessageId and preserves parent tree", () => {
-    const existing: ConversationFullData = {
-        conversation: {
-            id: "c-1",
-            userId: "u1",
-            title: "Original Title",
-            historyEnabled: true,
-            systemInstruction: null,
-            activeLeafMessageId: "a-1",
-            createdAt: 100,
-            updatedAt: 100,
-        },
-        messages: [
-            createMockMsg("u-1", null, "user", "First question", 100),
-            createMockMsg(
-                "a-1",
-                "u-1",
-                "assistant",
-                "First answer",
-                200,
-                "p1",
-                "m1",
-            ),
-            createMockMsg("u-2", "a-1", "user", "Old question", 300),
-        ],
-    };
-
-    const meta: StreamMeta = {
-        type: "meta",
-        conversationId: "c-1",
-        userMessageId: "u-2-edited",
-        assistantMessageId: "a-2-new",
-    };
-
-    // User edits message u-2 (whose parent is a-1)
-    const snapshot = createOptimisticStreamSnapshot({
-        previous: existing,
-        meta,
-        userId: "u1",
-        submittedText: "Edited question",
-        attachments: [],
-        liveText: "New answer",
-        liveParts: [],
-        providerId: "p1",
-        modelId: "m1",
-        isAborted: false,
-        timestamp: 400,
-        effectiveHistoryEnabled: true,
-        effectiveSystemInstruction: null,
-        options: {
-            editMessageId: "u-2",
-            parentMessageId: "a-1",
-        },
-    });
-
-    const editedUserMsg = snapshot.messages.find((m) => m.id === "u-2-edited");
-    assertNotEquals(editedUserMsg, undefined);
-    assertEquals(editedUserMsg?.parentMessageId, "a-1");
-    assertEquals(editedUserMsg?.content, "Edited question");
-
-    const newAsstMsg = snapshot.messages.find((m) => m.id === "a-2-new");
-    assertNotEquals(newAsstMsg, undefined);
-    assertEquals(newAsstMsg?.parentMessageId, "u-2-edited");
-    assertEquals(newAsstMsg?.content, "New answer");
-    assertEquals(snapshot.conversation.activeLeafMessageId, "a-2-new");
-});
-
-Deno.test("useAskStream: createOptimisticStreamSnapshot handles regenerateMessageId variant grouping", () => {
-    const existing: ConversationFullData = {
-        conversation: {
-            id: "c-1",
-            userId: "u1",
-            title: "Original",
-            historyEnabled: true,
-            systemInstruction: null,
-            activeLeafMessageId: "a-1",
-            createdAt: 100,
-            updatedAt: 100,
-        },
-        messages: [
-            createMockMsg("u-1", null, "user", "Tell me a joke", 100),
-            createMockMsg(
-                "a-1",
-                "u-1",
-                "assistant",
-                "Why did the chicken cross the road?",
-                200,
-                "p1",
-                "m1",
-            ),
-        ],
-    };
-
-    const meta: StreamMeta = {
-        type: "meta",
-        conversationId: "c-1",
-        userMessageId: "u-1",
-        assistantMessageId: "a-2",
-    };
-
-    const snapshot = createOptimisticStreamSnapshot({
-        previous: existing,
-        meta,
-        userId: "u1",
-        submittedText: "Tell me a joke",
-        attachments: [],
-        liveText: "A programmer walks into a bar...",
-        liveParts: [],
-        providerId: "p1",
-        modelId: "m1",
-        isAborted: false,
-        timestamp: 300,
-        effectiveHistoryEnabled: true,
-        effectiveSystemInstruction: null,
-        options: {
-            regenerateMessageId: "a-1",
-            parentMessageId: "u-1",
-        },
-    });
-
-    const regeneratedAsstMsg = snapshot.messages.find((m) => m.id === "a-2");
-    assertNotEquals(regeneratedAsstMsg, undefined);
-    assertEquals(regeneratedAsstMsg?.variantGroupId, "a-1");
-    assertEquals(regeneratedAsstMsg?.parentMessageId, "u-1");
+    }).messages.find((m) => m.id === "a-1");
     assertEquals(
-        regeneratedAsstMsg?.content,
-        "A programmer walks into a bar...",
+        [aborted?.status, aborted?.content],
+        ["interrupted", "Once upon a time in a faraway galaxy..."],
     );
-});
 
-Deno.test("useAskStream: shouldApplyCanonicalConversation preserves client snapshot when aborted and backend still streaming", () => {
-    const streamingMessages: AiMessageDto[] = [
-        createMockMsg("u-1", null, "user", "Question", 100),
-        {
-            ...createMockMsg(
-                "a-1",
-                "u-1",
-                "assistant",
-                "Incomplete answer",
-                200,
-            ),
-            status: "streaming", // Backend hasn't completed persisting abort yet
+    const failed = makeSnapshot({
+        meta: {
+            conversationId: "conv-failed",
+            userMessageId: "user-failed",
+            assistantMessageId: "assistant-failed",
         },
-    ];
-
-    // Aborted stream + backend message still "streaming": MUST NOT overwrite client snapshot
-    const shouldApplyStreaming = shouldApplyCanonicalConversation({
-        isAborted: true,
-        canonicalMessages: streamingMessages,
-        assistantMessageId: "a-1",
-    });
-    assertEquals(shouldApplyStreaming, false);
-
-    // Aborted stream + backend message now terminal ("interrupted" or "complete"): CAN overwrite
-    const terminalMessages: AiMessageDto[] = [
-        createMockMsg("u-1", null, "user", "Question", 100),
-        {
-            ...createMockMsg(
-                "a-1",
-                "u-1",
-                "assistant",
-                "Incomplete answer",
-                200,
-            ),
-            status: "interrupted",
-        },
-    ];
-    const shouldApplyTerminal = shouldApplyCanonicalConversation({
-        isAborted: true,
-        canonicalMessages: terminalMessages,
-        assistantMessageId: "a-1",
-    });
-    assertEquals(shouldApplyTerminal, true);
-
-    // Normal completed stream (not aborted): ALWAYS applies canonical backend data
-    const shouldApplyNormal = shouldApplyCanonicalConversation({
-        isAborted: false,
-        canonicalMessages: terminalMessages,
-        assistantMessageId: "a-1",
-    });
-    assertEquals(shouldApplyNormal, true);
-});
-Deno.test("useAskStream: failed optimistic messages keep a sanitized local reason", () => {
-    const meta: StreamMeta = {
-        type: "meta",
-        conversationId: "conv-failed",
-        userMessageId: "user-failed",
-        assistantMessageId: "assistant-failed",
-    };
-    const snapshot = createOptimisticStreamSnapshot({
-        previous: null,
-        meta,
-        userId: "user-1",
         submittedText: "Explain this",
-        attachments: [],
         liveText: "Partial answer",
-        liveParts: [],
         providerId: "provider-1",
         modelId: "model-1",
-        isAborted: false,
         isFailed: true,
         failureReason: "Provider failed\u0000\nPlease retry",
-        timestamp: 1000,
-        effectiveHistoryEnabled: true,
-        effectiveSystemInstruction: null,
-    });
-    const assistantMessage = snapshot.messages.find((message) =>
-        message.id === "assistant-failed"
-    );
-    assertEquals(assistantMessage?.status, "failed");
+    }).messages.find((m) => m.id === "assistant-failed");
     assertEquals(
-        assistantMessage?.failureReason,
-        "Provider failed Please retry",
+        [failed?.status, failed?.failureReason],
+        ["failed", "Provider failed Please retry"],
     );
 });
 
-Deno.test("useAskStream: failure reasons remove controls and stay bounded", () => {
+Deno.test("useAskStream: createOptimisticStreamSnapshot handles editMessageId and regenerateMessageId branching", () => {
+    const existingEdit = makeConversation(
+        [
+            makeAiMessage({
+                id: "u-1",
+                role: "user",
+                content: "First question",
+                createdAt: 100,
+            }),
+            makeAiMessage({
+                id: "a-1",
+                parentMessageId: "u-1",
+                role: "assistant",
+                content: "First answer",
+                createdAt: 200,
+                providerId: "p1",
+                modelId: "m1",
+            }),
+            makeAiMessage({
+                id: "u-2",
+                parentMessageId: "a-1",
+                role: "user",
+                content: "Old question",
+                createdAt: 300,
+            }),
+        ],
+        { title: "Original Title", activeLeafMessageId: "a-1" },
+    );
+
+    const edited = makeSnapshot({
+        previous: existingEdit,
+        meta: {
+            conversationId: "c-1",
+            userMessageId: "u-2-edited",
+            assistantMessageId: "a-2-new",
+        },
+        userId: "u1",
+        submittedText: "Edited question",
+        liveText: "New answer",
+        timestamp: 400,
+        options: { editMessageId: "u-2", parentMessageId: "a-1" },
+    });
+    const editedUser = edited.messages.find((m) => m.id === "u-2-edited");
+    const newAsst = edited.messages.find((m) => m.id === "a-2-new");
+    assertNotEquals(editedUser, undefined);
+    assertNotEquals(newAsst, undefined);
+    assertEquals([editedUser?.parentMessageId, editedUser?.content], [
+        "a-1",
+        "Edited question",
+    ]);
+    assertEquals([newAsst?.parentMessageId, newAsst?.content], [
+        "u-2-edited",
+        "New answer",
+    ]);
+    assertEquals(edited.conversation.activeLeafMessageId, "a-2-new");
+
+    const existingRegen = makeConversation([
+        makeAiMessage({
+            id: "u-1",
+            role: "user",
+            content: "Tell me a joke",
+            createdAt: 100,
+        }),
+        makeAiMessage({
+            id: "a-1",
+            parentMessageId: "u-1",
+            role: "assistant",
+            content: "Why did the chicken cross the road?",
+            createdAt: 200,
+            providerId: "p1",
+            modelId: "m1",
+        }),
+    ]);
+    const regenAsst = makeSnapshot({
+        previous: existingRegen,
+        meta: {
+            conversationId: "c-1",
+            userMessageId: "u-1",
+            assistantMessageId: "a-2",
+        },
+        userId: "u1",
+        submittedText: "Tell me a joke",
+        liveText: "A programmer walks into a bar...",
+        timestamp: 300,
+        options: { regenerateMessageId: "a-1", parentMessageId: "u-1" },
+    }).messages.find((m) => m.id === "a-2");
+    assertNotEquals(regenAsst, undefined);
+    assertEquals(
+        [
+            regenAsst?.variantGroupId,
+            regenAsst?.parentMessageId,
+            regenAsst?.content,
+        ],
+        ["a-1", "u-1", "A programmer walks into a bar..."],
+    );
+});
+
+Deno.test("useAskStream: shouldApplyCanonicalConversation guards aborted/failed snapshots while backend persists", () => {
+    const userMsg = makeAiMessage({
+        id: "u-1",
+        role: "user",
+        content: "Question",
+        createdAt: 100,
+    });
+    const asst = (status: AiMessageDto["status"]) =>
+        makeAiMessage({
+            id: "a-1",
+            parentMessageId: "u-1",
+            role: "assistant",
+            content: "Partial answer",
+            createdAt: 200,
+            status,
+        });
+    const check = (
+        isAborted: boolean,
+        canonicalMessages: AiMessageDto[],
+        expected: boolean,
+        isFailed?: boolean,
+    ) => assertEquals(
+        shouldApplyCanonicalConversation({
+            isAborted,
+            isFailed,
+            canonicalMessages,
+            assistantMessageId: "a-1",
+        }),
+        expected,
+    );
+
+    check(true, [userMsg, asst("streaming")], false);
+    check(true, [userMsg, asst("interrupted")], true);
+    check(false, [userMsg, asst("interrupted")], true);
+    check(false, [asst("streaming")], false, true);
+    check(true, [], false);
+    check(false, [asst("failed")], true, true);
+});
+
+Deno.test("useAskStream: failure reasons remove controls, stay bounded, and survive later turns", () => {
     assertEquals(
         sanitizeFailureReason("  provider\u0000 error\ntry again  "),
         "provider error try again",
@@ -593,123 +464,66 @@ Deno.test("useAskStream: failure reasons remove controls and stay bounded", () =
         Array.from(sanitizeFailureReason("x".repeat(200))).length,
         180,
     );
-});
 
-Deno.test("useAskStream: keeps terminal local failures while backend persists", () => {
-    const streamingMessage: AiMessageDto = {
-        ...createMockMsg("a-1", "u-1", "assistant", "Partial answer", 200),
-        status: "streaming",
-    };
-    assertEquals(
-        shouldApplyCanonicalConversation({
-            isAborted: false,
-            isFailed: true,
-            canonicalMessages: [streamingMessage],
-            assistantMessageId: "a-1",
-        }),
-        false,
-    );
-    assertEquals(
-        shouldApplyCanonicalConversation({
-            isAborted: true,
-            canonicalMessages: [],
-            assistantMessageId: "a-1",
-        }),
-        false,
-    );
-    assertEquals(
-        shouldApplyCanonicalConversation({
-            isAborted: false,
-            isFailed: true,
-            canonicalMessages: [
-                {
-                    ...streamingMessage,
-                    status: "failed",
-                },
-            ],
-            assistantMessageId: "a-1",
-        }),
-        true,
-    );
-});
-
-Deno.test("useAskStream: preserves prior failure details after a later successful turn", () => {
-    const makeConversation = (
-        messages: AiMessageDto[],
-    ): ConversationFullData => ({
-        conversation: {
-            id: "c-1",
-            userId: "u-1",
-            title: "Follow-up",
-            historyEnabled: true,
-            activeLeafMessageId: messages.at(-1)?.id ?? null,
-            systemInstruction: null,
-            createdAt: 1,
-            updatedAt: 1,
-        },
-        messages,
+    const originalUser = makeAiMessage({
+        id: "u-1",
+        role: "user",
+        content: "Explain this",
+        createdAt: 100,
     });
-    const originalUser = createMockMsg(
-        "u-1",
-        null,
-        "user",
-        "Explain this",
-        100,
-    );
-    const failedAssistant: AiMessageDto = {
-        ...createMockMsg(
-            "assistant-failed",
-            "u-1",
-            "assistant",
-            "Partial answer",
-            200,
-        ),
+    const failedAssistant = makeAiMessage({
+        id: "assistant-failed",
+        parentMessageId: "u-1",
+        role: "assistant",
+        content: "Partial answer",
+        createdAt: 200,
         status: "failed",
+    });
+    const convOpts = {
+        userId: "u-1",
+        title: "Follow-up",
+        createdAt: 1,
+        updatedAt: 1,
     };
     const localFailure = mergeCanonicalConversation({
-        canonical: makeConversation([originalUser, failedAssistant]),
+        canonical: makeConversation([originalUser, failedAssistant], convOpts),
         previous: null,
         currentFailure: {
             assistantMessageId: "assistant-failed",
             reason: "Provider failure\u0000\nPlease retry",
         },
     });
-    const followUpUser = createMockMsg(
-        "u-2",
-        "assistant-failed",
-        "user",
-        "Try another explanation",
-        300,
-    );
-    const successfulAssistant = createMockMsg(
-        "assistant-success",
-        "u-2",
-        "assistant",
-        "Here is another explanation",
-        400,
-    );
     const afterSuccessfulTurn = mergeCanonicalConversation({
-        canonical: makeConversation([
-            originalUser,
-            failedAssistant,
-            followUpUser,
-            successfulAssistant,
-        ]),
+        canonical: makeConversation(
+            [
+                originalUser,
+                failedAssistant,
+                makeAiMessage({
+                    id: "u-2",
+                    parentMessageId: "assistant-failed",
+                    role: "user",
+                    content: "Try another explanation",
+                    createdAt: 300,
+                }),
+                makeAiMessage({
+                    id: "assistant-success",
+                    parentMessageId: "u-2",
+                    role: "assistant",
+                    content: "Here is another explanation",
+                    createdAt: 400,
+                }),
+            ],
+            convOpts,
+        ),
         previous: localFailure,
     });
-    const retainedFailure = afterSuccessfulTurn.messages.find((message) =>
-        message.id === "assistant-failed"
-    );
-    assertEquals(
-        retainedFailure?.failureReason,
-        "Provider failure Please retry",
-    );
-    assertEquals(
-        convertAiMessageToThreadMessageLike(retainedFailure!).status,
-        {
-            type: "incomplete",
-            reason: "error",
-            error: "Provider failure Please retry",
-        },
-    );
+    const retained = afterSuccessfulTurn.messages.find((m) =>
+        m.id === "assistant-failed"
+    )!;
+    assertEquals(retained.failureReason, "Provider failure Please retry");
+    assertEquals(convertAiMessageToThreadMessageLike(retained).status, {
+        type: "incomplete",
+        reason: "error",
+        error: "Provider failure Please retry",
+    });
 });

@@ -1,331 +1,282 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { join } from "@std/path";
-import { openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
-import { AuthService, SESSION_COOKIE_NAME } from "../auth/service.ts";
+import { createApp } from "../../app.ts";
+import type { PreferencesDto } from "@shared/contracts.ts";
+import {
+    AVIF_HEADER,
+    cookieHeader,
+    expectOk,
+    JPEG_HEADER,
+    PNG_HEADER,
+    SVG_SAMPLE,
+    type TestAppContext,
+    WEBP_HEADER,
+    withTempDir,
+    withTestApp,
+} from "../../testing/helpers.ts";
 import {
     ManifestCorruptionError,
     MAX_USER_WALLPAPERS,
     WallpaperService,
 } from "./service.ts";
-import { createApp } from "../../app.ts";
-import type { Envelope, PreferencesDto, UserDto } from "@shared/contracts.ts";
-import type { Hono } from "hono";
-import type { AppEnv } from "../../serve/env.ts";
+
+interface WallpaperUploadResult {
+    id: string;
+    url: string;
+    focalX: number;
+    focalY: number;
+}
+
+function makeImageForm(
+    bytes: Uint8Array,
+    filename = "bg.png",
+    mime = "image/png",
+    extra?: Record<string, string>,
+): FormData {
+    const form = new FormData();
+    form.append(
+        "image",
+        new Blob([bytes as BlobPart], { type: mime }),
+        filename,
+    );
+    if (extra) {
+        for (const [key, value] of Object.entries(extra)) {
+            form.append(key, value);
+        }
+    }
+    return form;
+}
+
+function pngBytes(...tail: number[]): Uint8Array {
+    return new Uint8Array([...PNG_HEADER, ...tail]);
+}
+
+function withWallpaperApp<T>(
+    prefix: string,
+    fn: (
+        ctx: TestAppContext & { tempDir: string; wallpaper: WallpaperService },
+    ) => Promise<T>,
+    options?: { maxUserWallpapers?: number; now?: () => number },
+): Promise<T> {
+    return withTempDir(prefix, (tempDir) => {
+        const now = options?.now ?? (() => Date.now());
+        const wallpaper = new WallpaperService(
+            tempDir,
+            options?.maxUserWallpapers,
+            now,
+        );
+        return withTestApp(
+            (ctx) => fn({ ...ctx, tempDir, wallpaper }),
+            { wallpaper, now },
+        );
+    });
+}
+
+async function uploadWallpaper(
+    ctx: TestAppContext,
+    token: string,
+    bytes: Uint8Array,
+    filename = "wp.png",
+    mime = "image/png",
+    extra?: Record<string, string>,
+): Promise<WallpaperUploadResult> {
+    const res = await ctx.request("/api/wallpaper", {
+        method: "POST",
+        token,
+        body: makeImageForm(bytes, filename, mime, extra),
+    });
+    return await expectOk<WallpaperUploadResult>(res);
+}
+
+async function getPreferences(
+    ctx: TestAppContext,
+    token: string,
+): Promise<PreferencesDto> {
+    return await ctx.ok<PreferencesDto>("/api/preferences", { token });
+}
+
+function patchPreferences(
+    ctx: TestAppContext,
+    token: string,
+    body: Record<string, unknown>,
+): Promise<Response> {
+    return ctx.request("/api/preferences", { method: "PATCH", token, body });
+}
+
+async function withStubbedRemoveOnce<T>(
+    suffix: string,
+    errorMessage: string,
+    fn: () => Promise<T>,
+): Promise<T> {
+    const origRemove = Deno.remove;
+    let failOnce = true;
+    // @ts-ignore: stub Deno.remove for failure testing
+    Deno.remove = async (
+        path: string | URL,
+        options?: Deno.RemoveOptions,
+    ) => {
+        if (failOnce && typeof path === "string" && path.endsWith(suffix)) {
+            failOnce = false;
+            throw new Error(errorMessage);
+        }
+        return await origRemove(path, options);
+    };
+    try {
+        return await fn();
+    } finally {
+        Deno.remove = origRemove;
+    }
+}
 
 Deno.test("wallpaper: failed deletion compensation retains staged bytes for recovery", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "wallpaper-compensation-" });
-    const service = new WallpaperService(dir);
-    const owner = crypto.randomUUID();
-    const asset = await service.saveWallpaper(owner, PNG_HEADER);
-    const staged = join(dir, asset.id + ".bin.deleting");
-    const original = join(dir, asset.id + ".bin");
-    const remove = Deno.remove;
-    const rename = Deno.rename;
-    try {
-        Deno.remove = (path, options) =>
-            String(path) === staged
-                ? Promise.reject(
-                    new Deno.errors.PermissionDenied("unlink denied"),
-                )
-                : remove(path, options);
-        Deno.rename = (from, to) =>
-            String(from) === staged && String(to) === original
-                ? Promise.reject(
-                    new Deno.errors.PermissionDenied("restore denied"),
-                )
-                : rename(from, to);
-        const error = await assertRejects(
-            () => service.deleteWallpaper(asset.id, owner),
-            AggregateError,
-        );
-        assertEquals(error.errors.map((failure: Error) => failure.message), [
-            "unlink denied",
-            "restore denied",
-        ]);
-        assertEquals(await Deno.readFile(staged), PNG_HEADER);
-    } finally {
-        Deno.remove = remove;
-        Deno.rename = rename;
-        await Deno.remove(dir, { recursive: true });
-    }
-});
-const ORIGIN = "http://localhost:8000";
-
-const PNG_HEADER = new Uint8Array([
-    0x89,
-    0x50,
-    0x4e,
-    0x47,
-    0x0d,
-    0x0a,
-    0x1a,
-    0x0a,
-    0x00,
-    0x00,
-    0x00,
-    0x0d,
-]);
-const JPEG_HEADER = new Uint8Array([
-    0xff,
-    0xd8,
-    0xff,
-    0xe0,
-    0x00,
-    0x10,
-    0x4a,
-    0x46,
-    0x49,
-    0x46,
-    0x00,
-    0x01,
-]);
-const WEBP_HEADER = new Uint8Array([
-    0x52,
-    0x49,
-    0x46,
-    0x46,
-    0x24,
-    0x00,
-    0x00,
-    0x00,
-    0x57,
-    0x45,
-    0x42,
-    0x50,
-]);
-const AVIF_HEADER = new Uint8Array([
-    0x00,
-    0x00,
-    0x00,
-    0x1c,
-    0x66,
-    0x74,
-    0x79,
-    0x70,
-    0x61,
-    0x76,
-    0x69,
-    0x66,
-]);
-const SVG_SAMPLE = new TextEncoder().encode(
-    "<svg xmlns='http://www.w3.org/2000/svg'><circle r='10'/></svg>",
-);
-
-function extractCookie(response: Response, name: string): string | null {
-    const header = response.headers.get("set-cookie");
-    if (!header) return null;
-    const match = header.match(new RegExp(`${name}=([^;]+)`));
-    return match ? match[1] : null;
-}
-
-async function setupTestApp(
-    tempDir: string,
-    maxUserWallpapers?: number,
-    now: () => number = () => Date.now(),
-) {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
-    const auth = new AuthService({
-        store,
-        origin: ORIGIN,
-    });
-    const wallpaper = new WallpaperService(tempDir, maxUserWallpapers, now);
-    const app = createApp({
-        store,
-        auth,
-        origin: ORIGIN,
-        wallpaper,
-        now,
-    });
-    return { store, auth, wallpaper, app };
-}
-
-async function createTestUser(
-    app: Hono<AppEnv>,
-    username: string,
-): Promise<{ user: UserDto; token: string }> {
-    const regRes = await app.request("/api/auth/register", {
-        method: "POST",
-        headers: {
-            "origin": ORIGIN,
-            "content-type": "application/json",
-        },
-        body: JSON.stringify({
-            username,
-            displayName: `${username} Display`,
-            password: "Password123456!",
-        }),
-    });
-    if (regRes.status !== STATUS_CODE.OK) {
-        throw new Error(`Failed to create test user: status ${regRes.status}`);
-    }
-    const regBody = await regRes.json() as Envelope<{ user: UserDto }>;
-    const token = extractCookie(regRes, SESSION_COOKIE_NAME);
-    if (!token) {
-        throw new Error("No session token");
-    }
-    return { user: regBody.data!.user, token };
-}
-
-Deno.test({
-    name: "wallpaper: upload, auth, mime, retrieval, and persistence contract",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_wallpapers_",
-        });
+    await withTempDir("wallpaper-compensation-", async (dir) => {
+        const service = new WallpaperService(dir);
+        const owner = crypto.randomUUID();
+        const asset = await service.saveWallpaper(owner, PNG_HEADER);
+        const staged = join(dir, asset.id + ".bin.deleting");
+        const original = join(dir, asset.id + ".bin");
+        const remove = Deno.remove;
+        const rename = Deno.rename;
         try {
-            const { store, auth, app } = await setupTestApp(tempDir);
-            const alice = await createTestUser(app, "alice_wp");
-            const bob = await createTestUser(app, "bob_wp");
-
-            // 1. Unauthenticated upload fails with 401
-            const unauthForm = new FormData();
-            unauthForm.append(
-                "image",
-                new Blob([PNG_HEADER], { type: "image/png" }),
-                "bg.png",
+            Deno.remove = (path, options) =>
+                String(path) === staged
+                    ? Promise.reject(
+                        new Deno.errors.PermissionDenied("unlink denied"),
+                    )
+                    : remove(path, options);
+            Deno.rename = (from, to) =>
+                String(from) === staged && String(to) === original
+                    ? Promise.reject(
+                        new Deno.errors.PermissionDenied("restore denied"),
+                    )
+                    : rename(from, to);
+            const error = await assertRejects(
+                () => service.deleteWallpaper(asset.id, owner),
+                AggregateError,
             );
-            const unauthRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: { origin: ORIGIN },
-                body: unauthForm,
-            });
-            assertEquals(unauthRes.status, STATUS_CODE.Unauthorized);
-
-            // 3. Reject non-multipart Content-Type on POST /api/wallpaper
-            const jsonRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({ image: "something" }),
-            });
-            assertEquals(jsonRes.status, STATUS_CODE.UnsupportedMediaType);
-
-            // 4. Reject SVG upload
-            const svgForm = new FormData();
-            svgForm.append(
-                "image",
-                new Blob([SVG_SAMPLE], { type: "image/svg+xml" }),
-                "icon.svg",
+            assertEquals(
+                error.errors.map((failure: Error) => failure.message),
+                ["unlink denied", "restore denied"],
             );
-            const svgRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: svgForm,
-            });
-            assertEquals(svgRes.status, STATUS_CODE.BadRequest);
+            assertEquals(await Deno.readFile(staged), PNG_HEADER);
+        } finally {
+            Deno.remove = remove;
+            Deno.rename = rename;
+        }
+    });
+});
 
-            // 5. Successful PNG upload by Alice
-            const pngContent = new Uint8Array([...PNG_HEADER, 1, 2, 3, 4]);
-            const validForm = new FormData();
-            validForm.append(
-                "image",
-                new Blob([pngContent], { type: "image/png" }),
+Deno.test("wallpaper: upload, auth, mime, retrieval, and persistence contract", async () => {
+    await withWallpaperApp(
+        "searcher_test_wallpapers_",
+        async (ctx) => {
+            const alice = await ctx.registerUser("alice_wp");
+            const bob = await ctx.registerUser("bob_wp");
+
+            // 1. Unauthenticated upload -> 401
+            assertEquals(
+                (await ctx.request("/api/wallpaper", {
+                    method: "POST",
+                    body: makeImageForm(PNG_HEADER, "bg.png"),
+                })).status,
+                STATUS_CODE.Unauthorized,
+            );
+
+            // 2. Reject non-multipart Content-Type on POST /api/wallpaper -> 415
+            assertEquals(
+                (await ctx.request("/api/wallpaper", {
+                    method: "POST",
+                    token: alice.token,
+                    body: { image: "something" },
+                })).status,
+                STATUS_CODE.UnsupportedMediaType,
+            );
+
+            // 3. Reject SVG upload -> 400
+            assertEquals(
+                (await ctx.request("/api/wallpaper", {
+                    method: "POST",
+                    token: alice.token,
+                    body: makeImageForm(
+                        SVG_SAMPLE,
+                        "icon.svg",
+                        "image/svg+xml",
+                    ),
+                })).status,
+                STATUS_CODE.BadRequest,
+            );
+
+            // 4. Successful PNG upload by Alice
+            const pngContent = pngBytes(1, 2, 3, 4);
+            const uploaded = await uploadWallpaper(
+                ctx,
+                alice.token,
+                pngContent,
                 "alice.png",
             );
-            const uploadRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: validForm,
-            });
-            assertEquals(uploadRes.status, STATUS_CODE.OK);
-            const uploadBody = await uploadRes.json() as Envelope<
-                { url: string }
-            >;
-            assertEquals(uploadBody.status, true);
-            const wallpaperUrl = uploadBody.data?.url;
+            const wallpaperUrl = uploaded.url;
             assertEquals(typeof wallpaperUrl, "string");
 
-            // 6. Alice retrieves her wallpaper -> 200, exact bytes and image/png
-            const getAliceRes = await app.request(wallpaperUrl!, {
-                method: "GET",
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
+            // 5. Alice retrieves her wallpaper -> 200, exact bytes and image/png
+            const getAliceRes = await ctx.request(wallpaperUrl, {
+                token: alice.token,
             });
             assertEquals(getAliceRes.status, STATUS_CODE.OK);
             assertEquals(getAliceRes.headers.get("content-type"), "image/png");
-            const retrievedBytes = new Uint8Array(
-                await getAliceRes.arrayBuffer(),
+            assertEquals(
+                new Uint8Array(await getAliceRes.arrayBuffer()),
+                pngContent,
             );
-            assertEquals(retrievedBytes, pngContent);
 
-            // 7. Bob attempts to retrieve Alice's wallpaper -> 404 (isolation check)
-            const getBobRes = await app.request(wallpaperUrl!, {
-                method: "GET",
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
-                },
-            });
-            assertEquals(getBobRes.status, STATUS_CODE.NotFound);
-            const saveAlicePreference = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: wallpaperUrl }),
-            });
-            assertEquals(saveAlicePreference.status, STATUS_CODE.OK);
-            const savedPreference = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${alice.token}` },
-            });
-            const preferenceBody = await savedPreference.json() as Envelope<
-                { backgroundImage: string }
-            >;
-            assertEquals(preferenceBody.data?.backgroundImage, wallpaperUrl);
+            // 6. Bob attempts to retrieve Alice's wallpaper -> 404 (isolation check)
+            assertEquals(
+                (await ctx.request(wallpaperUrl, { token: bob.token })).status,
+                STATUS_CODE.NotFound,
+            );
 
-            const saveBobPreference = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: wallpaperUrl }),
-            });
-            assertEquals(saveBobPreference.status, STATUS_CODE.NotFound);
+            assertEquals(
+                (await patchPreferences(ctx, alice.token, {
+                    backgroundImage: wallpaperUrl,
+                })).status,
+                STATUS_CODE.OK,
+            );
+            assertEquals(
+                (await getPreferences(ctx, alice.token)).backgroundImage,
+                wallpaperUrl,
+            );
+            assertEquals(
+                (await patchPreferences(ctx, bob.token, {
+                    backgroundImage: wallpaperUrl,
+                })).status,
+                STATUS_CODE.NotFound,
+            );
 
-            // 8. Unauthenticated GET -> 401
-            const getUnauthRes = await app.request(wallpaperUrl!, {
-                method: "GET",
-            });
-            assertEquals(getUnauthRes.status, STATUS_CODE.Unauthorized);
+            // 7. Unauthenticated GET -> 401
+            assertEquals(
+                (await ctx.request(wallpaperUrl)).status,
+                STATUS_CODE.Unauthorized,
+            );
 
-            // 9. Persistence across app restart
-            const restartedWallpaper = new WallpaperService(tempDir);
+            // 8. Persistence across app restart
             const restartedApp = createApp({
-                store,
-                auth,
-                origin: ORIGIN,
-                wallpaper: restartedWallpaper,
+                store: ctx.store,
+                auth: ctx.auth,
+                origin: ctx.origin,
+                wallpaper: new WallpaperService(ctx.tempDir),
                 now: () => Date.now(),
             });
-            const getRestartedRes = await restartedApp.request(wallpaperUrl!, {
+            const getRestartedRes = await restartedApp.request(wallpaperUrl, {
                 method: "GET",
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
+                headers: { cookie: cookieHeader(alice.token) },
             });
             assertEquals(getRestartedRes.status, STATUS_CODE.OK);
-            const restartedBytes = new Uint8Array(
-                await getRestartedRes.arrayBuffer(),
+            assertEquals(
+                new Uint8Array(await getRestartedRes.arrayBuffer()),
+                pngContent,
             );
-            assertEquals(restartedBytes, pngContent);
 
-            // 10. Multi-format support: JPEG, WebP, AVIF
+            // 9. Multi-format support: JPEG, WebP, AVIF
             for (
                 const [format, header, mime] of [
                     ["jpeg", JPEG_HEADER, "image/jpeg"],
@@ -333,218 +284,122 @@ Deno.test({
                     ["avif", AVIF_HEADER, "image/avif"],
                 ] as const
             ) {
-                const imgData = new Uint8Array([...header, 99, 88, 77]);
-                const f = new FormData();
-                f.append(
-                    "image",
-                    new Blob([imgData], { type: mime }),
+                const { url } = await uploadWallpaper(
+                    ctx,
+                    alice.token,
+                    new Uint8Array([...header, 99, 88, 77]),
                     `test.${format}`,
+                    mime,
                 );
-                const res = await app.request("/api/wallpaper", {
-                    method: "POST",
-                    headers: {
-                        origin: ORIGIN,
-                        cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                    },
-                    body: f,
-                });
-                assertEquals(res.status, STATUS_CODE.OK);
-                const body = await res.json() as Envelope<{ url: string }>;
-                const gRes = await app.request(body.data!.url, {
-                    headers: {
-                        cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                    },
-                });
+                const gRes = await ctx.request(url, { token: alice.token });
                 assertEquals(gRes.status, STATUS_CODE.OK);
                 assertEquals(gRes.headers.get("content-type"), mime);
             }
 
-            // 11. Oversized file (> 5 MiB) rejected with 413
-            const bigForm = new FormData();
-            const bigBlob = new Blob([new Uint8Array(5 * 1024 * 1024 + 10)], {
-                type: "image/png",
-            });
-            bigForm.append("image", bigBlob, "huge.png");
-            const overRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: bigForm,
-            });
-            assertEquals(overRes.status, 413);
+            // 10. Oversized file (> 5 MiB) rejected with 413
+            assertEquals(
+                (await ctx.request("/api/wallpaper", {
+                    method: "POST",
+                    token: alice.token,
+                    body: makeImageForm(
+                        new Uint8Array(5 * 1024 * 1024 + 10),
+                        "huge.png",
+                    ),
+                })).status,
+                413,
+            );
 
-            // 12. Explicit delete on the latest uploaded wallpaper
-            const latestUploadRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: validForm,
-            });
-            assertEquals(latestUploadRes.status, STATUS_CODE.OK);
-            const latestBody = await latestUploadRes.json() as Envelope<
-                { url: string }
-            >;
-            const toDeleteUrl = latestBody.data!.url;
-
-            const delRes = await app.request(toDeleteUrl, {
-                method: "DELETE",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-            });
-            assertEquals(delRes.status, STATUS_CODE.OK);
-            const getDeletedRes = await app.request(toDeleteUrl, {
-                method: "GET",
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-            });
-            assertEquals(getDeletedRes.status, STATUS_CODE.NotFound);
+            // 11. Explicit delete on the latest uploaded wallpaper
+            const { url: toDeleteUrl } = await uploadWallpaper(
+                ctx,
+                alice.token,
+                pngContent,
+                "alice.png",
+            );
+            assertEquals(
+                (await ctx.request(toDeleteUrl, {
+                    method: "DELETE",
+                    token: alice.token,
+                })).status,
+                STATUS_CODE.OK,
+            );
+            assertEquals(
+                (await ctx.request(toDeleteUrl, { token: alice.token })).status,
+                STATUS_CODE.NotFound,
+            );
 
             // The original image is still within the five-image history.
-            const getEvictedRes = await app.request(wallpaperUrl!, {
-                method: "GET",
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-            });
-            assertEquals(getEvictedRes.status, STATUS_CODE.OK);
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+            assertEquals(
+                (await ctx.request(wallpaperUrl, { token: alice.token }))
+                    .status,
+                STATUS_CODE.OK,
+            );
+        },
+    );
 });
 
-Deno.test({
-    name:
-        "wallpaper: concurrent uploads maintain record integrity without dropping",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_concurrent_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir, 20);
-            const user = await createTestUser(app, "concurrent_user");
-
-            const uploadPromises = Array.from({ length: 6 }).map(
-                async (_, idx) => {
-                    const data = new Uint8Array([
-                        ...PNG_HEADER,
-                        idx,
-                        10,
-                        20,
-                        30,
-                    ]);
-                    const form = new FormData();
-                    form.append(
-                        "image",
-                        new Blob([data], { type: "image/png" }),
+Deno.test("wallpaper: concurrent uploads maintain record integrity without dropping", async () => {
+    await withWallpaperApp(
+        "searcher_test_concurrent_",
+        async (ctx) => {
+            const user = await ctx.registerUser("concurrent_user");
+            const urls = await Promise.all(
+                Array.from({ length: 6 }, async (_, idx) => {
+                    const { url } = await uploadWallpaper(
+                        ctx,
+                        user.token,
+                        pngBytes(idx, 10, 20, 30),
                         `c_${idx}.png`,
                     );
-                    const res = await app.request("/api/wallpaper", {
-                        method: "POST",
-                        headers: {
-                            origin: ORIGIN,
-                            cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                        },
-                        body: form,
-                    });
-                    assertEquals(res.status, STATUS_CODE.OK);
-                    const body = await res.json() as Envelope<{ url: string }>;
-                    return body.data!.url;
-                },
+                    return url;
+                }),
             );
-
-            const urls = await Promise.all(uploadPromises);
             assertEquals(urls.length, 6);
 
-            // Read raw manifest and verify all 6 IDs exist
-            const manifestContent = await Deno.readTextFile(
-                join(tempDir, "manifest.json"),
+            const manifest = JSON.parse(
+                await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
             );
-            const manifest = JSON.parse(manifestContent);
             assertEquals(manifest.length, 6);
 
-            // Verify each URL returns correct binary
             for (let idx = 0; idx < urls.length; idx++) {
-                const getRes = await app.request(urls[idx], {
-                    headers: {
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
+                const getRes = await ctx.request(urls[idx], {
+                    token: user.token,
                 });
                 assertEquals(getRes.status, STATUS_CODE.OK);
-                const bytes = new Uint8Array(await getRes.arrayBuffer());
-                assertEquals(bytes[PNG_HEADER.length], idx);
+                assertEquals(
+                    new Uint8Array(
+                        await getRes.arrayBuffer(),
+                    )[PNG_HEADER.length],
+                    idx,
+                );
             }
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        },
+        { maxUserWallpapers: 20 },
+    );
 });
 
-Deno.test({
-    name:
-        "wallpaper: per-user quota bounds storage and evicts oldest files cleanly",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_quota_",
-        });
-        try {
-            // Multiple uploads can share the same timestamp; order must still be newest first.
-            const clock = () => 10000;
-
-            const { store, app } = await setupTestApp(
-                tempDir,
-                MAX_USER_WALLPAPERS,
-                clock,
-            );
-            const user = await createTestUser(app, "quota_user");
-
+Deno.test("wallpaper: per-user quota bounds storage and evicts oldest files cleanly", async () => {
+    await withWallpaperApp(
+        "searcher_test_quota_",
+        async (ctx) => {
+            const user = await ctx.registerUser("quota_user");
             const urls: string[] = [];
             for (let i = 0; i < 6; i++) {
-                const imgData = new Uint8Array([
-                    ...PNG_HEADER,
-                    100 + i,
-                    1,
-                    2,
-                    3,
-                ]);
-                const form = new FormData();
-                form.append(
-                    "image",
-                    new Blob([imgData], { type: "image/png" }),
+                const { url } = await uploadWallpaper(
+                    ctx,
+                    user.token,
+                    pngBytes(100 + i, 1, 2, 3),
                     `wp_${i}.png`,
                 );
-                const res = await app.request("/api/wallpaper", {
-                    method: "POST",
-                    headers: {
-                        origin: ORIGIN,
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                    body: form,
-                });
-                assertEquals(res.status, STATUS_CODE.OK);
-                const body = await res.json() as Envelope<{ url: string }>;
-                urls.push(body.data!.url);
+                urls.push(url);
             }
 
-            const history = await app.request("/api/wallpaper", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(history.status, STATUS_CODE.OK);
-            const listed = await history.json() as Envelope<
-                { id: string; url: string; focalX: number; focalY: number }[]
-            >;
+            const listed = await ctx.ok<WallpaperUploadResult[]>(
+                "/api/wallpaper",
+                { token: user.token },
+            );
             assertEquals(
-                listed.data,
+                listed,
                 urls.slice(1).reverse().map((url) => ({
                     id: url.replace("/api/wallpaper/", ""),
                     url,
@@ -553,739 +408,370 @@ Deno.test({
                 })),
             );
 
-            const other = await createTestUser(app, "another_quota_user");
-            const otherHistory = await app.request("/api/wallpaper", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${other.token}` },
-            });
+            const other = await ctx.registerUser("another_quota_user");
             assertEquals(
-                (await otherHistory.json() as Envelope<{ url: string }[]>).data,
+                await ctx.ok<WallpaperUploadResult[]>("/api/wallpaper", {
+                    token: other.token,
+                }),
                 [],
             );
             assertEquals(
-                (await app.request("/api/wallpaper")).status,
+                (await ctx.request("/api/wallpaper")).status,
                 STATUS_CODE.Unauthorized,
             );
 
             // Url 0 (oldest) should have been evicted
             const firstId = urls[0].replace("/api/wallpaper/", "");
             const firstFileExists = await Deno.stat(
-                join(tempDir, `${firstId}.bin`),
+                join(ctx.tempDir, `${firstId}.bin`),
             ).then(() => true).catch(() => false);
             assertEquals(
                 firstFileExists,
                 false,
                 "Oldest wallpaper binary file must be deleted upon quota eviction",
             );
-
-            const getOldestRes = await app.request(urls[0], {
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-            });
-            assertEquals(getOldestRes.status, STATUS_CODE.NotFound);
+            assertEquals(
+                (await ctx.request(urls[0], { token: user.token })).status,
+                STATUS_CODE.NotFound,
+            );
 
             // The five newest images remain accessible.
             for (let i = 1; i <= 5; i++) {
-                const getRes = await app.request(urls[i], {
-                    headers: {
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                });
-                assertEquals(getRes.status, STATUS_CODE.OK);
+                assertEquals(
+                    (await ctx.request(urls[i], { token: user.token })).status,
+                    STATUS_CODE.OK,
+                );
                 const id = urls[i].replace("/api/wallpaper/", "");
-                const exists = await Deno.stat(join(tempDir, `${id}.bin`)).then(
-                    () => true,
-                ).catch(() => false);
+                const exists = await Deno.stat(join(ctx.tempDir, `${id}.bin`))
+                    .then(() => true).catch(() => false);
                 assertEquals(exists, true);
             }
 
-            // Manifest retains the five most recent uploads.
-            const manifestContent = await Deno.readTextFile(
-                join(tempDir, "manifest.json"),
+            const manifest = JSON.parse(
+                await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
             );
-            const manifest = JSON.parse(manifestContent);
             assertEquals(manifest.length, 5);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        },
+        { maxUserWallpapers: MAX_USER_WALLPAPERS, now: () => 10000 },
+    );
 });
 
-Deno.test({
-    name:
-        "wallpaper: malformed manifest fails closed and does not silently wipe",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_malformed_",
-        });
-        try {
-            const manifestPath = join(tempDir, "manifest.json");
-            // Write corrupt JSON
-            await Deno.writeTextFile(manifestPath, "{ corrupt json");
+Deno.test("wallpaper: malformed manifest fails closed and does not silently wipe", async () => {
+    await withTempDir("searcher_test_malformed_", async (tempDir) => {
+        const manifestPath = join(tempDir, "manifest.json");
+        await Deno.writeTextFile(manifestPath, "{ corrupt json");
 
-            const service = new WallpaperService(tempDir);
-            const data = new Uint8Array([...PNG_HEADER, 1, 2, 3]);
+        const service = new WallpaperService(tempDir);
+        await assertRejects(
+            () => service.saveWallpaper("user1", pngBytes(1, 2, 3)),
+            ManifestCorruptionError,
+        );
+        assertEquals(await Deno.readTextFile(manifestPath), "{ corrupt json");
 
-            // Save should fail closed with ManifestCorruptionError
-            let threw = false;
-            try {
-                await service.saveWallpaper("user1", data);
-            } catch (err) {
-                threw = true;
-                assertEquals(err instanceof ManifestCorruptionError, true);
-            }
-            assertEquals(
-                threw,
-                true,
-                "saveWallpaper must fail closed on malformed manifest",
-            );
-
-            // Manifest file content must NOT have been silently replaced with []
-            const content = await Deno.readTextFile(manifestPath);
-            assertEquals(content, "{ corrupt json");
-
-            // Write malformed schema (missing required fields)
-            await Deno.writeTextFile(
-                manifestPath,
-                JSON.stringify([{ invalid: true }]),
-            );
-            threw = false;
-            try {
-                await service.getWallpaper(crypto.randomUUID(), "user1");
-            } catch (err) {
-                threw = true;
-                assertEquals(err instanceof ManifestCorruptionError, true);
-            }
-            assertEquals(
-                threw,
-                true,
-                "getWallpaper must fail closed on invalid schema",
-            );
-
-            const content2 = await Deno.readTextFile(manifestPath);
-            assertEquals(content2, JSON.stringify([{ invalid: true }]));
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        const invalidSchema = JSON.stringify([{ invalid: true }]);
+        await Deno.writeTextFile(manifestPath, invalidSchema);
+        await assertRejects(
+            () => service.getWallpaper(crypto.randomUUID(), "user1"),
+            ManifestCorruptionError,
+        );
+        assertEquals(await Deno.readTextFile(manifestPath), invalidSchema);
+    });
 });
 
-Deno.test({
-    name: "wallpaper: orphaned payload is deleted if manifest commit fails",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_orphan_",
-        });
-        try {
-            const service = new WallpaperService(tempDir);
-            // Intentionally sabotage storageDir so manifest rename or tmp file write fails
-            // By making manifest.json a directory, write/rename to manifest.json will fail
-            const manifestPath = join(tempDir, "manifest.json");
-            await Deno.mkdir(manifestPath);
+Deno.test("wallpaper: orphaned payload is deleted if manifest commit fails", async () => {
+    await withTempDir("searcher_test_orphan_", async (tempDir) => {
+        const service = new WallpaperService(tempDir);
+        // Sabotage manifest.json as a directory so write/rename fails
+        await Deno.mkdir(join(tempDir, "manifest.json"));
+        await assertRejects(() =>
+            service.saveWallpaper("user_orphan", pngBytes(5, 6, 7))
+        );
 
-            const data = new Uint8Array([...PNG_HEADER, 5, 6, 7]);
-            let threw = false;
-            try {
-                await service.saveWallpaper("user_orphan", data);
-            } catch {
-                threw = true;
-            }
-            assertEquals(threw, true);
-
-            // Verify no .bin files were left orphaned in storageDir
-            const dirEntries: string[] = [];
-            for await (const entry of Deno.readDir(tempDir)) {
-                if (entry.name.endsWith(".bin")) {
-                    dirEntries.push(entry.name);
-                }
-            }
-            assertEquals(
-                dirEntries.length,
-                0,
-                "No orphaned .bin files should linger after manifest commit failure",
-            );
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+        const bins: string[] = [];
+        for await (const entry of Deno.readDir(tempDir)) {
+            if (entry.name.endsWith(".bin")) bins.push(entry.name);
         }
-    },
+        assertEquals(
+            bins.length,
+            0,
+            "No orphaned .bin files should linger after manifest commit failure",
+        );
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: asset record focal defaults from old manifest and updates via API",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_focal_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "focal_user");
-            const otherUser = await createTestUser(app, "other_focal_user");
+Deno.test("wallpaper: asset record focal defaults from old manifest and updates via API", async () => {
+    await withWallpaperApp("searcher_test_focal_", async (ctx) => {
+        const user = await ctx.registerUser("focal_user");
+        const otherUser = await ctx.registerUser("other_focal_user");
 
-            // 1. Simulate legacy manifest without focalX / focalY fields
-            const legacyId = "11111111-2222-3333-4444-555555555555";
-            const legacyManifest = [
-                {
-                    id: legacyId,
-                    userId: user.user.id,
-                    contentType: "image/png",
-                    size: 100,
-                    createdAt: 1000,
-                },
-            ];
-            await Deno.writeTextFile(
-                join(tempDir, "manifest.json"),
-                JSON.stringify(legacyManifest),
+        // 1. Legacy manifest without focalX / focalY defaults to 0.5, 0.5
+        const legacyId = "11111111-2222-3333-4444-555555555555";
+        await Deno.writeTextFile(
+            join(ctx.tempDir, "manifest.json"),
+            JSON.stringify([{
+                id: legacyId,
+                userId: user.user.id,
+                contentType: "image/png",
+                size: 100,
+                createdAt: 1000,
+            }]),
+        );
+        await Deno.writeFile(join(ctx.tempDir, `${legacyId}.bin`), pngBytes(1));
+
+        const history = await ctx.ok<WallpaperUploadResult[]>(
+            "/api/wallpaper",
+            { token: user.token },
+        );
+        assertEquals(history.length, 1);
+        assertEquals(history[0].focalX, 0.5);
+        assertEquals(history[0].focalY, 0.5);
+
+        // 2. Upload with valid custom focalX and focalY
+        const uploaded = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(2),
+            "focal.png",
+            "image/png",
+            { focalX: "0.25", focalY: "0.75" },
+        );
+        assertEquals(uploaded.focalX, 0.25);
+        assertEquals(uploaded.focalY, 0.75);
+
+        // 3. Upload with invalid focal coordinates rejected with 400
+        for (
+            const [filename, seed, extra] of [
+                ["bad1.png", 3, { focalX: "1.5" }],
+                ["bad2.png", 4, { focalY: "-0.1" }],
+            ] as const
+        ) {
+            assertEquals(
+                (await ctx.request("/api/wallpaper", {
+                    method: "POST",
+                    token: user.token,
+                    body: makeImageForm(
+                        pngBytes(seed),
+                        filename,
+                        "image/png",
+                        extra,
+                    ),
+                })).status,
+                STATUS_CODE.BadRequest,
             );
-            await Deno.writeFile(
-                join(tempDir, `${legacyId}.bin`),
-                new Uint8Array([...PNG_HEADER, 1]),
-            );
+        }
 
-            // History API returns legacy wallpaper with default focalX=0.5, focalY=0.5
-            const historyRes = await app.request("/api/wallpaper", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(historyRes.status, STATUS_CODE.OK);
-            const historyBody = await historyRes.json() as Envelope<
-                { id: string; url: string; focalX: number; focalY: number }[]
-            >;
-            assertEquals(historyBody.data?.length, 1);
-            assertEquals(historyBody.data?.[0].focalX, 0.5);
-            assertEquals(historyBody.data?.[0].focalY, 0.5);
-
-            // 2. Upload with valid custom focalX and focalY
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 2])], {
-                    type: "image/png",
-                }),
-                "focal.png",
-            );
-            form.append("focalX", "0.25");
-            form.append("focalY", "0.75");
-            const uploadRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form,
-            });
-            assertEquals(uploadRes.status, STATUS_CODE.OK);
-            const uploadBody = await uploadRes.json() as Envelope<
-                { id: string; url: string; focalX: number; focalY: number }
-            >;
-            assertEquals(uploadBody.data?.focalX, 0.25);
-            assertEquals(uploadBody.data?.focalY, 0.75);
-            const newId = uploadBody.data!.id;
-
-            // 3. Upload with invalid focal coordinates rejected with 400
-            const badForm1 = new FormData();
-            badForm1.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 3])], {
-                    type: "image/png",
-                }),
-                "bad1.png",
-            );
-            badForm1.append("focalX", "1.5");
-            const badRes1 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: badForm1,
-            });
-            assertEquals(badRes1.status, STATUS_CODE.BadRequest);
-
-            const badForm2 = new FormData();
-            badForm2.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 4])], {
-                    type: "image/png",
-                }),
-                "bad2.png",
-            );
-            badForm2.append("focalY", "-0.1");
-            const badRes2 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: badForm2,
-            });
-            assertEquals(badRes2.status, STATUS_CODE.BadRequest);
-
-            // 4. PATCH /api/wallpaper/:id updates focal composition
-            const patchRes = await app.request(`/api/wallpaper/${newId}`, {
+        // 4. PATCH /api/wallpaper/:id updates focal composition & syncs preferences
+        const patched = await ctx.ok<WallpaperUploadResult>(
+            `/api/wallpaper/${uploaded.id}`,
+            {
                 method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({ focalX: 0.1, focalY: 0.9 }),
-            });
-            assertEquals(patchRes.status, STATUS_CODE.OK);
-            const patchBody = await patchRes.json() as Envelope<
-                { id: string; url: string; focalX: number; focalY: number }
-            >;
-            assertEquals(patchBody.data?.focalX, 0.1);
-            assertEquals(patchBody.data?.focalY, 0.9);
+                token: user.token,
+                body: { focalX: 0.1, focalY: 0.9 },
+            },
+        );
+        assertEquals(patched.focalX, 0.1);
+        assertEquals(patched.focalY, 0.9);
 
-            // Verify preferences.wallpaperPresentations is synchronized
-            const prefRes = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody = await prefRes.json() as Envelope<PreferencesDto>;
-            assertEquals(
-                prefBody.data?.wallpaperPresentations
-                    ?.[`/api/wallpaper/${newId}`]
-                    ?.composition,
-                { focalX: 0.1, focalY: 0.9 },
-            );
+        const prefs = await getPreferences(ctx, user.token);
+        assertEquals(
+            prefs.wallpaperPresentations?.[`/api/wallpaper/${uploaded.id}`]
+                ?.composition,
+            { focalX: 0.1, focalY: 0.9 },
+        );
 
-            // 5. Non-owner cannot PATCH another user's wallpaper (404)
-            const unauthorizedPatch = await app.request(
-                `/api/wallpaper/${newId}`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        origin: ORIGIN,
-                        "content-type": "application/json",
-                        cookie: `${SESSION_COOKIE_NAME}=${otherUser.token}`,
-                    },
-                    body: JSON.stringify({ focalX: 0.5, focalY: 0.5 }),
-                },
-            );
-            assertEquals(unauthorizedPatch.status, STATUS_CODE.NotFound);
-
-            // 6. Out-of-bounds PATCH coordinates rejected (400)
-            const oobPatch = await app.request(`/api/wallpaper/${newId}`, {
+        // 5. Non-owner cannot PATCH (404), out-of-bounds rejected (400)
+        assertEquals(
+            (await ctx.request(`/api/wallpaper/${uploaded.id}`, {
                 method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({ focalX: 2.0 }),
-            });
-            assertEquals(oobPatch.status, STATUS_CODE.BadRequest);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+                token: otherUser.token,
+                body: { focalX: 0.5, focalY: 0.5 },
+            })).status,
+            STATUS_CODE.NotFound,
+        );
+        assertEquals(
+            (await ctx.request(`/api/wallpaper/${uploaded.id}`, {
+                method: "PATCH",
+                token: user.token,
+                body: { focalX: 2.0 },
+            })).status,
+            STATUS_CODE.BadRequest,
+        );
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: private no-cache ETag and conditional 304 vs auth isolation",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_cache_",
+Deno.test("wallpaper: private no-cache ETag and conditional 304 vs auth isolation", async () => {
+    await withWallpaperApp("searcher_test_cache_", async (ctx) => {
+        const alice = await ctx.registerUser("cache_alice");
+        const bob = await ctx.registerUser("cache_bob");
+        const { url } = await uploadWallpaper(
+            ctx,
+            alice.token,
+            pngBytes(42),
+            "cached.png",
+        );
+
+        const getRes = await ctx.request(url, { token: alice.token });
+        assertEquals(getRes.status, STATUS_CODE.OK);
+        assertEquals(getRes.headers.get("cache-control"), "private, no-cache");
+        const etag = getRes.headers.get("etag");
+        assertEquals(typeof etag, "string");
+        assertEquals(getRes.headers.get("x-content-type-options"), "nosniff");
+
+        const revalidateRes = await ctx.request(url, {
+            token: alice.token,
+            headers: { "if-none-match": etag! },
         });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const alice = await createTestUser(app, "cache_alice");
-            const bob = await createTestUser(app, "cache_bob");
+        assertEquals(revalidateRes.status, 304);
+        assertEquals(
+            revalidateRes.headers.get("cache-control"),
+            "private, no-cache",
+        );
+        assertEquals(await revalidateRes.text(), "");
 
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 42])], {
-                    type: "image/png",
-                }),
-                "cached.png",
-            );
-            const uploadRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: form,
-            });
-            assertEquals(uploadRes.status, STATUS_CODE.OK);
-            const { url } =
-                (await uploadRes.json() as Envelope<{ url: string }>)
-                    .data!;
-
-            // 1. Owner GET -> 200 with private, no-cache and ETag
-            const getRes = await app.request(url, {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${alice.token}` },
-            });
-            assertEquals(getRes.status, STATUS_CODE.OK);
-            assertEquals(
-                getRes.headers.get("cache-control"),
-                "private, no-cache",
-            );
-            const etag = getRes.headers.get("etag");
-            assertEquals(typeof etag, "string");
-            assertEquals(
-                getRes.headers.get("x-content-type-options"),
-                "nosniff",
-            );
-
-            // 2. Owner with matching If-None-Match -> 304 Not Modified
-            const revalidateRes = await app.request(url, {
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                    "if-none-match": etag!,
-                },
-            });
-            assertEquals(revalidateRes.status, 304);
-            assertEquals(
-                revalidateRes.headers.get("cache-control"),
-                "private, no-cache",
-            );
-            assertEquals(await revalidateRes.text(), "");
-
-            // 3. Different user attempting conditional GET -> 404 (no leak)
-            const bobRes = await app.request(url, {
-                headers: {
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
-                    "if-none-match": etag!,
-                },
-            });
-            assertEquals(bobRes.status, STATUS_CODE.NotFound);
-
-            // 4. Unauthenticated conditional GET -> 401 (no leak)
-            const unauthRes = await app.request(url, {
-                headers: {
-                    "if-none-match": etag!,
-                },
-            });
-            assertEquals(unauthRes.status, STATUS_CODE.Unauthorized);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        // Different user -> 404, unauthenticated -> 401 (no leak)
+        assertEquals(
+            (await ctx.request(url, {
+                token: bob.token,
+                headers: { "if-none-match": etag! },
+            })).status,
+            STATUS_CODE.NotFound,
+        );
+        assertEquals(
+            (await ctx.request(url, { headers: { "if-none-match": etag! } }))
+                .status,
+            STATUS_CODE.Unauthorized,
+        );
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: deletion referential integrity and recoverable rollback on failure",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_delete_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "delete_user");
+Deno.test("wallpaper: deletion referential integrity and recoverable rollback on failure", async () => {
+    await withWallpaperApp("searcher_test_delete_", async (ctx) => {
+        const user = await ctx.registerUser("delete_user");
+        const { url: url1 } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(1),
+            "w1.png",
+        );
+        const { url: url2 } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(2),
+            "w2.png",
+        );
 
-            // Upload 2 wallpapers
-            const form1 = new FormData();
-            form1.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 1])], {
-                    type: "image/png",
-                }),
-                "w1.png",
-            );
-            const up1 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form1,
-            });
-            const url1 = (await up1.json() as Envelope<{ url: string }>).data!
-                .url;
+        assertEquals(
+            (await patchPreferences(ctx, user.token, { backgroundImage: url1 }))
+                .status,
+            STATUS_CODE.OK,
+        );
 
-            const form2 = new FormData();
-            form2.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 2])], {
-                    type: "image/png",
-                }),
-                "w2.png",
-            );
-            const up2 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form2,
-            });
-            const url2 = (await up2.json() as Envelope<{ url: string }>).data!
-                .url;
+        // 1. Delete non-active wallpaper (url2) -> url1 remains as backgroundImage
+        assertEquals(
+            (await ctx.request(url2, { method: "DELETE", token: user.token }))
+                .status,
+            STATUS_CODE.OK,
+        );
+        assertEquals(
+            (await getPreferences(ctx, user.token)).backgroundImage,
+            url1,
+        );
 
-            // Set url1 as active backgroundImage
-            const patchPref = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: url1 }),
-            });
-            assertEquals(patchPref.status, STATUS_CODE.OK);
+        // 2. Failure rollback: if manifest update fails, DB preference is rolled back
+        const { url: url3 } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(3),
+            "w3.png",
+        );
+        await patchPreferences(ctx, user.token, { backgroundImage: url3 });
 
-            // 1. Delete non-active wallpaper (url2) -> url1 remains as backgroundImage
-            const delUrl2 = await app.request(url2, {
-                method: "DELETE",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-            });
-            assertEquals(delUrl2.status, STATUS_CODE.OK);
+        const manifestPath = join(ctx.tempDir, "manifest.json");
+        const originalManifestContent = await Deno.readTextFile(manifestPath);
+        await Deno.remove(manifestPath);
+        await Deno.mkdir(manifestPath);
 
-            const checkPref1 = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody1 = await checkPref1.json() as Envelope<
-                PreferencesDto
-            >;
-            assertEquals(prefBody1.data?.backgroundImage, url1);
+        assertEquals(
+            (await ctx.request(url3, { method: "DELETE", token: user.token }))
+                .status,
+            500,
+        );
 
-            // 2. Test failure rollback: if manifest update fails, DB preference is rolled back
-            // Upload another wallpaper and set as active
-            const form3 = new FormData();
-            form3.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 3])], {
-                    type: "image/png",
-                }),
-                "w3.png",
-            );
-            const up3 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form3,
-            });
-            const url3 = (await up3.json() as Envelope<{ url: string }>).data!
-                .url;
-
-            await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: url3 }),
-            });
-
-            // Make manifest.json a directory to cause atomicWriteManifest to fail during delete
-            const manifestPath = join(tempDir, "manifest.json");
-            const originalManifestContent = await Deno.readTextFile(
-                manifestPath,
-            );
-            await Deno.remove(manifestPath);
-            await Deno.mkdir(manifestPath);
-
-            // Attempt to delete -> should fail with error
-            const failDel = await app.request(url3, {
-                method: "DELETE",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-            });
-            assertEquals(failDel.status, 500);
-
-            // Restore manifest so we can read preferences and manifest
-            await Deno.remove(manifestPath);
-            await Deno.writeTextFile(manifestPath, originalManifestContent);
-
-            // Verify preference was rolled back and still points to url3 (no dangling / half-completed state)
-            const checkRollback = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefRollback = await checkRollback.json() as Envelope<
-                PreferencesDto
-            >;
-            assertEquals(prefRollback.data?.backgroundImage, url3);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        await Deno.remove(manifestPath);
+        await Deno.writeTextFile(manifestPath, originalManifestContent);
+        assertEquals(
+            (await getPreferences(ctx, user.token)).backgroundImage,
+            url3,
+        );
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: quota eviction prioritizes non-active wallpapers and clears preference if active is evicted",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_quota_evict_",
-        });
-        try {
-            // max 3 wallpapers for this test
-            const { store, app } = await setupTestApp(tempDir, 3);
-            const user = await createTestUser(app, "quota_evict_user");
-
-            // Upload 3 wallpapers: w1, w2, w3
+Deno.test("wallpaper: quota eviction prioritizes non-active wallpapers and clears preference if active is evicted", async () => {
+    await withWallpaperApp(
+        "searcher_test_quota_evict_",
+        async (ctx) => {
+            const user = await ctx.registerUser("quota_evict_user");
             const urls: string[] = [];
             for (let i = 1; i <= 3; i++) {
-                const f = new FormData();
-                f.append(
-                    "image",
-                    new Blob([new Uint8Array([...PNG_HEADER, i])], {
-                        type: "image/png",
-                    }),
-                    `w${i}.png`,
+                urls.push(
+                    (await uploadWallpaper(
+                        ctx,
+                        user.token,
+                        pngBytes(i),
+                        `w${i}.png`,
+                    )).url,
                 );
-                const res = await app.request("/api/wallpaper", {
-                    method: "POST",
-                    headers: {
-                        origin: ORIGIN,
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                    body: f,
-                });
-                const body = await res.json() as Envelope<{ url: string }>;
-                urls.push(body.data!.url);
             }
 
-            // Set w1 (the oldest!) as active backgroundImage
-            const patchPref = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: urls[0] }),
-            });
-            assertEquals(patchPref.status, STATUS_CODE.OK);
-
-            // Upload 4th wallpaper (w4) -> quota exceeded (limit is 3)
-            // FIFO eviction strictly evicts oldest wallpaper (w1), clearing current preference & composition!
-            const f4 = new FormData();
-            f4.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 4])], {
-                    type: "image/png",
-                }),
-                "w4.png",
-            );
-            const res4 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: f4,
-            });
-            assertEquals(res4.status, STATUS_CODE.OK);
-
-            // w1 (oldest, was active) must have been evicted -> 404
-            const checkW1 = await app.request(urls[0], {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(checkW1.status, STATUS_CODE.NotFound);
-
-            // w2 and w3 remain accessible -> 200
-            const checkW2 = await app.request(urls[1], {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(checkW2.status, STATUS_CODE.OK);
-
-            // Preferences backgroundImage was referencing w1, so it is cleared to null
-            const prefRes = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody = await prefRes.json() as Envelope<PreferencesDto>;
-            assertEquals(prefBody.data?.backgroundImage, null);
             assertEquals(
-                prefBody.data?.wallpaperPresentations?.[urls[0]],
-                undefined,
+                (await patchPreferences(ctx, user.token, {
+                    backgroundImage: urls[0],
+                })).status,
+                STATUS_CODE.OK,
             );
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+
+            // Upload 4th wallpaper -> FIFO evicts oldest (w1), clearing preference & composition
+            await uploadWallpaper(ctx, user.token, pngBytes(4), "w4.png");
+            assertEquals(
+                (await ctx.request(urls[0], { token: user.token })).status,
+                STATUS_CODE.NotFound,
+            );
+            assertEquals(
+                (await ctx.request(urls[1], { token: user.token })).status,
+                STATUS_CODE.OK,
+            );
+
+            const prefs = await getPreferences(ctx, user.token);
+            assertEquals(prefs.backgroundImage, null);
+            assertEquals(prefs.wallpaperPresentations?.[urls[0]], undefined);
+        },
+        { maxUserWallpapers: 3 },
+    );
 });
 
-Deno.test({
-    name:
-        "wallpaper: source validation for HTTPS, uploaded owner, and gradient rejection",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_sources_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const alice = await createTestUser(app, "source_alice");
-            const bob = await createTestUser(app, "source_bob");
+Deno.test("wallpaper: source validation for HTTPS, uploaded owner, and gradient rejection", async () => {
+    await withWallpaperApp("searcher_test_sources_", async (ctx) => {
+        const alice = await ctx.registerUser("source_alice");
+        const bob = await ctx.registerUser("source_bob");
+        const { url: aliceWpUrl } = await uploadWallpaper(
+            ctx,
+            alice.token,
+            pngBytes(1),
+            "alice_bg.png",
+        );
 
-            // Alice uploads a wallpaper
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 1])], {
-                    type: "image/png",
-                }),
-                "alice_bg.png",
-            );
-            const uploadRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: form,
-            });
-            const aliceWpUrl = (await uploadRes.json() as Envelope<
-                { url: string }
-            >).data!.url;
-
-            // 1. Legal sources
-            // A. Alice's own uploaded wallpaper
-            const patchOwnWp = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({ backgroundImage: aliceWpUrl }),
-            });
-            assertEquals(patchOwnWp.status, STATUS_CODE.OK);
-
-            // B. Remote HTTPS URL
-            const patchHttps = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({
-                    backgroundImage: "https://example.com/wallpaper.jpg",
-                }),
-            });
-            assertEquals(patchHttps.status, STATUS_CODE.OK);
-
-            // E. Setting wallpaperCompositions with valid keys
-            const patchComps = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({
+        const cases: Array<
+            [string, Record<string, unknown>, number]
+        > = [
+            [alice.token, { backgroundImage: aliceWpUrl }, STATUS_CODE.OK],
+            [
+                alice.token,
+                { backgroundImage: "https://example.com/wallpaper.jpg" },
+                STATUS_CODE.OK,
+            ],
+            [
+                alice.token,
+                {
                     wallpaperCompositions: {
                         [aliceWpUrl]: { focalX: 0.3, focalY: 0.7 },
                         "https://example.com/other.jpg": {
@@ -1293,723 +779,345 @@ Deno.test({
                             focalY: 0.6,
                         },
                     },
-                }),
-            });
-            assertEquals(patchComps.status, STATUS_CODE.OK);
-
-            // 2. Illegal sources rejected
-            // A. Bob trying to set Alice's uploaded wallpaper -> 404
-            const bobBadUpload = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
                 },
-                body: JSON.stringify({ backgroundImage: aliceWpUrl }),
-            });
-            assertEquals(bobBadUpload.status, STATUS_CODE.NotFound);
-
-            // B. Bob trying to set wallpaperCompositions keyed by Alice's wallpaper -> 404
-            const bobBadComps = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
-                },
-                body: JSON.stringify({
+                STATUS_CODE.OK,
+            ],
+            [bob.token, { backgroundImage: aliceWpUrl }, STATUS_CODE.NotFound],
+            [
+                bob.token,
+                {
                     wallpaperCompositions: {
                         [aliceWpUrl]: { focalX: 0.5, focalY: 0.5 },
                     },
-                }),
-            });
-            assertEquals(bobBadComps.status, STATUS_CODE.NotFound);
-
-            // C. HTTP URL rejected -> 400
-            const badHttp = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
                 },
-                body: JSON.stringify({
-                    backgroundImage: "http://example.com/wp.jpg",
-                }),
-            });
-            assertEquals(badHttp.status, STATUS_CODE.BadRequest);
-
-            // D. CSS gradient is no longer a wallpaper source -> 400
-            const gradientRejected = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({
-                    backgroundImage: "linear-gradient(red, blue)",
-                }),
-            });
-            assertEquals(gradientRejected.status, STATUS_CODE.BadRequest);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
-});
-
-Deno.test({
-    name:
-        "wallpaper: concurrent select and delete race condition avoids dangling reference",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_race_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "race_user");
-
-            // Upload a wallpaper
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 99])], {
-                    type: "image/png",
-                }),
-                "race.png",
-            );
-            const upRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form,
-            });
-            assertEquals(upRes.status, STATUS_CODE.OK);
-            const wpUrl =
-                (await upRes.json() as Envelope<{ url: string }>).data!
-                    .url;
-
-            // Fire concurrent DELETE and PATCH preference referencing the wallpaper
-            const [delRes, _patchRes] = await Promise.all([
-                app.request(wpUrl, {
-                    method: "DELETE",
-                    headers: {
-                        origin: ORIGIN,
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                }),
-                app.request("/api/preferences", {
-                    method: "PATCH",
-                    headers: {
-                        origin: ORIGIN,
-                        "content-type": "application/json",
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                    body: JSON.stringify({ backgroundImage: wpUrl }),
-                }),
-            ]);
-
-            // Regardless of interleaving, the asset is deleted
-            assertEquals(delRes.status, STATUS_CODE.OK);
-
-            // And preferences.backgroundImage MUST NEVER be left pointing to the deleted wallpaper!
-            const checkPref = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody = await checkPref.json() as Envelope<PreferencesDto>;
+                STATUS_CODE.NotFound,
+            ],
+            [
+                alice.token,
+                { backgroundImage: "http://example.com/wp.jpg" },
+                STATUS_CODE.BadRequest,
+            ],
+            [
+                alice.token,
+                { backgroundImage: "linear-gradient(red, blue)" },
+                STATUS_CODE.BadRequest,
+            ],
+        ];
+        for (const [token, body, expectedStatus] of cases) {
             assertEquals(
-                prefBody.data?.backgroundImage,
-                null,
-                "Preferences backgroundImage must never reference a deleted wallpaper after concurrent race",
+                (await patchPreferences(ctx, token, body)).status,
+                expectedStatus,
             );
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
         }
-    },
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: file deletion failure rolls back manifest, preferences, and staged file",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_rollback_",
+Deno.test("wallpaper: concurrent select and delete race condition avoids dangling reference", async () => {
+    await withWallpaperApp("searcher_test_race_", async (ctx) => {
+        const user = await ctx.registerUser("race_user");
+        const { url: wpUrl } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(99),
+            "race.png",
+        );
+
+        const [delRes] = await Promise.all([
+            ctx.request(wpUrl, { method: "DELETE", token: user.token }),
+            patchPreferences(ctx, user.token, { backgroundImage: wpUrl }),
+        ]);
+        assertEquals(delRes.status, STATUS_CODE.OK);
+        assertEquals(
+            (await getPreferences(ctx, user.token)).backgroundImage,
+            null,
+            "Preferences backgroundImage must never reference a deleted wallpaper after concurrent race",
+        );
+    });
+});
+
+Deno.test("wallpaper: file deletion failure rolls back manifest, preferences, and staged file", async () => {
+    await withWallpaperApp("searcher_test_rollback_", async (ctx) => {
+        const user = await ctx.registerUser("rollback_user");
+        const { id, url: wpUrl } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(77),
+            "rollback.png",
+        );
+        await patchPreferences(ctx, user.token, {
+            backgroundImage: wpUrl,
+            wallpaperCompositions: { [wpUrl]: { focalX: 0.3, focalY: 0.7 } },
         });
-        const origRemove = Deno.remove;
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "rollback_user");
 
-            // Upload wallpaper
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 77])], {
-                    type: "image/png",
-                }),
-                "rollback.png",
-            );
-            const upRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
+        await withStubbedRemoveOnce(
+            ".deleting",
+            "Simulated disk error during unlink",
+            async () => {
+                assertEquals(
+                    (await ctx.request(wpUrl, {
+                        method: "DELETE",
+                        token: user.token,
+                    })).status,
+                    500,
+                );
+            },
+        );
+
+        // Verify full rollback: file, manifest, preferences, and GET access
+        assertEquals(
+            (await Deno.stat(join(ctx.tempDir, `${id}.bin`))).isFile,
+            true,
+        );
+        const manifest = JSON.parse(
+            await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
+        ) as Array<{ id: string }>;
+        assertEquals(manifest.some((r) => r.id === id), true);
+
+        const prefs = await getPreferences(ctx, user.token);
+        assertEquals(prefs.backgroundImage, wpUrl);
+        assertEquals(prefs.wallpaperPresentations?.[wpUrl]?.composition, {
+            focalX: 0.3,
+            focalY: 0.7,
+        });
+        assertEquals(
+            (await ctx.request(wpUrl, { token: user.token })).status,
+            STATUS_CODE.OK,
+        );
+    });
+});
+
+Deno.test("wallpaper: preferences PATCH canonicalizes sources, delete clears background and presentation", async () => {
+    await withWallpaperApp("searcher_test_canonical_", async (ctx) => {
+        const user = await ctx.registerUser("canonical_user");
+        const { id } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(1),
+            "canon.png",
+        );
+
+        const upperUrl = ` /api/wallpaper/${id.toUpperCase()} `;
+        assertEquals(
+            (await patchPreferences(ctx, user.token, {
+                backgroundImage: upperUrl,
+                wallpaperCompositions: {
+                    [upperUrl]: { focalX: 0.2, focalY: 0.8 },
                 },
-                body: form,
-            });
-            assertEquals(upRes.status, STATUS_CODE.OK);
-            const wpUrl =
-                (await upRes.json() as Envelope<{ url: string }>).data!
-                    .url;
-            const id = wpUrl.replace("/api/wallpaper/", "");
+            })).status,
+            STATUS_CODE.OK,
+        );
 
-            // Set as active backgroundImage and in compositions
-            await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({
-                    backgroundImage: wpUrl,
-                    wallpaperCompositions: {
-                        [wpUrl]: { focalX: 0.3, focalY: 0.7 },
-                    },
-                }),
-            });
+        const canonicalUrl = `/api/wallpaper/${id.toLowerCase()}`;
+        const prefs = await getPreferences(ctx, user.token);
+        assertEquals(prefs.backgroundImage, canonicalUrl);
+        assertEquals(
+            prefs.wallpaperPresentations?.[canonicalUrl]?.composition,
+            {
+                focalX: 0.2,
+                focalY: 0.8,
+            },
+        );
 
-            // Simulate file deletion failure when removing the staged .deleting file
-            let failOnce = true;
-            // @ts-ignore: stub Deno.remove for failure testing
-            Deno.remove = async (
-                path: string | URL,
-                options?: Deno.RemoveOptions,
-            ) => {
-                if (
-                    failOnce && typeof path === "string" &&
-                    path.endsWith(".deleting")
-                ) {
-                    failOnce = false;
-                    throw new Error("Simulated disk error during unlink");
-                }
-                return await origRemove(path, options);
-            };
-
-            // Attempt to DELETE -> should fail with 500 due to file deletion error
-            const delRes = await app.request(wpUrl, {
+        assertEquals(
+            (await ctx.request(canonicalUrl, {
                 method: "DELETE",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-            });
-            assertEquals(delRes.status, 500);
-
-            // Restore Deno.remove
-            Deno.remove = origRemove;
-
-            // Verify full rollback:
-            // 1. Staged file was renamed back to original .bin
-            const fileStat = await Deno.stat(join(tempDir, `${id}.bin`));
-            assertEquals(fileStat.isFile, true);
-
-            // 2. Manifest record was restored
-            const manifestContent = await Deno.readTextFile(
-                join(tempDir, "manifest.json"),
-            );
-            const manifest = JSON.parse(manifestContent);
-            assertEquals(
-                manifest.some((r: { id: string }) => r.id === id),
-                true,
-            );
-
-            // 3. DB preferences were rolled back and still reference the wallpaper
-            const prefRes = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody = await prefRes.json() as Envelope<PreferencesDto>;
-            assertEquals(prefBody.data?.backgroundImage, wpUrl);
-            assertEquals(
-                prefBody.data?.wallpaperPresentations?.[wpUrl]?.composition,
-                { focalX: 0.3, focalY: 0.7 },
-            );
-
-            // 4. Wallpaper is still accessible by the user
-            const getRes = await app.request(wpUrl, {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(getRes.status, STATUS_CODE.OK);
-
-            await store.close();
-        } finally {
-            Deno.remove = origRemove;
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+                token: user.token,
+            })).status,
+            STATUS_CODE.OK,
+        );
+        const postDel = await getPreferences(ctx, user.token);
+        assertEquals(postDel.backgroundImage, null);
+        assertEquals(postDel.wallpaperPresentations?.[canonicalUrl], undefined);
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: preferences PATCH canonicalizes sources, delete clears background and presentation",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_canonical_",
-        });
-        try {
-            const { store, app } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "canonical_user");
+Deno.test("wallpaper: preferences PATCH validates all keys before mutation (zero partial updates)", async () => {
+    await withWallpaperApp("searcher_test_atomic_patch_", async (ctx) => {
+        const alice = await ctx.registerUser("atomic_alice");
+        const bob = await ctx.registerUser("atomic_bob");
+        const { id: idA, url: urlA } = await uploadWallpaper(
+            ctx,
+            alice.token,
+            pngBytes(1),
+            "alice.png",
+        );
+        const { url: urlB } = await uploadWallpaper(
+            ctx,
+            bob.token,
+            pngBytes(2),
+            "bob.png",
+        );
 
-            // Upload wallpaper
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 1])], {
-                    type: "image/png",
-                }),
-                "canon.png",
-            );
-            const upRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
+        assertEquals(
+            (await patchPreferences(ctx, alice.token, {
+                wallpaperCompositions: {
+                    [urlA]: { focalX: 0.1, focalY: 0.9 },
+                    [urlB]: { focalX: 0.3, focalY: 0.7 },
                 },
-                body: form,
-            });
-            const { id } = (await upRes.json() as Envelope<
-                { id: string; url: string }
-            >).data!;
+            })).status,
+            STATUS_CODE.NotFound,
+        );
 
-            // 1. PATCH preferences with uppercase UUID and untrimmed spaces
-            const upperUrl = ` /api/wallpaper/${id.toUpperCase()} `;
-            const patchRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: JSON.stringify({
-                    backgroundImage: upperUrl,
-                    wallpaperCompositions: {
-                        [upperUrl]: { focalX: 0.2, focalY: 0.8 },
-                    },
-                }),
-            });
-            assertEquals(patchRes.status, STATUS_CODE.OK);
-
-            // Verify stored preferences use lowercase canonical keys
-            const prefRes = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const prefBody = await prefRes.json() as Envelope<PreferencesDto>;
-            const canonicalUrl = `/api/wallpaper/${id.toLowerCase()}`;
-            assertEquals(prefBody.data?.backgroundImage, canonicalUrl);
-            assertEquals(
-                prefBody.data?.wallpaperPresentations?.[canonicalUrl]
-                    ?.composition,
-                { focalX: 0.2, focalY: 0.8 },
-            );
-
-            // 2. Delete wallpaper using lowercase URL -> clears reference & composition
-            const delRes = await app.request(canonicalUrl, {
-                method: "DELETE",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-            });
-            assertEquals(delRes.status, STATUS_CODE.OK);
-
-            const postDelPref = await app.request("/api/preferences", {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            const postDelBody = await postDelPref.json() as Envelope<
-                PreferencesDto
-            >;
-            assertEquals(postDelBody.data?.backgroundImage, null);
-            assertEquals(
-                postDelBody.data?.wallpaperPresentations?.[canonicalUrl],
-                undefined,
-            );
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+        const getA = await ctx.wallpaper.getWallpaper(idA, alice.user.id);
+        assertEquals(getA?.record.focalX, 0.5);
+        assertEquals(getA?.record.focalY, 0.5);
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: preferences PATCH validates all keys before mutation (zero partial updates)",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_atomic_patch_",
-        });
+Deno.test("wallpaper: updateWallpaperComposition rolls back manifest on DB preferences failure", async () => {
+    await withWallpaperApp("searcher_test_comp_rollback_", async (ctx) => {
+        const user = await ctx.registerUser("comp_rb_user");
+        const { id } = await uploadWallpaper(
+            ctx,
+            user.token,
+            pngBytes(1),
+            "comp.png",
+        );
+
+        const initial = await ctx.wallpaper.getWallpaper(id, user.user.id);
+        assertEquals(initial?.record.focalX, 0.5);
+        assertEquals(initial?.record.focalY, 0.5);
+
+        const origRun = ctx.store.run.bind(ctx.store);
+        let failNextDb = true;
+        // @ts-ignore: mock store.run for testing DB failure
+        ctx.store.run = async (fn: unknown) => {
+            if (failNextDb) {
+                failNextDb = false;
+                throw new Error("Simulated DB connection failure");
+            }
+            return await origRun(fn as Parameters<typeof origRun>[0]);
+        };
         try {
-            const { store, app, wallpaper } = await setupTestApp(tempDir);
-            const alice = await createTestUser(app, "atomic_alice");
-            const bob = await createTestUser(app, "atomic_bob");
-
-            // Alice uploads a wallpaper (A)
-            const formA = new FormData();
-            formA.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 1])], {
-                    type: "image/png",
-                }),
-                "alice.png",
-            );
-            const upA = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: formA,
-            });
-            const urlA = (await upA.json() as Envelope<{ url: string }>).data!
-                .url;
-            const idA = urlA.replace("/api/wallpaper/", "");
-
-            // Bob uploads a wallpaper (B)
-            const formB = new FormData();
-            formB.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 2])], {
-                    type: "image/png",
-                }),
-                "bob.png",
-            );
-            const upB = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${bob.token}`,
-                },
-                body: formB,
-            });
-            const urlB = (await upB.json() as Envelope<{ url: string }>).data!
-                .url;
-
-            // Alice attempts to PATCH preferences with A (owned, new focal 0.1/0.9) AND B (unowned)
-            const patchRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    "content-type": "application/json",
-                    cookie: `${SESSION_COOKIE_NAME}=${alice.token}`,
-                },
-                body: JSON.stringify({
-                    wallpaperCompositions: {
-                        [urlA]: { focalX: 0.1, focalY: 0.9 },
-                        [urlB]: { focalX: 0.3, focalY: 0.7 },
-                    },
-                }),
-            });
-            // Must fail with 404 because urlB is not owned
-            assertEquals(patchRes.status, STATUS_CODE.NotFound);
-
-            // Verify Alice's wallpaper A in manifest was NOT partially mutated
-            const getA = await wallpaper.getWallpaper(idA, alice.user.id);
-            assertEquals(getA?.record.focalX, 0.5);
-            assertEquals(getA?.record.focalY, 0.5);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
-});
-
-Deno.test({
-    name:
-        "wallpaper: updateWallpaperComposition rolls back manifest on DB preferences failure",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_comp_rollback_",
-        });
-        try {
-            const { store, app, wallpaper } = await setupTestApp(tempDir);
-            const user = await createTestUser(app, "comp_rb_user");
-
-            const form = new FormData();
-            form.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 1])], {
-                    type: "image/png",
-                }),
-                "comp.png",
-            );
-            const upRes = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                },
-                body: form,
-            });
-            const { id } = (await upRes.json() as Envelope<
-                { id: string; url: string }
-            >).data!;
-
-            // Verify initial focal is 0.5, 0.5
-            const initial = await wallpaper.getWallpaper(id, user.user.id);
-            assertEquals(initial?.record.focalX, 0.5);
-            assertEquals(initial?.record.focalY, 0.5);
-
-            // Intercept store.run to simulate a database failure during update
-            const origRun = store.run.bind(store);
-            let failNextDb = true;
-            // @ts-ignore: mock store.run for testing DB failure
-            store.run = async (fn: unknown) => {
-                if (failNextDb) {
-                    failNextDb = false;
-                    throw new Error("Simulated DB connection failure");
-                }
-                return await origRun(fn as Parameters<typeof origRun>[0]);
-            };
-
-            // Attempt to update composition -> must throw error due to DB failure
-            let threw = false;
-            try {
-                await wallpaper.updateWallpaperComposition(id, user.user.id, {
+            await assertRejects(() =>
+                ctx.wallpaper.updateWallpaperComposition(id, user.user.id, {
                     focalX: 0.1,
                     focalY: 0.9,
-                });
-            } catch {
-                threw = true;
-            }
-            assertEquals(
-                threw,
-                true,
-                "updateWallpaperComposition must throw when DB update fails",
+                })
             );
-
-            // Restore store.run
-            store.run = origRun;
-
-            // Verify manifest was rolled back to initial focal 0.5, 0.5
-            const postFailure = await wallpaper.getWallpaper(id, user.user.id);
-            assertEquals(
-                postFailure?.record.focalX,
-                0.5,
-                "FocalX must be rolled back on DB failure",
-            );
-            assertEquals(
-                postFailure?.record.focalY,
-                0.5,
-                "FocalY must be rolled back on DB failure",
-            );
-
-            await store.close();
         } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+            ctx.store.run = origRun;
         }
-    },
+
+        const postFailure = await ctx.wallpaper.getWallpaper(id, user.user.id);
+        assertEquals(
+            postFailure?.record.focalX,
+            0.5,
+            "FocalX must be rolled back on DB failure",
+        );
+        assertEquals(
+            postFailure?.record.focalY,
+            0.5,
+            "FocalY must be rolled back on DB failure",
+        );
+    });
 });
 
-Deno.test({
-    name:
-        "wallpaper: single-payload eviction unlink failure restores the evicted file from in-memory bytes",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "searcher_test_multi_evict_rb_",
-        });
-        const origRemove = Deno.remove;
-        try {
-            // max 2 wallpapers
-            const { store, app } = await setupTestApp(tempDir, 2);
-            const user = await createTestUser(app, "multi_evict_user");
+Deno.test("wallpaper: single-payload eviction unlink failure restores the evicted file from in-memory bytes", async () => {
+    await withWallpaperApp(
+        "searcher_test_multi_evict_rb_",
+        async (ctx) => {
+            const user = await ctx.registerUser("multi_evict_user");
+            const w1 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(1, 10, 20),
+                "w1.png",
+            );
+            await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(2, 10, 20),
+                "w2.png",
+            );
 
-            // Upload 2 wallpapers: w1 and w2
-            const urls: string[] = [];
-            for (let i = 1; i <= 2; i++) {
-                const f = new FormData();
-                f.append(
-                    "image",
-                    new Blob([new Uint8Array([...PNG_HEADER, i, 10, 20])], {
-                        type: "image/png",
-                    }),
-                    `w${i}.png`,
-                );
-                const res = await app.request("/api/wallpaper", {
-                    method: "POST",
-                    headers: {
-                        origin: ORIGIN,
-                        cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
-                    },
-                    body: f,
-                });
-                urls.push(
-                    (await res.json() as Envelope<{ url: string }>).data!.url,
-                );
-            }
-
-            // Simulate failure during unlink of evicted payload
-            let failUnlink = true;
-            // @ts-ignore: mock Deno.remove
-            Deno.remove = async (
-                path: string | URL,
-                options?: Deno.RemoveOptions,
-            ) => {
-                if (
-                    failUnlink && typeof path === "string" &&
-                    path.endsWith(".deleting")
-                ) {
-                    failUnlink = false;
-                    throw new Error(
-                        "Simulated disk error during eviction unlink",
+            await withStubbedRemoveOnce(
+                ".deleting",
+                "Simulated disk error during eviction unlink",
+                async () => {
+                    assertEquals(
+                        (await ctx.request("/api/wallpaper", {
+                            method: "POST",
+                            token: user.token,
+                            body: makeImageForm(pngBytes(3, 30, 40), "w3.png"),
+                        })).status,
+                        500,
                     );
-                }
-                return await origRemove(path, options);
-            };
-
-            // Upload w3 -> causes w1 to be evicted, but unlink fails!
-            const f3 = new FormData();
-            f3.append(
-                "image",
-                new Blob([new Uint8Array([...PNG_HEADER, 3, 30, 40])], {
-                    type: "image/png",
-                }),
-                "w3.png",
-            );
-            const res3 = await app.request("/api/wallpaper", {
-                method: "POST",
-                headers: {
-                    origin: ORIGIN,
-                    cookie: `${SESSION_COOKIE_NAME}=${user.token}`,
                 },
-                body: f3,
-            });
-            // Must return 500 or error
-            assertEquals(res3.status, 500);
+            );
 
-            // Restore Deno.remove
-            Deno.remove = origRemove;
-
-            // Verify rollback: w1's file was restored on disk from in-memory bytes and is still accessible!
-            const w1Id = urls[0].replace("/api/wallpaper/", "");
-            const w1Stat = await Deno.stat(join(tempDir, `${w1Id}.bin`));
-            assertEquals(w1Stat.isFile, true);
-
-            // w1 is still accessible via GET
-            const getW1 = await app.request(urls[0], {
-                headers: { cookie: `${SESSION_COOKIE_NAME}=${user.token}` },
-            });
-            assertEquals(getW1.status, STATUS_CODE.OK);
-
-            await store.close();
-        } finally {
-            Deno.remove = origRemove;
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+            assertEquals(
+                (await Deno.stat(join(ctx.tempDir, `${w1.id}.bin`))).isFile,
+                true,
+            );
+            assertEquals(
+                (await ctx.request(w1.url, { token: user.token })).status,
+                STATUS_CODE.OK,
+            );
+        },
+        { maxUserWallpapers: 2 },
+    );
 });
 
-Deno.test({
-    name:
-        "wallpaper: deleteWallpaper and quota eviction clear darkBackgroundImage when referenced",
-    async fn() {
-        const tempDir = await Deno.makeTempDir({
-            prefix: "wallpaper-dark-slot-cleanup-",
-        });
-        try {
-            let tick = 1_700_000_000_000;
-            const { store, app } = await setupTestApp(tempDir, 2, () => ++tick);
-            const user = await createTestUser(app, "dark_cleanup_user");
-            const cookie = `${SESSION_COOKIE_NAME}=${user.token}`;
+Deno.test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundImage when referenced", async () => {
+    let tick = 1_700_000_000_000;
+    await withWallpaperApp(
+        "wallpaper-dark-slot-cleanup-",
+        async (ctx) => {
+            const user = await ctx.registerUser("dark_cleanup_user");
+            const w1 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(1),
+                "w1.png",
+            );
+            const w2 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(2),
+                "w2.png",
+            );
 
-            const upload = async (name: string, seed: number) => {
-                const form = new FormData();
-                form.append(
-                    "image",
-                    new Blob([new Uint8Array([...PNG_HEADER, seed])], {
-                        type: "image/png",
-                    }),
-                    name,
-                );
-                const res = await app.request("/api/wallpaper", {
-                    method: "POST",
-                    headers: { origin: ORIGIN, cookie },
-                    body: form,
-                });
-                assertEquals(res.status, STATUS_CODE.OK);
-                return (await res.json() as Envelope<
-                    { id: string; url: string }
-                >)
-                    .data!;
-            };
-
-            // Upload w1 and w2; set w1 as darkBackgroundImage and w2 as backgroundImage
-            const w1 = await upload("w1.png", 1);
-            const w2 = await upload("w2.png", 2);
-            const patchRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    cookie,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({
+            assertEquals(
+                (await patchPreferences(ctx, user.token, {
                     backgroundImage: w2.url,
                     darkWallpaperMode: "custom",
                     darkBackgroundImage: w1.url,
-                }),
-            });
-            assertEquals(patchRes.status, STATUS_CODE.OK);
+                })).status,
+                STATUS_CODE.OK,
+            );
 
-            // Upload w3 -> evicts oldest w1; darkBackgroundImage must clear, backgroundImage stays w2
-            const w3 = await upload("w3.png", 3);
-            const afterEvict = await app.request("/api/preferences", {
-                headers: { cookie },
-            });
-            const afterEvictData =
-                (await afterEvict.json() as Envelope<PreferencesDto>).data;
-            assertEquals(afterEvictData?.darkBackgroundImage, null);
-            assertEquals(afterEvictData?.backgroundImage, w2.url);
+            // Upload w3 -> evicts oldest w1; darkBackgroundImage clears, backgroundImage stays w2
+            const w3 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(3),
+                "w3.png",
+            );
+            const afterEvict = await getPreferences(ctx, user.token);
+            assertEquals(afterEvict.darkBackgroundImage, null);
+            assertEquals(afterEvict.backgroundImage, w2.url);
 
             // Set w2 as darkBackgroundImage and delete w2 explicitly
-            const patchRes2 = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin: ORIGIN,
-                    cookie,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({
+            assertEquals(
+                (await patchPreferences(ctx, user.token, {
                     backgroundImage: w3.url,
                     darkBackgroundImage: w2.url,
-                }),
-            });
-            assertEquals(patchRes2.status, STATUS_CODE.OK);
+                })).status,
+                STATUS_CODE.OK,
+            );
+            assertEquals(
+                (await ctx.request(`/api/wallpaper/${w2.id}`, {
+                    method: "DELETE",
+                    token: user.token,
+                })).status,
+                STATUS_CODE.OK,
+            );
 
-            const delRes = await app.request(`/api/wallpaper/${w2.id}`, {
-                method: "DELETE",
-                headers: { origin: ORIGIN, cookie },
-            });
-            assertEquals(delRes.status, STATUS_CODE.OK);
-
-            const afterDelete = await app.request("/api/preferences", {
-                headers: { cookie },
-            });
-            const afterDeleteData =
-                (await afterDelete.json() as Envelope<PreferencesDto>).data;
-            assertEquals(afterDeleteData?.darkBackgroundImage, null);
-            assertEquals(afterDeleteData?.backgroundImage, w3.url);
-
-            await store.close();
-        } finally {
-            await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-        }
-    },
+            const afterDelete = await getPreferences(ctx, user.token);
+            assertEquals(afterDelete.darkBackgroundImage, null);
+            assertEquals(afterDelete.backgroundImage, w3.url);
+        },
+        { maxUserWallpapers: 2, now: () => ++tick },
+    );
 });

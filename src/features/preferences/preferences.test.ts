@@ -1,518 +1,290 @@
+import { DEFAULT_ACCENT, type PreferencesDto } from "@shared/contracts.ts";
+import { assertEquals, assertObjectMatch } from "@std/assert";
+import { preferences } from "../../db/schema.ts";
 import {
-    DEFAULT_ACCENT,
-    type Envelope,
-    type PreferencesDto,
-} from "@shared/contracts.ts";
-import { assertEquals } from "@std/assert";
-import { createApp } from "../../app.ts";
-import { openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
-import { preferences, users } from "../../db/schema.ts";
-import { AuthService, SESSION_COOKIE_NAME } from "../auth/service.ts";
+    insertTestUser,
+    PNG_HEADER,
+    type TestAppContext,
+    withTempDir,
+    withTestApp,
+} from "../../testing/helpers.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import { WallpaperService } from "../wallpaper/service.ts";
-const origin = "http://localhost:8000";
+
+const getPrefs = (ctx: TestAppContext, token?: string) =>
+    ctx.ok<PreferencesDto>("/api/preferences", token ? { token } : undefined);
+
+const patchPrefs = (
+    ctx: TestAppContext,
+    token: string,
+    body: Record<string, unknown>,
+) => ctx.ok<PreferencesDto>("/api/preferences", {
+    method: "PATCH",
+    token,
+    body,
+});
 
 Deno.test("preferences: authenticated appearance sync is isolated and partial updates preserve fields", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-        const register = async (username: string) => {
-            const response = await app.request("/api/auth/register", {
-                method: "POST",
-                headers: { origin, "content-type": "application/json" },
-                body: JSON.stringify({
-                    username,
-                    displayName: username,
-                    password: "Password123456!",
-                }),
-            });
-            assertEquals(response.status, 200);
-            const cookie = response.headers.get("set-cookie")?.split(";")[0];
-            if (!cookie?.startsWith(SESSION_COOKIE_NAME + "=")) {
-                throw Error("Missing session cookie");
-            }
-            return cookie;
+    await withTestApp(async (ctx) => {
+        const first = await ctx.registerUser("appearance_a");
+        assertObjectMatch(await getPrefs(ctx, first.token), {
+            showHomeApps: false,
+            showHomeDate: true,
+            showHomeTime: false,
+            showHomeContinue: true,
+            homeMastheadCollapsed: true,
+            showHomeAppPlate: true,
+            tabIcon: "editorial",
+        });
+
+        const second = await ctx.registerUser("appearance_b");
+        const fullPatch = {
+            theme: "high-contrast-dark",
+            accent: "violet",
+            searchShape: "pill",
+            glassIntensity: "clear",
+            tabIcon: "keycap",
+            defaultEngine: "google",
+            showHomeApps: true,
+            showHomeAppPlate: false,
+            showHomeDate: false,
+            showHomeTime: true,
+            showHomeContinue: false,
+            homeMastheadCollapsed: false,
+            showAppLabels: false,
         };
-        const first = await register("appearance_a");
-        const initial = await app.request("/api/preferences", {
-            headers: { cookie: first },
+        assertObjectMatch(
+            await patchPrefs(ctx, first.token, fullPatch),
+            fullPatch,
+        );
+
+        const changed = await patchPrefs(ctx, first.token, { accent: "rose" });
+        assertObjectMatch(changed, { ...fullPatch, accent: "rose" });
+
+        assertObjectMatch(await getPrefs(ctx, first.token), {
+            showHomeDate: false,
+            showHomeAppPlate: false,
+            homeMastheadCollapsed: false,
+            showHomeTime: true,
+            showHomeContinue: false,
         });
-        const initialData =
-            (await initial.json() as Envelope<PreferencesDto>).data;
-        assertEquals(initialData?.showHomeApps, false);
-        assertEquals(initialData?.showHomeDate, true);
-        assertEquals(initialData?.showHomeTime, false);
-        assertEquals(initialData?.showHomeContinue, true);
-        assertEquals(initialData?.homeMastheadCollapsed, true);
-        assertEquals(initialData?.showHomeAppPlate, true);
-        assertEquals(initialData?.tabIcon, "editorial");
-        const second = await register("appearance_b");
-        const response = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({
-                theme: "high-contrast-dark",
-                accent: "violet",
-                searchShape: "pill",
-                glassIntensity: "clear",
-                tabIcon: "keycap",
-                defaultEngine: "google",
-                showHomeApps: true,
-                showHomeAppPlate: false,
-                showHomeDate: false,
-                showHomeTime: true,
-                showHomeContinue: false,
-                homeMastheadCollapsed: false,
-                showAppLabels: false,
-            }),
-        });
-        assertEquals(response.status, 200);
-        const saved = await response.json() as Envelope<PreferencesDto>;
-        assertEquals(saved.data?.theme, "high-contrast-dark");
-        assertEquals(saved.data?.accent, "violet");
-        assertEquals(saved.data?.searchShape, "pill");
-        assertEquals(saved.data?.glassIntensity, "clear");
-        assertEquals(saved.data?.tabIcon, "keycap");
-        assertEquals(saved.data?.showHomeApps, true);
-        assertEquals(saved.data?.showHomeAppPlate, false);
-        assertEquals(saved.data?.homeMastheadCollapsed, false);
-        assertEquals(saved.data?.showAppLabels, false);
-        const partial = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({
-                accent: "rose",
-            }),
-        });
-        assertEquals(partial.status, 200);
-        const changed = await partial.json() as Envelope<PreferencesDto>;
-        assertEquals(changed.data?.accent, "rose");
-        assertEquals(changed.data?.theme, "high-contrast-dark");
-        assertEquals(changed.data?.defaultEngine, "google");
-        assertEquals(changed.data?.showHomeApps, true);
-        assertEquals(changed.data?.showHomeAppPlate, false);
-        assertEquals(changed.data?.homeMastheadCollapsed, false);
-        assertEquals(changed.data?.searchShape, "pill");
-        assertEquals(changed.data?.glassIntensity, "clear");
-        assertEquals(changed.data?.tabIcon, "keycap");
-        assertEquals(changed.data?.showAppLabels, false);
-        assertEquals(changed.data?.showHomeDate, false);
-        assertEquals(changed.data?.showHomeTime, true);
-        assertEquals(changed.data?.showHomeContinue, false);
-        const readBack = await app.request("/api/preferences", {
-            headers: { cookie: first },
-        });
-        const persisted =
-            (await readBack.json() as Envelope<PreferencesDto>).data;
-        assertEquals(persisted?.showHomeDate, false);
-        assertEquals(persisted?.showHomeAppPlate, false);
-        assertEquals(persisted?.homeMastheadCollapsed, false);
+
         // Choosing "follow wallpaper" again drops the manual override.
-        const follow = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ accent: "wallpaper" }),
-        });
         assertEquals(
-            (await follow.json() as Envelope<PreferencesDto>).data?.accent,
+            (await patchPrefs(ctx, first.token, { accent: "wallpaper" }))
+                .accent,
             "wallpaper",
         );
-        assertEquals(persisted?.showHomeTime, true);
-        assertEquals(persisted?.showHomeContinue, false);
-        const toggleBack = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ showHomeApps: false }),
-        });
-        assertEquals(toggleBack.status, 200);
         assertEquals(
-            (await toggleBack.json() as Envelope<PreferencesDto>).data
-                ?.showHomeApps,
+            (await patchPrefs(ctx, first.token, { showHomeApps: false }))
+                .showHomeApps,
             false,
         );
-        const sceneRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({
+
+        assertObjectMatch(
+            await patchPrefs(ctx, first.token, {
                 backgroundImage: "https://example.com/layered-bg.jpg",
                 botanicalScene: "ginkgo",
             }),
-        });
-        assertEquals(sceneRes.status, 200);
-        const sceneBody = await sceneRes.json() as Envelope<PreferencesDto>;
-        assertEquals(
-            sceneBody.data?.backgroundImage,
-            "https://example.com/layered-bg.jpg",
+            {
+                backgroundImage: "https://example.com/layered-bg.jpg",
+                botanicalScene: "ginkgo",
+            },
         );
-        assertEquals(sceneBody.data?.botanicalScene, "ginkgo");
 
         // Disabling image wallpaper keeps botanicalScene active
-        const clearBgRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ backgroundImage: null }),
-        });
-        assertEquals(clearBgRes.status, 200);
-        const clearBgBody = await clearBgRes.json() as Envelope<PreferencesDto>;
-        assertEquals(clearBgBody.data?.backgroundImage, null);
-        assertEquals(clearBgBody.data?.botanicalScene, "ginkgo");
+        assertObjectMatch(
+            await patchPrefs(ctx, first.token, { backgroundImage: null }),
+            { backgroundImage: null, botanicalScene: "ginkgo" },
+        );
 
-        // Active botanical species are accepted; removed species are rejected on write
+        // Active botanical species accepted; removed species rejected
         for (
             const species of ["maple", "eucalyptus", "plum", "fern"] as const
         ) {
-            const spRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin,
-                    cookie: first,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({ botanicalScene: species }),
-            });
-            assertEquals(spRes.status, 200);
-            const spBody = await spRes.json() as Envelope<PreferencesDto>;
-            assertEquals(spBody.data?.botanicalScene, species);
+            assertEquals(
+                (await patchPrefs(ctx, first.token, {
+                    botanicalScene: species,
+                })).botanicalScene,
+                species,
+            );
         }
         for (const removed of ["orchid", "bamboo"] as const) {
-            const badRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin,
-                    cookie: first,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({ botanicalScene: removed }),
-            });
-            assertEquals(badRes.status, 400);
+            assertEquals(
+                (await ctx.request("/api/preferences", {
+                    method: "PATCH",
+                    token: first.token,
+                    body: { botanicalScene: removed },
+                })).status,
+                400,
+            );
         }
 
         // Disabling botanicalScene independently
-        const clearSceneRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: first,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ botanicalScene: null }),
-        });
-        assertEquals(clearSceneRes.status, 200);
         assertEquals(
-            (await clearSceneRes.json() as Envelope<PreferencesDto>).data
-                ?.botanicalScene,
+            (await patchPrefs(ctx, first.token, { botanicalScene: null }))
+                .botanicalScene,
             null,
         );
-        const other = await app.request("/api/preferences", {
-            headers: { cookie: second },
+
+        // User isolation
+        assertObjectMatch(await getPrefs(ctx, second.token), {
+            defaultEngine: "bing",
+            theme: "system",
+            showHomeApps: false,
+            showHomeAppPlate: true,
+            homeMastheadCollapsed: true,
+            searchShape: "rounded",
+            glassIntensity: "regular",
+            tabIcon: "editorial",
+            showAppLabels: true,
         });
-        const isolated = await other.json() as Envelope<PreferencesDto>;
-        assertEquals(isolated.data?.defaultEngine, "bing");
-        assertEquals(isolated.data?.theme, "system");
-        assertEquals(isolated.data?.showHomeApps, false);
-        assertEquals(isolated.data?.showHomeAppPlate, true);
-        assertEquals(isolated.data?.homeMastheadCollapsed, true);
-        assertEquals(isolated.data?.searchShape, "rounded");
-        assertEquals(isolated.data?.glassIntensity, "regular");
-        assertEquals(isolated.data?.tabIcon, "editorial");
-        assertEquals(isolated.data?.showAppLabels, true);
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("preferences: invalid wallpaper and appearance values are rejected", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-        const register = await app.request("/api/auth/register", {
-            method: "POST",
-            headers: { origin, "content-type": "application/json" },
-            body: JSON.stringify({
-                username: "appearance_valid",
-                displayName: "Valid",
-                password: "Password123456!",
-            }),
-        });
-        const cookie = register.headers.get("set-cookie")?.split(";")[0] ?? "";
-        for (
-            const patch of [
-                { accent: "red" },
-                {
-                    wallpaperPresentations: {
-                        "invalid-source": {
-                            composition: { focalX: 0.5, focalY: 0.5 },
-                        },
-                    },
-                },
-                {
-                    wallpaperPresentations: {
-                        "https://example.com/a.png": {
-                            composition: { focalX: -0.1, focalY: 0.5 },
-                        },
-                    },
-                },
-                {
-                    wallpaperPresentations: {
-                        "https://example.com/a.png": {
-                            composition: { focalX: 0.5, focalY: 1.5 },
-                        },
-                    },
-                },
-                { backgroundImage: "https://user:pass@example.com/a.png" },
-                { backgroundImage: "scene:botanical:ginkgo" },
-                { botanicalScene: "unknown" },
-                { botanicalScene: "GINKGO" },
-                { showHomeApps: "yes" },
-                { showHomeApps: 1 },
-                { showHomeAppPlate: "yes" },
-                { showHomeDate: "yes" },
-                { showHomeTime: 1 },
-                { showHomeContinue: null },
-                { homeMastheadCollapsed: "yes" },
-                { searchShape: "square" },
-                { glassIntensity: "ultra" },
-                { glassIntensity: 0.5 },
-                { tabIcon: "glass" },
-                { showAppLabels: "not-a-bool" },
-                { accent: "neon_green" },
-                { theme: "high-contrast" },
-                { theme: "contrast-dark" },
-            ]
-        ) {
-            const response = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: { origin, cookie, "content-type": "application/json" },
-                body: JSON.stringify(patch),
-            });
-            assertEquals(response.status, 400, JSON.stringify(patch));
-        }
-    } finally {
-        await store.close();
-    }
-});
-
-Deno.test("preferences: new user GET and guest GET return canonical defaults", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-
-        // 1. Guest GET returns canonical defaults
-        const guestRes = await app.request("/api/preferences");
-        assertEquals(guestRes.status, 200);
-        const guestBody = await guestRes.json() as Envelope<PreferencesDto>;
-        assertEquals(guestBody.data?.accent, DEFAULT_ACCENT);
-        assertEquals(guestBody.data?.wallpaperPresentations, {});
-
-        // 2. New registered user GET returns same canonical defaults
-        const regRes = await app.request("/api/auth/register", {
-            method: "POST",
-            headers: { origin, "content-type": "application/json" },
-            body: JSON.stringify({
-                username: "canon_user",
-                displayName: "Canon",
-                password: "Password123456!",
-            }),
-        });
-        assertEquals(regRes.status, 200);
-        const cookie = regRes.headers.get("set-cookie")?.split(";")[0] ?? "";
-        const userRes = await app.request("/api/preferences", {
-            headers: { cookie },
-        });
-        assertEquals(userRes.status, 200);
-        const userBody = await userRes.json() as Envelope<PreferencesDto>;
-        assertEquals(userBody.data?.wallpaperPresentations, {});
-        assertEquals(userBody.data?.accent, DEFAULT_ACCENT);
-    } finally {
-        await store.close();
-    }
-});
-
-Deno.test("preferences: first partial PATCH with accent-only seeds full canonical defaults including system settings", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const settings = new SystemSettingsStore(":memory:");
-        await settings.update({
-            defaultEngine: "duckduckgo",
-            defaultTheme: "dark",
-            defaultSearchTarget: "new",
-        });
-        const app = createApp({ store, auth, origin, settings });
-
-        // Create user without preferences row (simulate first patch or new user)
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: "first_patch_user",
-                username: "first_patch_user",
-                displayName: "First Patch",
-                passwordHash: "hash",
-                createdAt: now,
-                updatedAt: now,
-            }).run();
-        });
-
-        const authSvc = new AuthService({ store, origin });
-        const session = await authSvc.createSession("first_patch_user", 1);
-        const cookie = `${SESSION_COOKIE_NAME}=${session.token}`;
-
-        // First partial PATCH with ONLY accent
-        const patchRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({ accent: "violet" }),
-        });
-        assertEquals(patchRes.status, 200);
-        const patchBody = await patchRes.json() as Envelope<PreferencesDto>;
-
-        // Verify that accent was updated, and all other defaults did not drift
-        assertEquals(patchBody.data?.wallpaperPresentations, {});
-        assertEquals(patchBody.data?.defaultEngine, "duckduckgo");
-        assertEquals(patchBody.data?.theme, "dark");
-        assertEquals(patchBody.data?.searchTarget, "new");
-        assertEquals(patchBody.data?.showHomeApps, false);
-        assertEquals(patchBody.data?.homeMastheadCollapsed, true);
-
-        // Verify subsequent GET confirms DB persistence
-        const getRes = await app.request("/api/preferences", {
-            headers: { cookie },
-        });
-        assertEquals(getRes.status, 200);
-        const getBody = await getRes.json() as Envelope<PreferencesDto>;
-        assertEquals(getBody.data?.wallpaperPresentations, {});
-        assertEquals(getBody.data?.defaultEngine, "duckduckgo");
-        assertEquals(getBody.data?.theme, "dark");
-        assertEquals(getBody.data?.searchTarget, "new");
-    } finally {
-        await store.close();
-    }
-});
-
-Deno.test("preferences: subsequent partial updates preserve existing accent and presentation fields", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-
-        const regRes = await app.request("/api/auth/register", {
-            method: "POST",
-            headers: { origin, "content-type": "application/json" },
-            body: JSON.stringify({
-                username: "preserve_user",
-                displayName: "Preserve",
-                password: "Password123456!",
-            }),
-        });
-        const cookie = regRes.headers.get("set-cookie")?.split(";")[0] ?? "";
-
-        // Initial setup with accent and a wallpaper presentation
-        const initRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({
-                accent: "emerald",
+    await withTestApp(async (ctx) => {
+        const { token } = await ctx.registerUser("appearance_valid");
+        const invalidPatches: Array<Record<string, unknown>> = [
+            { accent: "red" },
+            {
                 wallpaperPresentations: {
-                    "https://example.com/wall-1.jpg": {
-                        composition: { focalX: 0.4, focalY: 0.6 },
-                    },
-                },
-            }),
-        });
-        assertEquals(initRes.status, 200);
-        const initBody = await initRes.json() as Envelope<PreferencesDto>;
-        assertEquals(initBody.data?.accent, "emerald");
-        assertEquals(
-            initBody.data
-                ?.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
-                ?.composition,
-            { focalX: 0.4, focalY: 0.6 },
-        );
-
-        // Partial update: add presentation for a second wallpaper
-        const patchRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({
-                wallpaperPresentations: {
-                    "https://example.com/wall-2.jpg": {
+                    "invalid-source": {
                         composition: { focalX: 0.5, focalY: 0.5 },
                     },
                 },
-            }),
+            },
+            {
+                wallpaperPresentations: {
+                    "https://example.com/a.png": {
+                        composition: { focalX: -0.1, focalY: 0.5 },
+                    },
+                },
+            },
+            {
+                wallpaperPresentations: {
+                    "https://example.com/a.png": {
+                        composition: { focalX: 0.5, focalY: 1.5 },
+                    },
+                },
+            },
+            { backgroundImage: "https://user:pass@example.com/a.png" },
+            { backgroundImage: "scene:botanical:ginkgo" },
+            { botanicalScene: "unknown" },
+            { botanicalScene: "GINKGO" },
+            { showHomeApps: "yes" },
+            { showHomeApps: 1 },
+            { showHomeAppPlate: "yes" },
+            { showHomeDate: "yes" },
+            { showHomeTime: 1 },
+            { showHomeContinue: null },
+            { homeMastheadCollapsed: "yes" },
+            { searchShape: "square" },
+            { glassIntensity: "ultra" },
+            { glassIntensity: 0.5 },
+            { tabIcon: "glass" },
+            { showAppLabels: "not-a-bool" },
+            { accent: "neon_green" },
+            { theme: "high-contrast" },
+            { theme: "contrast-dark" },
+        ];
+        for (const patch of invalidPatches) {
+            const res = await ctx.request("/api/preferences", {
+                method: "PATCH",
+                token,
+                body: patch,
+            });
+            assertEquals(res.status, 400, JSON.stringify(patch));
+        }
+    });
+});
+
+Deno.test("preferences: new user GET and guest GET return canonical defaults", async () => {
+    await withTestApp(async (ctx) => {
+        const expected = { accent: DEFAULT_ACCENT, wallpaperPresentations: {} };
+        assertObjectMatch(await getPrefs(ctx), expected);
+        const { token } = await ctx.registerUser("canon_user");
+        assertObjectMatch(await getPrefs(ctx, token), expected);
+    });
+});
+
+Deno.test("preferences: first partial PATCH with accent-only seeds full canonical defaults including system settings", async () => {
+    const settings = new SystemSettingsStore(":memory:");
+    await settings.update({
+        defaultEngine: "duckduckgo",
+        defaultTheme: "dark",
+        defaultSearchTarget: "new",
+    });
+    await withTestApp(async (ctx) => {
+        await insertTestUser(ctx.store, {
+            id: "first_patch_user",
+            username: "first_patch_user",
+            displayName: "First Patch",
         });
-        assertEquals(patchRes.status, 200);
-        const patchBody = await patchRes.json() as Envelope<PreferencesDto>;
-        assertEquals(patchBody.data?.accent, "emerald");
+        const { token } = await ctx.auth.createSession("first_patch_user", 1);
+
+        const expected = {
+            wallpaperPresentations: {},
+            defaultEngine: "duckduckgo",
+            theme: "dark",
+            searchTarget: "new",
+        };
+        assertObjectMatch(await patchPrefs(ctx, token, { accent: "violet" }), {
+            ...expected,
+            showHomeApps: false,
+            homeMastheadCollapsed: true,
+        });
+        assertObjectMatch(await getPrefs(ctx, token), expected);
+    }, { settings });
+});
+
+Deno.test("preferences: subsequent partial updates preserve existing accent and presentation fields", async () => {
+    await withTestApp(async (ctx) => {
+        const { token } = await ctx.registerUser("preserve_user");
+        const init = await patchPrefs(ctx, token, {
+            accent: "emerald",
+            wallpaperPresentations: {
+                "https://example.com/wall-1.jpg": {
+                    composition: { focalX: 0.4, focalY: 0.6 },
+                },
+            },
+        });
+        assertEquals(init.accent, "emerald");
         assertEquals(
-            patchBody.data
-                ?.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
+            init.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
+                ?.composition,
+            { focalX: 0.4, focalY: 0.6 },
+        );
+
+        const patched = await patchPrefs(ctx, token, {
+            wallpaperPresentations: {
+                "https://example.com/wall-2.jpg": {
+                    composition: { focalX: 0.5, focalY: 0.5 },
+                },
+            },
+        });
+        assertEquals(patched.accent, "emerald");
+        assertEquals(
+            patched.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
                 ?.composition,
             { focalX: 0.4, focalY: 0.6 },
         );
         assertEquals(
-            patchBody.data
-                ?.wallpaperPresentations?.["https://example.com/wall-2.jpg"]
+            patched.wallpaperPresentations?.["https://example.com/wall-2.jpg"]
                 ?.composition,
             { focalX: 0.5, focalY: 0.5 },
         );
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("preferences: legacy DB row with NULL wallpaper_presentations deterministically migrates on GET", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-
-        // Manually insert legacy row with null wallpaper_presentations
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: "legacy_user",
-                username: "legacy_user",
-                displayName: "Legacy",
-                passwordHash: "hash",
-                createdAt: now,
-                updatedAt: now,
-            }).run();
-
+    await withTestApp(async (ctx) => {
+        await insertTestUser(ctx.store, {
+            id: "legacy_user",
+            username: "legacy_user",
+            displayName: "Legacy",
+        });
+        await ctx.store.run(async (db) => {
             await db.insert(preferences).values({
                 userId: "legacy_user",
                 backgroundImage: "https://example.com/legacy.jpg",
@@ -526,99 +298,42 @@ Deno.test("preferences: legacy DB row with NULL wallpaper_presentations determin
             }).run();
         });
 
-        const session = await auth.createSession("legacy_user", 1);
-        const res = await app.request("/api/preferences", {
-            headers: { cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
-        });
-        assertEquals(res.status, 200);
-        const body = await res.json() as Envelope<PreferencesDto>;
+        const { token } = await ctx.auth.createSession("legacy_user", 1);
+        const data = await getPrefs(ctx, token);
+        assertEquals(data.backgroundImage, "https://example.com/legacy.jpg");
         assertEquals(
-            body.data?.backgroundImage,
-            "https://example.com/legacy.jpg",
+            data.wallpaperPresentations?.["https://example.com/legacy.jpg"]
+                ?.composition,
+            { focalX: 0.25, focalY: 0.75 },
         );
-
-        // Migrated presentation for legacy.jpg
-        const pres = body.data?.wallpaperPresentations
-            ?.["https://example.com/legacy.jpg"];
-        assertEquals(pres?.composition, { focalX: 0.25, focalY: 0.75 });
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("preferences: clear backgroundImage deactivates wallpaper but retains presentation record", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-
-        const regRes = await app.request("/api/auth/register", {
-            method: "POST",
-            headers: { origin, "content-type": "application/json" },
-            body: JSON.stringify({
-                username: "clear_test_user",
-                displayName: "ClearTest",
-                password: "Password123456!",
-            }),
-        });
-        const cookie = regRes.headers.get("set-cookie")?.split(";")[0] ?? "";
-
-        // Set wallpaper with presentation
-        const setRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({
-                backgroundImage: "https://example.com/to-clear.jpg",
-                wallpaperPresentations: {
-                    "https://example.com/to-clear.jpg": {
-                        composition: { focalX: 0.3, focalY: 0.7 },
-                    },
+    await withTestApp(async (ctx) => {
+        const { token } = await ctx.registerUser("clear_test_user");
+        await patchPrefs(ctx, token, {
+            backgroundImage: "https://example.com/to-clear.jpg",
+            wallpaperPresentations: {
+                "https://example.com/to-clear.jpg": {
+                    composition: { focalX: 0.3, focalY: 0.7 },
                 },
-            }),
+            },
         });
-        assertEquals(setRes.status, 200);
 
-        // Now clear wallpaper (backgroundImage: null)
-        const clearRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({ backgroundImage: null }),
-        });
-        assertEquals(clearRes.status, 200);
-        const clearBody = await clearRes.json() as Envelope<PreferencesDto>;
-        assertEquals(clearBody.data?.backgroundImage, null);
-        // Presentation MUST be retained!
+        const cleared = await patchPrefs(ctx, token, { backgroundImage: null });
+        assertEquals(cleared.backgroundImage, null);
         assertEquals(
-            clearBody.data
-                ?.wallpaperPresentations?.["https://example.com/to-clear.jpg"]
+            cleared.wallpaperPresentations?.["https://example.com/to-clear.jpg"]
                 ?.composition,
             { focalX: 0.3, focalY: 0.7 },
         );
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("preferences: remote LRU enforces max 24 limit and keeps the current background", async () => {
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
-        const app = createApp({ store, auth, origin });
-
-        const regRes = await app.request("/api/auth/register", {
-            method: "POST",
-            headers: { origin, "content-type": "application/json" },
-            body: JSON.stringify({
-                username: "lru_user",
-                displayName: "LRU",
-                password: "Password123456!",
-            }),
-        });
-        const cookie = regRes.headers.get("set-cookie")?.split(";")[0] ?? "";
-
-        // Build 26 remote presentations
+    await withTestApp(async (ctx) => {
+        const { token } = await ctx.registerUser("lru_user");
         const presentations: Record<string, unknown> = {};
         for (let i = 1; i <= 26; i++) {
             presentations[`https://example.com/bg-${i}.jpg`] = {
@@ -626,213 +341,110 @@ Deno.test("preferences: remote LRU enforces max 24 limit and keeps the current b
             };
         }
 
-        const res = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: { origin, cookie, "content-type": "application/json" },
-            body: JSON.stringify({
-                backgroundImage: "https://example.com/bg-26.jpg",
-                wallpaperPresentations: presentations,
-            }),
+        const data = await patchPrefs(ctx, token, {
+            backgroundImage: "https://example.com/bg-26.jpg",
+            wallpaperPresentations: presentations,
         });
-        assertEquals(res.status, 200);
-        const body = await res.json() as Envelope<PreferencesDto>;
-        const keys = Object.keys(body.data?.wallpaperPresentations ?? {});
-        // Max 24 remote entries; uploaded quota exclusion is covered in wallpaper-presentation.test.ts
-        assertEquals(keys.length, 24);
-        // Oldest (1 and 2) should be evicted
+        assertEquals(Object.keys(data.wallpaperPresentations ?? {}).length, 24);
         assertEquals(
-            body.data?.wallpaperPresentations?.["https://example.com/bg-1.jpg"],
+            data.wallpaperPresentations?.["https://example.com/bg-1.jpg"],
             undefined,
         );
         assertEquals(
-            body.data?.wallpaperPresentations?.["https://example.com/bg-2.jpg"],
+            data.wallpaperPresentations?.["https://example.com/bg-2.jpg"],
             undefined,
         );
-        // Current background (26) must NOT be evicted
         assertEquals(
-            body.data
-                ?.wallpaperPresentations?.["https://example.com/bg-26.jpg"]
+            data.wallpaperPresentations?.["https://example.com/bg-26.jpg"]
                 ?.composition,
             { focalX: 0.5, focalY: 0.5 },
         );
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate, and protect dual slots", async () => {
-    const store = openDatabase(":memory:");
-    const tempDir = await Deno.makeTempDir({ prefix: "pref-dark-wp-" });
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({ store, origin });
+    await withTempDir("pref-dark-wp-", async (tempDir) => {
         const wallpaper = new WallpaperService(tempDir);
-        const app = createApp({ store, auth, origin, wallpaper });
+        await withTestApp(async (ctx) => {
+            const alice = await ctx.registerUser("dark_pref_alice");
+            const bob = await ctx.registerUser("dark_pref_bob");
+            const aliceUrl = `/api/wallpaper/${
+                (await wallpaper.saveWallpaper(alice.user.id, PNG_HEADER)).id
+            }`;
+            const bobUrl = `/api/wallpaper/${
+                (await wallpaper.saveWallpaper(bob.user.id, PNG_HEADER)).id
+            }`;
 
-        const register = async (username: string) => {
-            const response = await app.request("/api/auth/register", {
-                method: "POST",
-                headers: { origin, "content-type": "application/json" },
-                body: JSON.stringify({
-                    username,
-                    displayName: username,
-                    password: "Password123456!",
-                }),
+            assertObjectMatch(await getPrefs(ctx, alice.token), {
+                darkWallpaperMode: "follow",
+                darkBackgroundImage: null,
             });
-            assertEquals(response.status, 200);
-            const body = await response.json() as Envelope<{
-                user: { id: string };
-            }>;
-            return {
-                cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "",
-                userId: body.data!.user.id,
-            };
-        };
 
-        const alice = await register("dark_pref_alice");
-        const bob = await register("dark_pref_bob");
-        const aliceCookie = alice.cookie;
+            for (const badMode of ["sepia", "auto"]) {
+                assertEquals(
+                    (await ctx.request("/api/preferences", {
+                        method: "PATCH",
+                        token: alice.token,
+                        body: { darkWallpaperMode: badMode },
+                    })).status,
+                    400,
+                );
+            }
+            assertEquals(
+                (await ctx.request("/api/preferences", {
+                    method: "PATCH",
+                    token: alice.token,
+                    body: { darkBackgroundImage: bobUrl },
+                })).status,
+                404,
+            );
 
-        const pngBytes = new Uint8Array([
-            0x89,
-            0x50,
-            0x4e,
-            0x47,
-            0x0d,
-            0x0a,
-            0x1a,
-            0x0a,
-            0x00,
-            0x00,
-            0x00,
-            0x0d,
-        ]);
-        const aliceAsset = await wallpaper.saveWallpaper(
-            alice.userId,
-            pngBytes,
-        );
-        const bobAsset = await wallpaper.saveWallpaper(
-            bob.userId,
-            pngBytes,
-        );
-        const aliceUrl = `/api/wallpaper/${aliceAsset.id}`;
-        const bobUrl = `/api/wallpaper/${bobAsset.id}`;
+            for (
+                const mode of ["ambient", "canvas", "custom", "follow"] as const
+            ) {
+                assertEquals(
+                    (await patchPrefs(ctx, alice.token, {
+                        darkWallpaperMode: mode,
+                    })).darkWallpaperMode,
+                    mode,
+                );
+            }
 
-        // Default values
-        const initialRes = await app.request("/api/preferences", {
-            headers: { cookie: aliceCookie },
-        });
-        const initialBody = await initialRes.json() as Envelope<PreferencesDto>;
-        assertEquals(initialBody.data?.darkWallpaperMode, "follow");
-        assertEquals(initialBody.data?.darkBackgroundImage, null);
-
-        // Reject invalid or removed darkWallpaperMode
-        for (const badMode of ["sepia", "auto"]) {
-            const invalidModeRes = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin,
-                    cookie: aliceCookie,
-                    "content-type": "application/json",
+            const presentations: Record<string, unknown> = {
+                "https://example.com/light-active.jpg": {
+                    composition: { focalX: 0.25, focalY: 0.35 },
                 },
-                body: JSON.stringify({ darkWallpaperMode: badMode }),
-            });
-            assertEquals(invalidModeRes.status, 400);
-        }
-
-        // Reject cross-user darkBackgroundImage
-        const crossUserRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: aliceCookie,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ darkBackgroundImage: bobUrl }),
-        });
-        assertEquals(crossUserRes.status, 404);
-
-        // Save valid modes & both light and dark wallpapers, and check remote LRU keeps both active slots
-        const presentations: Record<string, unknown> = {
-            "https://example.com/light-active.jpg": {
-                composition: { focalX: 0.25, focalY: 0.35 },
-            },
-        };
-        for (let i = 1; i <= 25; i++) {
-            presentations[`https://example.com/fill-${i}.jpg`] = {
-                composition: { focalX: 0.5, focalY: 0.5 },
             };
-        }
+            for (let i = 1; i <= 25; i++) {
+                presentations[`https://example.com/fill-${i}.jpg`] = {
+                    composition: { focalX: 0.5, focalY: 0.5 },
+                };
+            }
 
-        for (
-            const mode of [
-                "ambient",
-                "canvas",
-                "custom",
-                "follow",
-            ] as const
-        ) {
-            const res = await app.request("/api/preferences", {
-                method: "PATCH",
-                headers: {
-                    origin,
-                    cookie: aliceCookie,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({ darkWallpaperMode: mode }),
-            });
-            assertEquals(res.status, 200);
-            const body = await res.json() as Envelope<PreferencesDto>;
-            assertEquals(body.data?.darkWallpaperMode, mode);
-        }
-
-        const updateRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: aliceCookie,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({
+            const updated = await patchPrefs(ctx, alice.token, {
                 backgroundImage: "https://example.com/light-active.jpg",
                 darkWallpaperMode: "custom",
                 darkBackgroundImage: aliceUrl,
                 wallpaperPresentations: presentations,
-            }),
-        });
-        assertEquals(updateRes.status, 200);
-        const updated = await updateRes.json() as Envelope<PreferencesDto>;
-        assertEquals(
-            updated.data?.backgroundImage,
-            "https://example.com/light-active.jpg",
-        );
-        assertEquals(updated.data?.darkWallpaperMode, "custom");
-        assertEquals(updated.data?.darkBackgroundImage, aliceUrl);
-        assertEquals(
-            updated.data
-                ?.wallpaperPresentations?.[
+            });
+            assertObjectMatch(updated, {
+                backgroundImage: "https://example.com/light-active.jpg",
+                darkWallpaperMode: "custom",
+                darkBackgroundImage: aliceUrl,
+            });
+            assertEquals(
+                updated.wallpaperPresentations?.[
                     "https://example.com/light-active.jpg"
-                ]
-                ?.composition,
-            { focalX: 0.25, focalY: 0.35 },
-        );
+                ]?.composition,
+                { focalX: 0.25, focalY: 0.35 },
+            );
 
-        // Clear darkBackgroundImage back to null
-        const clearRes = await app.request("/api/preferences", {
-            method: "PATCH",
-            headers: {
-                origin,
-                cookie: aliceCookie,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify({ darkBackgroundImage: null }),
-        });
-        assertEquals(clearRes.status, 200);
-        const cleared = await clearRes.json() as Envelope<PreferencesDto>;
-        assertEquals(cleared.data?.darkBackgroundImage, null);
-        assertEquals(cleared.data?.darkWallpaperMode, "custom");
-    } finally {
-        await store.close();
-        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-    }
+            assertObjectMatch(
+                await patchPrefs(ctx, alice.token, {
+                    darkBackgroundImage: null,
+                }),
+                { darkBackgroundImage: null, darkWallpaperMode: "custom" },
+            );
+        }, { wallpaper });
+    });
 });

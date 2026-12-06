@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
     analyzeDocumentMarkdown,
     type DocumentAnalysis,
@@ -6,10 +6,8 @@ import {
 
 /** Documents shorter than this threshold are analyzed synchronously on render. */
 export const SYNC_ANALYSIS_MAX_LENGTH = 4_000;
-
 /** Debounce interval before scheduling idle analysis for long documents. */
 export const DEFERRED_ANALYSIS_DEBOUNCE_MS = 250;
-
 /** Upper bound for requestIdleCallback so stats/outline stay reasonably fresh. */
 export const IDLE_CALLBACK_TIMEOUT_MS = 1_000;
 
@@ -33,68 +31,41 @@ interface IdleCallbackApi {
     cancelIdleCallback?: (handle: number) => void;
 }
 
-/**
- * Schedules work after a debounce window and then inside an idle callback
- * (falling back to a macrotask timer when requestIdleCallback is unavailable).
- * Returns a cancellation function that aborts both phases.
- */
+/** Schedules work after a debounce window and then inside an idle callback. */
 export function scheduleIdleAnalysis(
     run: () => void,
     debounceMs = DEFERRED_ANALYSIS_DEBOUNCE_MS,
     idleTimeoutMs = IDLE_CALLBACK_TIMEOUT_MS,
 ): () => void {
     let cancelled = false;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let idleHandle: number | null = null;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
+    let cancelIdle: (() => void) | null = null;
     const idleApi = globalThis as unknown as IdleCallbackApi;
 
     const execute = () => {
-        if (cancelled) return;
-        run();
+        if (!cancelled) run();
     };
-
-    const scheduleIdle = () => {
-        debounceTimer = null;
+    const debounceTimer = setTimeout(() => {
         if (cancelled) return;
         if (typeof idleApi.requestIdleCallback === "function") {
-            idleHandle = idleApi.requestIdleCallback(execute, {
+            const handle = idleApi.requestIdleCallback(execute, {
                 timeout: idleTimeoutMs,
             });
+            cancelIdle = () => idleApi.cancelIdleCallback?.(handle);
         } else {
-            fallbackTimer = setTimeout(execute, 0);
+            const fallbackTimer = setTimeout(execute, 0);
+            cancelIdle = () => clearTimeout(fallbackTimer);
         }
-    };
-
-    debounceTimer = setTimeout(scheduleIdle, debounceMs);
+    }, debounceMs);
 
     return () => {
         cancelled = true;
-        if (debounceTimer !== null) {
-            clearTimeout(debounceTimer);
-            debounceTimer = null;
-        }
-        if (
-            idleHandle !== null &&
-            typeof idleApi.cancelIdleCallback === "function"
-        ) {
-            idleApi.cancelIdleCallback(idleHandle);
-            idleHandle = null;
-        }
-        if (fallbackTimer !== null) {
-            clearTimeout(fallbackTimer);
-            fallbackTimer = null;
-        }
+        clearTimeout(debounceTimer);
+        cancelIdle?.();
+        cancelIdle = null;
     };
 }
 
-/**
- * Analyzes document Markdown (word count, reading time, outline).
- * - Short documents (< 4,000 chars): computed synchronously via useMemo.
- * - Long documents (>= 4,000 chars): debounced and deferred to idle time so
- *   keystrokes in 20k–300k char documents never block the main thread.
- */
+/** Analyzes short documents synchronously and long documents via debounced idle callback. */
 export function useDeferredDocumentAnalysis(
     body: string,
     options?: DeferredDocumentAnalysisOptions,
@@ -108,35 +79,20 @@ export function useDeferredDocumentAnalysis(
         () => (isShort ? analyzeDocumentMarkdown(body) : null),
         [body, isShort],
     );
-
     const [deferredAnalysis, setDeferredAnalysis] = useState<DocumentAnalysis>(
-        () => (isShort ? (syncAnalysis ?? EMPTY_ANALYSIS) : EMPTY_ANALYSIS),
+        () => syncAnalysis ?? EMPTY_ANALYSIS,
     );
-    const latestAnalysisRef = useRef<DocumentAnalysis>(
-        syncAnalysis ?? deferredAnalysis,
-    );
-
-    if (syncAnalysis !== null) {
-        latestAnalysisRef.current = syncAnalysis;
-    }
 
     useEffect(() => {
         if (syncAnalysis !== null) {
             setDeferredAnalysis(syncAnalysis);
             return;
         }
-
-        const cancel = scheduleIdleAnalysis(
-            () => {
-                const next = analyzeDocumentMarkdown(body);
-                latestAnalysisRef.current = next;
-                setDeferredAnalysis(next);
-            },
+        return scheduleIdleAnalysis(
+            () => setDeferredAnalysis(analyzeDocumentMarkdown(body)),
             debounceMs,
             idleTimeoutMs,
         );
-
-        return cancel;
     }, [body, syncAnalysis, debounceMs, idleTimeoutMs]);
 
     return syncAnalysis ?? deferredAnalysis;

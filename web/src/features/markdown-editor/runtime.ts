@@ -30,81 +30,61 @@ export const originMetaKey = new PluginKey<MarkdownEditorChangeOrigin>(
     "markdownEditorChangeOrigin",
 );
 
-function isKnownOrigin(value: unknown): value is MarkdownEditorChangeOrigin {
-    return (
-        value === "user" ||
-        value === "initialization" ||
-        value === "programmatic" ||
-        value === "normalization"
-    );
-}
+const KNOWN_ORIGINS = new Set<string>([
+    "user",
+    "initialization",
+    "programmatic",
+    "normalization",
+]);
+
+const isKnownOrigin = (value: unknown): value is MarkdownEditorChangeOrigin =>
+    typeof value === "string" && KNOWN_ORIGINS.has(value);
 
 function resolveTransactionOrigin(
     tr: Transaction,
-    isReplacingRef: () => boolean,
-    isInitializedRef: () => boolean,
+    isReplacing: () => boolean,
+    isInitialized: () => boolean,
 ): MarkdownEditorChangeOrigin {
-    if (!isInitializedRef()) {
-        return "initialization";
-    }
-    if (isReplacingRef()) {
-        return "programmatic";
-    }
-    const directMeta = tr.getMeta(originMetaKey);
-    if (isKnownOrigin(directMeta)) {
-        return directMeta;
-    }
+    if (!isInitialized()) return "initialization";
+    if (isReplacing()) return "programmatic";
 
-    // Propagate origin through the appendedTransaction parent chain
-    // (e.g. GFM fixTables, trailingNode, or schema normalizations)
-    let parent: unknown = tr.getMeta("appendedTransaction");
-    while (parent && typeof parent === "object" && "getMeta" in parent) {
-        const parentTr = parent as Transaction;
-        const parentMeta = parentTr.getMeta(originMetaKey);
-        if (isKnownOrigin(parentMeta)) {
-            return parentMeta;
-        }
-        parent = parentTr.getMeta("appendedTransaction");
+    // Walk appendedTransaction chain so GFM fixTables / trailingNode inherit parent origin.
+    let current: unknown = tr;
+    while (current && typeof current === "object" && "getMeta" in current) {
+        const curTr = current as Transaction;
+        const meta = curTr.getMeta(originMetaKey);
+        if (isKnownOrigin(meta)) return meta;
+        current = curTr.getMeta("appendedTransaction");
     }
-
     return "user";
 }
 
 function createChangeOriginPlugin(
     onChange: ((event: MarkdownEditorEvent) => void) | undefined,
-    isReplacingRef: () => boolean,
+    isReplacing: () => boolean,
 ) {
     let initialized = false;
-
-    const plugin = $prose((ctx) => {
-        return new Plugin({
+    const plugin = $prose((ctx) =>
+        new Plugin({
             key: new PluginKey("markdownEditorChangeOriginListener"),
             state: {
                 init: () => null,
-                apply: (tr, _value, _oldState, newState) => {
+                apply(tr, _value, _oldState, newState) {
                     if (!tr.docChanged) return null;
                     const origin = resolveTransactionOrigin(
                         tr,
-                        isReplacingRef,
+                        isReplacing,
                         () => initialized,
                     );
-
-                    // Suppress any transaction during initial creation / mount / schema stabilization
-                    if (origin === "initialization") {
-                        return null;
-                    }
-
-                    if (onChange) {
-                        const serializer = ctx.get(serializerCtx);
-                        const markdown = serializer(newState.doc);
+                    if (origin !== "initialization" && onChange) {
+                        const markdown = ctx.get(serializerCtx)(newState.doc);
                         onChange({ markdown, origin });
                     }
                     return null;
                 },
             },
-        });
-    });
-
+        })
+    );
     return {
         plugin,
         enable: () => {
@@ -118,7 +98,6 @@ const softBreakPresentation = $prose(() =>
         props: {
             nodeViews: {
                 // CommonMark displays soft breaks as spaces; Notes renders both kinds as breaks.
-                // Keep the schema attributes intact so serialization retains the original semantics.
                 hardbreak: () => ({ dom: document.createElement("br") }),
             },
         },
@@ -126,8 +105,19 @@ const softBreakPresentation = $prose(() =>
 );
 
 function createDomEventsPlugin(options?: MarkdownEditorOptions) {
-    return $prose(() => {
-        return new Plugin({
+    const onComp = (type: "start" | "update" | "end") =>
+    (
+        _view: unknown,
+        event: Event,
+    ) => {
+        options?.onComposition?.({
+            type,
+            data: (event as CompositionEvent).data,
+        });
+        return false;
+    };
+    return $prose(() =>
+        new Plugin({
             key: new PluginKey("markdownEditorDomEvents"),
             props: {
                 handleDOMEvents: {
@@ -144,45 +134,23 @@ function createDomEventsPlugin(options?: MarkdownEditorOptions) {
                         if (
                             !key.isComposing && key.keyCode !== 229 &&
                             (key.ctrlKey || key.metaKey) && !key.altKey &&
-                            ["b", "i"].includes(key.key.toLowerCase())
+                            (key.key === "b" || key.key === "B" ||
+                                key.key === "i" || key.key === "I")
                         ) {
-                            // These shortcuts run in Milkdown's native keymap;
-                            // other toolbar/shortcut commands use executeCommand.
                             syncNativeTextSelection(view);
                         }
                         return false;
                     },
-                    compositionstart: (_view, event) => {
-                        options?.onComposition?.({
-                            type: "start",
-                            data: (event as CompositionEvent).data,
-                        });
-                        return false;
-                    },
-                    compositionupdate: (_view, event) => {
-                        options?.onComposition?.({
-                            type: "update",
-                            data: (event as CompositionEvent).data,
-                        });
-                        return false;
-                    },
-                    compositionend: (_view, event) => {
-                        options?.onComposition?.({
-                            type: "end",
-                            data: (event as CompositionEvent).data,
-                        });
-                        return false;
-                    },
+                    compositionstart: onComp("start"),
+                    compositionupdate: onComp("update"),
+                    compositionend: onComp("end"),
                 },
             },
-        });
-    });
+        })
+    );
 }
 
-/**
- * Creates an isolated Milkdown editor instance mounted on `root`.
- * No browser globals are accessed at module evaluation time.
- */
+/** Creates an isolated Milkdown editor instance mounted on `root`. */
 export async function createMarkdownEditor(
     root: HTMLElement,
     markdown: string,
@@ -191,28 +159,20 @@ export async function createMarkdownEditor(
 ): Promise<MarkdownEditorHandle> {
     let isReplacing = false;
     let editor: Editor | null = null;
-
     const hadHostClass = root.classList.contains("markdown-editor");
-    if (!hadHostClass) {
-        root.classList.add("markdown-editor");
-    }
+    if (!hadHostClass) root.classList.add("markdown-editor");
 
     const originController = createChangeOriginPlugin(
         onChange,
         () => isReplacing,
     );
 
-    const domEvents = createDomEventsPlugin(options);
-
     try {
         const builder = Editor.make()
             .config((ctx) => {
                 ctx.set(rootCtx, root);
                 ctx.set(defaultValueCtx, markdown);
-                ctx.set(remarkStringifyOptionsCtx, {
-                    bullet: "-",
-                    rule: "-",
-                });
+                ctx.set(remarkStringifyOptionsCtx, { bullet: "-", rule: "-" });
             })
             .use(commonmark)
             .use(gfm)
@@ -220,30 +180,23 @@ export async function createMarkdownEditor(
             .use(remarkImageSanitizer)
             .use(codeBlockExitPlugin)
             .use(originController.plugin)
-            .use(domEvents);
+            .use(createDomEventsPlugin(options));
 
         if (options?.preserveSoftBreaks) builder.use(softBreakPresentation);
-
-        if (options?.plugins && options.plugins.length > 0) {
-            builder.use(options.plugins);
-        }
+        if (options?.plugins?.length) builder.use(options.plugins);
 
         editor = builder;
         await editor.create();
     } catch (err) {
-        if (!hadHostClass) {
-            root.classList.remove("markdown-editor");
-        }
+        if (!hadHostClass) root.classList.remove("markdown-editor");
         if (editor && editor.status === EditorStatus.Created) {
             try {
                 await editor.destroy();
-            } catch {
-                // Ignore secondary cleanup error
-            }
+            } catch { /* ignore secondary cleanup error */ }
         }
         throw err;
     }
-    // Drain microtasks from mount before allowing user transactions to trigger onChange
+
     await Promise.resolve();
     originController.enable();
 
@@ -255,38 +208,33 @@ export async function createMarkdownEditor(
         replaceMarkdown: (newMarkdown: string) => {
             isReplacing = true;
             try {
-                const parser = editor!.action((ctx) => ctx.get(parserCtx));
-                const newDoc = parser(newMarkdown);
-                if (!newDoc) return;
-                const tr = view.state.tr.replace(
-                    0,
-                    view.state.doc.content.size,
-                    new Slice(newDoc.content, 0, 0),
+                const newDoc = editor!.action((ctx) =>
+                    ctx.get(parserCtx)(newMarkdown)
                 );
-                tr.setMeta(originMetaKey, "programmatic");
+                if (!newDoc) return;
+                const tr = view.state.tr
+                    .replace(
+                        0,
+                        view.state.doc.content.size,
+                        new Slice(newDoc.content, 0, 0),
+                    )
+                    .setMeta(originMetaKey, "programmatic");
                 view.dispatch(tr);
             } finally {
                 isReplacing = false;
             }
         },
-        focus: () => {
-            view.focus();
-        },
+        focus: () => view.focus(),
         undo: () => undo(view.state, view.dispatch),
         redo: () => redo(view.state, view.dispatch),
         destroy: async () => {
             if (destroyed) return;
             destroyed = true;
-            if (!hadHostClass) {
-                root.classList.remove("markdown-editor");
-            }
+            if (!hadHostClass) root.classList.remove("markdown-editor");
             await editor!.destroy();
         },
         view,
-        executeCommand: (command, params) => {
-            return editor!.action((ctx) =>
-                executeCommand(ctx, command, params)
-            );
-        },
+        executeCommand: (command, params) =>
+            editor!.action((ctx) => executeCommand(ctx, command, params)),
     };
 }

@@ -73,12 +73,21 @@ Deno.test("create target: selected notebook, selected note's notebook, otherwise
         isHomeFixed: false,
         notebookName: "读书",
     });
-    assertEquals(create({ kind: "notebook", id: "w1" }).notebookId, "w1");
-    assertEquals(create({ kind: "note", id: "n-w" }).notebookName, "工作");
-    assertEquals(create({ kind: "note", id: "n-none" }).notebookId, null);
-    assertEquals(create({ kind: "note", id: "unknown" }).notebookId, null);
-    assertEquals(create(null).notebookId, null);
-    assertEquals(create({ kind: "notebook", id: "deleted" }).notebookId, null);
+    const cases: ReadonlyArray<
+        [SidebarSelection, string | null, string | null]
+    > = [
+        [{ kind: "notebook", id: "w1" }, "w1", "周报"],
+        [{ kind: "note", id: "n-w" }, "w", "工作"],
+        [{ kind: "note", id: "n-none" }, null, null],
+        [{ kind: "note", id: "unknown" }, null, null],
+        [null, null, null],
+        [{ kind: "notebook", id: "deleted" }, null, null],
+    ];
+    for (const [sel, nbId, nbName] of cases) {
+        const target = create(sel);
+        assertEquals(target.notebookId, nbId);
+        assertEquals(target.notebookName, nbName);
+    }
 });
 
 Deno.test("create target: list mode ignores the selection and never pins to home", () => {
@@ -95,46 +104,29 @@ Deno.test("create target: list mode ignores the selection and never pins to home
 });
 
 Deno.test("new notebook parent: only a selected root notebook, never a third level", () => {
-    assertEquals(
-        resolveNewNotebookParent({ kind: "notebook", id: "w" }, notebooks),
-        "w",
-    );
-    assertEquals(
-        resolveNewNotebookParent({ kind: "notebook", id: "w1" }, notebooks),
-        null,
-    );
-    assertEquals(
-        resolveNewNotebookParent({ kind: "note", id: "n-w" }, notebooks),
-        null,
-    );
-    assertEquals(resolveNewNotebookParent(null, notebooks), null);
-    assertEquals(
-        resolveNewNotebookParent({ kind: "notebook", id: "gone" }, notebooks),
-        null,
-    );
+    const cases: ReadonlyArray<[SidebarSelection, string | null]> = [
+        [{ kind: "notebook", id: "w" }, "w"],
+        [{ kind: "notebook", id: "w1" }, null],
+        [{ kind: "note", id: "n-w" }, null],
+        [null, null],
+        [{ kind: "notebook", id: "gone" }, null],
+    ];
+    for (const [sel, expected] of cases) {
+        assertEquals(resolveNewNotebookParent(sel, notebooks), expected);
+    }
 });
 
 Deno.test("tree entries: root notebooks precede root notes and share positions", () => {
     const entries = buildTreeEntries(
         documentNotebookTree(notebooks),
         new Set(),
-        new Map([
-            [
-                ROOT_KEY,
-                page([note("u", null), note("v", null)], { nextCursor: "c" }),
-            ],
-        ]),
+        new Map([[
+            ROOT_KEY,
+            page([note("u", null), note("v", null)], { nextCursor: "c" }),
+        ]]),
     );
     assertEquals(
-        entries.map((
-            entry,
-        ) => [
-            entry.id,
-            entry.level,
-            entry.parentId,
-            entry.posInSet,
-            entry.setSize,
-        ]),
+        entries.map((e) => [e.id, e.level, e.parentId, e.posInSet, e.setSize]),
         [
             ["nb:w", 1, null, 1, 5],
             ["nb:r", 1, null, 2, 5],
@@ -144,9 +136,7 @@ Deno.test("tree entries: root notebooks precede root notes and share positions",
         ],
     );
     assertEquals(
-        entries.slice(0, 2).every((entry) =>
-            entry.expandable && !entry.expanded
-        ),
+        entries.slice(0, 2).every((e) => e.expandable && !e.expanded),
         true,
     );
 });
@@ -162,7 +152,7 @@ Deno.test("tree entries: expanded root shows sub-notebooks, then notes, then loa
         new Set(["nb:w", "nb:w1"]),
         pages,
     );
-    assertEquals(entries.map((entry) => `${entry.level}:${entry.id}`), [
+    assertEquals(entries.map((e) => `${e.level}:${e.id}`), [
         "1:nb:w",
         "2:nb:w1",
         "3:note:b",
@@ -170,27 +160,21 @@ Deno.test("tree entries: expanded root shows sub-notebooks, then notes, then loa
         "2:more:nb:w",
         "1:nb:r",
     ]);
-    assertEquals(
-        entries.find((entry) => entry.id === "note:b")?.parentId,
-        "nb:w1",
-    );
+    assertEquals(entries.find((e) => e.id === "note:b")?.parentId, "nb:w1");
 });
 
 Deno.test("tree entries: loading, error, empty and load-more failures are rows", () => {
     const tree = documentNotebookTree(notebooks);
     const rows = (pages: Map<string, NodePage>) =>
-        buildTreeEntries(tree, new Set(["nb:r"]), pages).filter((entry) =>
-            entry.parentId === "nb:r"
+        buildTreeEntries(tree, new Set(["nb:r"]), pages).filter(
+            (e) => e.parentId === "nb:r",
         );
     assertEquals(
-        rows(new Map()).map((entry) => entry.kind === "status" && entry.text),
+        rows(new Map()).map((e) => e.kind === "status" && e.text),
         ["正在加载…"],
     );
     const failed = rows(
-        new Map([[
-            "nb:r",
-            page([], { status: "error", error: "网络错误" }),
-        ]]),
+        new Map([["nb:r", page([], { status: "error", error: "网络错误" })]]),
     )[0];
     assertEquals(failed.kind === "status" && failed.retry, true);
     assertEquals(
@@ -200,39 +184,30 @@ Deno.test("tree entries: loading, error, empty and load-more failures are rows",
     const more = rows(
         new Map([["nb:r", page([note("x", "r")], { loadMoreError: "失败" })]]),
     );
-    assertEquals(more.map((entry) => entry.kind), ["note", "more"]);
+    assertEquals(more.map((e) => e.kind), ["note", "more"]);
 });
 
 Deno.test("root page status and load-more rows appear at root level", () => {
     const tree = documentNotebookTree(notebooks);
     const rows = (pages: Map<string, NodePage>) =>
-        buildTreeEntries(tree, new Set(), pages).filter((entry) =>
-            entry.parentId === null
+        buildTreeEntries(tree, new Set(), pages).filter(
+            (e) => e.parentId === null,
         );
     const loading = rows(new Map());
     assertEquals(
-        loading.map((
-            entry,
-        ) => [entry.id, entry.level, entry.posInSet, entry.setSize]),
-        [
-            ["nb:w", 1, 1, 3],
-            ["nb:r", 1, 2, 3],
-            ["status:root", 1, 3, 3],
-        ],
+        loading.map((e) => [e.id, e.level, e.posInSet, e.setSize]),
+        [["nb:w", 1, 1, 3], ["nb:r", 1, 2, 3], ["status:root", 1, 3, 3]],
     );
     assertEquals(loading[2].kind === "status" && loading[2].text, "正在加载…");
     const failed = rows(
-        new Map([[
-            ROOT_KEY,
-            page([], { status: "error", error: "网络错误" }),
-        ]]),
+        new Map([[ROOT_KEY, page([], { status: "error", error: "网络错误" })]]),
     )[2];
     assertEquals(
         failed.kind === "status" && [failed.nodeKey, failed.retry, failed.text],
         [ROOT_KEY, true, "网络错误，重试"],
     );
     assertEquals(
-        rows(new Map([[ROOT_KEY, page([])]])).map((entry) => entry.id),
+        rows(new Map([[ROOT_KEY, page([])]])).map((e) => e.id),
         ["nb:w", "nb:r"],
     );
     const empty = buildTreeEntries(
@@ -241,13 +216,10 @@ Deno.test("root page status and load-more rows appear at root level", () => {
         new Map([[ROOT_KEY, page([])]]),
     );
     assertEquals(
-        empty.map((entry) =>
-            entry.kind === "status" &&
-            [entry.text, entry.level, entry.posInSet, entry.setSize]
+        empty.map((e) =>
+            e.kind === "status" && [e.text, e.level, e.posInSet, e.setSize]
         ),
-        [
-            ["暂无笔记", 1, 1, 1],
-        ],
+        [["暂无笔记", 1, 1, 1]],
     );
     const more = rows(
         new Map([[
@@ -258,22 +230,16 @@ Deno.test("root page status and load-more rows appear at root level", () => {
     assertEquals(
         more.kind === "more" &&
             [more.nodeKey, more.error, more.level, more.posInSet, more.setSize],
-        [
-            ROOT_KEY,
-            "失败",
-            1,
-            4,
-            4,
-        ],
+        [ROOT_KEY, "失败", 1, 4, 4],
     );
 });
 
 Deno.test("note index maps loaded notes to their notebook or root", () => {
     const index = indexNoteNotebooks(
-        new Map([["nb:w", page([note("a", "w")])], [
-            ROOT_KEY,
-            page([note("u", null)]),
-        ]]),
+        new Map([
+            ["nb:w", page([note("a", "w")])],
+            [ROOT_KEY, page([note("u", null)])],
+        ]),
     );
     assertEquals(index.get("a"), "w");
     assertEquals(index.get("u"), null);
