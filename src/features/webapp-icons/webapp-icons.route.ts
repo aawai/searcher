@@ -6,6 +6,7 @@
  * - POST /api/webapp-icons/url (Protected, JSON { imageUrl: string } -> downloads & caches image)
  */
 
+import type { Context } from "hono";
 import type { Routes } from "@internal/hono/routes.ts";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { json, validator } from "@internal/validator/hono.ts";
@@ -22,6 +23,23 @@ const UrlSchema = v.pipe(
     v.trim(),
     v.minLength(1, "URL 不能为空"),
 );
+
+async function iconAction(
+    c: Context<AppEnv>,
+    fallbackMessage: string,
+    fn: () => Promise<unknown>,
+): Promise<Response> {
+    try {
+        return c.success(await fn());
+    } catch (e) {
+        return failResponse(
+            c,
+            400,
+            e instanceof Error ? e.message : fallbackMessage,
+        );
+    }
+}
+
 export function registerWebAppIconsRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
@@ -29,17 +47,13 @@ export function registerWebAppIconsRoutes(
 ): void {
     // 1. GET /api/webapp-icons/:id (Public static icon serving)
     routes.public.get("/api/webapp-icons/:id", async (c) => {
-        const id = c.req.param("id") ?? "";
-        const result = await service.getIcon(id);
-        if (!result) {
-            return failResponse(c, 404, "图标不存在");
-        }
+        const result = await service.getIcon(c.req.param("id") ?? "");
+        if (!result) return failResponse(c, 404, "图标不存在");
 
         c.header("Content-Type", result.record.contentType);
         c.header("Cache-Control", "public, max-age=86400, immutable");
         c.header("X-Content-Type-Options", "nosniff");
         c.header("Content-Length", String(result.bytes.length));
-
         return new Response(result.bytes as unknown as BodyInit, {
             status: 200,
             headers: c.res.headers,
@@ -48,8 +62,6 @@ export function registerWebAppIconsRoutes(
 
     // 2. POST /api/webapp-icons/upload (Protected)
     routes.post("/api/webapp-icons/upload", async (c) => {
-        const user = c.get("user");
-
         let formData: FormData;
         try {
             formData = await c.req.formData();
@@ -61,7 +73,6 @@ export function registerWebAppIconsRoutes(
         if (!file || !(file instanceof File)) {
             return failResponse(c, 400, "请选择有效的图标文件");
         }
-
         if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
             return failResponse(
                 c,
@@ -70,71 +81,44 @@ export function registerWebAppIconsRoutes(
             );
         }
 
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
+        const bytes = new Uint8Array(await file.arrayBuffer());
         const fullBleed = formData.get("fullBleed") === "1";
-
-        try {
-            const saved = await service.saveIcon(user.id, bytes, {
-                forceFullBleed: fullBleed,
-            });
-            return c.success(saved);
-        } catch (e) {
-            return failResponse(
-                c,
-                400,
-                e instanceof Error ? e.message : "上传图标失败",
-            );
-        }
+        return await iconAction(
+            c,
+            "上传图标失败",
+            () =>
+                service.saveIcon(c.get("user").id, bytes, {
+                    forceFullBleed: fullBleed,
+                }),
+        );
     });
 
     // 3. POST /api/webapp-icons/fetch (Protected: auto-fetch from site URL)
     routes.post(
         "/api/webapp-icons/fetch",
-        validator({
-            url: json(UrlSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-
-            try {
-                const saved = await service.fetchAndSaveFromWebsite(
-                    user.id,
-                    data.url,
-                );
-                return c.success(saved);
-            } catch (e) {
-                return failResponse(
-                    c,
-                    400,
-                    e instanceof Error ? e.message : "获取站点图标失败",
-                );
-            }
-        },
+        validator({ url: json(UrlSchema) }),
+        (c, data) =>
+            iconAction(
+                c,
+                "获取站点图标失败",
+                () =>
+                    service.fetchAndSaveFromWebsite(c.get("user").id, data.url),
+            ),
     );
 
     // 4. POST /api/webapp-icons/url (Protected: fetch from direct image URL)
     routes.post(
         "/api/webapp-icons/url",
-        validator({
-            imageUrl: json(UrlSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-
-            try {
-                const saved = await service.fetchAndSaveFromUrl(
-                    user.id,
-                    data.imageUrl,
-                );
-                return c.success(saved);
-            } catch (e) {
-                return failResponse(
-                    c,
-                    400,
-                    e instanceof Error ? e.message : "下载图标失败",
-                );
-            }
-        },
+        validator({ imageUrl: json(UrlSchema) }),
+        (c, data) =>
+            iconAction(
+                c,
+                "下载图标失败",
+                () =>
+                    service.fetchAndSaveFromUrl(
+                        c.get("user").id,
+                        data.imageUrl,
+                    ),
+            ),
     );
 }

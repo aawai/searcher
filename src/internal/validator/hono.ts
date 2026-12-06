@@ -107,6 +107,36 @@ export function form<Schema extends ValidationSchema>(
     return { target: "form", schema };
 }
 
+type FieldSources<
+    Target extends ValidationTarget,
+    Fields extends Record<string, ValidationSchema>,
+> = {
+    [K in keyof Fields]: ValidationSource<Target, Fields[K]>;
+};
+
+function mapFieldSources<
+    Target extends ValidationTarget,
+    Fields extends Record<string, ValidationSchema>,
+>(target: Target, fields: Fields): FieldSources<Target, Fields> {
+    const out: Record<string, ValidationSource<Target, ValidationSchema>> = {};
+    for (const [key, schema] of Object.entries(fields)) {
+        out[key] = { target, schema };
+    }
+    return out as FieldSources<Target, Fields>;
+}
+
+export function jsonFields<Fields extends Record<string, ValidationSchema>>(
+    fields: Fields,
+): FieldSources<"json", Fields> {
+    return mapFieldSources("json", fields);
+}
+
+export function queryFields<Fields extends Record<string, ValidationSchema>>(
+    fields: Fields,
+): FieldSources<"query", Fields> {
+    return mapFieldSources("query", fields);
+}
+
 interface ValidationGroup {
     keys: string[];
     shape: Record<string, ValidationSchema>;

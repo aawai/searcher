@@ -1,6 +1,14 @@
 import type { Context } from "hono";
-import { json, param, query, validator } from "@internal/validator/hono.ts";
+import { sseResponse } from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
+import {
+    json,
+    jsonFields,
+    param,
+    query,
+    queryFields,
+    validator,
+} from "@internal/validator/hono.ts";
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
@@ -18,8 +26,8 @@ import {
     DocumentNotFoundError,
     DocumentValidationError,
 } from "./errors.ts";
-import { DocumentNotebooksService } from "./notebooks.ts";
 import { normalizeTag } from "./links-tags.ts";
+import { DocumentNotebooksService } from "./notebooks.ts";
 import { DocumentsService } from "./service.ts";
 import { DocumentSettingsService } from "./settings.ts";
 
@@ -58,10 +66,7 @@ const HomeOrderIds = v.pipe(
         HOME_ORDER_MAX_ITEMS,
         `一次最多排序 ${HOME_ORDER_MAX_ITEMS} 项首页笔记`,
     ),
-    v.check(
-        (ids) => new Set(ids).size === ids.length,
-        "笔记 ID 不能重复",
-    ),
+    v.check((ids) => new Set(ids).size === ids.length, "笔记 ID 不能重复"),
 );
 const Body = v.pipe(
     v.string("正文必须为字符串"),
@@ -82,15 +87,27 @@ const Limit = v.optional(
     ),
     String(DOCUMENT_PAGE_DEFAULT_LIMIT),
 );
-const Cursor = v.optional(Id);
 const Margin = v.pipe(
     v.number("页边距必须为数字"),
     v.finite("页边距必须为有效数值"),
     v.minValue(5, "页边距需在 5–50 mm 之间"),
     v.maxValue(50, "页边距需在 5–50 mm 之间"),
 );
-const pageQuery = { limit: query(Limit), cursor: query(Cursor) };
+
+const pageQuery = queryFields({ limit: Limit, cursor: v.optional(Id) });
 const entityParam = { id: param(Id) };
+const assetParam = { ...entityParam, assetId: param(Id) };
+const documentFields = {
+    title: v.optional(Title),
+    body: v.optional(Body),
+    isFavorite: v.optional(v.boolean()),
+    isHomeFixed: v.optional(v.boolean()),
+    homeSortOrder: v.optional(Integer),
+};
+const positionFields = {
+    beforeId: v.optional(Id),
+    afterId: v.optional(Id),
+};
 
 async function documentResponse(
     c: Context<AppEnv>,
@@ -117,6 +134,26 @@ async function documentResponse(
     }
 }
 
+function ok<T>(
+    c: Context<AppEnv>,
+    operation: (userId: string) => Promise<T>,
+): Promise<Response> {
+    return documentResponse(
+        c,
+        async () => c.success(await operation(c.get("user").id)),
+    );
+}
+
+function noContent(
+    c: Context<AppEnv>,
+    operation: (userId: string) => Promise<void>,
+): Promise<Response> {
+    return ok(c, async (userId) => {
+        await operation(userId);
+        return null;
+    });
+}
+
 export function registerDocumentsRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
@@ -132,9 +169,13 @@ export function registerDocumentsRoutes(
         const stream = new ReadableStream<Uint8Array>({
             start(controller) {
                 const send = (event: string, data: unknown) => {
-                    controller.enqueue(encoder.encode(
-                        `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
-                    ));
+                    controller.enqueue(
+                        encoder.encode(
+                            `event: ${event}\ndata: ${
+                                JSON.stringify(data)
+                            }\n\n`,
+                        ),
+                    );
                 };
                 send("ready", { ok: true });
                 off = documents.events.on(c.get("user").id, (event) => {
@@ -146,22 +187,15 @@ export function registerDocumentsRoutes(
                 off = undefined;
             },
         });
-        return new Response(stream, {
-            headers: {
-                "Content-Type": "text/event-stream; charset=utf-8",
-                "Cache-Control": "no-cache, no-transform",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
-        });
+        return sseResponse(stream);
     });
 
     routes.get(
         "/api/documents",
         validator({
             ...pageQuery,
-            scope: query(
-                v.optional(
+            ...queryFields({
+                scope: v.optional(
                     v.picklist([
                         "all",
                         "recent",
@@ -173,17 +207,15 @@ export function registerDocumentsRoutes(
                     ]),
                     "all",
                 ),
-            ),
-            notebookId: query(v.optional(Id)),
-            tag: query(v.optional(v.pipe(v.string(), v.trim()))),
-            includeBody: query(
-                v.optional(
+                notebookId: v.optional(Id),
+                tag: v.optional(v.pipe(v.string(), v.trim())),
+                includeBody: v.optional(
                     v.pipe(
                         v.picklist(["1", "true", "0", "false"]),
                         v.transform((val) => val === "1" || val === "true"),
                     ),
                 ),
-            ),
+            }),
         }),
         (c, data) =>
             documentResponse(c, async () => {
@@ -211,144 +243,74 @@ export function registerDocumentsRoutes(
                 );
             }),
     );
+
     routes.get(
         "/api/documents/tags",
-        (c) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await documents.listTags(c.get("user").id)),
-            ),
+        (c) => ok(c, (u) => documents.listTags(u)),
     );
     routes.get(
         "/api/documents/search",
-        validator({
-            ...pageQuery,
-            q: query(v.pipe(v.string(), v.trim())),
-        }),
-        (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await documents.search(c.get("user").id, data.q, data),
-                )),
+        validator({ ...pageQuery, q: query(v.pipe(v.string(), v.trim())) }),
+        (c, data) => ok(c, (u) => documents.search(u, data.q, data)),
     );
     routes.get(
         "/api/documents/trash",
         validator(pageQuery),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.listTrash(c.get("user").id, data),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.listTrash(u, data)),
     );
     routes.post(
         "/api/documents",
-        validator({
-            title: json(v.optional(Title)),
-            body: json(v.optional(Body)),
-            notebookId: json(v.optional(v.nullable(Id))),
-            isHomeFixed: json(v.optional(v.boolean())),
-            homeSortOrder: json(v.optional(Integer)),
-            isFavorite: json(v.optional(v.boolean())),
-        }),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await documents.create(c.get("user").id, data)),
-            ),
+        validator(
+            jsonFields({
+                ...documentFields,
+                notebookId: v.optional(v.nullable(Id)),
+            }),
+        ),
+        (c, data) => ok(c, (u) => documents.create(u, data)),
     );
     routes.patch(
         "/api/documents/home-order",
         validator({ ids: json(HomeOrderIds) }),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.updateHomeOrder(
-                            c.get("user").id,
-                            data,
-                        ),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.updateHomeOrder(u, data)),
     );
     routes.get(
         "/api/documents/last-opened",
-        (c) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await documents.lastOpened(c.get("user").id)),
-            ),
+        (c) => ok(c, (u) => documents.lastOpened(u)),
     );
     routes.put(
         "/api/documents/:id/opened",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(c, async () => {
-                await documents.markOpened(c.get("user").id, data.id);
-                return c.success(null);
-            }),
+        (c, data) => noContent(c, (u) => documents.markOpened(u, data.id)),
     );
     routes.post(
         "/api/documents/:id/position",
         validator({
             ...entityParam,
-            notebookId: json(v.nullable(Id)),
-            beforeId: json(v.optional(Id)),
-            afterId: json(v.optional(Id)),
+            ...jsonFields({
+                notebookId: v.nullable(Id),
+                ...positionFields,
+            }),
         }),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.position(
-                            c.get("user").id,
-                            data.id,
-                            data,
-                        ),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.position(u, data.id, data)),
     );
     routes.get(
         "/api/documents/:id/backlinks",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.getBacklinks(c.get("user").id, data.id),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.getBacklinks(u, data.id)),
     );
     routes.get(
         "/api/documents/:id",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await documents.get(c.get("user").id, data.id)),
-            ),
+        (c, data) => ok(c, (u) => documents.get(u, data.id)),
     );
     routes.patch(
         "/api/documents/:id",
         validator({
             ...entityParam,
-            version: json(Version),
-            title: json(v.optional(Title)),
-            body: json(v.optional(Body)),
-            isFavorite: json(v.optional(v.boolean())),
-            isHomeFixed: json(v.optional(v.boolean())),
-            homeSortOrder: json(v.optional(Integer)),
-            origin: json(
-                v.optional(
+            ...jsonFields({
+                version: Version,
+                ...documentFields,
+                origin: v.optional(
                     v.picklist([
                         "autosave",
                         "manual",
@@ -357,63 +319,34 @@ export function registerDocumentsRoutes(
                     ]),
                     "autosave",
                 ),
-            ),
+            }),
         }),
-        (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await documents.update(c.get("user").id, data.id, data),
-                )),
+        (c, data) => ok(c, (u) => documents.update(u, data.id, data)),
     );
     routes.delete(
         "/api/documents/:id",
         validator({ ...entityParam, version: query(NumericQuery) }),
         (c, data) =>
-            documentResponse(c, async () => {
-                await documents.softDelete(
-                    c.get("user").id,
-                    data.id,
-                    data.version,
-                );
-                return c.success(null);
-            }),
+            noContent(c, (u) => documents.softDelete(u, data.id, data.version)),
     );
     routes.post(
         "/api/documents/:id/restore",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.restore(c.get("user").id, data.id),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.restore(u, data.id)),
     );
     routes.delete(
         "/api/documents/:id/permanent",
         validator({ ...entityParam, version: query(v.optional(NumericQuery)) }),
         (c, data) =>
-            documentResponse(c, async () => {
-                await documents.permanentDelete(
-                    c.get("user").id,
-                    data.id,
-                    data.version,
-                );
-                return c.success(null);
-            }),
+            noContent(
+                c,
+                (u) => documents.permanentDelete(u, data.id, data.version),
+            ),
     );
     routes.get(
         "/api/documents/:id/versions",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(
-                        await documents.versions(c.get("user").id, data.id),
-                    ),
-            ),
+        (c, data) => ok(c, (u) => documents.versions(u, data.id)),
     );
     routes.post(
         "/api/documents/:id/versions/:targetVersion/restore",
@@ -423,51 +356,45 @@ export function registerDocumentsRoutes(
             version: json(Version),
         }),
         (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await documents.restoreVersion(
-                        c.get("user").id,
+            ok(
+                c,
+                (u) =>
+                    documents.restoreVersion(
+                        u,
                         data.id,
                         data.targetVersion,
                         data.version,
                     ),
-                )),
+            ),
     );
 
     routes.get(
         "/api/documents/:id/settings",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await settings.get(c.get("user").id, data.id)),
-            ),
+        (c, data) => ok(c, (u) => settings.get(u, data.id)),
     );
     routes.put(
         "/api/documents/:id/settings",
         validator({
             ...entityParam,
-            paperSize: json(
-                v.picklist(["a4", "letter"], "纸张大小仅支持 A4 或 Letter"),
-            ),
-            orientation: json(
-                v.picklist(
+            ...jsonFields({
+                paperSize: v.picklist(
+                    ["a4", "letter"],
+                    "纸张大小仅支持 A4 或 Letter",
+                ),
+                orientation: v.picklist(
                     ["portrait", "landscape"],
                     "纸张方向仅支持纵向或横向",
                 ),
-            ),
-            marginTopMm: json(Margin),
-            marginRightMm: json(Margin),
-            marginBottomMm: json(Margin),
-            marginLeftMm: json(Margin),
+                marginTopMm: Margin,
+                marginRightMm: Margin,
+                marginBottomMm: Margin,
+                marginLeftMm: Margin,
+            }),
         }),
-        (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await settings.update(c.get("user").id, data.id, data),
-                )),
+        (c, data) => ok(c, (u) => settings.update(u, data.id, data)),
     );
+
     routes.post(
         "/api/documents/:id/assets",
         validator(entityParam),
@@ -492,7 +419,7 @@ export function registerDocumentsRoutes(
     );
     routes.get(
         "/api/documents/:id/assets/:assetId",
-        validator({ ...entityParam, assetId: param(Id) }),
+        validator(assetParam),
         (c, data) =>
             documentResponse(c, async () => {
                 const result = await assets.read(
@@ -512,90 +439,53 @@ export function registerDocumentsRoutes(
     );
     routes.delete(
         "/api/documents/:id/assets/:assetId",
-        validator({ ...entityParam, assetId: param(Id) }),
+        validator(assetParam),
         (c, data) =>
-            documentResponse(c, async () => {
-                await assets.delete(c.get("user").id, data.id, data.assetId);
-                return c.success(null);
-            }),
+            noContent(c, (u) => assets.delete(u, data.id, data.assetId)),
     );
 
     routes.get(
         "/api/document-notebooks",
-        (c) =>
-            documentResponse(
-                c,
-                async () => c.success(await notebooks.list(c.get("user").id)),
-            ),
+        (c) => ok(c, (u) => notebooks.list(u)),
     );
     routes.post(
         "/api/document-notebooks",
-        validator({
-            name: json(Name),
-            parentId: json(v.optional(v.nullable(Id))),
-        }),
-        (c, data) =>
-            documentResponse(
-                c,
-                async () =>
-                    c.success(await notebooks.create(c.get("user").id, data)),
-            ),
+        validator(
+            jsonFields({ name: Name, parentId: v.optional(v.nullable(Id)) }),
+        ),
+        (c, data) => ok(c, (u) => notebooks.create(u, data)),
     );
     routes.put(
         "/api/document-notebooks/reorder",
-        validator({
-            parentId: json(v.optional(v.nullable(Id), null)),
-            ids: json(v.array(Id)),
-        }),
+        validator(
+            jsonFields({
+                parentId: v.optional(v.nullable(Id), null),
+                ids: v.array(Id),
+            }),
+        ),
         (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await notebooks.reorder(
-                        c.get("user").id,
-                        data.parentId,
-                        data.ids,
-                    ),
-                )),
+            ok(c, (u) => notebooks.reorder(u, data.parentId, data.ids)),
     );
     routes.patch(
         "/api/document-notebooks/:id",
         validator({ ...entityParam, name: json(Name) }),
-        (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await notebooks.rename(
-                        c.get("user").id,
-                        data.id,
-                        data.name,
-                    ),
-                )),
+        (c, data) => ok(c, (u) => notebooks.rename(u, data.id, data.name)),
     );
     routes.post(
         "/api/document-notebooks/:id/move",
         validator({
             ...entityParam,
-            parentId: json(v.nullable(Id)),
-            beforeId: json(v.optional(Id)),
-            afterId: json(v.optional(Id)),
+            ...jsonFields({
+                parentId: v.nullable(Id),
+                ...positionFields,
+            }),
         }),
         (c, data) =>
-            documentResponse(c, async () =>
-                c.success(
-                    await notebooks.move(
-                        c.get("user").id,
-                        data.id,
-                        data.parentId,
-                        { beforeId: data.beforeId, afterId: data.afterId },
-                    ),
-                )),
+            ok(c, (u) => notebooks.move(u, data.id, data.parentId, data)),
     );
     routes.delete(
         "/api/document-notebooks/:id",
         validator(entityParam),
-        (c, data) =>
-            documentResponse(c, async () => {
-                await notebooks.delete(c.get("user").id, data.id);
-                return c.success(null);
-            }),
+        (c, data) => noContent(c, (u) => notebooks.delete(u, data.id)),
     );
 }

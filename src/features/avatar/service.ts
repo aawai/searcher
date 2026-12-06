@@ -32,6 +32,18 @@ export class AvatarNotFoundError extends Error {
     }
 }
 
+const META_COLUMNS = {
+    avatarId: userAvatars.avatarId,
+    originalMimeType: userAvatars.originalMimeType,
+    originalWidth: userAvatars.originalWidth,
+    originalHeight: userAvatars.originalHeight,
+    displaySize: userAvatars.displaySize,
+    cropX: userAvatars.cropX,
+    cropY: userAvatars.cropY,
+    cropSize: userAvatars.cropSize,
+    updatedAt: userAvatars.updatedAt,
+};
+
 function toNodeBuffer(bytes: Uint8Array): Buffer {
     return Buffer.isBuffer(bytes)
         ? bytes
@@ -72,9 +84,7 @@ export async function renderAvatarFromOriginal(
     }
 
     const raster = validateRasterMagicBytes(originalBytes);
-    if (!raster.valid) {
-        throw new AvatarValidationError(raster.reason);
-    }
+    if (!raster.valid) throw new AvatarValidationError(raster.reason);
 
     let oriented: {
         data: Buffer;
@@ -94,8 +104,7 @@ export async function renderAvatarFromOriginal(
         );
     }
 
-    const width = oriented.info.width;
-    const height = oriented.info.height;
+    const { width, height, channels } = oriented.info;
     if (width < 1 || height < 1) {
         throw new AvatarValidationError("图片尺寸无效");
     }
@@ -104,11 +113,7 @@ export async function renderAvatarFromOriginal(
     const rect = computePixelCropRect(crop, width, height);
 
     const displayBuffer = await sharp(oriented.data, {
-        raw: {
-            width,
-            height,
-            channels: oriented.info.channels,
-        },
+        raw: { width, height, channels },
     })
         .extract(rect)
         .resize(AVATAR_DISPLAY_SIZE, AVATAR_DISPLAY_SIZE, {
@@ -147,11 +152,7 @@ function toMetaDto(row: {
         originalWidth: row.originalWidth,
         originalHeight: row.originalHeight,
         displaySize: row.displaySize,
-        crop: {
-            x: row.cropX,
-            y: row.cropY,
-            size: row.cropSize,
-        },
+        crop: { x: row.cropX, y: row.cropY, size: row.cropSize },
         updatedAt: row.updatedAt,
     };
 }
@@ -170,23 +171,13 @@ export class AvatarService {
 
     async getMeta(userId: string): Promise<AvatarMetaDto | null> {
         return await this.#store.run(async (db) => {
-            const rows = await db
-                .select({
-                    avatarId: userAvatars.avatarId,
-                    originalMimeType: userAvatars.originalMimeType,
-                    originalWidth: userAvatars.originalWidth,
-                    originalHeight: userAvatars.originalHeight,
-                    displaySize: userAvatars.displaySize,
-                    cropX: userAvatars.cropX,
-                    cropY: userAvatars.cropY,
-                    cropSize: userAvatars.cropSize,
-                    updatedAt: userAvatars.updatedAt,
-                })
+            const [row] = await db
+                .select(META_COLUMNS)
                 .from(userAvatars)
                 .where(eq(userAvatars.userId, userId))
                 .limit(1)
                 .all();
-            return rows[0] ? toMetaDto(rows[0]) : null;
+            return row ? toMetaDto(row) : null;
         });
     }
 
@@ -196,62 +187,34 @@ export class AvatarService {
         cropInput?: Partial<AvatarCrop> | null,
     ): Promise<AvatarMetaDto> {
         const rendered = await renderAvatarFromOriginal(bytes, cropInput);
-        const avatarId = crypto.randomUUID();
-        const updatedAt = this.#now();
-        const originalBuffer = toNodeBuffer(bytes);
+        const payload = {
+            avatarId: crypto.randomUUID(),
+            originalMimeType: rendered.originalMimeType,
+            originalByteSize: bytes.length,
+            originalWidth: rendered.originalWidth,
+            originalHeight: rendered.originalHeight,
+            originalData: toNodeBuffer(bytes),
+            displayMimeType: rendered.displayMimeType,
+            displayByteSize: rendered.displayBuffer.length,
+            displaySize: AVATAR_DISPLAY_SIZE,
+            displayData: rendered.displayBuffer,
+            cropX: rendered.crop.x,
+            cropY: rendered.crop.y,
+            cropSize: rendered.crop.size,
+            updatedAt: this.#now(),
+        };
 
         await this.#store.run(async (db) => {
             await db
                 .insert(userAvatars)
-                .values({
-                    userId,
-                    avatarId,
-                    originalMimeType: rendered.originalMimeType,
-                    originalByteSize: bytes.length,
-                    originalWidth: rendered.originalWidth,
-                    originalHeight: rendered.originalHeight,
-                    originalData: originalBuffer,
-                    displayMimeType: rendered.displayMimeType,
-                    displayByteSize: rendered.displayBuffer.length,
-                    displaySize: AVATAR_DISPLAY_SIZE,
-                    displayData: rendered.displayBuffer,
-                    cropX: rendered.crop.x,
-                    cropY: rendered.crop.y,
-                    cropSize: rendered.crop.size,
-                    updatedAt,
-                })
+                .values({ userId, ...payload })
                 .onConflictDoUpdate({
                     target: userAvatars.userId,
-                    set: {
-                        avatarId,
-                        originalMimeType: rendered.originalMimeType,
-                        originalByteSize: bytes.length,
-                        originalWidth: rendered.originalWidth,
-                        originalHeight: rendered.originalHeight,
-                        originalData: originalBuffer,
-                        displayMimeType: rendered.displayMimeType,
-                        displayByteSize: rendered.displayBuffer.length,
-                        displaySize: AVATAR_DISPLAY_SIZE,
-                        displayData: rendered.displayBuffer,
-                        cropX: rendered.crop.x,
-                        cropY: rendered.crop.y,
-                        cropSize: rendered.crop.size,
-                        updatedAt,
-                    },
+                    set: payload,
                 });
         });
 
-        return toMetaDto({
-            avatarId,
-            originalMimeType: rendered.originalMimeType,
-            originalWidth: rendered.originalWidth,
-            originalHeight: rendered.originalHeight,
-            displaySize: AVATAR_DISPLAY_SIZE,
-            cropX: rendered.crop.x,
-            cropY: rendered.crop.y,
-            cropSize: rendered.crop.size,
-            updatedAt,
-        });
+        return toMetaDto(payload);
     }
 
     async recrop(
@@ -259,34 +222,29 @@ export class AvatarService {
         cropInput: AvatarCrop,
     ): Promise<AvatarMetaDto> {
         const existing = await this.#store.run(async (db) => {
-            const rows = await db
-                .select({
-                    originalData: userAvatars.originalData,
-                })
+            const [row] = await db
+                .select({ originalData: userAvatars.originalData })
                 .from(userAvatars)
                 .where(eq(userAvatars.userId, userId))
                 .limit(1)
                 .all();
-            return rows[0] ?? null;
+            return row ?? null;
         });
 
         if (!existing) {
             throw new AvatarNotFoundError("尚未上传头像，无法重新裁剪");
         }
 
-        const originalBytes = toUint8Array(existing.originalData);
         const rendered = await renderAvatarFromOriginal(
-            originalBytes,
+            toUint8Array(existing.originalData),
             cropInput,
         );
-        const avatarId = crypto.randomUUID();
-        const updatedAt = this.#now();
 
         const updated = await this.#store.run(async (db) => {
-            const rows = await db
+            const [row] = await db
                 .update(userAvatars)
                 .set({
-                    avatarId,
+                    avatarId: crypto.randomUUID(),
                     displayMimeType: rendered.displayMimeType,
                     displayByteSize: rendered.displayBuffer.length,
                     displaySize: AVATAR_DISPLAY_SIZE,
@@ -294,35 +252,21 @@ export class AvatarService {
                     cropX: rendered.crop.x,
                     cropY: rendered.crop.y,
                     cropSize: rendered.crop.size,
-                    updatedAt,
+                    updatedAt: this.#now(),
                 })
                 .where(eq(userAvatars.userId, userId))
-                .returning({
-                    avatarId: userAvatars.avatarId,
-                    originalMimeType: userAvatars.originalMimeType,
-                    originalWidth: userAvatars.originalWidth,
-                    originalHeight: userAvatars.originalHeight,
-                    displaySize: userAvatars.displaySize,
-                    cropX: userAvatars.cropX,
-                    cropY: userAvatars.cropY,
-                    cropSize: userAvatars.cropSize,
-                    updatedAt: userAvatars.updatedAt,
-                })
+                .returning(META_COLUMNS)
                 .all();
-            return rows[0] ?? null;
+            return row ?? null;
         });
 
-        if (!updated) {
-            throw new AvatarNotFoundError();
-        }
+        if (!updated) throw new AvatarNotFoundError();
         return toMetaDto(updated);
     }
 
     async remove(userId: string): Promise<void> {
         await this.#store.run(async (db) => {
-            await db
-                .delete(userAvatars)
-                .where(eq(userAvatars.userId, userId));
+            await db.delete(userAvatars).where(eq(userAvatars.userId, userId));
         });
     }
 
@@ -331,24 +275,25 @@ export class AvatarService {
         requester: { id: string; role: string },
     ): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string } | null> {
         return await this.#store.run(async (db) => {
-            const rows = await db
+            const [row] = await db
                 .select({
                     userId: userAvatars.userId,
-                    displayMimeType: userAvatars.displayMimeType,
-                    displayData: userAvatars.displayData,
+                    contentType: userAvatars.displayMimeType,
+                    data: userAvatars.displayData,
                 })
                 .from(userAvatars)
                 .where(eq(userAvatars.avatarId, avatarId))
                 .limit(1)
                 .all();
-            const row = rows[0];
-            if (!row) return null;
-            if (row.userId !== requester.id && requester.role !== "admin") {
+            if (
+                !row ||
+                (row.userId !== requester.id && requester.role !== "admin")
+            ) {
                 return null;
             }
             return {
-                bytes: toUint8Array(row.displayData),
-                contentType: row.displayMimeType,
+                bytes: toUint8Array(row.data),
+                contentType: row.contentType,
             };
         });
     }
@@ -358,23 +303,20 @@ export class AvatarService {
         requesterUserId: string,
     ): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string } | null> {
         return await this.#store.run(async (db) => {
-            const rows = await db
+            const [row] = await db
                 .select({
                     userId: userAvatars.userId,
-                    originalMimeType: userAvatars.originalMimeType,
-                    originalData: userAvatars.originalData,
+                    contentType: userAvatars.originalMimeType,
+                    data: userAvatars.originalData,
                 })
                 .from(userAvatars)
                 .where(eq(userAvatars.avatarId, avatarId))
                 .limit(1)
                 .all();
-            const row = rows[0];
-            if (!row || row.userId !== requesterUserId) {
-                return null;
-            }
+            if (!row || row.userId !== requesterUserId) return null;
             return {
-                bytes: toUint8Array(row.originalData),
-                contentType: row.originalMimeType,
+                bytes: toUint8Array(row.data),
+                contentType: row.contentType,
             };
         });
     }

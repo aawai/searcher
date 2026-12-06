@@ -38,13 +38,20 @@ const WIKILINK_PATTERN = /\[\[([^[\]\r\n]+?)\]\]/g;
 
 /** Normalizes a tag by stripping an optional leading `#`, trimming and lowercasing. */
 export function normalizeTag(raw: string): string {
-    const trimmed = raw.trim().replace(/^#+/, "").trim();
-    return trimmed.toLowerCase();
+    return raw.trim().replace(/^#+/, "").trim().toLowerCase();
 }
 
 /** Normalizes a document title / wikilink target for case-insensitive matching. */
 export function normalizeLinkTarget(title: string): string {
     return title.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+function parseWikiLink(inner: string): WikiLinkRef | null {
+    const pipeIndex = inner.indexOf("|");
+    const target = (pipeIndex >= 0 ? inner.slice(0, pipeIndex) : inner).trim();
+    if (target.length === 0) return null;
+    const aliasRaw = pipeIndex >= 0 ? inner.slice(pipeIndex + 1).trim() : "";
+    return { target, alias: aliasRaw.length > 0 ? aliasRaw : null };
 }
 
 function collectLinkText(node: MdastNode): string {
@@ -65,13 +72,7 @@ function walkTextNodes(node: MdastNode, visit: (text: string) => void): void {
 
     if (node.type === "link") {
         const text = collectLinkText(node).trim();
-        if (
-            !text ||
-            text === node.url?.trim() ||
-            isUrlLike(text)
-        ) {
-            return;
-        }
+        if (!text || text === node.url?.trim() || isUrlLike(text)) return;
     }
 
     if (node.type === "text" && typeof node.value === "string") {
@@ -79,10 +80,8 @@ function walkTextNodes(node: MdastNode, visit: (text: string) => void): void {
         return;
     }
 
-    if (Array.isArray(node.children)) {
-        for (const child of node.children) {
-            walkTextNodes(child, visit);
-        }
+    for (const child of node.children ?? []) {
+        walkTextNodes(child, visit);
     }
 }
 
@@ -98,9 +97,11 @@ function extractFromText(
     TAG_PATTERN.lastIndex = 0;
     for (const match of withoutUrls.matchAll(TAG_PATTERN)) {
         const candidate = match[1];
-        if (!candidate) continue;
-        if (PURE_NUMERIC_PATTERN.test(candidate)) continue;
-        if (candidate.includes("//")) continue;
+        if (
+            !candidate ||
+            PURE_NUMERIC_PATTERN.test(candidate) ||
+            candidate.includes("//")
+        ) continue;
         const normalized = normalizeTag(candidate);
         if (!normalized || seenTags.has(normalized)) continue;
         seenTags.add(normalized);
@@ -109,18 +110,12 @@ function extractFromText(
 
     WIKILINK_PATTERN.lastIndex = 0;
     for (const match of withoutUrls.matchAll(WIKILINK_PATTERN)) {
-        const inner = match[1];
-        if (!inner) continue;
-        const pipeIndex = inner.indexOf("|");
-        const target = (pipeIndex >= 0 ? inner.slice(0, pipeIndex) : inner)
-            .trim();
-        if (target.length === 0) continue;
-        const aliasRaw = pipeIndex >= 0 ? inner.slice(pipeIndex + 1).trim() : "";
-        const alias = aliasRaw.length > 0 ? aliasRaw : null;
-        const key = normalizeLinkTarget(target);
+        const parsed = match[1] ? parseWikiLink(match[1]) : null;
+        if (!parsed) continue;
+        const key = normalizeLinkTarget(parsed.target);
         if (!key || seenLinks.has(key)) continue;
         seenLinks.add(key);
-        links.push({ target, alias });
+        links.push(parsed);
     }
 }
 
@@ -130,9 +125,7 @@ function extractFromText(
  * and pure numeric hashtags such as `#123`.
  */
 export function extractDocumentMetadata(body: string): DocumentLinksAndTags {
-    if (!body || typeof body !== "string") {
-        return { tags: [], links: [] };
-    }
+    if (!body || typeof body !== "string") return { tags: [], links: [] };
 
     const tree = processor.parse(body) as MdastNode;
     const tags: string[] = [];
@@ -157,11 +150,7 @@ export function extractWikiLinks(body: string): WikiLinkRef[] {
     return extractDocumentMetadata(body).links;
 }
 
-const CONTEXT_BLOCK_TYPES = new Set([
-    "paragraph",
-    "heading",
-    "tableCell",
-]);
+const CONTEXT_BLOCK_TYPES = new Set(["paragraph", "heading", "tableCell"]);
 
 function extractContextBlocks(node: MdastNode, blocks: string[]): void {
     if (!node || SKIPPED_NODE_TYPES.has(node.type)) return;
@@ -172,10 +161,8 @@ function extractContextBlocks(node: MdastNode, blocks: string[]): void {
         if (combined.length > 0) blocks.push(combined);
         return;
     }
-    if (Array.isArray(node.children)) {
-        for (const child of node.children) {
-            extractContextBlocks(child, blocks);
-        }
+    for (const child of node.children ?? []) {
+        extractContextBlocks(child, blocks);
     }
 }
 
@@ -189,37 +176,33 @@ export function extractBacklinkSnippet(
     maxLength = 140,
 ): string {
     const normalizedTarget = normalizeLinkTarget(targetTitle);
-    if (!body || !normalizedTarget) {
-        return documentSnippet(body, maxLength);
-    }
+    if (!body || !normalizedTarget) return documentSnippet(body, maxLength);
 
-    const tree = processor.parse(body) as MdastNode;
     const blocks: string[] = [];
-    extractContextBlocks(tree, blocks);
+    extractContextBlocks(processor.parse(body) as MdastNode, blocks);
 
     for (const block of blocks) {
         WIKILINK_PATTERN.lastIndex = 0;
         for (const match of block.matchAll(WIKILINK_PATTERN)) {
-            const inner = match[1] ?? "";
-            const pipeIndex = inner.indexOf("|");
-            const candidate = (
-                pipeIndex >= 0 ? inner.slice(0, pipeIndex) : inner
-            ).trim();
-            if (normalizeLinkTarget(candidate) !== normalizedTarget) continue;
+            const parsed = match[1] ? parseWikiLink(match[1]) : null;
+            if (
+                !parsed ||
+                normalizeLinkTarget(parsed.target) !== normalizedTarget
+            ) continue;
 
-            if (block.length <= maxLength) {
-                return block;
-            }
+            if (block.length <= maxLength) return block;
             const matchIndex = match.index ?? 0;
-            const half = Math.floor(maxLength / 2);
             const start = Math.max(
                 0,
-                Math.min(matchIndex - half, block.length - maxLength),
+                Math.min(
+                    matchIndex - Math.floor(maxLength / 2),
+                    block.length - maxLength,
+                ),
             );
             const end = Math.min(block.length, start + maxLength);
-            const prefix = start > 0 ? "…" : "";
-            const suffix = end < block.length ? "…" : "";
-            return `${prefix}${block.slice(start, end).trim()}${suffix}`;
+            return `${start > 0 ? "…" : ""}${block.slice(start, end).trim()}${
+                end < block.length ? "…" : ""
+            }`;
         }
     }
 

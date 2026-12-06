@@ -1,11 +1,11 @@
 import { STATUS_CODE } from "@std/http";
-import { json, validator } from "@internal/validator/hono.ts";
+import { jsonFields, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { PreferencesService, PreferencesValidationError } from "./service.ts";
 import { WallpaperService } from "../wallpaper/service.ts";
-import { parseCookie } from "../auth/middleware.ts";
+import { resolveOptionalSessionUser } from "../auth/middleware.ts";
 import {
     ACCENT_PREFERENCES,
     CANONICAL_REASONING_EFFORTS,
@@ -28,149 +28,75 @@ import {
     parseWallpaperSource,
     type WallpaperComposition,
 } from "../../shared/wallpaper.ts";
-const Engine = v.optional(
-    v.picklist(["google", "bing", "baidu", "duckduckgo"]),
+
+const FocalCoord = v.pipe(
+    v.number("壁纸焦点位置必须为数值"),
+    v.finite("壁纸焦点位置必须为有限数值"),
+    v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
+    v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
 );
-const Theme = v.optional(v.picklist(THEME_IDS));
-const Accent = v.optional(v.picklist(ACCENT_PREFERENCES));
-const Shape = v.optional(v.picklist(["rounded", "pill"]));
-const GlassIntensity = v.optional(v.picklist(GLASS_INTENSITIES));
-const TabIcon = v.optional(v.picklist(TAB_ICONS));
-const Target = v.optional(v.picklist(["same", "new"]));
-const HistoryEnabled = v.optional(v.boolean("搜索历史开关必须为布尔值"));
-const ShowHomeApps = v.optional(v.boolean("首页显示应用必须为布尔值"));
-const ShowHomeAppPlate = v.optional(v.boolean("首页应用底板必须为布尔值"));
-const ShowHomeDate = v.optional(v.boolean("首页显示日期必须为布尔值"));
-const ShowHomeTime = v.optional(v.boolean("首页显示时间必须为布尔值"));
-const ShowHomeContinue = v.optional(v.boolean("首页显示继续必须为布尔值"));
-const HomeMastheadCollapsed = v.optional(
-    v.boolean("刊头默认收起必须为布尔值"),
+const FocalPoint = v.object({ focalX: FocalCoord, focalY: FocalCoord });
+const DockSystemList = v.optional(
+    v.array(v.picklist(DOCK_SYSTEM_IDS, "系统入口无效")),
 );
-const ShowAppLabels = v.optional(v.boolean("显示应用名称必须为布尔值"));
-const DockSchema = v.optional(
-    v.nullable(
-        v.object({
-            systemOrder: v.optional(
-                v.array(
-                    v.picklist(DOCK_SYSTEM_IDS, "系统入口无效"),
-                ),
-            ),
-            hiddenSystemIds: v.optional(
-                v.array(
-                    v.picklist(DOCK_SYSTEM_IDS, "系统入口无效"),
-                ),
-            ),
-            appIds: v.optional(v.array(v.string())),
-        }),
-    ),
-);
+
 const BackgroundImage = v.optional(v.nullable(v.pipe(
     v.string(),
     v.maxLength(2048),
-    v.check((value) => {
-        return parseWallpaperSource(value) !== null;
-    }, "壁纸必须是 HTTPS 地址或本人上传的壁纸"),
+    v.check(
+        (value) => parseWallpaperSource(value) !== null,
+        "壁纸必须是 HTTPS 地址或本人上传的壁纸",
+    ),
 )));
-const DarkWallpaperMode = v.optional(
-    v.picklist(DARK_WALLPAPER_MODES, "深色壁纸模式无效"),
-);
-const BotanicalScene = v.optional(
-    v.nullable(v.picklist(BOTANICAL_SPECIES, "内置插画种类无效")),
-);
-const WallpaperCompositions = v.optional(
-    v.nullable(
-        v.record(
-            v.pipe(
-                v.string(),
-                v.maxLength(2048),
-                v.check(
-                    (val) => parseWallpaperSource(val) !== null,
-                    "壁纸地址格式无效",
-                ),
-            ),
-            v.object({
-                focalX: v.pipe(
-                    v.number("壁纸焦点位置必须为数值"),
-                    v.finite("壁纸焦点位置必须为有限数值"),
-                    v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
-                    v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
-                ),
-                focalY: v.pipe(
-                    v.number("壁纸焦点位置必须为数值"),
-                    v.finite("壁纸焦点位置必须为有限数值"),
-                    v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
-                    v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
-                ),
-            }),
+
+const WallpaperCompositions = v.optional(v.nullable(v.record(
+    v.pipe(
+        v.string(),
+        v.maxLength(2048),
+        v.check(
+            (val) => parseWallpaperSource(val) !== null,
+            "壁纸地址格式无效",
         ),
     ),
-);
-const WallpaperPresentations = v.optional(
-    v.nullable(
-        v.record(
-            v.pipe(
-                v.string(),
-                v.maxLength(2048),
-                v.check(
-                    (val) =>
-                        val.startsWith("data:") ||
-                        parseWallpaperSource(val) !== null,
-                    "壁纸地址格式无效",
-                ),
-            ),
-            v.object({
-                composition: v.optional(
-                    v.object({
-                        focalX: v.pipe(
-                            v.number("壁纸焦点位置必须为数值"),
-                            v.finite("壁纸焦点位置必须为有限数值"),
-                            v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
-                            v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
-                        ),
-                        focalY: v.pipe(
-                            v.number("壁纸焦点位置必须为数值"),
-                            v.finite("壁纸焦点位置必须为有限数值"),
-                            v.minValue(0, "壁纸焦点位置需在 0 到 1 之间"),
-                            v.maxValue(1, "壁纸焦点位置需在 0 到 1 之间"),
-                        ),
-                    }),
-                ),
-            }),
+    FocalPoint,
+)));
+
+const WallpaperPresentations = v.optional(v.nullable(v.record(
+    v.pipe(
+        v.string(),
+        v.maxLength(2048),
+        v.check(
+            (val) =>
+                val.startsWith("data:") || parseWallpaperSource(val) !== null,
+            "壁纸地址格式无效",
         ),
     ),
-);
+    v.object({ composition: v.optional(FocalPoint) }),
+)));
+
+const optNullable = <T extends v.GenericSchema>(schema: T) =>
+    v.optional(v.nullable(schema));
+
 const GenerationConfig = v.object({
-    temperature: v.optional(
-        v.nullable(
-            v.pipe(
-                v.number("温度参数必须为数值"),
-                v.finite("温度参数必须为有限数值"),
-                v.minValue(0, "温度参数需在 0 到 2 之间"),
-                v.maxValue(2, "温度参数需在 0 到 2 之间"),
-            ),
-        ),
-    ),
-    topP: v.optional(
-        v.nullable(
-            v.pipe(
-                v.number("采样阈值（Top-P）必须为数值"),
-                v.finite("采样阈值（Top-P）必须为有限数值"),
-                v.minValue(0, "采样阈值（Top-P）需在 0 到 1 之间"),
-                v.maxValue(1, "采样阈值（Top-P）需在 0 到 1 之间"),
-            ),
-        ),
-    ),
-    maxTokens: v.optional(
-        v.nullable(
-            v.pipe(
-                v.number("最大输出长度必须为整数"),
-                v.integer("最大输出长度必须为整数"),
-                v.minValue(1, "最大输出长度需为正整数"),
-            ),
-        ),
-    ),
-    reasoningEffort: v.optional(
-        v.nullable(v.picklist(CANONICAL_REASONING_EFFORTS, "推理强度无效")),
+    temperature: optNullable(v.pipe(
+        v.number("温度参数必须为数值"),
+        v.finite("温度参数必须为有限数值"),
+        v.minValue(0, "温度参数需在 0 到 2 之间"),
+        v.maxValue(2, "温度参数需在 0 到 2 之间"),
+    )),
+    topP: optNullable(v.pipe(
+        v.number("采样阈值（Top-P）必须为数值"),
+        v.finite("采样阈值（Top-P）必须为有限数值"),
+        v.minValue(0, "采样阈值（Top-P）需在 0 到 1 之间"),
+        v.maxValue(1, "采样阈值（Top-P）需在 0 到 1 之间"),
+    )),
+    maxTokens: optNullable(v.pipe(
+        v.number("最大输出长度必须为整数"),
+        v.integer("最大输出长度必须为整数"),
+        v.minValue(1, "最大输出长度需为正整数"),
+    )),
+    reasoningEffort: optNullable(
+        v.picklist(CANONICAL_REASONING_EFFORTS, "推理强度无效"),
     ),
 });
 
@@ -196,70 +122,76 @@ const CustomIconStyleSchema = v.object({
 });
 
 const IconGenerationDefaultsSchema = v.object({
-    defaultStyle: v.optional(
-        v.nullable(
-            v.pipe(
-                v.string("默认风格必须为字符串"),
-                v.trim(),
-                v.maxLength(64, "默认风格 ID 过长"),
-            ),
+    defaultStyle: optNullable(v.pipe(
+        v.string("默认风格必须为字符串"),
+        v.trim(),
+        v.maxLength(64, "默认风格 ID 过长"),
+    )),
+    defaultCount: optNullable(v.pipe(
+        v.number("默认生成数量必须为数值"),
+        v.integer("默认生成数量必须为整数"),
+        v.minValue(1, "默认生成数量至少为 1"),
+        v.maxValue(3, "默认生成数量最多为 3"),
+    )),
+    defaultProtocol: optNullable(
+        v.picklist(["openai", "gemini"], "图片协议无效"),
+    ),
+    referenceTemplate: optNullable(v.pipe(
+        v.string("有参考图模板必须为字符串"),
+        v.maxLength(ICON_PROMPT_MAX_LENGTH, "有参考图模板过长"),
+    )),
+    textTemplate: optNullable(v.pipe(
+        v.string("无参考图模板必须为字符串"),
+        v.maxLength(ICON_PROMPT_MAX_LENGTH, "无参考图模板过长"),
+    )),
+    customStyles: optNullable(v.pipe(
+        v.array(CustomIconStyleSchema),
+        v.maxLength(
+            ICON_CUSTOM_STYLES_MAX_COUNT,
+            `自定义风格最多 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个`,
         ),
-    ),
-    defaultCount: v.optional(
-        v.nullable(
-            v.pipe(
-                v.number("默认生成数量必须为数值"),
-                v.integer("默认生成数量必须为整数"),
-                v.minValue(1, "默认生成数量至少为 1"),
-                v.maxValue(3, "默认生成数量最多为 3"),
-            ),
-        ),
-    ),
-    defaultProtocol: v.optional(
-        v.nullable(v.picklist(["openai", "gemini"], "图片协议无效")),
-    ),
-    referenceTemplate: v.optional(
-        v.nullable(
-            v.pipe(
-                v.string("有参考图模板必须为字符串"),
-                v.maxLength(ICON_PROMPT_MAX_LENGTH, "有参考图模板过长"),
-            ),
-        ),
-    ),
-    textTemplate: v.optional(
-        v.nullable(
-            v.pipe(
-                v.string("无参考图模板必须为字符串"),
-                v.maxLength(ICON_PROMPT_MAX_LENGTH, "无参考图模板过长"),
-            ),
-        ),
-    ),
-    customStyles: v.optional(
-        v.nullable(
-            v.pipe(
-                v.array(CustomIconStyleSchema),
-                v.maxLength(
-                    ICON_CUSTOM_STYLES_MAX_COUNT,
-                    `自定义风格最多 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个`,
-                ),
-            ),
-        ),
-    ),
+    )),
 });
 
-const AiGenerationDefaults = v.optional(
-    v.nullable(
-        v.object({
-            default: v.optional(v.nullable(GenerationConfig)),
-            models: v.optional(
-                v.nullable(v.record(v.string(), v.nullable(GenerationConfig))),
-            ),
-            iconGeneration: v.optional(
-                v.nullable(IconGenerationDefaultsSchema),
-            ),
-        }),
+const PatchPreferencesFields = {
+    defaultEngine: v.optional(
+        v.picklist(["google", "bing", "baidu", "duckduckgo"]),
     ),
-);
+    theme: v.optional(v.picklist(THEME_IDS)),
+    accent: v.optional(v.picklist(ACCENT_PREFERENCES)),
+    searchShape: v.optional(v.picklist(["rounded", "pill"])),
+    glassIntensity: v.optional(v.picklist(GLASS_INTENSITIES)),
+    tabIcon: v.optional(v.picklist(TAB_ICONS)),
+    searchTarget: v.optional(v.picklist(["same", "new"])),
+    searchHistoryEnabled: v.optional(v.boolean("搜索历史开关必须为布尔值")),
+    showAppLabels: v.optional(v.boolean("显示应用名称必须为布尔值")),
+    showHomeApps: v.optional(v.boolean("首页显示应用必须为布尔值")),
+    showHomeAppPlate: v.optional(v.boolean("首页应用底板必须为布尔值")),
+    showHomeDate: v.optional(v.boolean("首页显示日期必须为布尔值")),
+    showHomeTime: v.optional(v.boolean("首页显示时间必须为布尔值")),
+    showHomeContinue: v.optional(v.boolean("首页显示继续必须为布尔值")),
+    homeMastheadCollapsed: v.optional(v.boolean("刊头默认收起必须为布尔值")),
+    backgroundImage: BackgroundImage,
+    darkWallpaperMode: v.optional(
+        v.picklist(DARK_WALLPAPER_MODES, "深色壁纸模式无效"),
+    ),
+    darkBackgroundImage: BackgroundImage,
+    botanicalScene: optNullable(
+        v.picklist(BOTANICAL_SPECIES, "内置插画种类无效"),
+    ),
+    wallpaperPresentations: WallpaperPresentations,
+    aiGenerationDefaults: optNullable(v.object({
+        default: optNullable(GenerationConfig),
+        models: optNullable(v.record(v.string(), v.nullable(GenerationConfig))),
+        iconGeneration: optNullable(IconGenerationDefaultsSchema),
+    })),
+    wallpaperCompositions: WallpaperCompositions,
+    dock: optNullable(v.object({
+        systemOrder: DockSystemList,
+        hiddenSystemIds: DockSystemList,
+        appIds: v.optional(v.array(v.string())),
+    })),
+};
 
 export function registerPreferencesRoutes(
     routes: Routes<AppEnv>,
@@ -267,57 +199,62 @@ export function registerPreferencesRoutes(
 ): void {
     const service = new PreferencesService(deps.store, deps.settings);
     const wallpaper = deps.wallpaper ?? new WallpaperService();
+
     routes.public.get("/api/preferences", async (c) => {
-        const cookieHeader = c.req.header("cookie");
-        const cookieName = deps.auth.getSessionCookieName(
-            c.req.header("origin"),
-            c.req.header("host"),
+        const user = await resolveOptionalSessionUser(c, deps.auth);
+        return c.success(
+            user ? await service.get(user.id) : await service.getDefaults(),
         );
-        const token = parseCookie(cookieHeader, cookieName);
-        let user = null;
-        if (token) {
-            user = await deps.auth.authenticateSessionToken(token, {
-                updateActivity: false,
-            });
-        }
-        if (user) {
-            return c.success(await service.get(user.id));
-        }
-        return c.success(await service.getDefaults());
     });
+
     routes.patch(
         "/api/preferences",
-        validator({
-            defaultEngine: json(Engine),
-            theme: json(Theme),
-            accent: json(Accent),
-            searchShape: json(Shape),
-            glassIntensity: json(GlassIntensity),
-            tabIcon: json(TabIcon),
-            searchTarget: json(Target),
-            searchHistoryEnabled: json(HistoryEnabled),
-            showAppLabels: json(ShowAppLabels),
-            showHomeApps: json(ShowHomeApps),
-            showHomeAppPlate: json(ShowHomeAppPlate),
-            showHomeDate: json(ShowHomeDate),
-            showHomeTime: json(ShowHomeTime),
-            showHomeContinue: json(ShowHomeContinue),
-            homeMastheadCollapsed: json(HomeMastheadCollapsed),
-            backgroundImage: json(BackgroundImage),
-            darkWallpaperMode: json(DarkWallpaperMode),
-            darkBackgroundImage: json(BackgroundImage),
-            botanicalScene: json(BotanicalScene),
-            wallpaperPresentations: json(WallpaperPresentations),
-            aiGenerationDefaults: json(AiGenerationDefaults),
-            wallpaperCompositions: json(WallpaperCompositions),
-            dock: json(DockSchema),
-        }),
+        validator(jsonFields(PatchPreferencesFields)),
         async (c, data) => {
-            if (
-                Object.values(data).every((value) => value === undefined)
-            ) return c.fail(STATUS_CODE.BadRequest, "至少修改一项偏好");
+            if (Object.values(data).every((value) => value === undefined)) {
+                return c.fail(STATUS_CODE.BadRequest, "至少修改一项偏好");
+            }
             const user = c.get("user");
             return await wallpaper.withLock(async () => {
+                const uploadedFocalsToSync: Array<{
+                    id: string;
+                    focalX: number;
+                    focalY: number;
+                }> = [];
+
+                const verifySource = async (
+                    raw: string,
+                    invalidMessage: string,
+                ): Promise<
+                    | { ok: true; canonical: string; uploadedId?: string }
+                    | { ok: false; status: 400 | 404; message: string }
+                > => {
+                    const source = parseWallpaperSource(raw);
+                    if (!source) {
+                        return {
+                            ok: false,
+                            status: STATUS_CODE.BadRequest,
+                            message: invalidMessage,
+                        };
+                    }
+                    if (source.type === "uploaded") {
+                        const id = source.value.slice("/api/wallpaper/".length);
+                        if (!await wallpaper.getWallpaper(id, user.id)) {
+                            return {
+                                ok: false,
+                                status: STATUS_CODE.NotFound,
+                                message: "壁纸不存在",
+                            };
+                        }
+                        return {
+                            ok: true,
+                            canonical: source.value,
+                            uploadedId: id,
+                        };
+                    }
+                    return { ok: true, canonical: source.value };
+                };
+
                 for (
                     const field of [
                         "backgroundImage",
@@ -326,38 +263,18 @@ export function registerPreferencesRoutes(
                 ) {
                     const value = data[field];
                     if (value === undefined || value === null) continue;
-                    const source = parseWallpaperSource(value);
-                    if (!source) {
-                        return c.fail(
-                            STATUS_CODE.BadRequest,
-                            "壁纸地址格式非法",
-                        );
+                    const checked = await verifySource(
+                        value,
+                        "壁纸地址格式非法",
+                    );
+                    if (!checked.ok) {
+                        return c.fail(checked.status, checked.message);
                     }
-                    if (source.type === "uploaded") {
-                        const id = source.value.slice("/api/wallpaper/".length);
-                        if (!await wallpaper.getWallpaper(id, user.id)) {
-                            return c.fail(
-                                STATUS_CODE.NotFound,
-                                "壁纸不存在",
-                            );
-                        }
-                    }
-                    data[field] = source.value;
+                    data[field] = checked.canonical;
                 }
 
-                const uploadedFocalsToSync: Array<{
-                    id: string;
-                    focalX: number;
-                    focalY: number;
-                }> = [];
-                if (
-                    data.wallpaperPresentations !== undefined &&
-                    data.wallpaperPresentations !== null
-                ) {
-                    const canonicalPresentations: Record<
-                        string,
-                        WallpaperPresentation
-                    > = {};
+                if (data.wallpaperPresentations) {
+                    const canonical: Record<string, WallpaperPresentation> = {};
                     for (
                         const [key, pres] of Object.entries(
                             data.wallpaperPresentations,
@@ -365,89 +282,61 @@ export function registerPreferencesRoutes(
                     ) {
                         if (key.startsWith("data:")) {
                             if (pres) {
-                                canonicalPresentations[key] =
-                                    normalizeWallpaperPresentation(pres);
+                                canonical[key] = normalizeWallpaperPresentation(
+                                    pres,
+                                );
                             }
                             continue;
                         }
-                        const source = parseWallpaperSource(key);
-                        if (!source) {
-                            return c.fail(
-                                STATUS_CODE.BadRequest,
-                                "壁纸地址格式无效",
-                            );
+                        const checked = await verifySource(
+                            key,
+                            "壁纸地址格式无效",
+                        );
+                        if (!checked.ok) {
+                            return c.fail(checked.status, checked.message);
                         }
-                        if (source.type === "uploaded") {
-                            const id = source.value.slice(
-                                "/api/wallpaper/".length,
-                            );
-                            if (!await wallpaper.getWallpaper(id, user.id)) {
-                                return c.fail(
-                                    STATUS_CODE.NotFound,
-                                    "壁纸不存在",
-                                );
-                            }
-                            if (pres?.composition) {
-                                uploadedFocalsToSync.push({
-                                    id,
-                                    focalX: pres.composition.focalX,
-                                    focalY: pres.composition.focalY,
-                                });
-                            }
+                        if (checked.uploadedId && pres?.composition) {
+                            uploadedFocalsToSync.push({
+                                id: checked.uploadedId,
+                                ...pres.composition,
+                            });
                         }
                         if (pres) {
-                            canonicalPresentations[source.value] =
+                            canonical[checked.canonical] =
                                 normalizeWallpaperPresentation(pres);
                         }
                     }
-                    data.wallpaperPresentations = canonicalPresentations;
+                    data.wallpaperPresentations = canonical;
                 }
-                if (
-                    data.wallpaperCompositions !== undefined &&
-                    data.wallpaperCompositions !== null
-                ) {
-                    const canonicalCompositions: Record<
-                        string,
-                        WallpaperComposition
-                    > = {};
+
+                if (data.wallpaperCompositions) {
+                    const canonical: Record<string, WallpaperComposition> = {};
                     for (
                         const [key, comp] of Object.entries(
                             data.wallpaperCompositions,
                         )
                     ) {
-                        const source = parseWallpaperSource(key);
-                        if (!source) {
-                            return c.fail(
-                                STATUS_CODE.BadRequest,
-                                "壁纸地址格式无效",
-                            );
+                        const checked = await verifySource(
+                            key,
+                            "壁纸地址格式无效",
+                        );
+                        if (!checked.ok) {
+                            return c.fail(checked.status, checked.message);
                         }
-                        if (source.type === "uploaded") {
-                            const id = source.value.slice(
-                                "/api/wallpaper/".length,
-                            );
-                            if (!await wallpaper.getWallpaper(id, user.id)) {
-                                return c.fail(
-                                    STATUS_CODE.NotFound,
-                                    "壁纸不存在",
-                                );
-                            }
-                            if (comp) {
-                                uploadedFocalsToSync.push({
-                                    id,
-                                    focalX: comp.focalX,
-                                    focalY: comp.focalY,
-                                });
-                            }
+                        if (checked.uploadedId && comp) {
+                            uploadedFocalsToSync.push({
+                                id: checked.uploadedId,
+                                ...comp,
+                            });
                         }
                         if (comp) {
-                            canonicalCompositions[source.value] = {
+                            canonical[checked.canonical] = {
                                 focalX: comp.focalX,
                                 focalY: comp.focalY,
                             };
                         }
                     }
-                    data.wallpaperCompositions = canonicalCompositions;
+                    data.wallpaperCompositions = canonical;
                 }
 
                 // Pass 2: Atomic DB update and manifest synchronization
@@ -461,7 +350,6 @@ export function registerPreferencesRoutes(
                     throw error;
                 }
                 const syncedIds = new Set<string>();
-                // Process in reverse to use the latest focal coordinates if duplicated
                 for (let i = uploadedFocalsToSync.length - 1; i >= 0; i--) {
                     const item = uploadedFocalsToSync[i];
                     if (syncedIds.has(item.id)) continue;
@@ -469,10 +357,7 @@ export function registerPreferencesRoutes(
                     await wallpaper.updateWallpaperComposition(
                         item.id,
                         user.id,
-                        {
-                            focalX: item.focalX,
-                            focalY: item.focalY,
-                        },
+                        { focalX: item.focalX, focalY: item.focalY },
                     );
                 }
                 return c.success(updated);

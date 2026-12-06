@@ -54,14 +54,10 @@ function extractNodeText(node: MdastNode): string {
         return node.alt ?? "";
     }
     if (Array.isArray(node.children)) {
-        const isBlockContainer = Boolean(BLOCK_CONTAINERS[node.type]);
         const childTexts = node.children
             .map(extractNodeText)
             .filter((t) => t.length > 0);
-        if (isBlockContainer) {
-            return childTexts.join("\n");
-        }
-        return childTexts.join("");
+        return childTexts.join(BLOCK_CONTAINERS[node.type] ? "\n" : "");
     }
     return "";
 }
@@ -71,13 +67,9 @@ function extractNodeText(node: MdastNode): string {
  * Strips HTML tags and markdown formatting syntax while preserving readable structure.
  */
 export function documentPlainText(body: string): string {
-    if (!body || typeof body !== "string") {
-        return "";
-    }
+    if (!body || typeof body !== "string") return "";
 
-    const tree = processor.parse(body) as MdastNode;
-    const raw = extractNodeText(tree);
-    return raw
+    return extractNodeText(processor.parse(body) as MdastNode)
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line.length > 0)
@@ -89,12 +81,10 @@ export function documentPlainText(body: string): string {
  * Guarantees no HTML tags, normalized single-space separation, and maximum length boundary.
  */
 export function documentSnippet(body: string, maxLength = 160): string {
-    const plain = documentPlainText(body);
-    const singleLine = plain.replace(/\s+/g, " ").trim();
-    if (singleLine.length <= maxLength) {
-        return singleLine;
-    }
-    return singleLine.slice(0, maxLength).trim();
+    const singleLine = documentPlainText(body).replace(/\s+/g, " ").trim();
+    return singleLine.length <= maxLength
+        ? singleLine
+        : singleLine.slice(0, maxLength).trim();
 }
 
 export function documentDisplayTitle(
@@ -119,6 +109,12 @@ export function documentDisplayTitle(
     return firstReadable(processor.parse(body) as MdastNode) || "无标题笔记";
 }
 
+function addAssetUrl(url: string | undefined, refs: Set<string>): void {
+    if (!url?.startsWith("asset://")) return;
+    const id = url.slice("asset://".length).trim();
+    if (id.length > 0) refs.add(id);
+}
+
 function walkAstForAssets(
     node: MdastNode,
     definitions: Map<string, string>,
@@ -127,27 +123,16 @@ function walkAstForAssets(
 ): void {
     if (!node) return;
 
-    if (node.type === "definition") {
-        if (node.identifier && node.url) {
-            definitions.set(node.identifier.toLowerCase().trim(), node.url);
-        }
+    if (node.type === "definition" && node.identifier && node.url) {
+        definitions.set(node.identifier.toLowerCase().trim(), node.url);
     } else if (node.type === "image") {
-        if (node.url && node.url.startsWith("asset://")) {
-            const id = node.url.slice("asset://".length).trim();
-            if (id.length > 0) {
-                refs.add(id);
-            }
-        }
-    } else if (node.type === "imageReference") {
-        if (node.identifier) {
-            imageRefs.push(node.identifier.toLowerCase().trim());
-        }
+        addAssetUrl(node.url, refs);
+    } else if (node.type === "imageReference" && node.identifier) {
+        imageRefs.push(node.identifier.toLowerCase().trim());
     }
 
-    if (Array.isArray(node.children)) {
-        for (const child of node.children) {
-            walkAstForAssets(child, definitions, imageRefs, refs);
-        }
+    for (const child of node.children ?? []) {
+        walkAstForAssets(child, definitions, imageRefs, refs);
     }
 }
 
@@ -159,24 +144,19 @@ function walkAstForAssets(
  */
 export function documentAssetReferences(body: string): Set<string> {
     const refs = new Set<string>();
-    if (!body || typeof body !== "string") {
-        return refs;
-    }
+    if (!body || typeof body !== "string") return refs;
 
-    const tree = processor.parse(body) as MdastNode;
     const definitions = new Map<string, string>();
     const imageRefs: string[] = [];
-
-    walkAstForAssets(tree, definitions, imageRefs, refs);
+    walkAstForAssets(
+        processor.parse(body) as MdastNode,
+        definitions,
+        imageRefs,
+        refs,
+    );
 
     for (const refId of imageRefs) {
-        const url = definitions.get(refId);
-        if (url && url.startsWith("asset://")) {
-            const id = url.slice("asset://".length).trim();
-            if (id.length > 0) {
-                refs.add(id);
-            }
-        }
+        addAssetUrl(definitions.get(refId), refs);
     }
 
     return refs;

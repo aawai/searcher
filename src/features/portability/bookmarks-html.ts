@@ -42,20 +42,12 @@ export function decodeHtmlEntities(input: string): string {
     return input.replace(
         /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g,
         (match, entity: string) => {
-            if (entity.startsWith("#x") || entity.startsWith("#X")) {
-                const code = Number.parseInt(entity.slice(2), 16);
-                if (
-                    Number.isFinite(code) &&
-                    code >= 0 &&
-                    code <= 0x10ffff &&
-                    !(code >= 0xd800 && code <= 0xdfff)
-                ) {
-                    return String.fromCodePoint(code);
-                }
-                return match;
-            }
             if (entity.startsWith("#")) {
-                const code = Number.parseInt(entity.slice(1), 10);
+                const isHex = entity[1] === "x" || entity[1] === "X";
+                const code = Number.parseInt(
+                    entity.slice(isHex ? 2 : 1),
+                    isHex ? 16 : 10,
+                );
                 if (
                     Number.isFinite(code) &&
                     code >= 0 &&
@@ -66,8 +58,7 @@ export function decodeHtmlEntities(input: string): string {
                 }
                 return match;
             }
-            const lower = entity.toLowerCase();
-            return NAMED_ENTITIES[lower] ?? match;
+            return NAMED_ENTITIES[entity.toLowerCase()] ?? match;
         },
     );
 }
@@ -310,35 +301,27 @@ export function exportBookmarksHtml(
         }
     }
 
+    const formatAddDate = (createdAt?: number) =>
+        createdAt ? ` ADD_DATE="${Math.floor(createdAt / 1000)}"` : "";
+    const formatLink = (indent: string, app: ExportBookmarkApp) =>
+        `${indent}<DT><A HREF="${escapeHtml(app.url)}"${
+            formatAddDate(app.createdAt)
+        }>${escapeHtml(app.name)}</A>`;
+
     for (const group of groups) {
         const groupApps = byGroup.get(group.id) ?? [];
-        const addDate = group.createdAt
-            ? ` ADD_DATE="${Math.floor(group.createdAt / 1000)}"`
-            : "";
-        lines.push(`    <DT><H3${addDate}>${escapeHtml(group.name)}</H3>`);
-        lines.push("    <DL><p>");
-        for (const app of groupApps) {
-            const appDate = app.createdAt
-                ? ` ADD_DATE="${Math.floor(app.createdAt / 1000)}"`
-                : "";
-            lines.push(
-                `        <DT><A HREF="${escapeHtml(app.url)}"${appDate}>${
-                    escapeHtml(app.name)
-                }</A>`,
-            );
-        }
-        lines.push("    </DL><p>");
+        lines.push(
+            `    <DT><H3${formatAddDate(group.createdAt)}>${
+                escapeHtml(group.name)
+            }</H3>`,
+            "    <DL><p>",
+            ...groupApps.map((app) => formatLink("        ", app)),
+            "    </DL><p>",
+        );
     }
 
     for (const app of ungrouped) {
-        const appDate = app.createdAt
-            ? ` ADD_DATE="${Math.floor(app.createdAt / 1000)}"`
-            : "";
-        lines.push(
-            `    <DT><A HREF="${escapeHtml(app.url)}"${appDate}>${
-                escapeHtml(app.name)
-            }</A>`,
-        );
+        lines.push(formatLink("    ", app));
     }
 
     lines.push("</DL><p>");

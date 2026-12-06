@@ -6,7 +6,8 @@ import { DatabaseStore } from "../../db/database.ts";
 import { migrateDatabase } from "../../db/migrate.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { auditLogs, documents, users, webapps } from "../../db/schema.ts";
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, isNull, type SQL } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as v from "@valibot/valibot";
 import { encryptApiKey } from "../ai/crypto.ts";
 import type {
@@ -136,48 +137,59 @@ export class SystemService {
         }
     }
 
+    #assetDirs(): Array<readonly ["wallpapers" | "icons", string]> {
+        const dirs: Array<readonly ["wallpapers" | "icons", string]> = [];
+        if (this.#wallpaperService?.storageDir) {
+            dirs.push(["wallpapers", this.#wallpaperService.storageDir]);
+        }
+        if (this.#iconService?.storageDir) {
+            dirs.push(["icons", this.#iconService.storageDir]);
+        }
+        return dirs;
+    }
+
+    #withAssetLock<T>(fn: () => Promise<T>): Promise<T> {
+        return this.#withLock(() =>
+            this.#wallpaperService ? this.#wallpaperService.withLock(fn) : fn()
+        );
+    }
+
     async getOverview(): Promise<SystemOverviewDto> {
         const settings = await this.#settingsStore.get();
         return await this.#store.run(async (db) => {
+            const countOf = async (table: SQLiteTable, cond?: SQL) => {
+                const [row] = await db.select({ count: count() }).from(table)
+                    .where(cond).all();
+                return row?.count ?? 0;
+            };
             const [
-                usersRows,
-                activeUsersRows,
-                disabledUsersRows,
-                webappsRows,
-                documentsRows,
-                aiProvidersRows,
-                aiModelsRows,
-                auditRows,
+                totalUsers,
+                activeUsers,
+                disabledUsers,
+                totalWebApps,
+                totalDocuments,
+                totalAiProviders,
+                totalAiModels,
+                totalAuditLogs,
             ] = await Promise.all([
-                db.select({ count: count() }).from(users).where(
-                    isNull(users.softDeletedAt),
-                ).all(),
-                db.select({ count: count() }).from(users).where(
-                    eq(users.disabled, false),
-                ).all(),
-                db.select({ count: count() }).from(users).where(
-                    eq(users.disabled, true),
-                ).all(),
-                db.select({ count: count() }).from(webapps).where(
-                    isNull(webapps.deletedAt),
-                ).all(),
-                db.select({ count: count() }).from(documents).where(
-                    isNull(documents.deletedAt),
-                ).all(),
-                db.select({ count: count() }).from(aiProviders).all(),
-                db.select({ count: count() }).from(aiModels).all(),
-                db.select({ count: count() }).from(auditLogs).all(),
+                countOf(users, isNull(users.softDeletedAt)),
+                countOf(users, eq(users.disabled, false)),
+                countOf(users, eq(users.disabled, true)),
+                countOf(webapps, isNull(webapps.deletedAt)),
+                countOf(documents, isNull(documents.deletedAt)),
+                countOf(aiProviders),
+                countOf(aiModels),
+                countOf(auditLogs),
             ]);
-
             return {
-                totalUsers: usersRows[0]?.count ?? 0,
-                activeUsers: activeUsersRows[0]?.count ?? 0,
-                disabledUsers: disabledUsersRows[0]?.count ?? 0,
-                totalWebApps: webappsRows[0]?.count ?? 0,
-                totalDocuments: documentsRows[0]?.count ?? 0,
-                totalAiProviders: aiProvidersRows[0]?.count ?? 0,
-                totalAiModels: aiModelsRows[0]?.count ?? 0,
-                totalAuditLogs: auditRows[0]?.count ?? 0,
+                totalUsers,
+                activeUsers,
+                disabledUsers,
+                totalWebApps,
+                totalDocuments,
+                totalAiProviders,
+                totalAiModels,
+                totalAuditLogs,
                 settings,
             };
         });
@@ -437,23 +449,16 @@ export class SystemService {
             }],
         };
         const assets = { wallpapersCount: 0, iconsCount: 0 };
-        for (
-            const [kind, dir] of [
-                ["wallpapers", this.#wallpaperService?.storageDir],
-                ["icons", this.#iconService?.storageDir],
-            ] as const
-        ) {
-            if (!dir) continue;
+        for (const [kind, dir] of this.#assetDirs()) {
             try {
                 for await (const entry of Deno.readDir(dir)) {
                     if (!entry.isFile) continue;
-                    if (kind === "wallpapers") {
-                        if (
-                            entry.name !== "manifest.json" &&
-                            !/^[0-9a-fA-F-]+\.bin$/.test(entry.name)
-                        ) {
-                            continue;
-                        }
+                    if (
+                        kind === "wallpapers" &&
+                        entry.name !== "manifest.json" &&
+                        !/^[0-9a-fA-F-]+\.bin$/.test(entry.name)
+                    ) {
+                        continue;
                     }
                     zipFiles[`assets/${kind}/${entry.name}`] = [
                         await Deno.readFile(join(dir, entry.name)),
@@ -506,12 +511,8 @@ export class SystemService {
     }
 
     async createFullBackupZip(): Promise<Uint8Array> {
-        const runArchive = () =>
-            this.#store.exclusiveNative((native) => this.#archive(native));
-        return await this.#withLock(() =>
-            this.#wallpaperService
-                ? this.#wallpaperService.withLock(runArchive)
-                : runArchive()
+        return await this.#withAssetLock(() =>
+            this.#store.exclusiveNative((native) => this.#archive(native))
         );
     }
 
@@ -590,18 +591,14 @@ export class SystemService {
         ) {
             throw new Error("备份文件不完整，缺少必要的数据或配置文件");
         }
-        const manifest: BackupManifest = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(
-                files["manifest.json"],
-            ),
-        );
+        const decodeJson = <T>(bytes: Uint8Array): T =>
+            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        const manifest = decodeJson<BackupManifest>(files["manifest.json"]);
         if (manifest.version !== "1.0.0" || manifest.appName !== "Searcher") {
             throw new Error("备份文件版本或应用标识不兼容");
         }
-        const settings: SystemSettingsDto = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(
-                files["assets/system-settings.json"],
-            ),
+        const settings = decodeJson<SystemSettingsDto>(
+            files["assets/system-settings.json"],
         );
         if (
             !Number.isInteger(settings.auditRetentionDays) ||
@@ -730,16 +727,7 @@ export class SystemService {
                     installed: boolean;
                 }> = [];
                 try {
-                    for (
-                        const [kind, dir] of [
-                            [
-                                "wallpapers",
-                                this.#wallpaperService?.storageDir,
-                            ],
-                            ["icons", this.#iconService?.storageDir],
-                        ] as const
-                    ) {
-                        if (!dir) continue;
+                    for (const [kind, dir] of this.#assetDirs()) {
                         await Deno.mkdir(dirname(dir), { recursive: true });
                         const stage = await Deno.makeTempDir({
                             dir: dirname(dir),
@@ -845,10 +833,6 @@ export class SystemService {
                     warnings,
                 };
             });
-        return await this.#withLock(() =>
-            this.#wallpaperService
-                ? this.#wallpaperService.withLock(runRestore)
-                : runRestore()
-        );
+        return await this.#withAssetLock(runRestore);
     }
 }

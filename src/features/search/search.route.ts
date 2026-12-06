@@ -1,6 +1,10 @@
 // src/features/search/search.route.ts
 import { STATUS_CODE } from "@std/http";
-import { json, query, validator } from "@internal/validator/hono.ts";
+import {
+    jsonFields,
+    queryFields,
+    validator,
+} from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
@@ -62,7 +66,7 @@ const PersonalLimitSchema = v.optional(
     ),
 );
 
-const RecordHistorySchema = v.object({
+const RecordHistoryFields = {
     query: v.pipe(
         v.string("搜索关键词必须为字符串"),
         v.trim(),
@@ -70,7 +74,7 @@ const RecordHistorySchema = v.object({
         v.maxLength(200, "搜索关键词最多 200 个字符"),
     ),
     engineId: EngineSchema,
-});
+};
 
 export function registerSearchRoutes(
     routes: Routes<AppEnv>,
@@ -88,11 +92,11 @@ export function registerSearchRoutes(
     // 1. PUBLIC GET /api/search/suggestions?q=...&engine=...
     routes.public.get(
         "/api/search/suggestions",
-        validator({
-            q: query(SuggestionQuerySchema),
-            engine: query(v.optional(EngineSchema)),
-            language: query(v.optional(SuggestionLanguageSchema, "zh-CN")),
-        }),
+        validator(queryFields({
+            q: SuggestionQuerySchema,
+            engine: v.optional(EngineSchema),
+            language: v.optional(SuggestionLanguageSchema, "zh-CN"),
+        })),
         async (c, data) => {
             const user = c.get("user");
             const defaultEngine = deps.settings
@@ -112,10 +116,10 @@ export function registerSearchRoutes(
     // AUTH GET /api/search/personal?q=...&limit=... - the user's documents and apps for the search box
     routes.get(
         "/api/search/personal",
-        validator({
-            q: query(PersonalQuerySchema),
-            limit: query(PersonalLimitSchema),
-        }),
+        validator(queryFields({
+            q: PersonalQuerySchema,
+            limit: PersonalLimitSchema,
+        })),
         async (c, data) => {
             const user = c.get("user");
             return c.success(
@@ -138,10 +142,7 @@ export function registerSearchRoutes(
     // 3. AUTH POST /api/search/history - record user search history if opted-in
     routes.post(
         "/api/search/history",
-        validator({
-            query: json(RecordHistorySchema.entries.query),
-            engineId: json(RecordHistorySchema.entries.engineId),
-        }),
+        validator(jsonFields(RecordHistoryFields)),
         async (c, data) => {
             const user = c.get("user");
             const item = await service.recordHistory(

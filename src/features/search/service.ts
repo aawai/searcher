@@ -71,28 +71,15 @@ export class SearchService {
         // 2. Fetch external engine suggestions (Google or Bing) with silent degradation
         let engineWords: string[] = [];
         try {
-            if (engine === "google") {
-                engineWords = await this.googleAdapter.fetchSuggestions(
-                    trimmed,
-                    signal,
-                    language,
-                );
-            } else if (engine === "bing") {
-                engineWords = await this.bingAdapter.fetchSuggestions(
-                    trimmed,
-                    signal,
-                    language,
-                );
-            } else {
-                // For baidu/duckduckgo fallback to bing or google, or attempt both silently
-                engineWords = await this.bingAdapter.fetchSuggestions(
-                    trimmed,
-                    signal,
-                    language,
-                );
-            }
+            const adapter = engine === "google"
+                ? this.googleAdapter
+                : this.bingAdapter;
+            engineWords = await adapter.fetchSuggestions(
+                trimmed,
+                signal,
+                language,
+            );
         } catch {
-            // Silently degrade
             engineWords = [];
         }
 

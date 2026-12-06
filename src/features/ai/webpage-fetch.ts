@@ -71,12 +71,11 @@ export async function validateWebpageUrl(
         throw new Error("禁止访问本地或元数据地址");
     }
 
-    if (isPrivateOrRestrictedIp(bareHost)) {
-        throw new Error("禁止访问私有或保留 IP 范围");
-    }
-
     const mappedV4 = parseHexIpv4MappedIpv6(bareHost);
-    if (mappedV4 && isPrivateOrRestrictedIp(mappedV4)) {
+    if (
+        isPrivateOrRestrictedIp(bareHost) ||
+        (mappedV4 && isPrivateOrRestrictedIp(mappedV4))
+    ) {
         throw new Error("禁止访问私有或保留 IP 范围");
     }
 
@@ -88,20 +87,20 @@ export async function validateWebpageUrl(
     });
 }
 
-function decodeHtmlEntities(input: string): string {
-    const named: Record<string, string> = {
-        amp: "&",
-        quot: '"',
-        apos: "'",
-        lt: "<",
-        gt: ">",
-        nbsp: " ",
-        mdash: "—",
-        ndash: "–",
-        hellip: "…",
-        copy: "©",
-    };
+const HTML_NAMED_ENTITIES: Readonly<Record<string, string>> = {
+    amp: "&",
+    quot: '"',
+    apos: "'",
+    lt: "<",
+    gt: ">",
+    nbsp: " ",
+    mdash: "—",
+    ndash: "–",
+    hellip: "…",
+    copy: "©",
+};
 
+function decodeHtmlEntities(input: string): string {
     return input.replace(
         /&(#x[\da-f]+|#\d+|[a-z]+);/gi,
         (full, entity: string) => {
@@ -119,7 +118,7 @@ function decodeHtmlEntities(input: string): string {
                 }
                 return "";
             }
-            return named[entity.toLowerCase()] ?? full;
+            return HTML_NAMED_ENTITIES[entity.toLowerCase()] ?? full;
         },
     );
 }
@@ -180,21 +179,23 @@ export function extractReadableTextFromHtml(
     return { title, text };
 }
 
+function parseMimeType(contentType: string): string {
+    return contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
 function isSupportedTextContentType(contentType: string): boolean {
-    const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!mime) return true;
-    if (mime.startsWith("text/")) return true;
-    return (
+    const mime = parseMimeType(contentType);
+    return !mime ||
+        mime.startsWith("text/") ||
         mime === "application/xhtml+xml" ||
         mime === "application/xml" ||
         mime === "application/json" ||
         mime.endsWith("+xml") ||
-        mime.endsWith("+json")
-    );
+        mime.endsWith("+json");
 }
 
 function isHtmlContentType(contentType: string): boolean {
-    const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+    const mime = parseMimeType(contentType);
     return mime === "" || mime === "text/html" ||
         mime === "application/xhtml+xml";
 }
@@ -344,16 +345,11 @@ export async function fetchWebpage(
                 bytes,
             );
 
-            let title: string;
-            let extractedText: string;
-            if (isHtmlContentType(contentType)) {
-                const parsed = extractReadableTextFromHtml(rawText);
-                title = parsed.title ?? new URL(currentUrl).hostname;
-                extractedText = parsed.text;
-            } else {
-                title = new URL(currentUrl).hostname;
-                extractedText = normalizeReadableText(rawText);
-            }
+            const parsed = isHtmlContentType(contentType)
+                ? extractReadableTextFromHtml(rawText)
+                : { title: null, text: normalizeReadableText(rawText) };
+            const title = parsed.title ?? new URL(currentUrl).hostname;
+            const extractedText = parsed.text;
 
             const charCount = extractedText.length;
             const cappedMaxChars = Math.max(1, Math.floor(maxChars));

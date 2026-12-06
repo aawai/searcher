@@ -27,6 +27,37 @@ export type RasterValidationResult =
     | { valid: true; contentType: WallpaperRecord["contentType"] }
     | { valid: false; reason: string };
 
+interface StagedWallpaper {
+    id: string;
+    original: string;
+    staged: string;
+    bytes: Uint8Array;
+}
+
+interface PrefsRollbackState {
+    backgroundImage: string | null;
+    darkBackgroundImage: string | null;
+    wallpaperCompositions: string | null;
+    wallpaperPresentations: string | null;
+}
+
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const JPEG_SIG = [0xff, 0xd8, 0xff] as const;
+const RIFF_SIG = [0x52, 0x49, 0x46, 0x46] as const;
+const WEBP_SIG = [0x57, 0x45, 0x42, 0x50] as const;
+const FTYP_SIG = [0x66, 0x74, 0x79, 0x70] as const;
+
+function hasBytes(
+    bytes: Uint8Array,
+    offset: number,
+    sig: readonly number[],
+): boolean {
+    for (let i = 0; i < sig.length; i++) {
+        if (bytes[offset + i] !== sig[i]) return false;
+    }
+    return true;
+}
+
 /**
  * Validates magic bytes for PNG, JPEG, WebP, AVIF.
  * Explicitly rejects SVG (text-based XML/SVG) and anything else.
@@ -37,56 +68,24 @@ export function validateRasterMagicBytes(
     if (bytes.length < 12) {
         return { valid: false, reason: "文件内容过短，不是有效的图片" };
     }
-
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47 &&
-        bytes[4] === 0x0d &&
-        bytes[5] === 0x0a &&
-        bytes[6] === 0x1a &&
-        bytes[7] === 0x0a
-    ) {
+    if (hasBytes(bytes, 0, PNG_SIG)) {
         return { valid: true, contentType: "image/png" };
     }
-
-    // JPEG: FF D8 FF
-    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    if (hasBytes(bytes, 0, JPEG_SIG)) {
         return { valid: true, contentType: "image/jpeg" };
     }
-
-    // WebP: RIFF (bytes 0-3) + WEBP (bytes 8-11)
-    if (
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x57 &&
-        bytes[9] === 0x45 &&
-        bytes[10] === 0x42 &&
-        bytes[11] === 0x50
-    ) {
+    if (hasBytes(bytes, 0, RIFF_SIG) && hasBytes(bytes, 8, WEBP_SIG)) {
         return { valid: true, contentType: "image/webp" };
     }
 
     // AVIF: ISOBMFF box with ftyp compatible brand avif / avis
-    // Bytes 4-7 must be 'ftyp' (0x66 0x74 0x79 0x70)
-    if (
-        bytes[4] === 0x66 &&
-        bytes[5] === 0x74 &&
-        bytes[6] === 0x79 &&
-        bytes[7] === 0x70
-    ) {
+    if (hasBytes(bytes, 4, FTYP_SIG)) {
         const majorBrand = String.fromCharCode(...bytes.slice(8, 12));
         if (majorBrand === "avif" || majorBrand === "avis") {
             return { valid: true, contentType: "image/avif" };
         }
-        // Check compatible brands if ftyp box is longer
         const boxLength = (bytes[0] << 24) | (bytes[1] << 16) |
-            (bytes[2] << 8) |
-            bytes[3];
+            (bytes[2] << 8) | bytes[3];
         const end = Math.min(boxLength, bytes.length, 64);
         for (let i = 16; i + 4 <= end; i += 4) {
             const brand = String.fromCharCode(...bytes.slice(i, i + 4));
@@ -96,7 +95,6 @@ export function validateRasterMagicBytes(
         }
     }
 
-    // Check if it looks like SVG or HTML (reject)
     const headerStr = new TextDecoder().decode(bytes.slice(0, 100)).trim()
         .toLowerCase();
     if (
@@ -127,6 +125,24 @@ const ALLOWED_CONTENT_TYPES: Record<string, true> = {
 const UUID_REGEX =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function parseFocalField(value: unknown): number | null {
+    if (value === undefined || value === null) return 0.5;
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    if (value < 0 || value > 1) return null;
+    return value;
+}
+
+function clampFocal(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value)
+        ? Math.max(0, Math.min(1, value))
+        : 0.5;
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) &&
+        value > 0;
+}
+
 export function validateWallpaperRecord(raw: unknown): WallpaperRecord | null {
     if (typeof raw !== "object" || raw === null) return null;
     const r = raw as Record<string, unknown>;
@@ -136,44 +152,12 @@ export function validateWallpaperRecord(raw: unknown): WallpaperRecord | null {
         typeof r.contentType !== "string" ||
         !ALLOWED_CONTENT_TYPES[r.contentType]
     ) return null;
-    if (
-        typeof r.size !== "number" || !Number.isSafeInteger(r.size) ||
-        r.size <= 0
-    ) {
+    if (!isPositiveSafeInt(r.size) || !isPositiveSafeInt(r.createdAt)) {
         return null;
     }
-    if (
-        typeof r.createdAt !== "number" ||
-        !Number.isSafeInteger(r.createdAt) ||
-        r.createdAt <= 0
-    ) {
-        return null;
-    }
-    let focalX = 0.5;
-    if (r.focalX !== undefined && r.focalX !== null) {
-        if (
-            typeof r.focalX !== "number" ||
-            !Number.isFinite(r.focalX) ||
-            r.focalX < 0 ||
-            r.focalX > 1
-        ) {
-            return null;
-        }
-        focalX = r.focalX;
-    }
-
-    let focalY = 0.5;
-    if (r.focalY !== undefined && r.focalY !== null) {
-        if (
-            typeof r.focalY !== "number" ||
-            !Number.isFinite(r.focalY) ||
-            r.focalY < 0 ||
-            r.focalY > 1
-        ) {
-            return null;
-        }
-        focalY = r.focalY;
-    }
+    const focalX = parseFocalField(r.focalX);
+    const focalY = parseFocalField(r.focalY);
+    if (focalX === null || focalY === null) return null;
 
     return {
         id: r.id,
@@ -237,6 +221,45 @@ async function rollbackWallpaperMutation(
     throw error;
 }
 
+function parseJsonRecord<T>(
+    raw: string | null,
+    normalize?: (parsed: unknown) => Record<string, T>,
+): Record<string, T> {
+    if (!raw) return {};
+    try {
+        const parsed = JSON.parse(raw);
+        return normalize ? normalize(parsed) : (parsed as Record<string, T>);
+    } catch {
+        return {};
+    }
+}
+
+function matchesCanonicalTarget(
+    value: string | null,
+    targets: ReadonlySet<string>,
+): boolean {
+    if (!value) return false;
+    const source = parseWallpaperSource(value);
+    if (source?.type === "uploaded" && targets.has(source.value)) {
+        return true;
+    }
+    return targets.has(value.trim().toLowerCase());
+}
+
+function pruneMatchingKeys<T>(
+    map: Record<string, T>,
+    targets: ReadonlySet<string>,
+): boolean {
+    let changed = false;
+    for (const key of Object.keys(map)) {
+        if (matchesCanonicalTarget(key, targets)) {
+            delete map[key];
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 export const MAX_USER_WALLPAPERS = 5;
 
 export class WallpaperService {
@@ -261,11 +284,9 @@ export class WallpaperService {
         } else {
             const dbPath = Deno.env.get("DATABASE_PATH") ??
                 "./data/searcher.sqlite";
-            if (dbPath === ":memory:") {
-                this.#storageDir = "./data/wallpapers";
-            } else {
-                this.#storageDir = join(dirname(dbPath), "wallpapers");
-            }
+            this.#storageDir = dbPath === ":memory:"
+                ? "./data/wallpapers"
+                : join(dirname(dbPath), "wallpapers");
         }
         this.#manifestPath = join(this.#storageDir, "manifest.json");
         this.#maxUserWallpapers = maxUserWallpapers;
@@ -275,6 +296,7 @@ export class WallpaperService {
     get storageDir(): string {
         return this.#storageDir;
     }
+
     setStore(store: DatabaseStore): void {
         this.#store = store;
     }
@@ -318,7 +340,6 @@ export class WallpaperService {
             content = await Deno.readTextFile(this.#manifestPath);
         } catch (e) {
             if (e instanceof Deno.errors.NotFound) {
-                // Initialize empty manifest safely
                 await this.#atomicWriteManifest([]);
                 return new Map<string, WallpaperRecord>();
             }
@@ -379,10 +400,91 @@ export class WallpaperService {
                 records.map((r) => [r.id, { ...r }]),
             );
         } catch (err) {
-            // Ensure temp file is cleaned up on error
             await Deno.remove(tmpPath).catch(() => {});
             throw err;
         }
+    }
+
+    async #stageDeletion(id: string): Promise<StagedWallpaper> {
+        const original = join(this.#storageDir, `${id}.bin`);
+        const staged = `${original}.deleting`;
+        const bytes = await Deno.readFile(original);
+        await Deno.rename(original, staged);
+        return { id, original, staged, bytes };
+    }
+
+    async #clearWallpaperRefs(
+        userId: string,
+        canonicalTargets: ReadonlySet<string>,
+    ): Promise<PrefsRollbackState | null> {
+        if (!this.#store || canonicalTargets.size === 0) return null;
+        let rollbackState: PrefsRollbackState | null = null;
+        await this.#store.run(async (db) => {
+            const [row] = await db.select({
+                backgroundImage: preferences.backgroundImage,
+                darkBackgroundImage: preferences.darkBackgroundImage,
+                wallpaperCompositions: preferences.wallpaperCompositions,
+                wallpaperPresentations: preferences.wallpaperPresentations,
+            })
+                .from(preferences)
+                .where(eq(preferences.userId, userId))
+                .limit(1)
+                .all();
+            if (!row) return;
+
+            let needsUpdate = false;
+            let newBg = row.backgroundImage;
+            let newDarkBg = row.darkBackgroundImage;
+            if (matchesCanonicalTarget(newBg, canonicalTargets)) {
+                newBg = null;
+                needsUpdate = true;
+            }
+            if (matchesCanonicalTarget(newDarkBg, canonicalTargets)) {
+                newDarkBg = null;
+                needsUpdate = true;
+            }
+
+            const comps = parseJsonRecord<WallpaperComposition>(
+                row.wallpaperCompositions,
+                normalizeWallpaperCompositions,
+            );
+            if (pruneMatchingKeys(comps, canonicalTargets)) {
+                needsUpdate = true;
+            }
+            const presentations = parseJsonRecord<WallpaperPresentation>(
+                row.wallpaperPresentations,
+            );
+            if (pruneMatchingKeys(presentations, canonicalTargets)) {
+                needsUpdate = true;
+            }
+
+            if (needsUpdate) {
+                rollbackState = { ...row };
+                await db.update(preferences)
+                    .set({
+                        backgroundImage: newBg,
+                        darkBackgroundImage: newDarkBg,
+                        wallpaperCompositions: JSON.stringify(comps),
+                        wallpaperPresentations: JSON.stringify(presentations),
+                    })
+                    .where(eq(preferences.userId, userId))
+                    .run();
+            }
+        });
+        return rollbackState;
+    }
+
+    async #restorePreferences(
+        userId: string,
+        previous: PrefsRollbackState | null,
+    ): Promise<void> {
+        if (!previous || !this.#store) return;
+        await this.#store.run((db) =>
+            db.update(preferences)
+                .set(previous)
+                .where(eq(preferences.userId, userId))
+                .run()
+        );
     }
 
     /**
@@ -400,43 +502,27 @@ export class WallpaperService {
         if (!validation.valid) {
             throw new Error(validation.reason);
         }
-
         if (bytes.length > 5 * 1024 * 1024) {
             throw new Error("壁纸文件大小不能超过 5 MB");
         }
-        const focalX = typeof focal?.focalX === "number" &&
-                Number.isFinite(focal.focalX)
-            ? Math.max(0, Math.min(1, focal.focalX))
-            : 0.5;
-        const focalY = typeof focal?.focalY === "number" &&
-                Number.isFinite(focal.focalY)
-            ? Math.max(0, Math.min(1, focal.focalY))
-            : 0.5;
+        const focalX = clampFocal(focal?.focalX);
+        const focalY = clampFocal(focal?.focalY);
 
         return await this.withLock(async () => {
-            // 1. Read existing manifest
             const manifest = await this.#readManifest();
 
-            // 2. Plan quota eviction strictly keeping the most recent (maxUserWallpapers - 1)
+            // Plan quota eviction strictly keeping the most recent (maxUserWallpapers - 1)
             const userRecords: WallpaperRecord[] = [];
             const otherRecords: WallpaperRecord[] = [];
             for (const r of manifest.values()) {
-                if (r.userId === userId) {
-                    userRecords.push(r);
-                } else {
-                    otherRecords.push(r);
-                }
+                (r.userId === userId ? userRecords : otherRecords).push(r);
             }
-
-            // Sort oldest first for FIFO eviction
             userRecords.sort((a, b) => a.createdAt - b.createdAt);
 
             const toEvict: WallpaperRecord[] = [];
             while (userRecords.length >= this.#maxUserWallpapers) {
                 const evicted = userRecords.shift();
-                if (evicted) {
-                    toEvict.push(evicted);
-                }
+                if (evicted) toEvict.push(evicted);
             }
 
             const id = crypto.randomUUID();
@@ -446,189 +532,39 @@ export class WallpaperService {
             // Step A: Stage write new payload to temp file
             await Deno.writeFile(tempFilePath, bytes);
 
-            // Step B: Read evicted payload bytes into memory for 100% recoverable eviction rollback,
-            // then stage rename to .deleting
-            const evictedPayloads: Array<{
-                id: string;
-                original: string;
-                staged: string;
-                bytes: Uint8Array;
-            }> = [];
+            // Step B: Stage evicted payloads for 100% recoverable rollback
+            const evictedPayloads: StagedWallpaper[] = [];
+            const restoreEvictedSteps = () =>
+                evictedPayloads.map((item) => () =>
+                    restoreStagedWallpaper(item)
+                );
             try {
                 for (const evicted of toEvict) {
-                    const original = join(
-                        this.#storageDir,
-                        `${evicted.id}.bin`,
-                    );
-                    const staged = `${original}.deleting`;
-                    const fileBytes = await Deno.readFile(original);
-                    await Deno.rename(original, staged);
-                    evictedPayloads.push({
-                        id: evicted.id,
-                        original,
-                        staged,
-                        bytes: fileBytes,
-                    });
+                    evictedPayloads.push(await this.#stageDeletion(evicted.id));
                 }
             } catch (stageErr) {
                 return await rollbackWallpaperMutation(stageErr, [
-                    ...evictedPayloads.map((item) => () =>
-                        restoreStagedWallpaper(item)
-                    ),
+                    ...restoreEvictedSteps(),
                     () => removeWallpaperFile(tempFilePath),
                 ]);
             }
 
-            // Step C: DB operations - clear reference & compositions for evicted items (canonical matching)
-            let dbRollbackState: {
-                backgroundImage: string | null;
-                darkBackgroundImage: string | null;
-                wallpaperCompositions: string | null;
-                wallpaperPresentations: string | null;
-            } | null = null;
-
-            if (this.#store && toEvict.length > 0) {
+            // Step C: Clear DB references & compositions for evicted items
+            let dbRollbackState: PrefsRollbackState | null = null;
+            if (toEvict.length > 0) {
                 try {
-                    const canonicalEvictedSet = new Set(
+                    const targets = new Set(
                         toEvict.map((e) =>
                             `/api/wallpaper/${e.id.toLowerCase()}`
                         ),
                     );
-                    await this.#store.run(async (db) => {
-                        const rows = await db.select({
-                            backgroundImage: preferences.backgroundImage,
-                            darkBackgroundImage:
-                                preferences.darkBackgroundImage,
-                            wallpaperCompositions:
-                                preferences.wallpaperCompositions,
-                            wallpaperPresentations:
-                                preferences.wallpaperPresentations,
-                        })
-                            .from(preferences)
-                            .where(eq(preferences.userId, userId))
-                            .limit(1)
-                            .all();
-
-                        if (rows[0]) {
-                            const curBg = rows[0].backgroundImage;
-                            const curDarkBg = rows[0].darkBackgroundImage;
-                            const curCompsRaw = rows[0].wallpaperCompositions;
-                            let needsUpdate = false;
-                            let newBg = curBg;
-                            let newDarkBg = curDarkBg;
-
-                            const matchesEvicted = (value: string | null) => {
-                                if (!value) return false;
-                                const s = parseWallpaperSource(value);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    canonicalEvictedSet.has(s.value)
-                                ) {
-                                    return true;
-                                }
-                                return canonicalEvictedSet.has(
-                                    value.trim().toLowerCase(),
-                                );
-                            };
-
-                            if (matchesEvicted(curBg)) {
-                                newBg = null;
-                                needsUpdate = true;
-                            }
-                            if (matchesEvicted(curDarkBg)) {
-                                newDarkBg = null;
-                                needsUpdate = true;
-                            }
-
-                            let comps: Record<string, WallpaperComposition> =
-                                {};
-                            if (curCompsRaw) {
-                                try {
-                                    comps = normalizeWallpaperCompositions(
-                                        JSON.parse(curCompsRaw),
-                                    );
-                                } catch {
-                                    comps = {};
-                                }
-                            }
-
-                            for (const key of Object.keys(comps)) {
-                                const s = parseWallpaperSource(key);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    canonicalEvictedSet.has(s.value)
-                                ) {
-                                    delete comps[key];
-                                    needsUpdate = true;
-                                } else if (
-                                    canonicalEvictedSet.has(
-                                        key.trim().toLowerCase(),
-                                    )
-                                ) {
-                                    delete comps[key];
-                                    needsUpdate = true;
-                                }
-                            }
-
-                            const curPresRaw = rows[0].wallpaperPresentations;
-                            let presentations: Record<
-                                string,
-                                WallpaperPresentation
-                            > = {};
-                            if (curPresRaw) {
-                                try {
-                                    presentations = JSON.parse(curPresRaw);
-                                } catch {
-                                    presentations = {};
-                                }
-                            }
-
-                            for (const key of Object.keys(presentations)) {
-                                const s = parseWallpaperSource(key);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    canonicalEvictedSet.has(s.value)
-                                ) {
-                                    delete presentations[key];
-                                    needsUpdate = true;
-                                } else if (
-                                    canonicalEvictedSet.has(
-                                        key.trim().toLowerCase(),
-                                    )
-                                ) {
-                                    delete presentations[key];
-                                    needsUpdate = true;
-                                }
-                            }
-
-                            if (needsUpdate) {
-                                dbRollbackState = {
-                                    backgroundImage: curBg,
-                                    darkBackgroundImage: curDarkBg,
-                                    wallpaperCompositions: curCompsRaw,
-                                    wallpaperPresentations: curPresRaw,
-                                };
-                                await db.update(preferences)
-                                    .set({
-                                        backgroundImage: newBg,
-                                        darkBackgroundImage: newDarkBg,
-                                        wallpaperCompositions: JSON.stringify(
-                                            comps,
-                                        ),
-                                        wallpaperPresentations: JSON.stringify(
-                                            presentations,
-                                        ),
-                                    })
-                                    .where(eq(preferences.userId, userId))
-                                    .run();
-                            }
-                        }
-                    });
+                    dbRollbackState = await this.#clearWallpaperRefs(
+                        userId,
+                        targets,
+                    );
                 } catch (dbErr) {
                     return await rollbackWallpaperMutation(dbErr, [
-                        ...evictedPayloads.map((item) => () =>
-                            restoreStagedWallpaper(item)
-                        ),
+                        ...restoreEvictedSteps(),
                         () => removeWallpaperFile(tempFilePath),
                     ]);
                 }
@@ -643,27 +579,23 @@ export class WallpaperService {
                 focalX,
                 focalY,
             };
-
             userRecords.push(record);
-            const newManifestList = [...otherRecords, ...userRecords];
 
             // Step D: Commit manifest atomically
+            const restoreManifest = () =>
+                this.#atomicWriteManifest(Array.from(manifest.values()));
+            const restoreDb = () =>
+                this.#restorePreferences(userId, dbRollbackState);
+
             try {
-                await this.#atomicWriteManifest(newManifestList);
+                await this.#atomicWriteManifest([
+                    ...otherRecords,
+                    ...userRecords,
+                ]);
             } catch (manifestError) {
                 return await rollbackWallpaperMutation(manifestError, [
-                    ...evictedPayloads.map((item) => () =>
-                        restoreStagedWallpaper(item)
-                    ),
-                    async () => {
-                        const previous = dbRollbackState;
-                        if (!previous || !this.#store) return;
-                        await this.#store.run((db) =>
-                            db.update(preferences).set(previous).where(
-                                eq(preferences.userId, userId),
-                            ).run()
-                        );
-                    },
+                    ...restoreEvictedSteps(),
+                    restoreDb,
                     () => removeWallpaperFile(tempFilePath),
                 ]);
             }
@@ -673,22 +605,9 @@ export class WallpaperService {
                 await Deno.rename(tempFilePath, filePath);
             } catch (renameErr) {
                 return await rollbackWallpaperMutation(renameErr, [
-                    ...evictedPayloads.map((item) => () =>
-                        restoreStagedWallpaper(item)
-                    ),
-                    () =>
-                        this.#atomicWriteManifest(
-                            Array.from(manifest.values()),
-                        ),
-                    async () => {
-                        const previous = dbRollbackState;
-                        if (!previous || !this.#store) return;
-                        await this.#store.run((db) =>
-                            db.update(preferences).set(previous).where(
-                                eq(preferences.userId, userId),
-                            ).run()
-                        );
-                    },
+                    ...restoreEvictedSteps(),
+                    restoreManifest,
+                    restoreDb,
                     () => removeWallpaperFile(tempFilePath),
                 ]);
             }
@@ -699,31 +618,14 @@ export class WallpaperService {
                 }
             } catch (unlinkErr) {
                 return await rollbackWallpaperMutation(unlinkErr, [
-                    ...evictedPayloads.map((item) => () =>
-                        restoreStagedWallpaper(item)
-                    ),
-                    () =>
-                        this.#atomicWriteManifest(
-                            Array.from(manifest.values()),
-                        ),
-                    async () => {
-                        const previous = dbRollbackState;
-                        if (!previous || !this.#store) return;
-                        await this.#store.run((db) =>
-                            db.update(preferences).set(previous).where(
-                                eq(preferences.userId, userId),
-                            ).run()
-                        );
-                    },
+                    ...restoreEvictedSteps(),
+                    restoreManifest,
+                    restoreDb,
                     () => removeWallpaperFile(filePath),
                 ]);
             }
 
-            return {
-                id,
-                url: `/api/wallpaper/${id}`,
-                record,
-            };
+            return { id, url: `/api/wallpaper/${id}`, record };
         });
     }
 
@@ -734,31 +636,22 @@ export class WallpaperService {
         id: string,
         userId: string,
     ): Promise<WallpaperRecord | null> {
-        if (!UUID_REGEX.test(id)) {
-            return null;
-        }
+        if (!UUID_REGEX.test(id)) return null;
         const manifest = await this.#getManifestCached();
         const record = manifest.get(id);
-        if (!record || record.userId !== userId) {
-            return null;
-        }
-        return { ...record };
+        return record && record.userId === userId ? { ...record } : null;
     }
 
     /**
      * Reads wallpaper binary bytes from disk by ID.
      */
     async readWallpaperBytes(id: string): Promise<Uint8Array | null> {
-        if (!UUID_REGEX.test(id)) {
-            return null;
-        }
+        if (!UUID_REGEX.test(id)) return null;
         const filePath = join(this.#storageDir, `${id}.bin`);
         try {
             return await Deno.readFile(filePath);
         } catch (e) {
-            if (e instanceof Deno.errors.NotFound) {
-                return null;
-            }
+            if (e instanceof Deno.errors.NotFound) return null;
             throw e;
         }
     }
@@ -772,195 +665,39 @@ export class WallpaperService {
         userId: string,
     ): Promise<{ record: WallpaperRecord; bytes: Uint8Array } | null> {
         const record = await this.getWallpaperMeta(id, userId);
-        if (!record) {
-            return null;
-        }
+        if (!record) return null;
         const bytes = await this.readWallpaperBytes(id);
-        if (!bytes) {
-            return null;
-        }
-        return { record, bytes };
+        return bytes ? { record, bytes } : null;
     }
 
     /**
      * Deletes a wallpaper explicitly owned by the user.
      */
     async deleteWallpaper(id: string, userId: string): Promise<boolean> {
-        if (!UUID_REGEX.test(id)) {
-            return false;
-        }
+        if (!UUID_REGEX.test(id)) return false;
 
         return await this.withLock(async () => {
             const manifest = await this.#readManifest();
             const record = manifest.get(id);
-            if (!record || record.userId !== userId) {
-                return false;
-            }
-
-            const canonicalTarget = `/api/wallpaper/${id.toLowerCase()}`;
-            const originalPath = join(this.#storageDir, `${id}.bin`);
-            const stagedPath = `${originalPath}.deleting`;
-
-            // Read payload bytes into memory for 100% recoverable rollback
-            let payloadBytes: Uint8Array;
-            try {
-                payloadBytes = await Deno.readFile(originalPath);
-            } catch (readErr) {
-                throw readErr;
-            }
+            if (!record || record.userId !== userId) return false;
 
             // Step A: Stage payload by renaming to .deleting
+            const staged = await this.#stageDeletion(id);
+            const restoreFile = () => restoreStagedWallpaper(staged);
+
+            // Step B: Clear DB references & compositions
+            let dbRollbackState: PrefsRollbackState | null = null;
             try {
-                await Deno.rename(originalPath, stagedPath);
-            } catch (renameErr) {
-                throw renameErr;
+                dbRollbackState = await this.#clearWallpaperRefs(
+                    userId,
+                    new Set([`/api/wallpaper/${id.toLowerCase()}`]),
+                );
+            } catch (dbErr) {
+                return await rollbackWallpaperMutation(dbErr, [restoreFile]);
             }
 
-            // Step B: DB Queue - check if preference references this wallpaper and clear (canonical matching)
-            let dbRollbackState: {
-                backgroundImage: string | null;
-                darkBackgroundImage: string | null;
-                wallpaperCompositions: string | null;
-                wallpaperPresentations: string | null;
-            } | null = null;
-
-            if (this.#store) {
-                try {
-                    await this.#store.run(async (db) => {
-                        const rows = await db.select({
-                            backgroundImage: preferences.backgroundImage,
-                            darkBackgroundImage:
-                                preferences.darkBackgroundImage,
-                            wallpaperCompositions:
-                                preferences.wallpaperCompositions,
-                            wallpaperPresentations:
-                                preferences.wallpaperPresentations,
-                        })
-                            .from(preferences)
-                            .where(eq(preferences.userId, userId))
-                            .limit(1)
-                            .all();
-
-                        if (rows[0]) {
-                            const curBg = rows[0].backgroundImage;
-                            const curDarkBg = rows[0].darkBackgroundImage;
-                            const curCompsRaw = rows[0].wallpaperCompositions;
-                            let needsUpdate = false;
-                            let newBg = curBg;
-                            let newDarkBg = curDarkBg;
-
-                            const matchesDeleted = (value: string | null) => {
-                                if (!value) return false;
-                                const s = parseWallpaperSource(value);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    s.value === canonicalTarget
-                                ) {
-                                    return true;
-                                }
-                                return value.trim().toLowerCase() ===
-                                    canonicalTarget;
-                            };
-
-                            if (matchesDeleted(curBg)) {
-                                newBg = null;
-                                needsUpdate = true;
-                            }
-                            if (matchesDeleted(curDarkBg)) {
-                                newDarkBg = null;
-                                needsUpdate = true;
-                            }
-
-                            let comps: Record<string, WallpaperComposition> =
-                                {};
-                            if (curCompsRaw) {
-                                try {
-                                    comps = normalizeWallpaperCompositions(
-                                        JSON.parse(curCompsRaw),
-                                    );
-                                } catch {
-                                    comps = {};
-                                }
-                            }
-
-                            for (const key of Object.keys(comps)) {
-                                const s = parseWallpaperSource(key);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    s.value === canonicalTarget
-                                ) {
-                                    delete comps[key];
-                                    needsUpdate = true;
-                                } else if (
-                                    key.trim().toLowerCase() === canonicalTarget
-                                ) {
-                                    delete comps[key];
-                                    needsUpdate = true;
-                                }
-                            }
-                            const curPresRaw = rows[0].wallpaperPresentations;
-                            let presentations: Record<
-                                string,
-                                WallpaperPresentation
-                            > = {};
-                            if (curPresRaw) {
-                                try {
-                                    presentations = JSON.parse(curPresRaw);
-                                } catch {
-                                    presentations = {};
-                                }
-                            }
-
-                            for (const key of Object.keys(presentations)) {
-                                const s = parseWallpaperSource(key);
-                                if (
-                                    s?.type === "uploaded" &&
-                                    s.value === canonicalTarget
-                                ) {
-                                    delete presentations[key];
-                                    needsUpdate = true;
-                                } else if (
-                                    key.trim().toLowerCase() === canonicalTarget
-                                ) {
-                                    delete presentations[key];
-                                    needsUpdate = true;
-                                }
-                            }
-
-                            if (needsUpdate) {
-                                dbRollbackState = {
-                                    backgroundImage: curBg,
-                                    darkBackgroundImage: curDarkBg,
-                                    wallpaperCompositions: curCompsRaw,
-                                    wallpaperPresentations: curPresRaw,
-                                };
-                                await db.update(preferences)
-                                    .set({
-                                        backgroundImage: newBg,
-                                        darkBackgroundImage: newDarkBg,
-                                        wallpaperCompositions: JSON.stringify(
-                                            comps,
-                                        ),
-                                        wallpaperPresentations: JSON.stringify(
-                                            presentations,
-                                        ),
-                                    })
-                                    .where(eq(preferences.userId, userId))
-                                    .run();
-                            }
-                        }
-                    });
-                } catch (dbErr) {
-                    return await rollbackWallpaperMutation(dbErr, [
-                        () =>
-                            restoreStagedWallpaper({
-                                original: originalPath,
-                                staged: stagedPath,
-                                bytes: payloadBytes,
-                            }),
-                    ]);
-                }
-            }
+            const restoreDb = () =>
+                this.#restorePreferences(userId, dbRollbackState);
 
             // Step C: Manifest commit
             manifest.delete(id);
@@ -968,49 +705,23 @@ export class WallpaperService {
                 await this.#atomicWriteManifest(Array.from(manifest.values()));
             } catch (manifestError) {
                 return await rollbackWallpaperMutation(manifestError, [
-                    () =>
-                        restoreStagedWallpaper({
-                            original: originalPath,
-                            staged: stagedPath,
-                            bytes: payloadBytes,
-                        }),
-                    async () => {
-                        const previous = dbRollbackState;
-                        if (!previous || !this.#store) return;
-                        await this.#store.run((db) =>
-                            db.update(preferences).set(previous).where(
-                                eq(preferences.userId, userId),
-                            ).run()
-                        );
-                    },
+                    restoreFile,
+                    restoreDb,
                 ]);
             }
 
             // Step D: Unlink staged payload with full failure rollback
             try {
-                await Deno.remove(stagedPath);
+                await Deno.remove(staged.staged);
             } catch (unlinkErr) {
                 manifest.set(id, record);
                 return await rollbackWallpaperMutation(unlinkErr, [
-                    () =>
-                        restoreStagedWallpaper({
-                            original: originalPath,
-                            staged: stagedPath,
-                            bytes: payloadBytes,
-                        }),
+                    restoreFile,
                     () =>
                         this.#atomicWriteManifest(
                             Array.from(manifest.values()),
                         ),
-                    async () => {
-                        const previous = dbRollbackState;
-                        if (!previous || !this.#store) return;
-                        await this.#store.run((db) =>
-                            db.update(preferences).set(previous).where(
-                                eq(preferences.userId, userId),
-                            ).run()
-                        );
-                    },
+                    restoreDb,
                 ]);
             }
 
@@ -1026,16 +737,12 @@ export class WallpaperService {
         userId: string,
         focal: { focalX?: number; focalY?: number },
     ): Promise<WallpaperRecord | null> {
-        if (!UUID_REGEX.test(id)) {
-            return null;
-        }
+        if (!UUID_REGEX.test(id)) return null;
 
         return await this.withLock(async () => {
             const manifest = await this.#readManifest();
             const record = manifest.get(id);
-            if (!record || record.userId !== userId) {
-                return null;
-            }
+            if (!record || record.userId !== userId) return null;
 
             const oldFocalX = record.focalX;
             const oldFocalY = record.focalY;
@@ -1048,11 +755,10 @@ export class WallpaperService {
 
             await this.#atomicWriteManifest(Array.from(manifest.values()));
 
-            // Synchronize with preferences.wallpaperCompositions if store is available
             if (this.#store) {
                 try {
                     await this.#store.run(async (db) => {
-                        const rows = await db.select({
+                        const [row] = await db.select({
                             wallpaperCompositions:
                                 preferences.wallpaperCompositions,
                             wallpaperPresentations:
@@ -1062,70 +768,40 @@ export class WallpaperService {
                             .where(eq(preferences.userId, userId))
                             .limit(1)
                             .all();
-                        if (rows[0]) {
-                            let comps: Record<string, WallpaperComposition> =
-                                {};
-                            if (rows[0].wallpaperCompositions) {
-                                try {
-                                    comps = normalizeWallpaperCompositions(
-                                        JSON.parse(
-                                            rows[0].wallpaperCompositions,
-                                        ),
-                                    );
-                                } catch {
-                                    comps = {};
-                                }
-                            }
-                            const targetKey =
-                                `/api/wallpaper/${id.toLowerCase()}`;
-                            comps[targetKey] = {
-                                focalX: record.focalX,
-                                focalY: record.focalY,
+                        if (!row) return;
+
+                        const targetKey = `/api/wallpaper/${id.toLowerCase()}`;
+                        const composition = {
+                            focalX: record.focalX,
+                            focalY: record.focalY,
+                        };
+                        const comps = parseJsonRecord<WallpaperComposition>(
+                            row.wallpaperCompositions,
+                            normalizeWallpaperCompositions,
+                        );
+                        comps[targetKey] = composition;
+
+                        const presentations = parseJsonRecord<
+                            WallpaperPresentation
+                        >(row.wallpaperPresentations);
+                        presentations[targetKey] = presentations[targetKey]
+                            ? { ...presentations[targetKey], composition }
+                            : {
+                                ...DEFAULT_WALLPAPER_PRESENTATION,
+                                composition,
                             };
 
-                            let presentations: Record<
-                                string,
-                                WallpaperPresentation
-                            > = {};
-                            if (rows[0].wallpaperPresentations) {
-                                try {
-                                    presentations = JSON.parse(
-                                        rows[0].wallpaperPresentations,
-                                    );
-                                } catch {
-                                    presentations = {};
-                                }
-                            }
-                            if (presentations[targetKey]) {
-                                presentations[targetKey].composition = {
-                                    focalX: record.focalX,
-                                    focalY: record.focalY,
-                                };
-                            } else {
-                                presentations[targetKey] = {
-                                    ...DEFAULT_WALLPAPER_PRESENTATION,
-                                    composition: {
-                                        focalX: record.focalX,
-                                        focalY: record.focalY,
-                                    },
-                                };
-                            }
-
-                            await db.update(preferences)
-                                .set({
-                                    wallpaperCompositions: JSON.stringify(
-                                        comps,
-                                    ),
-                                    wallpaperPresentations: JSON.stringify(
-                                        presentations,
-                                    ),
-                                })
-                                .where(eq(preferences.userId, userId))
-                                .run();
-                        }
+                        await db.update(preferences)
+                            .set({
+                                wallpaperCompositions: JSON.stringify(comps),
+                                wallpaperPresentations: JSON.stringify(
+                                    presentations,
+                                ),
+                            })
+                            .where(eq(preferences.userId, userId))
+                            .run();
                     });
                 } catch (dbErr) {
-                    // Rollback manifest!
                     record.focalX = oldFocalX;
                     record.focalY = oldFocalY;
                     await this.#atomicWriteManifest(
@@ -1151,9 +827,7 @@ export class WallpaperService {
         const manifest = await this.#getManifestCached();
         const userList: WallpaperRecord[] = [];
         for (const r of manifest.values()) {
-            if (r.userId === userId) {
-                userList.push({ ...r });
-            }
+            if (r.userId === userId) userList.push({ ...r });
         }
         // Manifest insertion order breaks timestamp ties in favor of later uploads.
         return userList.sort((a, b) => a.createdAt - b.createdAt).reverse();

@@ -142,49 +142,56 @@ export class PortabilityService {
         this.#now = now;
     }
 
+    async #loadExistingBookmarks(
+        db: Parameters<Parameters<DatabaseStore["run"]>[0]>[0],
+        userId: string,
+    ) {
+        const [appRows, groupRows] = await Promise.all([
+            db
+                .select({ url: webapps.url, sortOrder: webapps.sortOrder })
+                .from(webapps)
+                .where(
+                    and(eq(webapps.userId, userId), isNull(webapps.deletedAt)),
+                )
+                .all(),
+            db
+                .select({
+                    id: webappGroups.id,
+                    name: webappGroups.name,
+                    sortOrder: webappGroups.sortOrder,
+                })
+                .from(webappGroups)
+                .where(eq(webappGroups.userId, userId))
+                .all(),
+        ]);
+
+        const existingUrls = new Set<string>();
+        let maxAppSort = -1;
+        for (const row of appRows) {
+            existingUrls.add(
+                validateAndNormalizeBookmarkUrl(row.url) ?? row.url,
+            );
+            if (row.sortOrder > maxAppSort) maxAppSort = row.sortOrder;
+        }
+
+        const groupByName = new Map<string, string>();
+        let maxGroupSort = -1;
+        for (const row of groupRows) {
+            const key = row.name.trim();
+            if (!groupByName.has(key)) groupByName.set(key, row.id);
+            if (row.sortOrder > maxGroupSort) maxGroupSort = row.sortOrder;
+        }
+
+        return { existingUrls, groupByName, maxAppSort, maxGroupSort };
+    }
+
     async previewBookmarkImport(
         userId: string,
         html: string,
     ): Promise<BookmarkImportPreviewDto> {
         const parsed = parseBookmarksHtml(html);
-
-        const { existingUrls, existingGroupNames } = await this.#store.run(
-            async (db) => {
-                const [appRows, groupRows] = await Promise.all([
-                    db
-                        .select({ url: webapps.url })
-                        .from(webapps)
-                        .where(
-                            and(
-                                eq(webapps.userId, userId),
-                                isNull(webapps.deletedAt),
-                            ),
-                        )
-                        .all(),
-                    db
-                        .select({ name: webappGroups.name })
-                        .from(webappGroups)
-                        .where(eq(webappGroups.userId, userId))
-                        .all(),
-                ]);
-
-                const urlSet = new Set<string>();
-                for (const row of appRows) {
-                    urlSet.add(
-                        validateAndNormalizeBookmarkUrl(row.url) ?? row.url,
-                    );
-                }
-
-                const groupNameSet = new Set<string>();
-                for (const row of groupRows) {
-                    groupNameSet.add(row.name.trim());
-                }
-
-                return {
-                    existingUrls: urlSet,
-                    existingGroupNames: groupNameSet,
-                };
-            },
+        const { existingUrls, groupByName } = await this.#store.run((db) =>
+            this.#loadExistingBookmarks(db, userId)
         );
 
         const seenUrls = new Set<string>(existingUrls);
@@ -202,7 +209,7 @@ export class PortabilityService {
             toImport.push(item);
 
             if (item.folder !== null) {
-                if (existingGroupNames.has(item.folder)) {
+                if (groupByName.has(item.folder)) {
                     existingGroupsSet.add(item.folder);
                 } else {
                     newGroupsSet.add(item.folder);
@@ -232,53 +239,12 @@ export class PortabilityService {
         const now = this.#now();
 
         return await this.#store.run(async (db) => {
-            const [appRows, groupRows] = await Promise.all([
-                db
-                    .select({
-                        url: webapps.url,
-                        sortOrder: webapps.sortOrder,
-                    })
-                    .from(webapps)
-                    .where(
-                        and(
-                            eq(webapps.userId, userId),
-                            isNull(webapps.deletedAt),
-                        ),
-                    )
-                    .all(),
-                db
-                    .select({
-                        id: webappGroups.id,
-                        name: webappGroups.name,
-                        sortOrder: webappGroups.sortOrder,
-                    })
-                    .from(webappGroups)
-                    .where(eq(webappGroups.userId, userId))
-                    .all(),
-            ]);
-
-            const seenUrls = new Set<string>();
-            let maxAppSort = -1;
-            for (const row of appRows) {
-                seenUrls.add(
-                    validateAndNormalizeBookmarkUrl(row.url) ?? row.url,
-                );
-                if (row.sortOrder > maxAppSort) {
-                    maxAppSort = row.sortOrder;
-                }
-            }
-
-            const groupByName = new Map<string, string>();
-            let maxGroupSort = -1;
-            for (const row of groupRows) {
-                const key = row.name.trim();
-                if (!groupByName.has(key)) {
-                    groupByName.set(key, row.id);
-                }
-                if (row.sortOrder > maxGroupSort) {
-                    maxGroupSort = row.sortOrder;
-                }
-            }
+            const {
+                existingUrls: seenUrls,
+                groupByName,
+                maxAppSort,
+                maxGroupSort,
+            } = await this.#loadExistingBookmarks(db, userId);
 
             let duplicateCount = 0;
             let importedCount = 0;
@@ -494,19 +460,12 @@ export class PortabilityService {
 
             const baseSegment = sanitizePathSegment(nb.name, "未命名笔记本");
             const prefix = parentDir ? `${parentDir}/` : "";
-            let candidate = `${prefix}${baseSegment}`;
-            if (usedNotebookDirs.has(candidate.toLowerCase())) {
-                let suffix = 2;
-                while (
-                    usedNotebookDirs.has(
-                        `${prefix}${baseSegment} (${suffix})`.toLowerCase(),
-                    )
-                ) {
-                    suffix++;
-                }
-                candidate = `${prefix}${baseSegment} (${suffix})`;
-            }
-            usedNotebookDirs.add(candidate.toLowerCase());
+            const candidate = allocateUniquePath(
+                usedNotebookDirs,
+                prefix,
+                baseSegment,
+                "",
+            );
             notebookDirById.set(notebookId, candidate);
             return candidate;
         };

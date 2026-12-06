@@ -1,6 +1,11 @@
 import { STATUS_CODE } from "@std/http";
 import { eq } from "drizzle-orm";
-import { json, param, validator } from "@internal/validator/hono.ts";
+import type { Context } from "hono";
+import { jsonFields, param, validator } from "@internal/validator/hono.ts";
+import {
+    type ErrorStatusCode,
+    sseResponse,
+} from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
@@ -13,7 +18,7 @@ import {
 } from "./attachments.ts";
 import { getAiCapabilities } from "./tools.ts";
 import {
-    getTransportSupportedLevels,
+    CANONICAL_REASONING_EFFORTS,
     isStrictReasoningModel,
     parseModelMetadata,
     resolveEffectiveCapability,
@@ -23,7 +28,6 @@ import {
     buildProviderGenerationParams,
     ReasoningValidationError,
     resolveEffectiveReasoningEffort,
-    validateReasoningEffort,
 } from "./reasoning.ts";
 import {
     DEFAULT_ICON_STYLE_ID,
@@ -31,14 +35,7 @@ import {
 } from "@shared/icon-prompts.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import { IMAGE_PROTOCOLS } from "./types.ts";
-import type {
-    ChatStreamRequest,
-    CreateProviderInput,
-    DiscoveryMode,
-    ReasoningOverride,
-    UpdateModelInput,
-    UpdateProviderInput,
-} from "./types.ts";
+import type { ChatStreamRequest, ReasoningOverride } from "./types.ts";
 
 const ProviderNameSchema = v.pipe(
     v.string("服务商名称必须为字符串"),
@@ -66,24 +63,24 @@ const DiscoveryModeSchema = v.optional(
     v.picklist(["auto", "openai-compatible", "cliproxyapi"]),
 );
 
-const CreateProviderSchema = v.object({
+const CreateProviderFields = {
     name: ProviderNameSchema,
     baseUrl: BaseUrlSchema,
     apiKey: ApiKeySchema,
     scope: ScopeSchema,
     discoveryMode: DiscoveryModeSchema,
     enabled: BooleanSchema,
-});
+};
 
-const UpdateProviderSchema = v.object({
+const UpdateProviderFields = {
     name: v.optional(ProviderNameSchema),
     baseUrl: v.optional(BaseUrlSchema),
     apiKey: v.optional(ApiKeySchema),
     discoveryMode: DiscoveryModeSchema,
     enabled: BooleanSchema,
-});
+};
 
-const UpdateModelSchema = v.object({
+const UpdateModelFields = {
     displayName: v.optional(
         v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
     ),
@@ -92,7 +89,7 @@ const UpdateModelSchema = v.object({
     isDefault: BooleanSchema,
     reasoningOverride: v.optional(v.nullable(v.unknown())),
     metadataJson: v.optional(v.nullable(v.string())),
-});
+};
 
 const IdParamSchema = v.pipe(
     v.string("ID 必须为字符串"),
@@ -100,14 +97,12 @@ const IdParamSchema = v.pipe(
     v.minLength(1, "ID 不能为空"),
 );
 
-const RenameConversationSchema = v.object({
-    title: v.pipe(
-        v.string("标题必须为字符串"),
-        v.trim(),
-        v.minLength(1, "标题不能为空"),
-        v.maxLength(200, "标题最多 200 个字符"),
-    ),
-});
+const ConversationTitleSchema = v.pipe(
+    v.string("标题必须为字符串"),
+    v.trim(),
+    v.minLength(1, "标题不能为空"),
+    v.maxLength(200, "标题最多 200 个字符"),
+);
 
 const AttachmentInputSchema = v.object({
     id: v.string(),
@@ -119,12 +114,12 @@ const AttachmentInputSchema = v.object({
 });
 
 const ToolsConfigSchema = v.object({
-    documents: v.optional(v.boolean()),
-    apps: v.optional(v.boolean()),
-    webSearch: v.optional(v.boolean()),
+    documents: BooleanSchema,
+    apps: BooleanSchema,
+    webSearch: BooleanSchema,
 });
 
-const ChatStreamSchema = v.object({
+const ChatStreamFields = {
     conversationId: v.optional(v.string()),
     providerId: v.optional(v.string()),
     modelId: v.optional(v.string()),
@@ -132,26 +127,17 @@ const ChatStreamSchema = v.object({
     parentMessageId: v.optional(v.string()),
     editMessageId: v.optional(v.string()),
     regenerateMessageId: v.optional(v.string()),
-    historyEnabled: v.optional(v.boolean()),
+    historyEnabled: BooleanSchema,
     systemInstruction: v.optional(v.string()),
     attachments: v.optional(v.array(AttachmentInputSchema)),
     tools: v.optional(ToolsConfigSchema),
-    reasoningEffort: v.optional(v.picklist([
-        "none",
-        "auto",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-    ])),
+    reasoningEffort: v.optional(v.picklist(CANONICAL_REASONING_EFFORTS)),
     temperature: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(2))),
     topP: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
     maxTokens: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
-});
+};
 
-const LogoSchema = {
+const LogoFields = {
     providerId: v.pipe(v.string(), v.minLength(1)),
     modelId: v.pipe(v.string(), v.minLength(1)),
     siteName: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
@@ -179,6 +165,26 @@ const LogoSchema = {
     ),
 };
 
+async function aiResponse<T>(
+    c: Context<AppEnv>,
+    fn: () => Promise<T>,
+    fallbackStatus: ErrorStatusCode | "rethrow" = STATUS_CODE.BadRequest,
+): Promise<Response> {
+    try {
+        const result = await fn();
+        return result instanceof Response ? result : c.success(result);
+    } catch (err: unknown) {
+        if (err instanceof AiServiceError) {
+            return c.fail(err.statusCode as ErrorStatusCode, err.message);
+        }
+        if (fallbackStatus === "rethrow") throw err;
+        return c.fail(
+            fallbackStatus,
+            err instanceof Error ? err.message : String(err),
+        );
+    }
+}
+
 export function registerAiRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
@@ -190,55 +196,31 @@ export function registerAiRoutes(
             now: deps.now,
             icons: deps.icons ?? new WebAppIconService(),
         });
+    const idParam = validator({ id: param(IdParamSchema) });
 
     // 1. GET /api/ai/providers - 获取 Provider 列表
     routes.get("/api/ai/providers", async (c) => {
         const user = c.get("user");
-        const isAdmin = user.role === "admin";
-        const providers = await service.listProviders(user.id, isAdmin);
-        return c.success(providers);
+        return c.success(
+            await service.listProviders(user.id, user.role === "admin"),
+        );
     });
 
     // 2. POST /api/ai/providers - 创建 Provider (系统/用户)
     routes.post(
         "/api/ai/providers",
-        validator({
-            name: json(CreateProviderSchema.entries.name),
-            baseUrl: json(CreateProviderSchema.entries.baseUrl),
-            apiKey: json(CreateProviderSchema.entries.apiKey),
-            scope: json(CreateProviderSchema.entries.scope),
-            discoveryMode: json(CreateProviderSchema.entries.discoveryMode),
-            enabled: json(CreateProviderSchema.entries.enabled),
-        }),
-        async (c, data) => {
+        validator(jsonFields(CreateProviderFields)),
+        (c, data) => {
             const user = c.get("user");
-            const isAdmin = user.role === "admin";
-            const body: CreateProviderInput = {
-                name: data.name,
-                baseUrl: data.baseUrl,
-                apiKey: data.apiKey,
-                scope: data.scope,
-                discoveryMode: data.discoveryMode as DiscoveryMode | undefined,
-                enabled: data.enabled,
-            };
-
-            try {
-                const provider = await service.createProvider(
-                    user.id,
-                    body,
-                    isAdmin,
-                );
-                return c.success(provider);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
+            return aiResponse(
+                c,
+                () =>
+                    service.createProvider(
+                        user.id,
+                        data,
+                        user.role === "admin",
+                    ),
+            );
         },
     );
 
@@ -247,108 +229,61 @@ export function registerAiRoutes(
         "/api/ai/providers/:id",
         validator({
             id: param(IdParamSchema),
-            name: json(UpdateProviderSchema.entries.name),
-            baseUrl: json(UpdateProviderSchema.entries.baseUrl),
-            apiKey: json(UpdateProviderSchema.entries.apiKey),
-            discoveryMode: json(UpdateProviderSchema.entries.discoveryMode),
-            enabled: json(UpdateProviderSchema.entries.enabled),
+            ...jsonFields(UpdateProviderFields),
         }),
-        async (c, data) => {
+        (c, data) => {
             const user = c.get("user");
-            const isAdmin = user.role === "admin";
-            const providerId = data.id;
-            const body: UpdateProviderInput = {
-                name: data.name,
-                baseUrl: data.baseUrl,
-                apiKey: data.apiKey,
-                discoveryMode: data.discoveryMode as DiscoveryMode | undefined,
-                enabled: data.enabled,
-            };
-
-            try {
-                const provider = await service.updateProvider(
-                    user.id,
-                    providerId,
-                    body,
-                    isAdmin,
-                );
-                return c.success(provider);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
+            const { id, ...body } = data;
+            return aiResponse(
+                c,
+                () =>
+                    service.updateProvider(
+                        user.id,
+                        id,
+                        body,
+                        user.role === "admin",
+                    ),
+            );
         },
     );
 
     // 4. DELETE /api/ai/providers/:id - 删除 Provider
-    routes.delete(
-        "/api/ai/providers/:id",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const isAdmin = user.role === "admin";
-            const providerId = data.id;
-            try {
-                await service.deleteProvider(user.id, providerId, isAdmin);
-                return c.success(null);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
-    );
+    routes.delete("/api/ai/providers/:id", idParam, (c, data) => {
+        const user = c.get("user");
+        return aiResponse(c, async () => {
+            await service.deleteProvider(
+                user.id,
+                data.id,
+                user.role === "admin",
+            );
+            return null;
+        });
+    });
 
     // 5. POST /api/ai/providers/:id/refresh - 重新从 /models 刷新同步可用模型
-    routes.post(
-        "/api/ai/providers/:id/refresh",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const isAdmin = user.role === "admin";
-            const providerId = data.id;
-            try {
-                const models = await service.refreshProviderModels(
+    routes.post("/api/ai/providers/:id/refresh", idParam, (c, data) => {
+        const user = c.get("user");
+        return aiResponse(
+            c,
+            () =>
+                service.refreshProviderModels(
                     user.id,
-                    providerId,
-                    isAdmin,
-                );
-                return c.success(models);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
-    );
+                    data.id,
+                    user.role === "admin",
+                ),
+        );
+    });
 
     // 6. GET /api/ai/models - 查询当前可用模型列表
     routes.get("/api/ai/models", async (c) => {
         const user = c.get("user");
-        const isAdmin = user.role === "admin";
-        const providerId = c.req.query("providerId");
-        const models = await service.listModels(user.id, providerId, isAdmin);
-        return c.success(models);
+        return c.success(
+            await service.listModels(
+                user.id,
+                c.req.query("providerId"),
+                user.role === "admin",
+            ),
+        );
     });
 
     // 7. PATCH /api/ai/models/:id - 更新模型设置（可见性、是否默认、显示名）
@@ -356,386 +291,200 @@ export function registerAiRoutes(
         "/api/ai/models/:id",
         validator({
             id: param(IdParamSchema),
-            displayName: json(UpdateModelSchema.entries.displayName),
-            enabled: json(UpdateModelSchema.entries.enabled),
-            visibleToUsers: json(UpdateModelSchema.entries.visibleToUsers),
-            isDefault: json(UpdateModelSchema.entries.isDefault),
-            reasoningOverride: json(
-                UpdateModelSchema.entries.reasoningOverride,
-            ),
-            metadataJson: json(UpdateModelSchema.entries.metadataJson),
+            ...jsonFields(UpdateModelFields),
         }),
-        async (c, data) => {
+        (c, data) => {
             const user = c.get("user");
-            const isAdmin = user.role === "admin";
-            const modelPk = data.id;
-            const body: UpdateModelInput = {
-                displayName: data.displayName,
-                enabled: data.enabled,
-                visibleToUsers: data.visibleToUsers,
-                isDefault: data.isDefault,
-                reasoningOverride: data.reasoningOverride as
-                    | ReasoningOverride
-                    | null
-                    | undefined,
-                metadataJson: data.metadataJson,
-            };
-            try {
-                const updated = await service.updateModel(
-                    user.id,
-                    modelPk,
-                    body,
-                    isAdmin,
-                );
-                return c.success(updated);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
+            const { id, reasoningOverride, ...rest } = data;
+            return aiResponse(
+                c,
+                () =>
+                    service.updateModel(
+                        user.id,
+                        id,
+                        {
+                            ...rest,
+                            reasoningOverride: reasoningOverride as
+                                | ReasoningOverride
+                                | null
+                                | undefined,
+                        },
+                        user.role === "admin",
+                    ),
+            );
         },
     );
 
     // 8. GET /api/ai/conversations - 获取对话历史列表
     routes.get("/api/ai/conversations", async (c) => {
-        const user = c.get("user");
-        const conversations = await service.listConversations(user.id);
-        return c.success(conversations);
+        return c.success(await service.listConversations(c.get("user").id));
     });
 
     // 9. GET /api/ai/conversations/:id - 获取指定对话详情与所有消息
-    routes.get(
-        "/api/ai/conversations/:id",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const conversationId = data.id;
-            try {
-                const details = await service.getConversation(
-                    user.id,
-                    conversationId,
-                );
-                return c.success(details);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.NotFound, msg);
-            }
-        },
-    );
+    routes.get("/api/ai/conversations/:id", idParam, (c, data) =>
+        aiResponse(
+            c,
+            () => service.getConversation(c.get("user").id, data.id),
+            STATUS_CODE.NotFound,
+        ));
 
-    // 10. PATCH /api/ai/conversations/:id - 重命名对话
     // 10. PATCH /api/ai/conversations/:id - 更新对话设置（标题/分支/历史开关/系统指令）
     routes.patch(
         "/api/ai/conversations/:id",
         validator({
             id: param(IdParamSchema),
-            title: json(v.optional(RenameConversationSchema.entries.title)),
-            historyEnabled: json(v.optional(v.boolean())),
-            activeLeafMessageId: json(v.optional(v.nullable(v.string()))),
-            systemInstruction: json(v.optional(v.nullable(v.string()))),
+            ...jsonFields({
+                title: v.optional(ConversationTitleSchema),
+                historyEnabled: BooleanSchema,
+                activeLeafMessageId: v.optional(v.nullable(v.string())),
+                systemInstruction: v.optional(v.nullable(v.string())),
+            }),
         }),
-        async (c, data) => {
-            const user = c.get("user");
-            const conversationId = data.id;
-            try {
-                const updated = await service.updateConversation(
-                    user.id,
-                    conversationId,
-                    {
-                        title: data.title,
-                        historyEnabled: data.historyEnabled,
-                        activeLeafMessageId: data.activeLeafMessageId,
-                        systemInstruction: data.systemInstruction,
-                    },
-                );
-                return c.success(updated);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
+        (c, data) => {
+            const { id, ...body } = data;
+            return aiResponse(
+                c,
+                () => service.updateConversation(c.get("user").id, id, body),
+            );
         },
     );
 
     // 11. DELETE /api/ai/conversations/:id - 逻辑删除对话
     routes.delete(
         "/api/ai/conversations/:id",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const conversationId = data.id;
-            try {
-                await service.deleteConversation(user.id, conversationId);
-                return c.success(null);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
+        idParam,
+        (c, data) =>
+            aiResponse(c, async () => {
+                await service.deleteConversation(c.get("user").id, data.id);
+                return null;
+            }),
     );
 
     // 11.5. POST /api/ai/conversations/:id/restore - 恢复对话 (Short Undo)
     routes.post(
         "/api/ai/conversations/:id/restore",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const conversationId = data.id;
-            try {
-                const restored = await service.restoreConversation(
-                    user.id,
-                    conversationId,
-                );
-                return c.success(restored);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
+        idParam,
+        (c, data) =>
+            aiResponse(
+                c,
+                () => service.restoreConversation(c.get("user").id, data.id),
+            ),
     );
 
     // 11.6. GET /api/ai/conversations/:id/search - 会话内消息搜索
     routes.get(
         "/api/ai/conversations/:id/search",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const q = c.req.query("query") ?? "";
-            try {
-                const results = await service.searchConversationMessages(
-                    user.id,
-                    data.id,
-                    q,
-                );
-                return c.success(results);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
+        idParam,
+        (c, data) =>
+            aiResponse(
+                c,
+                () =>
+                    service.searchConversationMessages(
+                        c.get("user").id,
+                        data.id,
+                        c.req.query("query") ?? "",
+                    ),
+            ),
     );
 
     // 11.7. GET /api/ai/conversations/:id/export - 会话导出 (Markdown / JSON)
-    routes.get(
-        "/api/ai/conversations/:id/export",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const format = c.req.query("format") === "json"
-                ? "json"
-                : "markdown";
-            try {
-                const exp = await service.exportConversation(
-                    user.id,
-                    data.id,
-                    format,
-                );
-                return new Response(exp.content, {
-                    headers: {
-                        "Content-Type": exp.mimeType,
-                        "Content-Disposition":
-                            `attachment; filename="${exp.filename}"`,
-                    },
-                });
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
-    );
-
-    // 11.8. GET /api/ai/capabilities - 获取 AI 运行时能力与工具配置
-    routes.get("/api/ai/capabilities", (c) => {
-        return c.success(getAiCapabilities());
-    });
-
-    // 11.9. GET /api/ai/blobs/:id - 获取持久化附件
-    routes.get(
-        "/api/ai/blobs/:id",
-        validator({ id: param(IdParamSchema) }),
-        async (c, data) => {
-            const user = c.get("user");
-            const blobId = data.id;
-            const blob = await deps.store.run(async (db) => {
-                const [row] = await db
-                    .select()
-                    .from(aiBlobs)
-                    .where(eq(aiBlobs.id, blobId))
-                    .limit(1)
-                    .all();
-                return row;
-            });
-            if (!blob) {
-                return c.fail(404, "附件不存在");
-            }
-            if (blob.userId !== user.id && user.role !== "admin") {
-                return c.fail(404, "附件不存在");
-            }
-            const commaIndex = blob.data.indexOf(",");
-            const base64Str = commaIndex >= 0
-                ? blob.data.slice(commaIndex + 1)
-                : blob.data;
-            const bin = atob(base64Str);
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) {
-                bytes[i] = bin.charCodeAt(i);
-            }
-            return new Response(bytes, {
+    routes.get("/api/ai/conversations/:id/export", idParam, (c, data) => {
+        const format = c.req.query("format") === "json" ? "json" : "markdown";
+        return aiResponse(c, async () => {
+            const exp = await service.exportConversation(
+                c.get("user").id,
+                data.id,
+                format,
+            );
+            return new Response(exp.content, {
                 headers: {
-                    "Content-Type": blob.mimeType,
-                    "Cache-Control": "no-store",
+                    "Content-Type": exp.mimeType,
+                    "Content-Disposition":
+                        `attachment; filename="${exp.filename}"`,
                 },
             });
-        },
-    );
+        });
+    });
+
+    // 11.8. GET /api/ai/capabilities - 获取 AI 运行时能力与工具配置
+    routes.get("/api/ai/capabilities", (c) => c.success(getAiCapabilities()));
+
+    // 11.9. GET /api/ai/blobs/:id - 获取持久化附件
+    routes.get("/api/ai/blobs/:id", idParam, async (c, data) => {
+        const user = c.get("user");
+        const blob = await deps.store.run(async (db) => {
+            const [row] = await db
+                .select()
+                .from(aiBlobs)
+                .where(eq(aiBlobs.id, data.id))
+                .limit(1)
+                .all();
+            return row;
+        });
+        if (!blob || (blob.userId !== user.id && user.role !== "admin")) {
+            return c.fail(404, "附件不存在");
+        }
+        const commaIndex = blob.data.indexOf(",");
+        const base64Str = commaIndex >= 0
+            ? blob.data.slice(commaIndex + 1)
+            : blob.data;
+        const bytes = Uint8Array.from(
+            atob(base64Str),
+            (ch) => ch.charCodeAt(0),
+        );
+        return new Response(bytes, {
+            headers: {
+                "Content-Type": blob.mimeType,
+                "Cache-Control": "no-store",
+            },
+        });
+    });
 
     routes.post(
         "/api/ai/conversations/:id/temporary/leases",
-        validator({ id: param(IdParamSchema) }),
-        async (c, data) => {
-            try {
-                return c.success(
-                    await service.acquireTemporaryLease(
-                        c.get("user").id,
-                        data.id,
-                    ),
-                );
-            } catch (error) {
-                if (error instanceof AiServiceError) {
-                    return c.fail(
-                        error.statusCode as 400 | 403 | 404,
-                        error.message,
-                    );
-                }
-                throw error;
-            }
-        },
+        idParam,
+        (c, data) =>
+            aiResponse(
+                c,
+                () => service.acquireTemporaryLease(c.get("user").id, data.id),
+                "rethrow",
+            ),
     );
     routes.put(
         "/api/ai/conversations/:id/temporary/leases/:leaseId",
         validator({ id: param(IdParamSchema), leaseId: param(IdParamSchema) }),
-        async (c, data) => {
-            try {
-                return c.success(
-                    await service.renewTemporaryLease(
+        (c, data) =>
+            aiResponse(
+                c,
+                () =>
+                    service.renewTemporaryLease(
                         c.get("user").id,
                         data.id,
                         data.leaseId,
                     ),
-                );
-            } catch (error) {
-                if (error instanceof AiServiceError) {
-                    return c.fail(
-                        error.statusCode as 400 | 403 | 404,
-                        error.message,
-                    );
-                }
-                throw error;
-            }
-        },
+                "rethrow",
+            ),
     );
 
     // Release the caller's temporary lease; other holders may keep the conversation.
     routes.delete(
         "/api/ai/conversations/:id/temporary",
-        validator({
-            id: param(IdParamSchema),
-        }),
-        async (c, data) => {
-            const user = c.get("user");
-            const conversationId = data.id;
-            try {
+        idParam,
+        (c, data) =>
+            aiResponse(c, async () => {
                 await service.purgeTemporaryConversation(
-                    user.id,
-                    conversationId,
+                    c.get("user").id,
+                    data.id,
                     c.req.header("X-Searcher-Temporary-Lease"),
                 );
-                return c.success(null);
-            } catch (err: unknown) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as 400 | 403 | 404,
-                        err.message,
-                    );
-                }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
-            }
-        },
+                return null;
+            }),
     );
 
     // 12. POST /api/ai/chat/stream - 核心流式对话 (SSE)
     routes.post(
         "/api/ai/chat/stream",
-        validator({
-            conversationId: json(ChatStreamSchema.entries.conversationId),
-            providerId: json(ChatStreamSchema.entries.providerId),
-            modelId: json(ChatStreamSchema.entries.modelId),
-            message: json(ChatStreamSchema.entries.message),
-            parentMessageId: json(ChatStreamSchema.entries.parentMessageId),
-            editMessageId: json(ChatStreamSchema.entries.editMessageId),
-            regenerateMessageId: json(
-                ChatStreamSchema.entries.regenerateMessageId,
-            ),
-            historyEnabled: json(ChatStreamSchema.entries.historyEnabled),
-            systemInstruction: json(ChatStreamSchema.entries.systemInstruction),
-            attachments: json(ChatStreamSchema.entries.attachments),
-            tools: json(ChatStreamSchema.entries.tools),
-            reasoningEffort: json(ChatStreamSchema.entries.reasoningEffort),
-            temperature: json(ChatStreamSchema.entries.temperature),
-            topP: json(ChatStreamSchema.entries.topP),
-            maxTokens: json(ChatStreamSchema.entries.maxTokens),
-        }),
+        validator(jsonFields(ChatStreamFields)),
         async (c, data) => {
             const user = c.get("user");
             const body: ChatStreamRequest = data;
@@ -775,24 +524,6 @@ export function registerAiRoutes(
                     model.modelId,
                     metadata,
                 );
-
-                validateReasoningEffort(
-                    body.reasoningEffort,
-                    capability,
-                    model.modelId,
-                );
-                const supportedLevels = getTransportSupportedLevels(
-                    transport,
-                    capability,
-                );
-                if (
-                    body.reasoningEffort !== undefined &&
-                    !supportedLevels.includes(body.reasoningEffort)
-                ) {
-                    throw new ReasoningValidationError(
-                        "当前模型不支持所选的推理强度",
-                    );
-                }
                 const effectiveEffort = resolveEffectiveReasoningEffort({
                     explicitEffort: body.reasoningEffort,
                     capability,
@@ -813,7 +544,7 @@ export function registerAiRoutes(
             } catch (err: unknown) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
-                        err.statusCode as 400 | 403 | 404,
+                        err.statusCode as ErrorStatusCode,
                         err.message,
                     );
                 }
@@ -823,12 +554,13 @@ export function registerAiRoutes(
                 ) {
                     return c.fail(STATUS_CODE.BadRequest, err.message);
                 }
-                const msg = err instanceof Error ? err.message : String(err);
-                return c.fail(STATUS_CODE.BadRequest, msg);
+                return c.fail(
+                    STATUS_CODE.BadRequest,
+                    err instanceof Error ? err.message : String(err),
+                );
             }
 
             const abortController = new AbortController();
-
             const stream = service.streamChat(
                 user.id,
                 body,
@@ -844,17 +576,23 @@ export function registerAiRoutes(
                             // Drain the service so interrupted output is persisted,
                             // but never write to a cancelled response stream.
                             if (abortController.signal.aborted) continue;
-                            const eventStr = `event: ${chunk.event}\ndata: ${
-                                JSON.stringify(chunk.data)
-                            }\n\n`;
-                            controller.enqueue(textEncoder.encode(eventStr));
+                            controller.enqueue(
+                                textEncoder.encode(
+                                    `event: ${chunk.event}\ndata: ${
+                                        JSON.stringify(chunk.data)
+                                    }\n\n`,
+                                ),
+                            );
                         }
                     } catch {
                         if (abortController.signal.aborted) return;
-                        const errPayload = `event: error\ndata: ${
-                            JSON.stringify("回答生成失败，请重试。")
-                        }\n\n`;
-                        controller.enqueue(textEncoder.encode(errPayload));
+                        controller.enqueue(
+                            textEncoder.encode(
+                                `event: error\ndata: ${
+                                    JSON.stringify("回答生成失败，请重试。")
+                                }\n\n`,
+                            ),
+                        );
                     } finally {
                         if (!abortController.signal.aborted) controller.close();
                     }
@@ -864,54 +602,25 @@ export function registerAiRoutes(
                 },
             });
 
-            return new Response(readable, {
-                headers: {
-                    "Content-Type": "text/event-stream; charset=utf-8",
-                    "Cache-Control": "no-cache, no-transform",
-                    "Connection": "keep-alive",
-                    "X-Accel-Buffering": "no",
-                },
-            });
+            return sseResponse(readable);
         },
     );
 
     routes.post(
         "/api/ai/logo-candidates",
-        validator({
-            providerId: json(LogoSchema.providerId),
-            modelId: json(LogoSchema.modelId),
-            siteName: json(LogoSchema.siteName),
-            siteDomain: json(LogoSchema.siteDomain),
-            description: json(LogoSchema.description),
-            style: json(LogoSchema.style),
-            imageProtocol: json(LogoSchema.imageProtocol),
-            count: json(LogoSchema.count),
-            referenceIconAssetId: json(LogoSchema.referenceIconAssetId),
-            customPrompt: json(LogoSchema.customPrompt),
-        }),
+        validator(jsonFields(LogoFields)),
         async (c, data) => {
             try {
-                const result = await service.generateLogo(
-                    c.get("user").id,
-                    {
-                        providerId: data.providerId,
-                        modelId: data.modelId,
-                        siteName: data.siteName,
-                        siteDomain: data.siteDomain,
-                        description: data.description,
-                        style: data.style,
-                        imageProtocol: data.imageProtocol,
-                        count: data.count,
-                        referenceIconAssetId: data.referenceIconAssetId,
-                        customPrompt: data.customPrompt,
+                return c.success(
+                    await service.generateLogo(c.get("user").id, {
+                        ...data,
                         icons: deps.icons,
-                    },
+                    }),
                 );
-                return c.success(result);
             } catch (err) {
                 if (err instanceof AiServiceError) {
                     return c.fail(
-                        err.statusCode as 400 | 403 | 404,
+                        err.statusCode as ErrorStatusCode,
                         err.message,
                     );
                 }

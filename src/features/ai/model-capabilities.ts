@@ -82,6 +82,40 @@ export function isValidReasoningEffort(val: unknown): val is ReasoningEffort {
         CANONICAL_REASONING_EFFORTS.includes(val as ReasoningEffort);
 }
 
+const O_SERIES_PATTERN = /^o[13](?:-(?:mini|preview))?(?:[-_.][a-z0-9]+)*$/i;
+
+const O_SERIES_PRESET: {
+    status: ReasoningCapabilityStatus;
+    levels: ReasoningEffort[];
+    defaultLevel: ReasoningEffort;
+} = {
+    status: "supported",
+    levels: ["low", "medium", "high"],
+    defaultLevel: "medium",
+};
+
+const UNSUPPORTED_PRESET: {
+    status: ReasoningCapabilityStatus;
+    levels: ReasoningEffort[];
+} = { status: "unsupported", levels: [] };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function filterValidLevels(raw: unknown): ReasoningEffort[] {
+    return Array.isArray(raw) ? raw.filter(isValidReasoningEffort) : [];
+}
+
+function resolveValidDefault(
+    raw: unknown,
+    levels: readonly ReasoningEffort[],
+): ReasoningEffort | undefined {
+    return isValidReasoningEffort(raw) && levels.includes(raw)
+        ? raw
+        : undefined;
+}
+
 /**
  * Built-in presets for models with officially documented reasoning_effort support.
  * Third-party models (e.g. DeepSeek, Claude) do not assume OpenAI reasoning_effort
@@ -92,35 +126,15 @@ export const BUILTIN_MODEL_PRESETS: Record<string, {
     levels: ReasoningEffort[];
     defaultLevel?: ReasoningEffort;
 }> = {
-    "o1": {
-        status: "supported",
-        levels: ["low", "medium", "high"],
-        defaultLevel: "medium",
-    },
-    "o1-preview": {
-        status: "supported",
-        levels: ["low", "medium", "high"],
-        defaultLevel: "medium",
-    },
-    "o1-mini": {
-        status: "supported",
-        levels: ["low", "medium", "high"],
-        defaultLevel: "medium",
-    },
-    "o3": {
-        status: "supported",
-        levels: ["low", "medium", "high"],
-        defaultLevel: "medium",
-    },
-    "o3-mini": {
-        status: "supported",
-        levels: ["low", "medium", "high"],
-        defaultLevel: "medium",
-    },
-    "gpt-4o": { status: "unsupported", levels: [] },
-    "gpt-4o-mini": { status: "unsupported", levels: [] },
-    "gpt-4-turbo": { status: "unsupported", levels: [] },
-    "claude-3-5-sonnet": { status: "unsupported", levels: [] },
+    "o1": O_SERIES_PRESET,
+    "o1-preview": O_SERIES_PRESET,
+    "o1-mini": O_SERIES_PRESET,
+    "o3": O_SERIES_PRESET,
+    "o3-mini": O_SERIES_PRESET,
+    "gpt-4o": UNSUPPORTED_PRESET,
+    "gpt-4o-mini": UNSUPPORTED_PRESET,
+    "gpt-4-turbo": UNSUPPORTED_PRESET,
+    "claude-3-5-sonnet": UNSUPPORTED_PRESET,
 };
 
 /**
@@ -130,8 +144,7 @@ export const BUILTIN_MODEL_PRESETS: Record<string, {
 export function inferReasoningCapabilityFromName(
     modelId: string,
 ): ReasoningCapability | null {
-    const id = modelId.toLowerCase().trim();
-    if (/^o[13](?:-(?:mini|preview))?(?:[-_.][a-z0-9]+)*$/i.test(id)) {
+    if (O_SERIES_PATTERN.test(modelId.toLowerCase().trim())) {
         return {
             status: "supported",
             levels: ["low", "medium", "high"],
@@ -145,30 +158,27 @@ export function inferReasoningCapabilityFromName(
 export function validateReasoningTransport(
     raw: unknown,
 ): ReasoningTransport | undefined {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-    const t = raw as Record<string, unknown>;
-    if (t.type === "openai_reasoning_effort") {
+    if (!isRecord(raw)) return undefined;
+    if (raw.type === "openai_reasoning_effort") {
         return { type: "openai_reasoning_effort" };
     }
-    if (t.type === "boolean" && typeof t.parameter === "string") {
-        return { type: "boolean", parameter: t.parameter };
+    if (raw.type === "boolean" && typeof raw.parameter === "string") {
+        return { type: "boolean", parameter: raw.parameter };
     }
     if (
-        t.type === "custom" &&
-        typeof t.parameter === "string" &&
-        t.valueMap &&
-        typeof t.valueMap === "object" &&
-        !Array.isArray(t.valueMap)
+        raw.type === "custom" &&
+        typeof raw.parameter === "string" &&
+        isRecord(raw.valueMap)
     ) {
         return {
             type: "custom",
-            parameter: t.parameter,
-            valueMap: t.valueMap as Partial<
+            parameter: raw.parameter,
+            valueMap: raw.valueMap as Partial<
                 Record<ReasoningEffort, string | number | boolean>
             >,
         };
     }
-    if (t.type === "unsupported") {
+    if (raw.type === "unsupported") {
         return { type: "unsupported" };
     }
     return undefined;
@@ -179,58 +189,36 @@ export function validateReasoningTransport(
  * Malformed arrays or fields cannot crash the resolver.
  */
 export function validateModelMetadata(raw: unknown): ModelMetadata {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-        return {};
-    }
+    if (!isRecord(raw)) return {};
 
-    const record = raw as Record<string, unknown>;
     const result: ModelMetadata = {};
-
-    if (record.isReasoningStrict === true) {
-        result.isReasoningStrict = true;
-    }
-    if (record.strictReasoning === true) {
-        result.strictReasoning = true;
-    }
+    if (raw.isReasoningStrict === true) result.isReasoningStrict = true;
+    if (raw.strictReasoning === true) result.strictReasoning = true;
 
     const topTransport = validateReasoningTransport(
-        record.transport ?? record.reasoningTransport,
+        raw.transport ?? raw.reasoningTransport,
     );
-    if (topTransport) {
-        result.transport = topTransport;
-    }
+    if (topTransport) result.transport = topTransport;
 
     // Validate discoveryMode
     if (
-        record.discoveryMode === "auto" ||
-        record.discoveryMode === "openai-compatible" ||
-        record.discoveryMode === "cliproxyapi"
+        raw.discoveryMode === "auto" ||
+        raw.discoveryMode === "openai-compatible" ||
+        raw.discoveryMode === "cliproxyapi"
     ) {
-        result.discoveryMode = record.discoveryMode;
+        result.discoveryMode = raw.discoveryMode;
     }
 
     // Validate capabilities
-    if (
-        record.capabilities &&
-        typeof record.capabilities === "object" &&
-        !Array.isArray(record.capabilities)
-    ) {
-        const capsRecord = record.capabilities as Record<string, unknown>;
+    if (isRecord(raw.capabilities)) {
+        const capsRecord = raw.capabilities;
         const capabilities: NonNullable<ModelMetadata["capabilities"]> = {};
 
         // 1. discovered.reasoning
-        if (
-            capsRecord.discovered &&
-            typeof capsRecord.discovered === "object" &&
-            !Array.isArray(capsRecord.discovered)
-        ) {
-            const discRecord = capsRecord.discovered as Record<string, unknown>;
-            if (
-                discRecord.reasoning &&
-                typeof discRecord.reasoning === "object" &&
-                !Array.isArray(discRecord.reasoning)
-            ) {
-                const r = discRecord.reasoning as Record<string, unknown>;
+        if (isRecord(capsRecord.discovered)) {
+            const discRecord = capsRecord.discovered;
+            if (isRecord(discRecord.reasoning)) {
+                const r = discRecord.reasoning;
                 const status = r.status === "supported" ||
                         r.status === "unsupported" ||
                         r.status === "unknown"
@@ -242,19 +230,15 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                         r.source === "inferred"
                     ? r.source
                     : "provider";
-                const levels: ReasoningEffort[] = Array.isArray(r.levels)
-                    ? r.levels.filter(isValidReasoningEffort)
-                    : [];
-                const defaultLevel = isValidReasoningEffort(r.defaultLevel) &&
-                        levels.includes(r.defaultLevel)
-                    ? r.defaultLevel
-                    : undefined;
-
+                const levels = filterValidLevels(r.levels);
                 capabilities.discovered = {
                     reasoning: {
                         status,
                         levels,
-                        defaultLevel,
+                        defaultLevel: resolveValidDefault(
+                            r.defaultLevel,
+                            levels,
+                        ),
                         source,
                     },
                 };
@@ -263,56 +247,43 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                 discRecord.transport,
             );
             if (discTransport) {
-                capabilities.discovered = capabilities.discovered || {};
-                capabilities.discovered.transport = discTransport;
+                capabilities.discovered = {
+                    ...capabilities.discovered,
+                    transport: discTransport,
+                };
             }
         }
 
         // 2. overrides.reasoning
-        if (
-            capsRecord.overrides &&
-            typeof capsRecord.overrides === "object" &&
-            !Array.isArray(capsRecord.overrides)
-        ) {
-            const overRecord = capsRecord.overrides as Record<string, unknown>;
-            if (
-                overRecord.reasoning &&
-                typeof overRecord.reasoning === "object" &&
-                !Array.isArray(overRecord.reasoning)
-            ) {
-                const o = overRecord.reasoning as Record<string, unknown>;
-                if (typeof o.enabled === "boolean") {
-                    const levels: ReasoningEffort[] = Array.isArray(o.levels)
-                        ? o.levels.filter(isValidReasoningEffort)
-                        : [];
-                    const defaultLevel =
-                        isValidReasoningEffort(o.defaultLevel) &&
-                            levels.includes(o.defaultLevel)
-                            ? o.defaultLevel
-                            : undefined;
-
-                    capabilities.overrides = {
-                        reasoning: {
-                            enabled: o.enabled,
+        if (isRecord(capsRecord.overrides)) {
+            const overRecord = capsRecord.overrides;
+            const o = overRecord.reasoning;
+            if (isRecord(o) && typeof o.enabled === "boolean") {
+                const levels = filterValidLevels(o.levels);
+                capabilities.overrides = {
+                    reasoning: {
+                        enabled: o.enabled,
+                        levels,
+                        defaultLevel: resolveValidDefault(
+                            o.defaultLevel,
                             levels,
-                            defaultLevel,
-                        },
-                    };
-                }
+                        ),
+                    },
+                };
             }
             const overTransport = validateReasoningTransport(
                 overRecord.transport,
             );
             if (overTransport) {
-                capabilities.overrides = capabilities.overrides || {};
-                capabilities.overrides.transport = overTransport;
+                capabilities.overrides = {
+                    ...capabilities.overrides,
+                    transport: overTransport,
+                };
             }
         }
 
         const capTransport = validateReasoningTransport(capsRecord.transport);
-        if (capTransport) {
-            capabilities.transport = capTransport;
-        }
+        if (capTransport) capabilities.transport = capTransport;
 
         if (
             capabilities.discovered || capabilities.overrides ||
@@ -339,6 +310,33 @@ export function parseModelMetadata(
     }
 }
 
+function normalizeReasoningObject(
+    reasoning: Record<string, unknown>,
+): ReasoningCapability | null {
+    if (reasoning.status === "unsupported" || reasoning.supported === false) {
+        return { status: "unsupported", levels: [], source: "provider" };
+    }
+    if (Array.isArray(reasoning.levels)) {
+        const levels = filterValidLevels(reasoning.levels);
+        return {
+            status: "supported",
+            levels,
+            defaultLevel: resolveValidDefault(reasoning.defaultLevel, levels),
+            source: "provider",
+        };
+    }
+    if (reasoning.status === "supported" || reasoning.supported === true) {
+        // Provider returned supported without explicit levels: DO NOT invent levels!
+        return {
+            status: "supported",
+            levels: [],
+            defaultLevel: undefined,
+            source: "provider",
+        };
+    }
+    return null;
+}
+
 /**
  * Normalize raw model object from provider /models response.
  * Strictly exposes only Provider-returned levels without inventing defaults.
@@ -353,59 +351,23 @@ export function normalizeRawModelCapabilities(
     }
 
     // 1. Check capabilities.reasoning (e.g. from CLIProxyAPIHome or modern providers)
-    if (rawModel.capabilities && typeof rawModel.capabilities === "object") {
-        const capObj = (rawModel.capabilities as Record<string, unknown>)
-            .reasoning;
-        if (capObj && typeof capObj === "object") {
-            const reasoning = capObj as Record<string, unknown>;
-            if (
-                reasoning.status === "unsupported" ||
-                reasoning.supported === false
-            ) {
-                return {
-                    status: "unsupported",
-                    levels: [],
-                    source: "provider",
-                };
-            }
-            if (Array.isArray(reasoning.levels)) {
-                const validLevels = reasoning.levels.filter(
-                    isValidReasoningEffort,
-                );
-                const defaultLevel = isValidReasoningEffort(
-                        reasoning.defaultLevel,
-                    ) && validLevels.includes(reasoning.defaultLevel)
-                    ? reasoning.defaultLevel
-                    : undefined;
-                return {
-                    status: "supported",
-                    levels: validLevels,
-                    defaultLevel,
-                    source: "provider",
-                };
-            }
-            if (
-                reasoning.status === "supported" || reasoning.supported === true
-            ) {
-                // Provider returned supported without explicit levels: DO NOT invent levels!
-                return {
-                    status: "supported",
-                    levels: [],
-                    defaultLevel: undefined,
-                    source: "provider",
-                };
-            }
-        }
+    if (
+        isRecord(rawModel.capabilities) &&
+        isRecord(rawModel.capabilities.reasoning)
+    ) {
+        const normalized = normalizeReasoningObject(
+            rawModel.capabilities.reasoning,
+        );
+        if (normalized) return normalized;
     }
 
     // 2. Check reasoning_efforts or supported_reasoning_efforts array
     const effortsArray = rawModel.reasoning_efforts ??
         rawModel.supported_reasoning_efforts;
     if (Array.isArray(effortsArray)) {
-        const validLevels = effortsArray.filter(isValidReasoningEffort);
         return {
             status: "supported",
-            levels: validLevels,
+            levels: filterValidLevels(effortsArray),
             defaultLevel: undefined,
             source: "provider",
         };
@@ -413,45 +375,17 @@ export function normalizeRawModelCapabilities(
 
     // 3. Check reasoning field (boolean or object)
     if (typeof rawModel.reasoning === "boolean") {
-        if (!rawModel.reasoning) {
-            return { status: "unsupported", levels: [], source: "provider" };
-        }
-        // Provider returned boolean true: supported, but no levels returned.
-        // DO NOT invent levels.
+        // Provider returned boolean true: supported, but no levels returned. DO NOT invent levels.
         return {
-            status: "supported",
+            status: rawModel.reasoning ? "supported" : "unsupported",
             levels: [],
-            defaultLevel: undefined,
+            ...(rawModel.reasoning ? { defaultLevel: undefined } : {}),
             source: "provider",
         };
     }
-
-    if (rawModel.reasoning && typeof rawModel.reasoning === "object") {
-        const rObj = rawModel.reasoning as Record<string, unknown>;
-        if (rObj.status === "unsupported" || rObj.supported === false) {
-            return { status: "unsupported", levels: [], source: "provider" };
-        }
-        if (Array.isArray(rObj.levels)) {
-            const validLevels = rObj.levels.filter(isValidReasoningEffort);
-            const defaultLevel = isValidReasoningEffort(rObj.defaultLevel) &&
-                    validLevels.includes(rObj.defaultLevel)
-                ? rObj.defaultLevel
-                : undefined;
-            return {
-                status: "supported",
-                levels: validLevels,
-                defaultLevel,
-                source: "provider",
-            };
-        }
-        if (rObj.status === "supported" || rObj.supported === true) {
-            return {
-                status: "supported",
-                levels: [],
-                defaultLevel: undefined,
-                source: "provider",
-            };
-        }
+    if (isRecord(rawModel.reasoning)) {
+        const normalized = normalizeReasoningObject(rawModel.reasoning);
+        if (normalized) return normalized;
     }
 
     // 4. No recognized reasoning metadata: must be "unknown", never assume "unsupported"!
@@ -474,45 +408,31 @@ export function resolveEffectiveCapability(
         if (!override.enabled) {
             return { status: "unsupported", levels: [], source: "manual" };
         }
-        const defaultLevels: ReasoningEffort[] = ["low", "medium", "high"];
         const levels: ReasoningEffort[] = Array.isArray(override.levels)
-            ? override.levels.filter(isValidReasoningEffort)
-            : defaultLevels;
-        const defaultLevel: ReasoningEffort | undefined =
-            override.defaultLevel &&
-                isValidReasoningEffort(override.defaultLevel) &&
-                levels.includes(override.defaultLevel)
-                ? override.defaultLevel
-                : levels.includes("medium")
-                ? "medium"
-                : levels[0];
-        return {
-            status: "supported",
-            levels,
-            defaultLevel,
-            source: "manual",
-        };
+            ? filterValidLevels(override.levels)
+            : ["low", "medium", "high"];
+        const defaultLevel =
+            resolveValidDefault(override.defaultLevel, levels) ??
+                (levels.includes("medium") ? "medium" : levels[0]);
+        return { status: "supported", levels, defaultLevel, source: "manual" };
     }
 
     // 2. Discovered provider capability
     const discovered = metadata.capabilities?.discovered?.reasoning;
-    if (discovered && typeof discovered === "object") {
-        if (
-            discovered.status === "supported" ||
-            discovered.status === "unsupported"
-        ) {
-            return {
-                status: discovered.status,
-                levels: Array.isArray(discovered.levels)
-                    ? discovered.levels.filter(isValidReasoningEffort)
-                    : [],
-                defaultLevel: discovered.defaultLevel &&
-                        isValidReasoningEffort(discovered.defaultLevel)
-                    ? discovered.defaultLevel
-                    : undefined,
-                source: "provider",
-            };
-        }
+    if (
+        discovered &&
+        typeof discovered === "object" &&
+        (discovered.status === "supported" ||
+            discovered.status === "unsupported")
+    ) {
+        return {
+            status: discovered.status,
+            levels: filterValidLevels(discovered.levels),
+            defaultLevel: isValidReasoningEffort(discovered.defaultLevel)
+                ? discovered.defaultLevel
+                : undefined,
+            source: "provider",
+        };
     }
 
     // 3. Searcher built-in model preset
@@ -520,20 +440,16 @@ export function resolveEffectiveCapability(
     if (preset) {
         return {
             status: preset.status,
-            levels: preset.levels,
+            levels: [...preset.levels],
             defaultLevel: preset.defaultLevel,
             source: "preset",
         };
     }
 
     // 4. Model-name inference
-    const inferred = inferReasoningCapabilityFromName(modelId);
-    if (inferred) {
-        return inferred;
-    }
-
-    // 5. Unknown fallback
-    return { status: "unknown", levels: [], source: "unknown" };
+    return inferReasoningCapabilityFromName(modelId) ??
+        // 5. Unknown fallback
+        { status: "unknown", levels: [], source: "unknown" };
 }
 
 /**
@@ -597,8 +513,7 @@ export function isStrictReasoningModel(
     ) {
         return true;
     }
-    const id = modelId.toLowerCase().trim();
-    return /^o[13](?:-(?:mini|preview))?(?:[-_.][a-z0-9]+)*$/i.test(id);
+    return O_SERIES_PATTERN.test(modelId.toLowerCase().trim());
 }
 
 /**
@@ -708,36 +623,21 @@ export function populateModelDtoCapabilities(
         resolveReasoningTransport(model.metadataJson);
     const isStrict = isStrictReasoningModel(model.modelId, metadata);
 
-    if (cap.status !== "supported" || actualTransport.type === "unsupported") {
-        return {
-            supportsReasoning: false,
-            reasoningEfforts: [],
-            defaultReasoningEffort: null,
-            reasoningCapabilitySource: cap.source,
-            isReasoningStrict: isStrict,
-        };
-    }
-
-    const effectiveLevels = getTransportSupportedLevels(actualTransport, cap);
-    if (cap.levels.length > 0 && effectiveLevels.length === 0) {
-        return {
-            supportsReasoning: false,
-            reasoningEfforts: [],
-            defaultReasoningEffort: null,
-            reasoningCapabilitySource: cap.source,
-            isReasoningStrict: isStrict,
-        };
-    }
-
-    const defaultReasoningEffort =
-        cap.defaultLevel && effectiveLevels.includes(cap.defaultLevel)
-            ? cap.defaultLevel
-            : null;
+    const canReason = cap.status === "supported" &&
+        actualTransport.type !== "unsupported";
+    const effectiveLevels = canReason
+        ? getTransportSupportedLevels(actualTransport, cap)
+        : [];
+    const supportsReasoning = canReason &&
+        (cap.levels.length === 0 || effectiveLevels.length > 0);
 
     return {
-        supportsReasoning: true,
-        reasoningEfforts: effectiveLevels,
-        defaultReasoningEffort,
+        supportsReasoning,
+        reasoningEfforts: supportsReasoning ? effectiveLevels : [],
+        defaultReasoningEffort: supportsReasoning && cap.defaultLevel &&
+                effectiveLevels.includes(cap.defaultLevel)
+            ? cap.defaultLevel
+            : null,
         reasoningCapabilitySource: cap.source,
         isReasoningStrict: isStrict,
     };

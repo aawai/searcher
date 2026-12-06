@@ -107,6 +107,8 @@ export interface AiServiceDeps {
     icons?: WebAppIconService;
 }
 
+const TEMP_LEASE_TTL_MS = 30 * 60 * 1000;
+
 export class AiService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
@@ -193,39 +195,241 @@ export class AiService {
 
     // --- Provider 管理 ---
 
+    #toProviderDto(
+        r: typeof aiProviders.$inferSelect,
+        apiKeyMasked = "********",
+    ): AiProviderDto {
+        return {
+            id: r.id,
+            ownerUserId: r.ownerUserId,
+            scope: r.scope as ProviderScope,
+            name: r.name,
+            baseUrl: r.baseUrl,
+            apiKeyMasked,
+            discoveryMode: (r.discoveryMode as DiscoveryMode) ?? "auto",
+            enabled: r.enabled,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+        };
+    }
+
+    #toModelDto(
+        r: typeof aiModels.$inferSelect,
+        providerEnabled = true,
+    ): AiModelDto {
+        const caps = populateModelDtoCapabilities(r);
+        return {
+            id: r.id,
+            providerId: r.providerId,
+            modelId: r.modelId,
+            displayName: r.displayName,
+            enabled: r.enabled,
+            visibleToUsers: r.visibleToUsers,
+            isDefault: r.isDefault,
+            providerEnabled,
+            supportsText: r.supportsText,
+            supportsVision: r.supportsVision,
+            supportsTools: r.supportsTools,
+            supportsStreaming: r.supportsStreaming,
+            supportsReasoning: caps.supportsReasoning,
+            reasoningEfforts: caps.reasoningEfforts,
+            defaultReasoningEffort: caps.defaultReasoningEffort,
+            reasoningCapabilitySource: caps.reasoningCapabilitySource,
+            isReasoningStrict: caps.isReasoningStrict,
+            metadataJson: sanitizePublicMetadataJson(r.metadataJson),
+            updatedAt: r.updatedAt,
+        };
+    }
+
+    #toConversationDto(
+        r: typeof aiConversations.$inferSelect,
+    ): AiConversationDto {
+        return {
+            id: r.id,
+            userId: r.userId,
+            title: r.title,
+            historyEnabled: r.historyEnabled,
+            activeLeafMessageId: r.activeLeafMessageId,
+            systemInstruction: r.systemInstruction,
+            deletedAt: r.deletedAt,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+        };
+    }
+
+    async #requireEditableProvider(
+        db: SearchDatabase,
+        providerId: string,
+        userId: string,
+        isAdmin: boolean,
+        systemDeniedMsg: string,
+        userDeniedMsg: string,
+    ): Promise<typeof aiProviders.$inferSelect> {
+        const [row] = await db.select().from(aiProviders)
+            .where(eq(aiProviders.id, providerId)).limit(1).all();
+        if (!row) throw new AiServiceError("服务商不存在", 404);
+        if (row.scope === "system" && !isAdmin) {
+            throw new AiServiceError(systemDeniedMsg, 403);
+        }
+        if (row.scope === "user" && row.ownerUserId !== userId && !isAdmin) {
+            throw new AiServiceError(userDeniedMsg, 403);
+        }
+        return row;
+    }
+
+    async #requireUnchangedProvider(
+        db: SearchDatabase,
+        providerId: string,
+        expectedUpdatedAt: number,
+    ): Promise<typeof aiProviders.$inferSelect> {
+        const [current] = await db.select().from(aiProviders)
+            .where(eq(aiProviders.id, providerId)).limit(1).all();
+        if (!current || current.updatedAt !== expectedUpdatedAt) {
+            throw new AiServiceError("服务商已被其他操作修改，请重试", 409);
+        }
+        return current;
+    }
+
+    async #discoverModels(
+        baseUrl: string,
+        apiKey: string,
+        discoveryMode: DiscoveryMode,
+    ): Promise<DiscoveredModelWithCapabilities[]> {
+        let discovered: DiscoveredModelWithCapabilities[];
+        try {
+            discovered = await discoverProviderModels(baseUrl, apiKey, {
+                fetchFn: this.#fetchFn,
+                discoveryMode,
+            });
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new AiServiceError(`未能获取可用模型：${msg}`, 400);
+        }
+        if (discovered.length === 0) {
+            throw new AiServiceError("服务商未返回可用模型，请检查配置", 400);
+        }
+        return discovered;
+    }
+
+    async #syncDiscoveredModels(
+        db: SearchDatabase,
+        providerId: string,
+        discovered: DiscoveredModelWithCapabilities[],
+        now: number,
+        isCreate = false,
+    ): Promise<void> {
+        const known = isCreate
+            ? new Map<string, typeof aiModels.$inferSelect>()
+            : new Map(
+                (await db.select().from(aiModels)
+                    .where(eq(aiModels.providerId, providerId)).all())
+                    .map((m) => [m.modelId, m]),
+            );
+
+        for (let i = 0; i < discovered.length; i++) {
+            const model = discovered[i];
+            const existing = known.get(model.id);
+            if (existing) {
+                await db.update(aiModels).set({
+                    metadataJson: mergeModelMetadata(
+                        existing.metadataJson,
+                        model.reasoningCapability,
+                    ),
+                    supportsText: model.supportsText,
+                    supportsVision: model.supportsVision,
+                    supportsTools: model.supportsTools,
+                    supportsStreaming: model.supportsStreaming,
+                    updatedAt: now,
+                }).where(eq(aiModels.id, existing.id)).run();
+                continue;
+            }
+            await db.insert(aiModels).values({
+                id: crypto.randomUUID(),
+                providerId,
+                modelId: model.id,
+                displayName: model.displayName ?? model.id,
+                enabled: true,
+                visibleToUsers: true,
+                isDefault: isCreate && i === 0,
+                supportsText: model.supportsText ?? true,
+                supportsVision: model.supportsVision ?? false,
+                supportsTools: model.supportsTools ?? false,
+                supportsStreaming: model.supportsStreaming ?? true,
+                metadataJson: mergeModelMetadata(
+                    null,
+                    model.reasoningCapability,
+                ),
+                updatedAt: now,
+            }).run();
+        }
+    }
+
+    async #requireConversation(
+        db: SearchDatabase,
+        userId: string,
+        conversationId: string,
+        options?: { includeDeleted?: boolean; notFoundMessage?: string },
+    ): Promise<typeof aiConversations.$inferSelect> {
+        const conditions = [
+            eq(aiConversations.id, conversationId),
+            eq(aiConversations.userId, userId),
+        ];
+        if (!options?.includeDeleted) {
+            conditions.push(isNull(aiConversations.deletedAt));
+        }
+        const [conv] = await db.select().from(aiConversations)
+            .where(and(...conditions)).limit(1).all();
+        if (!conv) {
+            throw new AiServiceError(
+                options?.notFoundMessage ?? "对话不存在",
+                404,
+            );
+        }
+        return conv;
+    }
+
+    async #loadUserAiDefaults(
+        userId: string,
+    ): Promise<AiGenerationDefaultsDto | undefined> {
+        try {
+            const userPrefs = await this.#store.run(async (db) => {
+                const [row] = await db
+                    .select()
+                    .from(preferences)
+                    .where(eq(preferences.userId, userId))
+                    .limit(1)
+                    .all();
+                return row;
+            });
+            if (userPrefs?.aiGenerationDefaults) {
+                const parsed = JSON.parse(userPrefs.aiGenerationDefaults);
+                if (parsed && typeof parsed === "object") {
+                    return parsed as AiGenerationDefaultsDto;
+                }
+            }
+        } catch {
+            // Ignore if preferences table not in isolated store or malformed JSON
+        }
+        return undefined;
+    }
+
     async listProviders(
         userId: string,
-        isAdmin = false,
+        _isAdmin = false,
     ): Promise<AiProviderDto[]> {
         return await this.#store.run(async (db: SearchDatabase) => {
             const rows = await db
                 .select()
                 .from(aiProviders)
                 .where(
-                    isAdmin
-                        ? or(
-                            eq(aiProviders.scope, "system"),
-                            eq(aiProviders.ownerUserId, userId),
-                        )
-                        : or(
-                            eq(aiProviders.scope, "system"),
-                            eq(aiProviders.ownerUserId, userId),
-                        ),
+                    or(
+                        eq(aiProviders.scope, "system"),
+                        eq(aiProviders.ownerUserId, userId),
+                    ),
                 )
                 .all();
 
-            return rows.map((r) => ({
-                id: r.id,
-                ownerUserId: r.ownerUserId,
-                scope: r.scope as ProviderScope,
-                name: r.name,
-                baseUrl: r.baseUrl,
-                apiKeyMasked: "********",
-                discoveryMode: (r.discoveryMode as DiscoveryMode) ?? "auto",
-                enabled: r.enabled,
-                createdAt: r.createdAt,
-                updatedAt: r.updatedAt,
-            }));
+            return rows.map((r) => this.#toProviderDto(r));
         });
     }
 
@@ -249,89 +453,41 @@ export class AiService {
         }
 
         const discoveryMode: DiscoveryMode = input.discoveryMode ?? "auto";
+        const discovered = await this.#discoverModels(
+            input.baseUrl,
+            trimmedApiKey,
+            discoveryMode,
+        );
 
-        // 1. 验证 Provider 模型列表，通过 adapter 发现
-        let discovered: DiscoveredModelWithCapabilities[];
-        try {
-            discovered = await discoverProviderModels(
-                input.baseUrl,
-                trimmedApiKey,
-                { fetchFn: this.#fetchFn, discoveryMode },
-            );
-        } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            throw new AiServiceError(
-                `未能获取可用模型：${msg}`,
-                400,
-            );
-        }
-
-        if (discovered.length === 0) {
-            throw new AiServiceError(
-                "服务商未返回可用模型，请检查配置",
-                400,
-            );
-        }
-
-        // 2. 加密存储 API Key
         const encrypted = await encryptApiKey(
             trimmedApiKey,
             this.#encryptionKey,
         );
         const now = this.#now();
-        const providerId = crypto.randomUUID();
+        const providerRow: typeof aiProviders.$inferSelect = {
+            id: crypto.randomUUID(),
+            ownerUserId: scope === "system" ? null : userId,
+            scope,
+            name: input.name.trim(),
+            baseUrl: input.baseUrl.trim(),
+            encryptedApiKey: encrypted,
+            discoveryMode,
+            enabled: input.enabled ?? true,
+            createdAt: now,
+            updatedAt: now,
+        };
 
         return await this.#store.run(async (db: SearchDatabase) => {
-            await db.insert(aiProviders).values({
-                id: providerId,
-                ownerUserId: scope === "system" ? null : userId,
-                scope,
-                name: input.name.trim(),
-                baseUrl: input.baseUrl.trim(),
-                encryptedApiKey: encrypted,
-                discoveryMode,
-                enabled: input.enabled ?? true,
-                createdAt: now,
-                updatedAt: now,
-            }).run();
-
-            // 批量将发现的模型插入 ai_models，并持久化推理能力与元数据
-            for (let i = 0; i < discovered.length; i++) {
-                const model = discovered[i];
-                const initialMetadata = mergeModelMetadata(
-                    null,
-                    model.reasoningCapability,
-                );
-                await db.insert(aiModels).values({
-                    id: crypto.randomUUID(),
-                    providerId,
-                    modelId: model.id,
-                    displayName: model.displayName ?? model.id,
-                    enabled: true,
-                    visibleToUsers: true,
-                    isDefault: i === 0, // 默认第一个为 provider 默认模型
-                    supportsText: model.supportsText ?? true,
-                    supportsVision: model.supportsVision ?? false,
-                    supportsTools: model.supportsTools ?? false,
-                    supportsStreaming: model.supportsStreaming ?? true,
-                    metadataJson: initialMetadata,
-                    updatedAt: now,
-                }).run();
-            }
-            await this.#audit(db, userId, "ai.provider.create", providerId);
-
-            return {
-                id: providerId,
-                ownerUserId: scope === "system" ? null : userId,
-                scope,
-                name: input.name.trim(),
-                baseUrl: input.baseUrl.trim(),
-                apiKeyMasked: maskApiKey(trimmedApiKey),
-                discoveryMode,
-                enabled: input.enabled ?? true,
-                createdAt: now,
-                updatedAt: now,
-            };
+            await db.insert(aiProviders).values(providerRow).run();
+            await this.#syncDiscoveredModels(
+                db,
+                providerRow.id,
+                discovered,
+                now,
+                true,
+            );
+            await this.#audit(db, userId, "ai.provider.create", providerRow.id);
+            return this.#toProviderDto(providerRow, maskApiKey(trimmedApiKey));
         });
     }
 
@@ -341,20 +497,16 @@ export class AiService {
         input: UpdateProviderInput,
         isAdmin = false,
     ): Promise<AiProviderDto> {
-        const existing = await this.#store.run(async (db) => {
-            const [row] = await db.select().from(aiProviders)
-                .where(eq(aiProviders.id, providerId)).limit(1).all();
-            if (!row) throw new AiServiceError("服务商不存在", 404);
-            if (row.scope === "system" && !isAdmin) {
-                throw new AiServiceError("无权修改系统级服务商", 403);
-            }
-            if (
-                row.scope === "user" && row.ownerUserId !== userId && !isAdmin
-            ) {
-                throw new AiServiceError("无权修改该服务商", 403);
-            }
-            return row;
-        });
+        const existing = await this.#store.run((db) =>
+            this.#requireEditableProvider(
+                db,
+                providerId,
+                userId,
+                isAdmin,
+                "无权修改系统级服务商",
+                "无权修改该服务商",
+            )
+        );
         const baseUrl = input.baseUrl?.trim() ?? existing.baseUrl;
         const discoveryMode = input.discoveryMode ??
             (existing.discoveryMode as DiscoveryMode) ?? "auto";
@@ -386,25 +538,11 @@ export class AiService {
                     existing.encryptedApiKey,
                     this.#encryptionKey,
                 );
-            try {
-                discovered = await discoverProviderModels(
-                    baseUrl,
-                    effectiveKey,
-                    { fetchFn: this.#fetchFn, discoveryMode },
-                );
-            } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : String(err);
-                throw new AiServiceError(
-                    `未能获取可用模型：${msg}`,
-                    400,
-                );
-            }
-            if (discovered.length === 0) {
-                throw new AiServiceError(
-                    "服务商未返回可用模型，请检查配置",
-                    400,
-                );
-            }
+            discovered = await this.#discoverModels(
+                baseUrl,
+                effectiveKey,
+                discoveryMode,
+            );
             if (input.apiKey !== undefined) {
                 encryptedApiKey = await encryptApiKey(
                     effectiveKey,
@@ -413,58 +551,19 @@ export class AiService {
             }
         }
         return await this.#store.run(async (db) => {
-            const [current] = await db.select().from(aiProviders)
-                .where(eq(aiProviders.id, providerId)).limit(1).all();
-            if (!current || current.updatedAt !== existing.updatedAt) {
-                throw new AiServiceError(
-                    "服务商已被其他操作修改，请重试",
-                    409,
-                );
-            }
+            const current = await this.#requireUnchangedProvider(
+                db,
+                providerId,
+                existing.updatedAt,
+            );
             const now = this.#now();
             if (discovered.length) {
-                const models = await db.select().from(aiModels)
-                    .where(eq(aiModels.providerId, providerId)).all();
-                const known = new Map(
-                    models.map((model) => [model.modelId, model]),
+                await this.#syncDiscoveredModels(
+                    db,
+                    providerId,
+                    discovered,
+                    now,
                 );
-                for (const model of discovered) {
-                    const existingModel = known.get(model.id);
-                    if (existingModel) {
-                        const mergedMetadata = mergeModelMetadata(
-                            existingModel.metadataJson,
-                            model.reasoningCapability,
-                        );
-                        await db.update(aiModels).set({
-                            metadataJson: mergedMetadata,
-                            supportsText: model.supportsText,
-                            supportsVision: model.supportsVision,
-                            supportsTools: model.supportsTools,
-                            supportsStreaming: model.supportsStreaming,
-                            updatedAt: now,
-                        }).where(eq(aiModels.id, existingModel.id)).run();
-                        continue;
-                    }
-                    const initialMetadata = mergeModelMetadata(
-                        null,
-                        model.reasoningCapability,
-                    );
-                    await db.insert(aiModels).values({
-                        id: crypto.randomUUID(),
-                        providerId,
-                        modelId: model.id,
-                        displayName: model.displayName ?? model.id,
-                        enabled: true,
-                        visibleToUsers: true,
-                        isDefault: false,
-                        supportsText: model.supportsText ?? true,
-                        supportsVision: model.supportsVision ?? false,
-                        supportsTools: model.supportsTools ?? false,
-                        supportsStreaming: model.supportsStreaming ?? true,
-                        metadataJson: initialMetadata,
-                        updatedAt: now,
-                    }).run();
-                }
             }
             const name = input.name?.trim() ?? current.name;
             const enabled = input.enabled ?? current.enabled;
@@ -477,18 +576,14 @@ export class AiService {
                 updatedAt: now,
             }).where(eq(aiProviders.id, providerId)).run();
             await this.#audit(db, userId, "ai.provider.update", providerId);
-            return {
-                id: current.id,
-                ownerUserId: current.ownerUserId,
-                scope: current.scope as ProviderScope,
+            return this.#toProviderDto({
+                ...current,
                 name,
                 baseUrl,
-                apiKeyMasked: "********",
                 discoveryMode,
                 enabled,
-                createdAt: current.createdAt,
                 updatedAt: now,
-            };
+            });
         });
     }
 
@@ -498,27 +593,14 @@ export class AiService {
         isAdmin = false,
     ): Promise<void> {
         await this.#store.run(async (db: SearchDatabase) => {
-            const [existing] = await db
-                .select()
-                .from(aiProviders)
-                .where(eq(aiProviders.id, providerId))
-                .limit(1)
-                .all();
-
-            if (!existing) {
-                throw new AiServiceError("服务商不存在", 404);
-            }
-
-            if (existing.scope === "system" && !isAdmin) {
-                throw new AiServiceError("无权删除系统级服务商", 403);
-            }
-            if (
-                existing.scope === "user" && existing.ownerUserId !== userId &&
-                !isAdmin
-            ) {
-                throw new AiServiceError("无权删除该服务商", 403);
-            }
-
+            await this.#requireEditableProvider(
+                db,
+                providerId,
+                userId,
+                isAdmin,
+                "无权删除系统级服务商",
+                "无权删除该服务商",
+            );
             await db.delete(aiProviders).where(eq(aiProviders.id, providerId))
                 .run();
             await this.#audit(db, userId, "ai.provider.delete", providerId);
@@ -530,20 +612,16 @@ export class AiService {
         providerId: string,
         isAdmin = false,
     ): Promise<AiModelDto[]> {
-        const existing = await this.#store.run(async (db) => {
-            const [row] = await db.select().from(aiProviders)
-                .where(eq(aiProviders.id, providerId)).limit(1).all();
-            if (!row) throw new AiServiceError("服务商不存在", 404);
-            if (row.scope === "system" && !isAdmin) {
-                throw new AiServiceError("无权操作系统级服务商", 403);
-            }
-            if (
-                row.scope === "user" && row.ownerUserId !== userId && !isAdmin
-            ) {
-                throw new AiServiceError("无权操作该服务商", 403);
-            }
-            return row;
-        });
+        const existing = await this.#store.run((db) =>
+            this.#requireEditableProvider(
+                db,
+                providerId,
+                userId,
+                isAdmin,
+                "无权操作系统级服务商",
+                "无权操作该服务商",
+            )
+        );
         const apiKey = await decryptApiKey(
             existing.encryptedApiKey,
             this.#encryptionKey,
@@ -558,57 +636,17 @@ export class AiService {
             },
         );
         await this.#store.run(async (db) => {
-            const [current] = await db.select().from(aiProviders)
-                .where(eq(aiProviders.id, providerId)).limit(1).all();
-            if (!current || current.updatedAt !== existing.updatedAt) {
-                throw new AiServiceError(
-                    "服务商已被其他操作修改，请重试",
-                    409,
-                );
-            }
-            const models = await db.select().from(aiModels)
-                .where(eq(aiModels.providerId, providerId)).all();
-            const known = new Map(
-                models.map((model) => [model.modelId, model]),
+            await this.#requireUnchangedProvider(
+                db,
+                providerId,
+                existing.updatedAt,
             );
-            const now = this.#now();
-            for (const model of discovered) {
-                const existingModel = known.get(model.id);
-                if (existingModel) {
-                    const mergedMetadata = mergeModelMetadata(
-                        existingModel.metadataJson,
-                        model.reasoningCapability,
-                    );
-                    await db.update(aiModels).set({
-                        metadataJson: mergedMetadata,
-                        supportsText: model.supportsText,
-                        supportsVision: model.supportsVision,
-                        supportsTools: model.supportsTools,
-                        supportsStreaming: model.supportsStreaming,
-                        updatedAt: now,
-                    }).where(eq(aiModels.id, existingModel.id)).run();
-                    continue;
-                }
-                const initialMetadata = mergeModelMetadata(
-                    null,
-                    model.reasoningCapability,
-                );
-                await db.insert(aiModels).values({
-                    id: crypto.randomUUID(),
-                    providerId,
-                    modelId: model.id,
-                    displayName: model.displayName ?? model.id,
-                    enabled: true,
-                    visibleToUsers: true,
-                    isDefault: false,
-                    supportsText: model.supportsText ?? true,
-                    supportsVision: model.supportsVision ?? false,
-                    supportsTools: model.supportsTools ?? false,
-                    supportsStreaming: model.supportsStreaming ?? true,
-                    metadataJson: initialMetadata,
-                    updatedAt: now,
-                }).run();
-            }
+            await this.#syncDiscoveredModels(
+                db,
+                providerId,
+                discovered,
+                this.#now(),
+            );
             await this.#audit(db, userId, "ai.provider.refresh", providerId);
         });
         return await this.listModels(userId, providerId, isAdmin);
@@ -636,22 +674,18 @@ export class AiService {
             const providerMap = new Map(providers.map((p) => [p.id, p]));
             const providerIds = Array.from(providerMap.keys());
             if (providerIds.length === 0) return [];
+            if (providerId && !providerMap.has(providerId)) return [];
 
-            const query = db.select().from(aiModels);
-            if (providerId) {
-                if (!providerMap.has(providerId)) {
-                    return [];
-                }
-                const rows = await query.where(
-                    eq(aiModels.providerId, providerId),
-                ).all();
-                return this.#filterModels(rows, providerMap, userId, isAdmin);
-            }
-
-            const validRows = await query
-                .where(inArray(aiModels.providerId, providerIds))
+            const rows = await db
+                .select()
+                .from(aiModels)
+                .where(
+                    providerId
+                        ? eq(aiModels.providerId, providerId)
+                        : inArray(aiModels.providerId, providerIds),
+                )
                 .all();
-            return this.#filterModels(validRows, providerMap, userId, isAdmin);
+            return this.#filterModels(rows, providerMap, userId, isAdmin);
         });
     }
 
@@ -665,40 +699,18 @@ export class AiService {
             .filter((r) => {
                 const provider = providerMap.get(r.providerId);
                 if (!provider) return false;
-                if (isAdmin) return true;
                 if (
-                    provider.scope === "user" &&
-                    provider.ownerUserId === userId
+                    isAdmin ||
+                    (provider.scope === "user" &&
+                        provider.ownerUserId === userId)
                 ) {
                     return true;
                 }
                 return provider.enabled && r.enabled && r.visibleToUsers;
             })
-            .map((r) => {
-                const provider = providerMap.get(r.providerId);
-                const caps = populateModelDtoCapabilities(r);
-                return {
-                    id: r.id,
-                    providerId: r.providerId,
-                    modelId: r.modelId,
-                    displayName: r.displayName,
-                    enabled: r.enabled,
-                    visibleToUsers: r.visibleToUsers,
-                    isDefault: r.isDefault,
-                    providerEnabled: provider?.enabled ?? true,
-                    supportsText: r.supportsText,
-                    supportsVision: r.supportsVision,
-                    supportsTools: r.supportsTools,
-                    supportsStreaming: r.supportsStreaming,
-                    supportsReasoning: caps.supportsReasoning,
-                    reasoningEfforts: caps.reasoningEfforts,
-                    defaultReasoningEffort: caps.defaultReasoningEffort,
-                    reasoningCapabilitySource: caps.reasoningCapabilitySource,
-                    isReasoningStrict: caps.isReasoningStrict,
-                    metadataJson: sanitizePublicMetadataJson(r.metadataJson),
-                    updatedAt: r.updatedAt,
-                };
-            });
+            .map((r) =>
+                this.#toModelDto(r, providerMap.get(r.providerId)?.enabled)
+            );
     }
 
     async updateModel(
@@ -719,26 +731,14 @@ export class AiService {
                 throw new AiServiceError("模型配置不存在", 404);
             }
 
-            const [provider] = await db
-                .select()
-                .from(aiProviders)
-                .where(eq(aiProviders.id, model.providerId))
-                .limit(1)
-                .all();
-
-            if (!provider) {
-                throw new AiServiceError("服务商不存在", 404);
-            }
-
-            if (provider.scope === "system" && !isAdmin) {
-                throw new AiServiceError("普通用户无权修改系统模型的配置", 403);
-            }
-            if (
-                provider.scope === "user" && provider.ownerUserId !== userId &&
-                !isAdmin
-            ) {
-                throw new AiServiceError("无权修改该模型配置", 403);
-            }
+            const provider = await this.#requireEditableProvider(
+                db,
+                model.providerId,
+                userId,
+                isAdmin,
+                "普通用户无权修改系统模型的配置",
+                "无权修改该模型配置",
+            );
 
             const now = this.#now();
             const nextEnabled = input.enabled ?? model.enabled;
@@ -799,33 +799,10 @@ export class AiService {
                 .where(eq(aiModels.id, modelPk))
                 .limit(1)
                 .all();
-            const currentRecord = updated ??
-                { ...model, metadataJson: updatedMetadata };
-            const caps = populateModelDtoCapabilities(currentRecord);
-
-            return {
-                id: currentRecord.id,
-                providerId: currentRecord.providerId,
-                modelId: currentRecord.modelId,
-                displayName: currentRecord.displayName,
-                enabled: currentRecord.enabled,
-                visibleToUsers: currentRecord.visibleToUsers,
-                isDefault: currentRecord.isDefault,
-                providerEnabled: provider.enabled,
-                supportsText: currentRecord.supportsText,
-                supportsVision: currentRecord.supportsVision,
-                supportsTools: currentRecord.supportsTools,
-                supportsStreaming: currentRecord.supportsStreaming,
-                supportsReasoning: caps.supportsReasoning,
-                reasoningEfforts: caps.reasoningEfforts,
-                defaultReasoningEffort: caps.defaultReasoningEffort,
-                reasoningCapabilitySource: caps.reasoningCapabilitySource,
-                isReasoningStrict: caps.isReasoningStrict,
-                metadataJson: sanitizePublicMetadataJson(
-                    currentRecord.metadataJson,
-                ),
-                updatedAt: currentRecord.updatedAt,
-            };
+            return this.#toModelDto(
+                updated ?? { ...model, metadataJson: updatedMetadata },
+                provider.enabled,
+            );
         });
     }
 
@@ -846,17 +823,7 @@ export class AiService {
                 .orderBy(desc(aiConversations.updatedAt))
                 .all();
 
-            return rows.map((r) => ({
-                id: r.id,
-                userId: r.userId,
-                title: r.title,
-                historyEnabled: r.historyEnabled,
-                activeLeafMessageId: r.activeLeafMessageId,
-                systemInstruction: r.systemInstruction,
-                deletedAt: r.deletedAt,
-                createdAt: r.createdAt,
-                updatedAt: r.updatedAt,
-            }));
+            return rows.map((r) => this.#toConversationDto(r));
         });
     }
 
@@ -868,22 +835,12 @@ export class AiService {
         messages: AiMessageDto[];
     }> {
         return await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                        isNull(aiConversations.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在或已删除", 404);
-            }
+            const conv = await this.#requireConversation(
+                db,
+                userId,
+                conversationId,
+                { notFoundMessage: "对话不存在或已删除" },
+            );
 
             const msgs = await db
                 .select()
@@ -893,17 +850,7 @@ export class AiService {
                 .all();
 
             return {
-                conversation: {
-                    id: conv.id,
-                    userId: conv.userId,
-                    title: conv.title,
-                    historyEnabled: conv.historyEnabled,
-                    activeLeafMessageId: conv.activeLeafMessageId,
-                    systemInstruction: conv.systemInstruction,
-                    deletedAt: conv.deletedAt,
-                    createdAt: conv.createdAt,
-                    updatedAt: conv.updatedAt,
-                },
+                conversation: this.#toConversationDto(conv),
                 messages: msgs.map((m) => {
                     let parts: MessageContentPart[] | undefined;
                     if (m.partsJson) {
@@ -960,47 +907,10 @@ export class AiService {
         conversationId: string,
         title: string,
     ): Promise<AiConversationDto> {
-        const trimmed = title.trim();
-        if (!trimmed) {
+        if (!title.trim()) {
             throw new AiServiceError("标题不能为空", 400);
         }
-
-        return await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                        isNull(aiConversations.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在", 404);
-            }
-
-            const now = this.#now();
-            await db.update(aiConversations)
-                .set({ title: trimmed, updatedAt: now })
-                .where(eq(aiConversations.id, conversationId))
-                .run();
-
-            return {
-                id: conv.id,
-                userId: conv.userId,
-                title: trimmed,
-                historyEnabled: conv.historyEnabled,
-                activeLeafMessageId: conv.activeLeafMessageId,
-                systemInstruction: conv.systemInstruction,
-                deletedAt: conv.deletedAt,
-                createdAt: conv.createdAt,
-                updatedAt: now,
-            };
-        });
+        return await this.updateConversation(userId, conversationId, { title });
     }
 
     async updateConversation(
@@ -1014,22 +924,11 @@ export class AiService {
         },
     ): Promise<AiConversationDto> {
         return await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                        isNull(aiConversations.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在", 404);
-            }
+            const conv = await this.#requireConversation(
+                db,
+                userId,
+                conversationId,
+            );
 
             const now = this.#now();
             const setObj: Record<string, unknown> = { updatedAt: now };
@@ -1038,11 +937,11 @@ export class AiService {
                 if (!trimmed) throw new AiServiceError("标题不能为空", 400);
                 setObj.title = trimmed;
             }
+            const historyChanged = input.historyEnabled !== undefined &&
+                input.historyEnabled !== conv.historyEnabled;
             if (input.historyEnabled !== undefined) {
                 setObj.historyEnabled = input.historyEnabled;
-                if (input.historyEnabled !== conv.historyEnabled) {
-                    setObj.temporaryDeletePending = false;
-                }
+                if (historyChanged) setObj.temporaryDeletePending = false;
             }
             if (input.activeLeafMessageId !== undefined) {
                 setObj.activeLeafMessageId = input.activeLeafMessageId;
@@ -1055,10 +954,7 @@ export class AiService {
                 .set(setObj)
                 .where(eq(aiConversations.id, conversationId))
                 .run();
-            if (
-                input.historyEnabled !== undefined &&
-                input.historyEnabled !== conv.historyEnabled
-            ) {
+            if (historyChanged) {
                 await db.delete(aiTemporaryLeases).where(
                     eq(aiTemporaryLeases.conversationId, conversationId),
                 ).run();
@@ -1071,17 +967,7 @@ export class AiService {
                 .limit(1)
                 .all();
 
-            return {
-                id: updated.id,
-                userId: updated.userId,
-                title: updated.title,
-                historyEnabled: updated.historyEnabled,
-                activeLeafMessageId: updated.activeLeafMessageId,
-                systemInstruction: updated.systemInstruction,
-                deletedAt: updated.deletedAt,
-                createdAt: updated.createdAt,
-                updatedAt: updated.updatedAt,
-            };
+            return this.#toConversationDto(updated);
         });
     }
 
@@ -1102,22 +988,7 @@ export class AiService {
         if (!trimmed) return [];
 
         return await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                        isNull(aiConversations.deletedAt),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在", 404);
-            }
+            await this.#requireConversation(db, userId, conversationId);
 
             const msgs = await db
                 .select()
@@ -1216,22 +1087,9 @@ export class AiService {
         conversationId: string,
     ): Promise<void> {
         await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在", 404);
-            }
-
+            await this.#requireConversation(db, userId, conversationId, {
+                includeDeleted: true,
+            });
             const now = this.#now();
             // 逻辑删除
             await db.update(aiConversations)
@@ -1246,37 +1104,23 @@ export class AiService {
         conversationId: string,
     ): Promise<AiConversationDto> {
         return await this.#store.run(async (db: SearchDatabase) => {
-            const [conv] = await db
-                .select()
-                .from(aiConversations)
-                .where(
-                    and(
-                        eq(aiConversations.id, conversationId),
-                        eq(aiConversations.userId, userId),
-                    ),
-                )
-                .limit(1)
-                .all();
-
-            if (!conv) {
-                throw new AiServiceError("对话不存在", 404);
-            }
-
+            const conv = await this.#requireConversation(
+                db,
+                userId,
+                conversationId,
+                { includeDeleted: true },
+            );
             const now = this.#now();
             await db.update(aiConversations)
                 .set({ deletedAt: null, updatedAt: now })
                 .where(eq(aiConversations.id, conversationId))
                 .run();
 
-            return {
-                id: conv.id,
-                userId: conv.userId,
-                title: conv.title,
-                historyEnabled: conv.historyEnabled,
+            return this.#toConversationDto({
+                ...conv,
                 deletedAt: null,
-                createdAt: conv.createdAt,
                 updatedAt: now,
-            };
+            });
         });
     }
 
@@ -1307,7 +1151,7 @@ export class AiService {
             }
             const lease = {
                 id: crypto.randomUUID(),
-                expiresAt: this.#now() + 30 * 60 * 1000,
+                expiresAt: this.#now() + TEMP_LEASE_TTL_MS,
             };
             db.prepare(`insert into ai_temporary_leases
                 (id, conversation_id, user_id, expires_at, claimed, released)
@@ -1344,7 +1188,7 @@ export class AiService {
                     404,
                 );
             }
-            const expiresAt = this.#now() + 30 * 60 * 1000;
+            const expiresAt = this.#now() + TEMP_LEASE_TTL_MS;
             await db.update(aiTemporaryLeases).set({ claimed: true, expiresAt })
                 .where(eq(aiTemporaryLeases.id, leaseId)).run();
             return { id: leaseId, expiresAt };
@@ -1404,7 +1248,7 @@ export class AiService {
     }
 
     async purgeExpiredTemporaryConversations(
-        ttlMs = 30 * 60 * 1000,
+        ttlMs = TEMP_LEASE_TTL_MS,
     ): Promise<number> {
         return await this.#store.run(async (db) => {
             const now = this.#now();
@@ -1442,143 +1286,96 @@ export class AiService {
         model: typeof aiModels.$inferSelect;
     }> {
         return await this.#store.run(async (db: SearchDatabase) => {
-            if (requestedModelId) {
-                if (requestedProviderId) {
-                    const rows = await db
-                        .select({
-                            provider: aiProviders,
-                            model: aiModels,
-                        })
-                        .from(aiProviders)
-                        .leftJoin(
-                            aiModels,
-                            and(
-                                eq(aiModels.providerId, aiProviders.id),
-                                or(
-                                    eq(aiModels.modelId, requestedModelId),
-                                    eq(aiModels.id, requestedModelId),
-                                ),
-                                eq(aiModels.enabled, true),
-                                eq(aiModels.visibleToUsers, true),
-                            ),
-                        )
-                        .where(
-                            and(
-                                eq(aiProviders.id, requestedProviderId),
-                                eq(aiProviders.enabled, true),
-                                or(
-                                    eq(aiProviders.scope, "system"),
-                                    eq(aiProviders.ownerUserId, userId),
-                                ),
-                            ),
-                        )
-                        .limit(1)
-                        .all();
+            const accessibleProvider = and(
+                eq(aiProviders.enabled, true),
+                or(
+                    eq(aiProviders.ownerUserId, userId),
+                    eq(aiProviders.scope, "system"),
+                ),
+            );
+            const usableModel = and(
+                eq(aiModels.enabled, true),
+                eq(aiModels.visibleToUsers, true),
+            );
+            const matchesRequestedModel = requestedModelId
+                ? or(
+                    eq(aiModels.modelId, requestedModelId),
+                    eq(aiModels.id, requestedModelId),
+                )
+                : undefined;
 
-                    if (rows.length === 0) {
-                        throw new AiServiceError(
-                            "指定的 AI 服务商不存在或已被禁用",
-                            404,
-                        );
-                    }
-
-                    const matchedModel = rows[0].model;
-                    if (!matchedModel) {
-                        throw new AiServiceError(
-                            `模型 ${requestedModelId} 不可用或未对用户开放`,
-                            404,
-                        );
-                    }
-
-                    return { provider: rows[0].provider, model: matchedModel };
-                }
-
-                // When requestedProviderId is omitted, find matching model across accessible providers in one join
-                const candidates = await db
-                    .select({
-                        provider: aiProviders,
-                        model: aiModels,
-                    })
-                    .from(aiModels)
-                    .innerJoin(
-                        aiProviders,
-                        eq(aiModels.providerId, aiProviders.id),
+            if (requestedModelId && requestedProviderId) {
+                const [row] = await db
+                    .select({ provider: aiProviders, model: aiModels })
+                    .from(aiProviders)
+                    .leftJoin(
+                        aiModels,
+                        and(
+                            eq(aiModels.providerId, aiProviders.id),
+                            matchesRequestedModel,
+                            usableModel,
+                        ),
                     )
                     .where(
                         and(
-                            eq(aiProviders.enabled, true),
-                            or(
-                                eq(aiProviders.ownerUserId, userId),
-                                eq(aiProviders.scope, "system"),
-                            ),
-                            or(
-                                eq(aiModels.modelId, requestedModelId),
-                                eq(aiModels.id, requestedModelId),
-                            ),
-                            eq(aiModels.enabled, true),
-                            eq(aiModels.visibleToUsers, true),
+                            eq(aiProviders.id, requestedProviderId),
+                            accessibleProvider,
                         ),
                     )
+                    .limit(1)
                     .all();
 
+                if (!row) {
+                    throw new AiServiceError(
+                        "指定的 AI 服务商不存在或已被禁用",
+                        404,
+                    );
+                }
+                if (!row.model) {
+                    throw new AiServiceError(
+                        `模型 ${requestedModelId} 不可用或未对用户开放`,
+                        404,
+                    );
+                }
+                return { provider: row.provider, model: row.model };
+            }
+
+            // 单次 JOIN 查询消除 N+1
+            const candidates = await db
+                .select({ provider: aiProviders, model: aiModels })
+                .from(aiModels)
+                .innerJoin(aiProviders, eq(aiModels.providerId, aiProviders.id))
+                .where(
+                    and(
+                        accessibleProvider,
+                        usableModel,
+                        matchesRequestedModel,
+                    ),
+                )
+                .all();
+
+            if (requestedModelId) {
                 if (candidates.length === 0) {
                     throw new AiServiceError(
                         `模型 ${requestedModelId} 不可用或未对用户开放`,
                         404,
                     );
                 }
-
                 // Prefer user-owned providers over system providers
-                const userMatch = candidates.find((c) =>
-                    c.provider.scope === "user"
-                );
-                return userMatch ?? candidates[0];
+                return candidates.find((c) => c.provider.scope === "user") ??
+                    candidates[0];
             }
 
-            // 自动解析默认模型（单次 JOIN 查询消除 N+1）：
-            // 1. 用户 Provider 的 default model
-            // 2. 系统 Provider 的 default model
-            // 3. 用户 Provider 的第一个可用模型
-            // 4. 系统 Provider 的第一个可用模型
-            const candidates = await db
-                .select({
-                    provider: aiProviders,
-                    model: aiModels,
-                })
-                .from(aiModels)
-                .innerJoin(aiProviders, eq(aiModels.providerId, aiProviders.id))
-                .where(
-                    and(
-                        eq(aiProviders.enabled, true),
-                        or(
-                            eq(aiProviders.ownerUserId, userId),
-                            eq(aiProviders.scope, "system"),
-                        ),
-                        eq(aiModels.enabled, true),
-                        eq(aiModels.visibleToUsers, true),
-                    ),
-                )
-                .all();
-
-            const userDefault = candidates.find(
+            // 自动解析默认模型优先级：用户默认 -> 系统默认 -> 用户首个 -> 系统首个
+            const match = candidates.find(
                 (c) => c.provider.ownerUserId === userId && c.model.isDefault,
-            );
-            if (userDefault) return userDefault;
-
-            const sysDefault = candidates.find(
-                (c) => c.provider.scope === "system" && c.model.isDefault,
-            );
-            if (sysDefault) return sysDefault;
-
-            const userAny = candidates.find(
-                (c) => c.provider.ownerUserId === userId,
-            );
-            if (userAny) return userAny;
-
-            const sysAny = candidates.find(
-                (c) => c.provider.scope === "system",
-            );
-            if (sysAny) return sysAny;
+            ) ??
+                candidates.find(
+                    (c) => c.provider.scope === "system" && c.model.isDefault,
+                ) ??
+                candidates.find((c) => c.provider.ownerUserId === userId) ??
+                candidates.find((c) => c.provider.scope === "system");
+            if (match) return match;
 
             throw new AiServiceError("未配置可用模型", 400);
         });
@@ -1606,30 +1403,12 @@ export class AiService {
             request.modelId,
         );
 
-        let iconPrefs: IconGenerationPreferences | undefined;
-        try {
-            const userPrefs = await this.#store.run(
-                async (db: SearchDatabase) => {
-                    const [row] = await db
-                        .select()
-                        .from(preferences)
-                        .where(eq(preferences.userId, userId))
-                        .limit(1)
-                        .all();
-                    return row;
-                },
-            );
-            if (userPrefs?.aiGenerationDefaults) {
-                const parsed = JSON.parse(userPrefs.aiGenerationDefaults);
-                if (parsed && typeof parsed === "object") {
-                    iconPrefs = normalizeIconGenerationPreferences(
-                        (parsed as Record<string, unknown>).iconGeneration,
-                    );
-                }
-            }
-        } catch {
-            // Ignore if preferences table is absent in isolated stores.
-        }
+        const userDefaults = await this.#loadUserAiDefaults(userId);
+        const iconPrefs: IconGenerationPreferences | undefined = userDefaults
+            ? normalizeIconGenerationPreferences(
+                (userDefaults as Record<string, unknown>).iconGeneration,
+            )
+            : undefined;
 
         const styleId = request.style?.trim() ||
             iconPrefs?.defaultStyle ||
@@ -1765,29 +1544,7 @@ export class AiService {
         }
 
         // Load user defaults from preferences (graceful fallback if preferences table not present in partial test schema)
-        let userDefaults: AiGenerationDefaultsDto | undefined = undefined;
-        try {
-            const userPrefs = await this.#store.run(
-                async (db: SearchDatabase) => {
-                    const [row] = await db
-                        .select()
-                        .from(preferences)
-                        .where(eq(preferences.userId, userId))
-                        .limit(1)
-                        .all();
-                    return row;
-                },
-            );
-
-            if (userPrefs?.aiGenerationDefaults) {
-                const parsed = JSON.parse(userPrefs.aiGenerationDefaults);
-                if (parsed && typeof parsed === "object") {
-                    userDefaults = parsed;
-                }
-            }
-        } catch {
-            // Ignore if preferences table not in isolated store or malformed JSON
-        }
+        const userDefaults = await this.#loadUserAiDefaults(userId);
 
         const capability = resolveEffectiveCapability(
             model.metadataJson,
@@ -1842,30 +1599,16 @@ export class AiService {
             // 2. Validate conversation & targets BEFORE blob storage or any DB mutations
             if (existingConvId) {
                 convId = existingConvId;
-                const existing = await this.#store.run(
-                    async (db: SearchDatabase) => {
-                        const [c] = await db
-                            .select()
-                            .from(aiConversations)
-                            .where(
-                                and(
-                                    eq(aiConversations.id, existingConvId),
-                                    eq(aiConversations.userId, userId),
-                                    isNull(aiConversations.deletedAt),
-                                ),
-                            )
-                            .limit(1)
-                            .all();
-                        if (c) {
-                            this.#registerStream(existingConvId);
-                            registered = true;
-                        }
-                        return c;
-                    },
-                );
-                if (!existing) {
-                    throw new AiServiceError("对话不存在", 404);
-                }
+                const existing = await this.#store.run(async (db) => {
+                    const conv = await this.#requireConversation(
+                        db,
+                        userId,
+                        existingConvId,
+                    );
+                    this.#registerStream(existingConvId);
+                    registered = true;
+                    return conv;
+                });
                 title = existing.title;
                 if (!systemInstruction && existing.systemInstruction) {
                     systemInstruction = existing.systemInstruction;
@@ -1924,13 +1667,11 @@ export class AiService {
                     currId = m.parentMessageId;
                 }
             } else {
-                if (request.regenerateMessageId) {
-                    throw new AiServiceError("请先指定所属对话", 400);
-                }
-                if (request.editMessageId) {
-                    throw new AiServiceError("请先指定所属对话", 400);
-                }
-                if (request.parentMessageId) {
+                if (
+                    request.regenerateMessageId ||
+                    request.editMessageId ||
+                    request.parentMessageId
+                ) {
                     throw new AiServiceError("请先指定所属对话", 400);
                 }
                 const newConvId = crypto.randomUUID();
@@ -1938,7 +1679,7 @@ export class AiService {
                 title = request.message.trim().slice(0, 30) || "新对话";
                 temporaryLease = historyEnabled ? undefined : {
                     id: crypto.randomUUID(),
-                    expiresAt: now + 30 * 60 * 1000,
+                    expiresAt: now + TEMP_LEASE_TTL_MS,
                 };
                 await this.#store.nativeTransaction((native) => {
                     native.prepare(`insert into ai_conversations
@@ -2185,13 +1926,27 @@ export class AiService {
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
             const assistantParts: MessageContentPart[] = [];
-            let round = 0;
             const MAX_TOOL_ROUNDS = 3;
             let hadToolCalls = false;
+            const recordUsage = (
+                chunk: { inputTokens?: number; outputTokens?: number },
+            ) => {
+                if (typeof chunk.inputTokens === "number") {
+                    totalInputTokens += chunk.inputTokens;
+                }
+                if (typeof chunk.outputTokens === "number") {
+                    totalOutputTokens += chunk.outputTokens;
+                }
+            };
 
             try {
-                while (round < MAX_TOOL_ROUNDS) {
-                    round++;
+                // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
+                // if tool calls occurred without producing any textual answer.
+                for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
+                    const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
+                    if (isFinalForcedRound && (!hadToolCalls || fullContent)) {
+                        break;
+                    }
                     const stream = streamOpenAIChat(
                         provider.baseUrl,
                         apiKey,
@@ -2199,7 +1954,9 @@ export class AiService {
                             model: model.modelId,
                             messages: llmMessages,
                             ...generationParams,
-                            tools: toolDefs.length > 0 ? toolDefs : undefined,
+                            tools: !isFinalForcedRound && toolDefs.length > 0
+                                ? toolDefs
+                                : undefined,
                         },
                         this.#fetchFn,
                         signal,
@@ -2217,18 +1974,14 @@ export class AiService {
                             fullContent += chunk.token;
                             yield { event: "token", data: chunk.token };
                         } else if (
+                            !isFinalForcedRound &&
                             chunk.type === "tool_calls" &&
                             chunk.toolCalls &&
                             chunk.toolCalls.length > 0
                         ) {
                             roundHadToolCalls = true;
                             hadToolCalls = true;
-                            if (typeof chunk.inputTokens === "number") {
-                                totalInputTokens += chunk.inputTokens;
-                            }
-                            if (typeof chunk.outputTokens === "number") {
-                                totalOutputTokens += chunk.outputTokens;
-                            }
+                            recordUsage(chunk);
 
                             const toolCallMessages: Array<{
                                 id: string;
@@ -2297,19 +2050,21 @@ export class AiService {
                                     });
                                 }
 
-                                assistantParts.push({
-                                    type: "tool-call",
-                                    callId: tc.id,
-                                    toolName: canonicalName,
-                                    args: parsedArgs,
-                                });
-                                assistantParts.push({
-                                    type: "tool-result",
-                                    callId: tc.id,
-                                    toolName: canonicalName,
-                                    result: execResult.result,
-                                    error: execResult.error,
-                                });
+                                assistantParts.push(
+                                    {
+                                        type: "tool-call",
+                                        callId: tc.id,
+                                        toolName: canonicalName,
+                                        args: parsedArgs,
+                                    },
+                                    {
+                                        type: "tool-result",
+                                        callId: tc.id,
+                                        toolName: canonicalName,
+                                        result: execResult.result,
+                                        error: execResult.error,
+                                    },
+                                );
 
                                 toolCallMessages.push({
                                     id: tc.id,
@@ -2346,12 +2101,7 @@ export class AiService {
 
                             break; // re-invoke next round
                         } else if (chunk.type === "done") {
-                            if (typeof chunk.inputTokens === "number") {
-                                totalInputTokens += chunk.inputTokens;
-                            }
-                            if (typeof chunk.outputTokens === "number") {
-                                totalOutputTokens += chunk.outputTokens;
-                            }
+                            recordUsage(chunk);
                             finalStatus = "complete";
                             break;
                         } else if (chunk.type === "error") {
@@ -2364,57 +2114,18 @@ export class AiService {
                     }
 
                     if (
-                        !roundHadToolCalls || finalStatus !== "complete" ||
-                        signal?.aborted
+                        finalStatus !== "complete" ||
+                        signal?.aborted ||
+                        isFinalForcedRound
                     ) {
                         break;
                     }
-                }
-
-                // If max tool rounds reached and tool calls occurred without a final textual answer,
-                // force one final turn without tools so the model must provide text.
-                if (
-                    hadToolCalls && !fullContent &&
-                    finalStatus === "complete" &&
-                    !signal?.aborted
-                ) {
-                    const finalStream = streamOpenAIChat(
-                        provider.baseUrl,
-                        apiKey,
-                        {
-                            model: model.modelId,
-                            messages: llmMessages,
-                            ...generationParams,
-                            tools: undefined,
-                        },
-                        this.#fetchFn,
-                        signal,
-                    );
-                    for await (const chunk of finalStream) {
-                        if (signal?.aborted) {
-                            finalStatus = "interrupted";
-                            yield { event: "error", data: "请求已中断" };
-                            break;
+                    if (!roundHadToolCalls) {
+                        if (hadToolCalls && !fullContent) {
+                            round = MAX_TOOL_ROUNDS;
+                            continue;
                         }
-                        if (chunk.type === "token" && chunk.token) {
-                            fullContent += chunk.token;
-                            yield { event: "token", data: chunk.token };
-                        } else if (chunk.type === "done") {
-                            if (typeof chunk.inputTokens === "number") {
-                                totalInputTokens += chunk.inputTokens;
-                            }
-                            if (typeof chunk.outputTokens === "number") {
-                                totalOutputTokens += chunk.outputTokens;
-                            }
-                            finalStatus = "complete";
-                            break;
-                        } else if (chunk.type === "error") {
-                            finalStatus = signal?.aborted
-                                ? "interrupted"
-                                : "failed";
-                            yield { event: "error", data: chunk.error };
-                            break;
-                        }
+                        break;
                     }
                 }
 
