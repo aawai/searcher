@@ -58,58 +58,43 @@ export function DocumentHistoryDialog({
         let cancelled = false;
         setLoading(true);
         setError(null);
-
         onLoadVersionsRef.current()
             .then((list) => {
                 if (cancelled) return;
                 const sorted = [...list].sort((a, b) => b.version - a.version);
                 setVersions(sorted);
-                setSelectedVersion((prev) => {
-                    if (prev) {
-                        const existing = sorted.find(
-                            (v) =>
-                                v.id === prev.id || v.version === prev.version,
-                        );
-                        if (existing) return existing;
-                    }
-                    return sorted[0] ?? null;
-                });
+                setSelectedVersion((prev) =>
+                    (prev &&
+                        sorted.find((v) =>
+                            v.id === prev.id || v.version === prev.version
+                        )) || sorted[0] || null
+                );
             })
             .catch((err) => {
-                if (cancelled) return;
-                setError(
-                    err instanceof Error ? err.message : "获取版本历史失败",
-                );
+                if (!cancelled) {
+                    setError(
+                        err instanceof Error ? err.message : "获取版本历史失败",
+                    );
+                }
             })
             .finally(() => {
                 if (!cancelled) setLoading(false);
             });
-
         return () => {
             cancelled = true;
         };
     }, [open]);
 
     const handleRestore = async (version: DocumentVersionDto) => {
+        setRestoring(true);
+        setError(null);
         try {
-            setRestoring(true);
-            setError(null);
-
-            // Guard: dirty content must be saved first to avoid data loss
-            if (isDirty) {
-                const saved = await onSaveDirtyFirst();
-                if (!saved) {
-                    setError("无法保存当前修改，已取消版本恢复");
-                    return;
-                }
+            if (isDirty && !await onSaveDirtyFirst()) {
+                setError("无法保存当前修改，已取消版本恢复");
+                return;
             }
-
-            const success = await onRestoreVersion(version.version);
-            if (success) {
-                onOpenChange(false);
-            } else {
-                setError("恢复版本失败，请重试");
-            }
+            if (await onRestoreVersion(version.version)) onOpenChange(false);
+            else setError("恢复版本失败，请重试");
         } catch (err) {
             setError(
                 err instanceof Error ? err.message : "恢复版本失败，请重试",
@@ -128,15 +113,12 @@ export function DocumentHistoryDialog({
                         恢复后会生成新版本，原有历史记录将保留。
                     </DialogDescription>
                 </DialogHeader>
-
                 {error && (
                     <StatusBanner tone="error" density="compact">
                         {error}
                     </StatusBanner>
                 )}
-
                 <div className="document-history-body">
-                    {/* Version List */}
                     <div className="document-history-list-pane">
                         {loading
                             ? (
@@ -152,59 +134,52 @@ export function DocumentHistoryDialog({
                                                 暂无历史版本
                                             </p>
                                         )
-                                        : (
-                                            versions.map((ver) => {
-                                                const isSelected =
-                                                    selectedVersion?.id ===
-                                                        ver.id;
-                                                const formattedDate = new Date(
-                                                    ver.createdAt,
-                                                )
-                                                    .toLocaleString(
-                                                        "zh-CN",
-                                                        {
-                                                            month: "2-digit",
-                                                            day: "2-digit",
-                                                            hour: "2-digit",
-                                                            minute: "2-digit",
-                                                        },
-                                                    );
-                                                return (
-                                                    <Button
-                                                        key={ver.id}
-                                                        type="button"
-                                                        variant={isSelected
-                                                            ? "outline"
-                                                            : "ghost"}
-                                                        aria-pressed={isSelected}
-                                                        className="document-history-version"
-                                                        onClick={() =>
-                                                            setSelectedVersion(
-                                                                ver,
+                                        : versions.map((ver) => {
+                                            const selected =
+                                                selectedVersion?.id === ver.id;
+                                            return (
+                                                <Button
+                                                    key={ver.id}
+                                                    type="button"
+                                                    variant={selected
+                                                        ? "outline"
+                                                        : "ghost"}
+                                                    aria-pressed={selected}
+                                                    className="document-history-version"
+                                                    onClick={() =>
+                                                        setSelectedVersion(ver)}
+                                                >
+                                                    <span className="document-history-version-head">
+                                                        <span>
+                                                            #{ver.version}
+                                                        </span>
+                                                        <span className="document-history-reason">
+                                                            {REASON_LABELS[
+                                                                ver.reason
+                                                            ] ?? ver.reason}
+                                                        </span>
+                                                    </span>
+                                                    <span className="document-history-date">
+                                                        {new Date(ver.createdAt)
+                                                            .toLocaleString(
+                                                                "zh-CN",
+                                                                {
+                                                                    month:
+                                                                        "2-digit",
+                                                                    day: "2-digit",
+                                                                    hour:
+                                                                        "2-digit",
+                                                                    minute:
+                                                                        "2-digit",
+                                                                },
                                                             )}
-                                                    >
-                                                        <span className="document-history-version-head">
-                                                            <span>
-                                                                #{ver.version}
-                                                            </span>
-                                                            <span className="document-history-reason">
-                                                                {REASON_LABELS[
-                                                                    ver.reason
-                                                                ] ?? ver.reason}
-                                                            </span>
-                                                        </span>
-                                                        <span className="document-history-date">
-                                                            {formattedDate}
-                                                        </span>
-                                                    </Button>
-                                                );
-                                            })
-                                        )}
+                                                    </span>
+                                                </Button>
+                                            );
+                                        })}
                                 </div>
                             )}
                     </div>
-
-                    {/* Version Preview */}
                     {selectedVersion && (
                         <div className="document-history-preview">
                             <div className="document-history-preview-head">
@@ -214,9 +189,8 @@ export function DocumentHistoryDialog({
                                     </h4>
                                     <span className="document-history-preview-meta">
                                         版本 #{selectedVersion.version} ·{" "}
-                                        {new Date(
-                                            selectedVersion.createdAt,
-                                        ).toLocaleString("zh-CN")}
+                                        {new Date(selectedVersion.createdAt)
+                                            .toLocaleString("zh-CN")}
                                     </span>
                                 </div>
                                 <Button
@@ -225,9 +199,7 @@ export function DocumentHistoryDialog({
                                     size="sm"
                                     disabled={restoring}
                                     onClick={() =>
-                                        void handleRestore(
-                                            selectedVersion,
-                                        )}
+                                        void handleRestore(selectedVersion)}
                                 >
                                     {restoring ? "恢复中…" : "恢复此版本"}
                                 </Button>

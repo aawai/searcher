@@ -8,7 +8,6 @@ import {
 import { $prose } from "@milkdown/utils";
 
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
-
 import {
     type PaperMetrics,
     paperMetrics,
@@ -93,9 +92,11 @@ interface StyleValue {
     readonly priority: string;
 }
 
-function asHTMLElement(node: Node | null): HTMLElement | null {
-    return node && node.nodeType === 1 ? node as HTMLElement : null;
-}
+const asHTMLElement = (node: Node | null): HTMLElement | null =>
+    node && node.nodeType === 1 ? node as HTMLElement : null;
+
+const paperKey = (paper: UpdateDocumentSettingsInput): string =>
+    `${paper.paperSize}:${paper.orientation}:${paper.marginTopMm}:${paper.marginRightMm}:${paper.marginBottomMm}:${paper.marginLeftMm}`;
 
 function captureVisibleSelection(
     view: EditorView,
@@ -104,10 +105,8 @@ function captureVisibleSelection(
     try {
         const position = view.state.selection.from;
         const coords = view.coordsAtPos(position);
-        const scrollRect = scrollContainer.getBoundingClientRect();
-        if (coords.bottom < scrollRect.top || coords.top > scrollRect.bottom) {
-            return null;
-        }
+        const rect = scrollContainer.getBoundingClientRect();
+        if (coords.bottom < rect.top || coords.top > rect.bottom) return null;
         return { position, top: coords.top };
     } catch {
         return null;
@@ -123,8 +122,8 @@ function restoreVisibleSelection(
     if (!anchor) return;
     try {
         const position = Math.min(anchor.position, view.state.doc.content.size);
-        const nextTop = view.coordsAtPos(position).top;
-        scrollContainer.scrollTop += (nextTop - anchor.top) / scale;
+        scrollContainer.scrollTop +=
+            (view.coordsAtPos(position).top - anchor.top) / scale;
     } catch {
         // Headless DOMs may not expose selection coordinates.
     }
@@ -137,24 +136,23 @@ function createGapWidget(
     kind: ActiveWidget["kind"],
     columns: number,
 ): HTMLElement {
-    if (kind === "table-row") {
-        const row = document.createElement("tr");
-        row.className = "pagination-gap pagination-gap-row";
-        row.setAttribute("aria-hidden", "true");
-        row.setAttribute("contenteditable", "false");
+    const cssHeight = `${height / scale}px`;
+    const isRow = kind === "table-row";
+    const el = document.createElement(isRow ? "tr" : "span");
+    el.className = isRow
+        ? "pagination-gap pagination-gap-row"
+        : "pagination-gap";
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("contenteditable", "false");
+    if (isRow) {
         const cell = document.createElement("td");
         cell.colSpan = Math.max(1, columns);
-        cell.style.height = `${height / scale}px`;
-        row.append(cell);
-        return row;
+        cell.style.height = cssHeight;
+        el.append(cell);
+    } else {
+        el.style.height = cssHeight;
     }
-
-    const gap = document.createElement("span");
-    gap.className = "pagination-gap";
-    gap.setAttribute("aria-hidden", "true");
-    gap.setAttribute("contenteditable", "false");
-    gap.style.height = `${height / scale}px`;
-    return gap;
+    return el;
 }
 
 /**
@@ -172,17 +170,18 @@ export function createDocumentPagination(
     const document = viewport.ownerDocument;
     const window = document.defaultView;
     const scrollContainer = options.scrollViewport ?? viewport;
-    const widthContainer = options.scrollViewport ??
-        viewport.parentElement ?? viewport;
+    const widthContainer = options.scrollViewport ?? viewport.parentElement ??
+        viewport;
     const decorationKey = new PluginKey<DecorationSet>(
         "documentPaginationLayout",
     );
 
     const resolveGap = (): number => {
         try {
-            const raw = window?.getComputedStyle(viewport)
-                .getPropertyValue("--space-document-page-gap") ?? "";
-            const parsed = Number.parseFloat(raw);
+            const parsed = Number.parseFloat(
+                window?.getComputedStyle(viewport)
+                    .getPropertyValue("--space-document-page-gap") ?? "",
+            );
             return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
         } catch {
             return 0;
@@ -203,7 +202,7 @@ export function createDocumentPagination(
     let layoutDoc: unknown = null;
     let layoutGeometry: string | null = null;
     let layoutStackHeight: number | null = null;
-    let layoutPaper: UpdateDocumentSettingsInput | null = null;
+    let layoutPaperKey: string | null = null;
 
     const originalAttributes = new Map<
         HTMLElement,
@@ -215,20 +214,41 @@ export function createDocumentPagination(
         "pagination-viewport",
     );
 
+    const isComposingNow = () =>
+        isComposing || Boolean(editorHandle?.view.composing);
+
+    const getOrCreateMap = <V>(
+        outer: Map<HTMLElement, Map<string, V>>,
+        element: HTMLElement,
+    ) => {
+        let map = outer.get(element);
+        if (!map) {
+            map = new Map();
+            outer.set(element, map);
+        }
+        return map;
+    };
+
     function setOwnedAttribute(
         element: HTMLElement,
         name: string,
         value: string,
     ): void {
-        let attributes = originalAttributes.get(element);
-        if (!attributes) {
-            attributes = new Map();
-            originalAttributes.set(element, attributes);
-        }
+        const attributes = getOrCreateMap(originalAttributes, element);
         if (!attributes.has(name)) {
             attributes.set(name, element.getAttribute(name));
         }
         element.setAttribute(name, value);
+    }
+
+    function recordOriginalStyle(element: HTMLElement, property: string): void {
+        const styles = getOrCreateMap(originalStyles, element);
+        if (!styles.has(property)) {
+            styles.set(property, {
+                value: element.style.getPropertyValue(property),
+                priority: element.style.getPropertyPriority(property),
+            });
+        }
     }
 
     function setOwnedStyle(
@@ -236,32 +256,12 @@ export function createDocumentPagination(
         property: string,
         value: string,
     ): void {
-        let styles = originalStyles.get(element);
-        if (!styles) {
-            styles = new Map();
-            originalStyles.set(element, styles);
-        }
-        if (!styles.has(property)) {
-            styles.set(property, {
-                value: element.style.getPropertyValue(property),
-                priority: element.style.getPropertyPriority(property),
-            });
-        }
+        recordOriginalStyle(element, property);
         element.style.setProperty(property, value);
     }
 
     function clearOwnedStyle(element: HTMLElement, property: string): void {
-        let styles = originalStyles.get(element);
-        if (!styles) {
-            styles = new Map();
-            originalStyles.set(element, styles);
-        }
-        if (!styles.has(property)) {
-            styles.set(property, {
-                value: element.style.getPropertyValue(property),
-                priority: element.style.getPropertyPriority(property),
-            });
-        }
+        recordOriginalStyle(element, property);
         element.style.removeProperty(property);
     }
 
@@ -273,16 +273,9 @@ export function createDocumentPagination(
             }
         }
         for (const [element, styles] of originalStyles) {
-            for (const [property, value] of styles) {
-                if (value.value) {
-                    element.style.setProperty(
-                        property,
-                        value.value,
-                        value.priority,
-                    );
-                } else {
-                    element.style.removeProperty(property);
-                }
+            for (const [property, { value, priority }] of styles) {
+                if (value) element.style.setProperty(property, value, priority);
+                else element.style.removeProperty(property);
             }
         }
     }
@@ -295,33 +288,31 @@ export function createDocumentPagination(
         durationMs: 0,
     };
 
-    function applyGeometry(metrics: PaperMetrics): void {
-        const vars: [string, string][] = [
-            ["--page-width", `${metrics.width}px`],
-            ["--page-height", `${metrics.height}px`],
-            ["--page-content-width", `${metrics.contentWidth}px`],
-            ["--page-content-height", `${metrics.contentHeight}px`],
-            ["--page-margin-top", `${metrics.top}px`],
-            ["--page-margin-left", `${metrics.left}px`],
-            ["--page-margin-right", `${metrics.right}px`],
-            ["--page-margin-bottom", `${metrics.bottom}px`],
-            ["--page-gap", `${metrics.gap}px`],
-            ["--page-pitch", `${metrics.pitch}px`],
+    function applyGeometry(m: PaperMetrics): void {
+        const vars: [string, number][] = [
+            ["--page-width", m.width],
+            ["--page-height", m.height],
+            ["--page-content-width", m.contentWidth],
+            ["--page-content-height", m.contentHeight],
+            ["--page-margin-top", m.top],
+            ["--page-margin-left", m.left],
+            ["--page-margin-right", m.right],
+            ["--page-margin-bottom", m.bottom],
+            ["--page-gap", m.gap],
+            ["--page-pitch", m.pitch],
         ];
-
-        for (const [property, value] of vars) {
-            setOwnedStyle(root, property, value);
-            setOwnedStyle(viewport, property, value);
+        for (const [property, px] of vars) {
+            setOwnedStyle(root, property, `${px}px`);
+            setOwnedStyle(viewport, property, `${px}px`);
         }
     }
 
     function applyModeAttributes(targetMode: PaginationMode): void {
-        setOwnedAttribute(root, "data-mode", targetMode);
-        setOwnedAttribute(root, "data-pagination-mode", targetMode);
+        for (const el of [root, viewport]) {
+            setOwnedAttribute(el, "data-mode", targetMode);
+            setOwnedAttribute(el, "data-pagination-mode", targetMode);
+        }
         root.classList.add("pagination-root");
-
-        setOwnedAttribute(viewport, "data-mode", targetMode);
-        setOwnedAttribute(viewport, "data-pagination-mode", targetMode);
         setOwnedAttribute(
             viewport,
             "data-scroll-owner",
@@ -330,47 +321,46 @@ export function createDocumentPagination(
         viewport.classList.add("pagination-viewport");
     }
 
-    function setPaperSheets(pages: number, targetMode: PaginationMode): void {
-        let sheetsContainer = viewport.querySelector(
-            ".pagination-sheets",
-        ) as HTMLElement | null;
+    const makeHiddenDiv = (className: string): HTMLDivElement => {
+        const div = document.createElement("div");
+        div.className = className;
+        div.setAttribute("aria-hidden", "true");
+        div.style.pointerEvents = "none";
+        return div;
+    };
 
+    function setPaperSheets(pages: number, targetMode: PaginationMode): void {
+        let sheetsContainer = viewport.querySelector<HTMLElement>(
+            ".pagination-sheets",
+        );
         if (!sheetsContainer) {
-            sheetsContainer = document.createElement("div");
-            sheetsContainer.className =
-                "pagination-sheets pagination-canvas-layer";
-            sheetsContainer.setAttribute("aria-hidden", "true");
-            sheetsContainer.style.pointerEvents = "none";
+            sheetsContainer = makeHiddenDiv(
+                "pagination-sheets pagination-canvas-layer",
+            );
             viewport.insertBefore(sheetsContainer, root);
         }
-
         if (targetMode === "continuous") {
             sheetsContainer.style.display = "none";
             layoutStackHeight = null;
             clearOwnedStyle(viewport, "height");
             return;
         }
-
         sheetsContainer.style.display = "block";
         while (sheetsContainer.children.length < pages) {
-            const sheet = document.createElement("div");
-            sheet.className = "pagination-sheet pagination-paper-bg";
-            sheet.setAttribute("aria-hidden", "true");
-            sheet.style.pointerEvents = "none";
-            sheetsContainer.appendChild(sheet);
+            sheetsContainer.appendChild(
+                makeHiddenDiv("pagination-sheet pagination-paper-bg"),
+            );
         }
         while (sheetsContainer.children.length > pages) {
             sheetsContainer.removeChild(sheetsContainer.lastChild!);
         }
-
         for (let index = 0; index < pages; index++) {
             const sheet = sheetsContainer.children[index] as HTMLElement;
-            const pageNumber = index + 1;
-            sheet.setAttribute("data-pagination-page", `${pageNumber}`);
-            sheet.setAttribute("data-page-index", `${pageNumber}`);
+            const pageNumber = `${index + 1}`;
+            sheet.setAttribute("data-pagination-page", pageNumber);
+            sheet.setAttribute("data-page-index", pageNumber);
             sheet.style.top = `${index * currentMetrics.pitch}px`;
         }
-
         layoutStackHeight = Math.max(1, pages) * currentMetrics.pitch -
             currentMetrics.gap;
         setOwnedStyle(viewport, "height", `${layoutStackHeight}px`);
@@ -383,9 +373,8 @@ export function createDocumentPagination(
         const scrollOffset = scrollContainer === viewport
             ? viewport.scrollTop
             : 0;
-        const relativeY = (clientY -
-                    viewport.getBoundingClientRect().top) / pageScale +
-            scrollOffset;
+        const relativeY = (clientY - viewport.getBoundingClientRect().top) /
+                pageScale + scrollOffset;
         return relativeY >= 0 &&
             relativeY % currentMetrics.pitch >= currentMetrics.height;
     }
@@ -416,6 +405,14 @@ export function createDocumentPagination(
         const events: LayoutItem[] = [];
         let measurements = 0;
         const pmDocument = view.state.doc;
+        const maxBlockHeight = currentMetrics.contentHeight * pageScale + 0.5;
+
+        const measureNode = (pos: number) => {
+            const el = asHTMLElement(view.nodeDOM(pos));
+            if (!el) return null;
+            measurements++;
+            return { el, rect: el.getBoundingClientRect() };
+        };
 
         const appendTextLines = (element: HTMLElement): FlowEvent[] => {
             const lineEvents = new Map<number, FlowEvent>();
@@ -449,10 +446,9 @@ export function createDocumentPagination(
                 range.selectNodeContents(textNode);
                 const fragments = range.getClientRects();
                 measurements++;
-                for (let index = 0; index < fragments.length; index++) {
-                    const fragment = fragments[index];
+                for (let i = 0; i < fragments.length; i++) {
+                    const fragment = fragments[i];
                     if (fragment.width <= 0 || fragment.height <= 0) continue;
-
                     let low = 0;
                     let high = Math.max(0, textNode.length - 1);
                     const character = document.createRange();
@@ -464,19 +460,14 @@ export function createDocumentPagination(
                         if (
                             character.getBoundingClientRect().top <
                                 fragment.top - 0.5
-                        ) {
-                            low = middle + 1;
-                        } else {
-                            high = middle;
-                        }
+                        ) low = middle + 1;
+                        else high = middle;
                     }
-
-                    const position = view.posAtDOM(textNode, low);
                     const lineKey = Math.round(fragment.top * 2);
                     if (!lineEvents.has(lineKey)) {
                         lineEvents.set(lineKey, {
                             kind: "line",
-                            pos: position,
+                            pos: view.posAtDOM(textNode, low),
                             top: fragment.top,
                             height: fragment.height,
                         });
@@ -490,141 +481,113 @@ export function createDocumentPagination(
             node: typeof pmDocument,
             pos: number,
         ): FlowEvent[] => {
-            const element = asHTMLElement(view.nodeDOM(pos));
-            if (!element) return [];
-            const rect = element.getBoundingClientRect();
-            measurements++;
-            if (
-                rect.height >
-                    currentMetrics.contentHeight * pageScale + 0.5
-            ) {
-                const inlineFlow = appendTextLines(element);
+            const measured = measureNode(pos);
+            if (!measured) return [];
+            if (measured.rect.height > maxBlockHeight) {
+                const inlineFlow = appendTextLines(measured.el);
                 if (inlineFlow.length > 0) return inlineFlow;
             }
             return [{
                 kind: node.textContent.length === 0 ? "empty" : "block",
                 pos,
-                top: rect.top,
-                height: rect.height,
+                top: measured.rect.top,
+                height: measured.rect.height,
             }];
+        };
+
+        const pushMeasured = (
+            target: LayoutItem[],
+            kind: FlowEventKind,
+            pos: number,
+            extra?: Pick<FlowEvent, "nodeSize" | "columns">,
+        ): void => {
+            const measured = measureNode(pos);
+            if (measured) {
+                target.push({
+                    kind,
+                    pos,
+                    top: measured.rect.top,
+                    height: measured.rect.height,
+                    ...extra,
+                });
+            }
         };
 
         pmDocument.descendants((node, pos) => {
             if (node.type.name === "pagebreak") {
-                const element = asHTMLElement(view.nodeDOM(pos));
-                if (element) {
-                    const rect = element.getBoundingClientRect();
-                    measurements++;
-                    events.push({
-                        kind: "manual",
-                        pos,
-                        top: rect.top,
-                        height: rect.height,
-                        nodeSize: node.nodeSize,
-                    });
-                }
+                pushMeasured(events, "manual", pos, {
+                    nodeSize: node.nodeSize,
+                });
                 return false;
             }
 
             if (node.type.name === "table_row") {
-                const row = asHTMLElement(view.nodeDOM(pos));
-                if (row) {
-                    const rect = row.getBoundingClientRect();
-                    measurements++;
-                    if (
-                        rect.height >
-                            currentMetrics.contentHeight * pageScale + 0.5
-                    ) {
-                        const cells: TableCellFlow[] = [];
-                        node.forEach((cellNode, offset) => {
-                            const cellPos = pos + 1 + offset;
-                            const cell = asHTMLElement(view.nodeDOM(cellPos));
-                            if (!cell) return;
-                            const cellRect = cell.getBoundingClientRect();
-                            measurements++;
-                            const cellEvents: FlowEvent[] = [];
-                            cellNode.descendants((child, childOffset) => {
-                                if (child.isTextblock) {
-                                    cellEvents.push(
-                                        ...collectTextBlock(
-                                            child,
-                                            cellPos + 1 + childOffset,
-                                        ),
-                                    );
-                                    return false;
-                                }
-                                if (child.isLeaf && child.isBlock) {
-                                    const leafPos = cellPos + 1 + childOffset;
-                                    const leaf = asHTMLElement(
-                                        view.nodeDOM(leafPos),
-                                    );
-                                    if (leaf) {
-                                        const bounds = leaf
-                                            .getBoundingClientRect();
-                                        measurements++;
-                                        cellEvents.push({
-                                            kind:
-                                                child.type.name === "pagebreak"
-                                                    ? "manual"
-                                                    : "block",
-                                            pos: leafPos,
-                                            top: bounds.top,
-                                            height: bounds.height,
-                                            nodeSize: child.nodeSize,
-                                        });
-                                    }
-                                    return false;
-                                }
-                                return true;
-                            });
-                            cellEvents.sort((left, right) =>
-                                left.pos - right.pos || left.top - right.top
-                            );
-                            cells.push({
-                                height: cellRect.height,
-                                events: cellEvents,
-                            });
+                const measured = measureNode(pos);
+                if (!measured) return false;
+                const { el: row, rect } = measured;
+                if (rect.height > maxBlockHeight) {
+                    const cells: TableCellFlow[] = [];
+                    node.forEach((cellNode, offset) => {
+                        const cellPos = pos + 1 + offset;
+                        const cellMeasured = measureNode(cellPos);
+                        if (!cellMeasured) return;
+                        const cellEvents: FlowEvent[] = [];
+                        cellNode.descendants((child, childOffset) => {
+                            const childPos = cellPos + 1 + childOffset;
+                            if (child.isTextblock) {
+                                cellEvents.push(
+                                    ...collectTextBlock(child, childPos),
+                                );
+                                return false;
+                            }
+                            if (child.isLeaf && child.isBlock) {
+                                pushMeasured(
+                                    cellEvents,
+                                    child.type.name === "pagebreak"
+                                        ? "manual"
+                                        : "block",
+                                    childPos,
+                                    { nodeSize: child.nodeSize },
+                                );
+                                return false;
+                            }
+                            return true;
                         });
-                        events.push({
-                            kind: "table-row-flow",
-                            pos,
-                            top: rect.top,
-                            cells,
+                        cellEvents.sort((a, b) =>
+                            a.pos - b.pos || a.top - b.top
+                        );
+                        cells.push({
+                            height: cellMeasured.rect.height,
+                            events: cellEvents,
                         });
-                    } else {
-                        const table = row.closest("table");
-                        const firstRow = table?.querySelector("tr");
-                        const columns = row.querySelectorAll(
-                            ":scope > th, :scope > td",
-                        ).length ||
-                            firstRow?.querySelectorAll(
-                                ":scope > th, :scope > td",
-                            ).length ||
-                            1;
-                        events.push({
-                            kind: "table-row",
-                            pos,
-                            top: rect.top,
-                            height: rect.height,
-                            columns,
-                        });
-                    }
+                    });
+                    events.push({
+                        kind: "table-row-flow",
+                        pos,
+                        top: rect.top,
+                        cells,
+                    });
+                } else {
+                    const firstRow = row.closest("table")?.querySelector("tr");
+                    const columns =
+                        row.querySelectorAll(":scope > th, :scope > td")
+                            .length ||
+                        firstRow?.querySelectorAll(":scope > th, :scope > td")
+                            .length ||
+                        1;
+                    events.push({
+                        kind: "table-row",
+                        pos,
+                        top: rect.top,
+                        height: rect.height,
+                        columns,
+                    });
                 }
                 return false;
             }
 
             if (node.type.name === "image") {
-                const image = asHTMLElement(view.nodeDOM(pos));
-                if (image) {
-                    const rect = image.getBoundingClientRect();
-                    measurements++;
-                    events.push({
-                        kind: "image",
-                        pos,
-                        top: rect.top,
-                        height: rect.height,
-                    });
-                }
+                pushMeasured(events, "image", pos);
                 return false;
             }
 
@@ -634,27 +597,16 @@ export function createDocumentPagination(
                 events.push(...collectTextBlock(node, pos));
                 return false;
             }
+
             if (node.isLeaf && node.isBlock) {
-                const element = asHTMLElement(view.nodeDOM(pos));
-                if (element) {
-                    const rect = element.getBoundingClientRect();
-                    measurements++;
-                    events.push({
-                        kind: "block",
-                        pos,
-                        top: rect.top,
-                        height: rect.height,
-                    });
-                }
+                pushMeasured(events, "block", pos);
                 return false;
             }
 
             return true;
         });
 
-        events.sort((left, right) =>
-            left.pos - right.pos || left.top - right.top
-        );
+        events.sort((a, b) => a.pos - b.pos || a.top - b.top);
         return { events, measurements };
     }
 
@@ -685,8 +637,7 @@ export function createDocumentPagination(
         const paddingLeft = Number.parseFloat(outerStyle?.paddingLeft ?? "0") ||
             0;
         const paddingRight =
-            Number.parseFloat(outerStyle?.paddingRight ?? "0") ||
-            0;
+            Number.parseFloat(outerStyle?.paddingRight ?? "0") || 0;
         const availableWidth = Math.max(
             1,
             widthContainer.clientWidth - paddingLeft - paddingRight,
@@ -706,17 +657,10 @@ export function createDocumentPagination(
             currentMetrics.gap,
             pageScale,
         ].join(":");
-        const geometryChanged = layoutGeometry !== targetGeometry;
-        const documentChanged = layoutDoc !== view.state.doc;
-        const paperSettingsChanged = !layoutPaper ||
-            currentPaper.paperSize !== layoutPaper.paperSize ||
-            currentPaper.orientation !== layoutPaper.orientation ||
-            currentPaper.marginTopMm !== layoutPaper.marginTopMm ||
-            currentPaper.marginRightMm !== layoutPaper.marginRightMm ||
-            currentPaper.marginBottomMm !== layoutPaper.marginBottomMm ||
-            currentPaper.marginLeftMm !== layoutPaper.marginLeftMm;
-        const layoutChanged = geometryChanged || documentChanged ||
-            paperSettingsChanged;
+        const nextPaperKey = paperKey(currentPaper);
+        const layoutChanged = layoutGeometry !== targetGeometry ||
+            layoutDoc !== view.state.doc ||
+            layoutPaperKey !== nextPaperKey;
         layoutGeometry = targetGeometry;
         layoutDoc = view.state.doc;
 
@@ -753,10 +697,8 @@ export function createDocumentPagination(
         if (mode === "page") {
             const viewportRect = viewport.getBoundingClientRect();
             const current = activeWidgets(view);
-            const { events, measurements: domMeasurements } = collectEvents(
-                view,
-            );
-            measurements = domMeasurements;
+            const collected = collectEvents(view);
+            measurements = collected.measurements;
 
             const decorations: Decoration[] = [];
             const signature: string[] = [];
@@ -766,25 +708,23 @@ export function createDocumentPagination(
             const pageTopMargin = currentMetrics.top * pageScale;
             const pageBottom = (currentMetrics.height - currentMetrics.bottom) *
                 pageScale;
+            const ownScrollOffset = scrollContainer === viewport
+                ? viewport.scrollTop * pageScale
+                : 0;
 
             const placeFlowEvent = (
                 event: FlowEvent,
                 flowOffset: number,
                 applyDelta: (delta: number) => void,
             ): void => {
-                const ownScrollOffset = scrollContainer === viewport
-                    ? viewport.scrollTop * pageScale
-                    : 0;
                 const relativeTop = event.top - viewportRect.top +
                     ownScrollOffset + flowOffset;
                 const pageIndex = Math.max(
                     0,
                     Math.floor((relativeTop - pageTopMargin) / pitch),
                 );
-                const pageStart = pageIndex * pitch;
-                const contentBottom = pageStart + pageBottom;
-                const nextContentTop = (pageIndex + 1) * pitch +
-                    pageTopMargin;
+                const contentBottom = pageIndex * pitch + pageBottom;
+                const nextContentTop = (pageIndex + 1) * pitch + pageTopMargin;
                 pages = Math.max(pages, pageIndex + 1);
 
                 if (event.kind === "manual") {
@@ -811,26 +751,17 @@ export function createDocumentPagination(
                     return;
                 }
 
-                let kind: ActiveWidget["kind"] | null = null;
-                let columns = 1;
-                if (
-                    event.kind === "line" ||
-                    event.kind === "block" ||
-                    event.kind === "empty" ||
-                    event.kind === "image"
-                ) {
-                    kind = "line";
-                } else if (event.kind === "table-row") {
-                    kind = "table-row";
-                    columns = event.columns ?? 1;
-                }
-
+                const kind: ActiveWidget["kind"] = event.kind === "table-row"
+                    ? "table-row"
+                    : "line";
+                const columns = event.kind === "table-row"
+                    ? event.columns ?? 1
+                    : 1;
                 const existing = current.get(event.pos);
-                const lineBottom = relativeTop + event.height;
-                const needsGap = lineBottom > contentBottom + 0.5;
+                const needsGap = relativeTop + event.height >
+                    contentBottom + 0.5;
                 if (
-                    kind && !decoratedPositions.has(event.pos) &&
-                    (existing || needsGap)
+                    !decoratedPositions.has(event.pos) && (existing || needsGap)
                 ) {
                     // DOM positions include existing gaps; add only new height.
                     const targetHeight = existing && !needsGap
@@ -856,36 +787,28 @@ export function createDocumentPagination(
                                         activeKind,
                                         activeColumns,
                                     ),
-                                {
-                                    side: -1,
-                                    key,
-                                    ignoreSelection: true,
-                                },
+                                { side: -1, key, ignoreSelection: true },
                             ),
                         );
                         decoratedPositions.add(event.pos);
                         signature.push(`${event.pos}:${key}`);
-                        applyDelta(
-                            targetHeight - (existing?.height ?? 0),
-                        );
+                        applyDelta(targetHeight - (existing?.height ?? 0));
                     }
                 }
                 if (needsGap) pages = Math.max(pages, pageIndex + 2);
             };
 
-            for (const item of events) {
+            for (const item of collected.events) {
                 if (item.kind !== "table-row-flow") {
-                    placeFlowEvent(item, addedOffset, (delta) => {
-                        addedOffset += delta;
+                    placeFlowEvent(item, addedOffset, (d) => {
+                        addedOffset += d;
                     });
                     continue;
                 }
-
                 const existingRowGap = current.get(item.pos);
                 if (existingRowGap?.kind === "table-row") {
                     addedOffset -= existingRowGap.height;
                 }
-
                 // Cells flow independently; later rows advance by max height delta.
                 let currentCellHeight = 0;
                 let nextCellHeight = 0;
@@ -899,8 +822,8 @@ export function createDocumentPagination(
                         placeFlowEvent(
                             event,
                             addedOffset + cellOffset,
-                            (delta) => {
-                                cellOffset += delta;
+                            (d) => {
+                                cellOffset += d;
                             },
                         );
                     }
@@ -913,10 +836,9 @@ export function createDocumentPagination(
             }
 
             const nextSignature = signature.join("|");
-            const previousSignature = viewport.getAttribute(
-                "data-decoration-signature",
-            ) ?? "";
-            signatureChanged = nextSignature !== previousSignature;
+            const prevSignature =
+                viewport.getAttribute("data-decoration-signature") ?? "";
+            signatureChanged = nextSignature !== prevSignature;
             if (signatureChanged) {
                 view.dispatch(
                     view.state.tr
@@ -932,7 +854,7 @@ export function createDocumentPagination(
         }
 
         setPaperSheets(pages, mode);
-        layoutPaper = { ...currentPaper };
+        layoutPaperKey = nextPaperKey;
         setOwnedAttribute(
             view.dom,
             "aria-label",
@@ -952,7 +874,6 @@ export function createDocumentPagination(
             measurements,
             durationMs,
         };
-
         restoreVisibleSelection(
             view,
             scrollContainer,
@@ -960,7 +881,6 @@ export function createDocumentPagination(
             scrollContainer === viewport ? pageScale : 1,
         );
         options.onLayout?.(latestSnapshot);
-
         if (signatureChanged) scheduleReflow();
     }
 
@@ -972,50 +892,48 @@ export function createDocumentPagination(
         }
         if (rafId !== null) return;
 
+        const run = () => {
+            rafId = null;
+            cancelScheduledFrame = null;
+            performReflow();
+        };
         const requestFrame = window?.requestAnimationFrame?.bind(window) ??
             globalThis.requestAnimationFrame?.bind(globalThis);
         const cancelFrame = window?.cancelAnimationFrame?.bind(window) ??
             globalThis.cancelAnimationFrame?.bind(globalThis);
         if (requestFrame && cancelFrame) {
             cancelScheduledFrame = cancelFrame;
-            rafId = requestFrame(() => {
-                rafId = null;
-                cancelScheduledFrame = null;
-                performReflow();
-            });
+            rafId = requestFrame(run);
         } else {
             cancelScheduledFrame = clearTimeout;
-            rafId = setTimeout(() => {
-                rafId = null;
-                cancelScheduledFrame = null;
-                performReflow();
-            }, 0) as unknown as number;
+            rafId = setTimeout(run, 0) as unknown as number;
         }
+    }
+
+    function flushPendingSettings(): boolean {
+        let changed = false;
+        if (pendingPaper !== null) {
+            currentPaper = pendingPaper;
+            pendingPaper = null;
+            changed = true;
+        }
+        if (pendingMode !== null) {
+            mode = pendingMode;
+            pendingMode = null;
+            changed = true;
+        }
+        return changed;
     }
 
     const onCompositionStart = (): void => {
         isComposing = true;
     };
-
     const onCompositionEnd = (): void => {
         isComposing = false;
-        let needsReflow = hasPendingReflow;
+        const needsReflow = hasPendingReflow || flushPendingSettings();
         hasPendingReflow = false;
-
-        if (pendingPaper !== null) {
-            currentPaper = pendingPaper;
-            pendingPaper = null;
-            needsReflow = true;
-        }
-        if (pendingMode !== null) {
-            mode = pendingMode;
-            pendingMode = null;
-            needsReflow = true;
-        }
-
         if (needsReflow) scheduleReflow();
     };
-
     const preventGapSelection = (event: PointerEvent): void => {
         if (isPageGapAtClientY(event.clientY)) event.preventDefault();
     };
@@ -1034,12 +952,9 @@ export function createDocumentPagination(
         }
     }
 
-    const fontsReady = document.fonts?.ready;
-    if (fontsReady) {
-        fontsReady.then(() => {
-            if (!destroyed) scheduleReflow();
-        }).catch(() => {});
-    }
+    document.fonts?.ready?.then(() => {
+        if (!destroyed) scheduleReflow();
+    }).catch(() => {});
 
     const plugin = $prose(() =>
         new Plugin<DecorationSet>({
@@ -1056,10 +971,8 @@ export function createDocumentPagination(
                 },
             },
             props: {
-                decorations(state) {
-                    return decorationKey.getState(state) ??
-                        DecorationSet.empty;
-                },
+                decorations: (state) =>
+                    decorationKey.getState(state) ?? DecorationSet.empty,
                 handleDOMEvents: {
                     mousedown(_view, event) {
                         if (!isPageGapAtClientY(event.clientY)) return false;
@@ -1098,24 +1011,14 @@ export function createDocumentPagination(
         attach(editor: MarkdownEditorHandle): void {
             if (destroyed) return;
             editorHandle = editor;
-            if (pendingPaper !== null) {
-                currentPaper = pendingPaper;
-                pendingPaper = null;
-            }
-            if (pendingMode !== null) {
-                mode = pendingMode;
-                pendingMode = null;
-            }
+            flushPendingSettings();
             currentMetrics = paperMetrics(currentPaper, resolveGap());
             layoutDoc = editor.view.state.doc;
             performReflow();
         },
         setMode(newMode: PaginationMode): void {
             if (newMode === mode && pendingMode === null) return;
-            if (
-                isComposing ||
-                (editorHandle?.view && editorHandle.view.composing)
-            ) {
+            if (isComposingNow()) {
                 pendingMode = newMode;
                 hasPendingReflow = true;
                 return;
@@ -1124,10 +1027,7 @@ export function createDocumentPagination(
             scheduleReflow();
         },
         setPaper(newPaper: UpdateDocumentSettingsInput): void {
-            if (
-                isComposing ||
-                (editorHandle?.view && editorHandle.view.composing)
-            ) {
+            if (isComposingNow()) {
                 pendingPaper = newPaper;
                 hasPendingReflow = true;
                 return;
@@ -1138,18 +1038,13 @@ export function createDocumentPagination(
         destroy(): void {
             if (destroyed) return;
             destroyed = true;
-
             if (rafId !== null) {
                 cancelScheduledFrame?.(rafId);
                 rafId = null;
                 cancelScheduledFrame = null;
             }
-
-            if (resizeObserver) {
-                resizeObserver.disconnect();
-                resizeObserver = null;
-            }
-
+            resizeObserver?.disconnect();
+            resizeObserver = null;
             root.removeEventListener("load", scheduleReflow, true);
             root.removeEventListener(
                 "compositionstart",
@@ -1162,15 +1057,11 @@ export function createDocumentPagination(
                 preventGapSelection,
                 true,
             );
-
             if (editorHandle) {
                 try {
                     clearLayoutDecorations(editorHandle.view);
-                } catch {
-                    // The editor may already be in teardown.
-                }
+                } catch { /* editor may already be in teardown */ }
             }
-
             viewport.querySelector(".pagination-sheets")?.remove();
             if (!rootHadPaginationClass) {
                 root.classList.remove("pagination-root");
@@ -1179,12 +1070,9 @@ export function createDocumentPagination(
                 viewport.classList.remove("pagination-viewport");
             }
             restoreOwnedAttributesAndStyles();
-
             editorHandle = null;
         },
-        getSnapshot(): PaginationSnapshot {
-            return latestSnapshot;
-        },
+        getSnapshot: () => latestSnapshot,
         get mode(): PaginationMode {
             return mode;
         },

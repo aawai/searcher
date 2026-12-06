@@ -81,7 +81,6 @@ import {
     Settings,
     Type,
 } from "lucide-react";
-
 import type {
     MarkdownEditorCommand,
     MarkdownEditorHandle,
@@ -95,7 +94,9 @@ import {
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
 import {
+    deviceStorage,
     effectivePaneWidth,
+    maxPaneWidth,
     OUTLINE_WIDTH,
     readDevicePreferences,
     readOutlineWidth,
@@ -104,14 +105,6 @@ import {
     writeOutlineWidth,
     writeToolbarCollapsed,
 } from "./device-preferences.ts";
-
-function deviceStorage(): Storage | null {
-    try {
-        return globalThis.localStorage;
-    } catch {
-        return null;
-    }
-}
 import { useDeferredDocumentAnalysis } from "./useDeferredDocumentAnalysis.ts";
 import {
     EditorAiAssistPanel,
@@ -119,14 +112,15 @@ import {
     type EditorAiContext,
 } from "./EditorAiAssist.tsx";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
-// Outline UI is loaded only when requested; it must not inflate the editor's initial chunk.
-const DocumentOutline = lazy(() =>
-    import("./DocumentOutline.tsx").then((module) => ({
-        default: module.DocumentOutline,
-    }))
-);
 import { DocumentHistoryDialog } from "./DocumentHistoryDialog.tsx";
 import { ConflictDialog } from "../../components/searcher/ConflictDialog.tsx";
+
+// Outline UI is loaded only when requested; it must not inflate the editor's initial chunk.
+const DocumentOutline = lazy(() =>
+    import("./DocumentOutline.tsx").then((m) => ({
+        default: m.DocumentOutline,
+    }))
+);
 
 // Exception (Bundler-only asset):
 // CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
@@ -134,7 +128,7 @@ if (typeof Deno === "undefined") {
     void import("./document-editor.css");
 }
 
-type DocumentToolbarActiveCommands = Partial<
+type ToolbarCommandState = Partial<
     Record<MarkdownEditorCommand, boolean | "mixed">
 >;
 
@@ -143,7 +137,15 @@ interface DocumentTextBlock {
     position: number;
 }
 
-function summarizeToolbarState(states: boolean[]): boolean | "mixed" {
+const SAVE_STATUS_LABELS = {
+    saved: "已保存",
+    dirty: "未保存",
+    saving: "正在保存…",
+    error: "保存失败",
+    conflict: "版本冲突",
+} as const;
+
+function summarizeState(states: boolean[]): boolean | "mixed" {
     if (states.length === 0) return false;
     const activeCount = states.filter(Boolean).length;
     return activeCount === 0
@@ -161,7 +163,6 @@ function selectedTextBlocks(state: EditorState): DocumentTextBlock[] {
             ? [{ node: $from.parent, position: $from.before($from.depth) }]
             : [];
     }
-
     const blocks: DocumentTextBlock[] = [];
     state.doc.nodesBetween(selection.from, selection.to, (node, position) => {
         if (node.isTextblock) blocks.push({ node, position });
@@ -177,85 +178,65 @@ function documentMarkState(
     if (!markType) return false;
     const { selection } = state;
     if (selection.empty) {
-        const marks = state.storedMarks ?? selection.$from.marks();
-        return marks.some((mark) => mark.type === markType);
+        return (state.storedMarks ?? selection.$from.marks()).some((m) =>
+            m.type === markType
+        );
     }
-
     const states: boolean[] = [];
     state.doc.nodesBetween(selection.from, selection.to, (node) => {
         if (node.isText) {
-            states.push(node.marks.some((mark) => mark.type === markType));
+            states.push(node.marks.some((m) => m.type === markType));
         }
     });
-    return summarizeToolbarState(states);
+    return summarizeState(states);
 }
 
-function documentListKind(
-    state: EditorState,
-    block: DocumentTextBlock,
-): "bulletList" | "orderedList" | "taskList" | null {
-    const position = state.doc.resolve(block.position + 1);
-    for (let depth = position.depth; depth > 0; depth--) {
-        const item = position.node(depth);
-        if (item.type.name !== "list_item") continue;
-        const list = position.node(depth - 1);
-        if (list.type.name === "ordered_list") return "orderedList";
-        if (list.type.name === "bullet_list") {
-            return item.attrs.checked === null ||
-                    item.attrs.checked === undefined
-                ? "bulletList"
-                : "taskList";
+function inspectBlockAncestors(state: EditorState, block: DocumentTextBlock) {
+    let listKind: "bulletList" | "orderedList" | "taskList" | null = null;
+    let inBlockquote = false;
+    const $pos = state.doc.resolve(block.position + 1);
+    for (let depth = $pos.depth; depth > 0; depth--) {
+        const node = $pos.node(depth);
+        if (node.type.name === "blockquote") inBlockquote = true;
+        if (listKind === null && node.type.name === "list_item") {
+            const list = $pos.node(depth - 1);
+            if (list.type.name === "ordered_list") listKind = "orderedList";
+            else if (list.type.name === "bullet_list") {
+                listKind = node.attrs.checked == null
+                    ? "bulletList"
+                    : "taskList";
+            }
         }
     }
-    return null;
+    return { listKind, inBlockquote };
 }
 
-function documentBlockHasAncestor(
-    state: EditorState,
-    block: DocumentTextBlock,
-    typeName: string,
-): boolean {
-    const position = state.doc.resolve(block.position + 1);
-    for (let depth = position.depth; depth > 0; depth--) {
-        if (position.node(depth).type.name === typeName) return true;
-    }
-    return false;
-}
-
-function getDocumentToolbarState(
-    state: EditorState,
-): DocumentToolbarActiveCommands {
-    const blocks = selectedTextBlocks(state);
-    const blockState = (isActive: (block: DocumentTextBlock) => boolean) =>
-        summarizeToolbarState(blocks.map(isActive));
+function getDocumentToolbarState(state: EditorState): ToolbarCommandState {
+    const blocks = selectedTextBlocks(state).map((block) => ({
+        node: block.node,
+        ...inspectBlockAncestors(state, block),
+    }));
+    const blockState = (
+        pred: (item: (typeof blocks)[number]) => boolean,
+    ) => summarizeState(blocks.map(pred));
+    const heading = (level: number) =>
+        blockState(({ node }) =>
+            node.type.name === "heading" && node.attrs.level === level
+        );
     return {
         bold: documentMarkState(state, "strong"),
         italic: documentMarkState(state, "emphasis"),
         strike: documentMarkState(state, "strikethrough"),
         inlineCode: documentMarkState(state, "inlineCode"),
         link: documentMarkState(state, "link"),
-        heading1: blockState(({ node }) =>
-            node.type.name === "heading" && node.attrs.level === 1
-        ),
-        heading2: blockState(({ node }) =>
-            node.type.name === "heading" && node.attrs.level === 2
-        ),
-        heading3: blockState(({ node }) =>
-            node.type.name === "heading" && node.attrs.level === 3
-        ),
+        heading1: heading(1),
+        heading2: heading(2),
+        heading3: heading(3),
         codeBlock: blockState(({ node }) => node.type.name === "code_block"),
-        blockquote: blockState((block) =>
-            documentBlockHasAncestor(state, block, "blockquote")
-        ),
-        bulletList: blockState((block) =>
-            documentListKind(state, block) === "bulletList"
-        ),
-        orderedList: blockState((block) =>
-            documentListKind(state, block) === "orderedList"
-        ),
-        taskList: blockState((block) =>
-            documentListKind(state, block) === "taskList"
-        ),
+        blockquote: blockState((b) => b.inBlockquote),
+        bulletList: blockState((b) => b.listKind === "bulletList"),
+        orderedList: blockState((b) => b.listKind === "orderedList"),
+        taskList: blockState((b) => b.listKind === "taskList"),
     };
 }
 
@@ -268,22 +249,71 @@ function resolveEditorCaretRect(
 ): { top: number; bottom: number } {
     const selection = globalThis.getSelection();
     if (
-        selection &&
-        selection.rangeCount > 0 &&
-        selection.focusNode &&
+        selection && selection.rangeCount > 0 && selection.focusNode &&
         view.dom.contains(selection.focusNode)
     ) {
         try {
-            const pos = view.posAtDOM(
-                selection.focusNode,
-                selection.focusOffset,
+            return view.coordsAtPos(
+                view.posAtDOM(selection.focusNode, selection.focusOffset),
             );
-            return view.coordsAtPos(pos);
         } catch {
             // Fall back to ProseMirror state when DOM focus is on a transient node.
         }
     }
     return view.coordsAtPos(view.state.selection.head);
+}
+
+function EditorIconButton(p: {
+    buttonRef?: RefObject<HTMLButtonElement | null>;
+    label: string;
+    pressed?: boolean;
+    disabled?: boolean;
+    className?: string;
+    icon: ReactNode;
+    onClick: () => void;
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <Button
+                        ref={p.buttonRef}
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className={p.className}
+                        aria-label={p.label}
+                        aria-pressed={p.pressed}
+                        disabled={p.disabled}
+                        onClick={p.onClick}
+                    />
+                }
+            >
+                {p.icon}
+            </TooltipTrigger>
+            <TooltipContent>{p.label}</TooltipContent>
+        </Tooltip>
+    );
+}
+
+function EditorErrorBanner(p: {
+    message: ReactNode;
+    actionLabel: string;
+    onAction: () => void;
+}) {
+    return (
+        <StatusBanner tone="error" className="document-editor-alert">
+            <span>{p.message}</span>
+            <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={p.onAction}
+            >
+                {p.actionLabel}
+            </Button>
+        </StatusBanner>
+    );
 }
 
 export interface DocumentEditorProps {
@@ -342,20 +372,25 @@ export function DocumentEditor({
     // 1. Session Setup & useSyncExternalStore
     const documentEditorOwner = useId();
     const createdIdRef = useRef<string | undefined>(undefined);
-    const onCreatedRef = useRef(onCreated);
-    onCreatedRef.current = onCreated;
-    const onDocumentUpdatedRef = useRef(onDocumentUpdated);
-    onDocumentUpdatedRef.current = onDocumentUpdated;
-    const onDraftSyncRef = useRef(onDraftSync);
-    onDraftSyncRef.current = onDraftSync;
-    const onTaskBridgeChangeRef = useRef(onTaskBridgeChange);
-    onTaskBridgeChangeRef.current = onTaskBridgeChange;
-    const onTakePendingTasksRef = useRef(onTakePendingTasks);
-    onTakePendingTasksRef.current = onTakePendingTasks;
-    const onRestorePendingTasksRef = useRef(onRestorePendingTasks);
-    onRestorePendingTasksRef.current = onRestorePendingTasks;
-    const onTaskConflictRef = useRef(onTaskConflict);
-    onTaskConflictRef.current = onTaskConflict;
+    const callbacksRef = useRef({
+        onCreated,
+        onDocumentUpdated,
+        onDraftSync,
+        onTaskBridgeChange,
+        onTakePendingTasks,
+        onRestorePendingTasks,
+        onTaskConflict,
+    });
+    callbacksRef.current = {
+        onCreated,
+        onDocumentUpdated,
+        onDraftSync,
+        onTaskBridgeChange,
+        onTakePendingTasks,
+        onRestorePendingTasks,
+        onTaskConflict,
+    };
+
     const sessionDocumentId = requestedDocumentId === createdIdRef.current
         ? undefined
         : requestedDocumentId;
@@ -372,16 +407,15 @@ export function DocumentEditor({
             target: { notebookId, isHomeFixed },
             onCreated: (id) => {
                 createdIdRef.current = id;
-                onCreatedRef.current?.(id);
+                callbacksRef.current.onCreated?.(id);
             },
-            onDocumentUpdated: (doc) => onDocumentUpdatedRef.current?.(doc),
+            onDocumentUpdated: (doc) =>
+                callbacksRef.current.onDocumentUpdated?.(doc),
             takePendingTasks: (id) =>
-                onTakePendingTasksRef.current
-                    ? onTakePendingTasksRef.current(id)
-                    : [],
+                callbacksRef.current.onTakePendingTasks?.(id) ?? [],
             restorePendingTasks: (id, toggles) =>
-                onRestorePendingTasksRef.current?.(id, toggles),
-            onTaskConflict: (doc) => onTaskConflictRef.current?.(doc),
+                callbacksRef.current.onRestorePendingTasks?.(id, toggles),
+            onTaskConflict: (doc) => callbacksRef.current.onTaskConflict?.(doc),
             events: eventSubscriptions,
         }), [
         userId,
@@ -410,8 +444,7 @@ export function DocumentEditor({
 
     // Defer destroy by a microtask so React StrictMode's synchronous
     // cleanup-then-remount on the memoized session cancels it instead of
-    // permanently marking the live session destroyed (which would silently
-    // drop edits in controlled inputs such as Markdown source mode).
+    // permanently marking the live session destroyed.
     const pendingDestroyRef = useRef<
         Map<typeof session, { canceled: boolean }>
     >(new Map());
@@ -422,7 +455,6 @@ export function DocumentEditor({
             pendingDestroyRef.current.delete(session);
         }
         void session.load().catch((error: unknown) => {
-            // 404 is shown from session.error as the unavailable document state.
             if (error instanceof ApiError && error.code === 404) return;
             setInitError(
                 error instanceof Error ? error.message : "加载笔记失败",
@@ -435,30 +467,29 @@ export function DocumentEditor({
                 if (pendingDestroyRef.current.get(session) === token) {
                     pendingDestroyRef.current.delete(session);
                 }
-                if (!token.canceled) {
-                    void session.destroy();
-                }
+                if (!token.canceled) void session.destroy();
             });
         };
     }, [session]);
+
     useEffect(() => {
         if (!documentId) {
-            onTaskBridgeChangeRef.current?.(null);
+            callbacksRef.current.onTaskBridgeChange?.(null);
             return;
         }
-        onTaskBridgeChangeRef.current?.({
+        callbacksRef.current.onTaskBridgeChange?.({
             documentId,
             toggleTask: (index, checked, sourceBody) =>
                 session.toggleTask(index, checked, sourceBody),
         });
         return () => {
-            onTaskBridgeChangeRef.current?.(null);
+            callbacksRef.current.onTaskBridgeChange?.(null);
         };
     }, [session, documentId]);
 
     useEffect(() => {
         if (snapshot.loading || !snapshot.document) return;
-        onDraftSyncRef.current?.({
+        callbacksRef.current.onDraftSync?.({
             document: snapshot.document,
             title: snapshot.title.trim() ? snapshot.title : null,
             displayTitle: documentDisplayTitle(snapshot.title, snapshot.body),
@@ -473,42 +504,26 @@ export function DocumentEditor({
         snapshot.saveStatus,
         snapshot.draft,
     ]);
-
-    useEffect(() => {
-        return () => {
-            onDraftSyncRef.current?.(null);
-        };
-    }, []);
+    useEffect(() => () => callbacksRef.current.onDraftSync?.(null), []);
 
     // View choice is local to this user, device and document.
     const viewStorageKey = `document:view:${userId}:${documentId}`;
-    const [viewMode, setViewMode] = useState<DocumentViewMode>(
-        () => {
-            try {
-                const saved = localStorage.getItem(viewStorageKey);
-                return saved === "source" || saved === "page"
-                    ? saved
-                    : "continuous";
-            } catch {
-                return "continuous";
-            }
-        },
-    );
+    const [viewMode, setViewMode] = useState<DocumentViewMode>(() => {
+        const saved = deviceStorage()?.getItem(viewStorageKey);
+        return saved === "source" || saved === "page" ? saved : "continuous";
+    });
     const richMode = viewMode !== "source";
 
     const handleViewChange = (nextMode: DocumentViewMode) => {
         if (nextMode === viewMode) return;
-        // View switch flush: save current edits via autosave
         void session.save("autosave");
         setViewMode(nextMode);
         try {
-            localStorage.setItem(viewStorageKey, nextMode);
-        } catch {
-            // Local storage access error ignored
-        }
+            deviceStorage()?.setItem(viewStorageKey, nextMode);
+        } catch { /* ignore storage errors */ }
     };
 
-    // 3. UI states (outline toggle, history dialog, copy status, errors)
+    // 3. UI states (outline, toolbar, dialogs, errors, paper/pagination)
     const mergeTextareaId = useId();
     const [linkOpen, setLinkOpen] = useState(false);
     const [linkHref, setLinkHref] = useState("");
@@ -550,9 +565,9 @@ export function DocumentEditor({
     );
     const formatButtonRef = useRef<HTMLButtonElement>(null);
     const toolbarCollapseRef = useRef<HTMLButtonElement>(null);
-    // The collapse chevron and the header toggle replace each other; focus follows.
     const toolbarFocusTarget = useRef<"format" | "collapse" | null>(null);
     const toolbarContainerRef = useRef<HTMLDivElement>(null);
+
     useEffect(() => {
         const container = editorContainerRef.current;
         if (!container) return;
@@ -563,6 +578,7 @@ export function DocumentEditor({
         observer.observe(container);
         return () => observer.disconnect();
     }, [snapshot.document?.id, isNewSession]);
+
     useEffect(() => {
         const media = globalThis.matchMedia("(pointer: coarse)");
         const onChange = () => {
@@ -579,15 +595,17 @@ export function DocumentEditor({
         media.addEventListener("change", onChange);
         return () => media.removeEventListener("change", onChange);
     }, [devicePreferences.toolbarCollapsed, narrow]);
+
     useEffect(() => {
-        const target = toolbarFocusTarget.current;
+        const targetFocus = toolbarFocusTarget.current;
         toolbarFocusTarget.current = null;
-        if (target === "format" && !showToolbar) {
+        if (targetFocus === "format" && !showToolbar) {
             formatButtonRef.current?.focus();
-        } else if (target === "collapse" && showToolbar) {
+        } else if (targetFocus === "collapse" && showToolbar) {
             toolbarCollapseRef.current?.focus();
         }
     }, [showToolbar]);
+
     useEffect(() => {
         if (focusTitleSignal === undefined) return;
         pendingTitleFocus.current = true;
@@ -596,27 +614,19 @@ export function DocumentEditor({
             titleInputRef.current.focus();
         }
     }, [focusTitleSignal]);
-    useEffect(() => {
-        if (!narrow && outlineDrawerOpen) {
-            writeOutlineOpen(deviceStorage(), userId, true);
-            setDevicePreferences((previous) => ({
-                ...previous,
-                outlineOpen: true,
-            }));
-        }
-        if (!narrow || !richMode) onOutlineDrawerChange(false);
-    }, [narrow, richMode]);
+
     const updateOutline = (open: boolean) => {
         writeOutlineOpen(deviceStorage(), userId, open);
-        setDevicePreferences((previous) => ({
-            ...previous,
-            outlineOpen: open,
-        }));
+        setDevicePreferences((prev) => ({ ...prev, outlineOpen: open }));
     };
+    useEffect(() => {
+        if (!narrow && outlineDrawerOpen) updateOutline(true);
+        if (!narrow || !richMode) onOutlineDrawerChange(false);
+    }, [narrow, richMode]);
+
     const closeOutline = () => {
-        if (narrow) {
-            onOutlineDrawerChange(false);
-        } else {
+        if (narrow) onOutlineDrawerChange(false);
+        else {
             updateOutline(false);
             outlineButtonRef.current?.focus();
         }
@@ -626,6 +636,7 @@ export function DocumentEditor({
         closeOutline,
         "overlay",
     );
+
     const toggleToolbar = () => {
         const collapsed = showToolbar;
         toolbarFocusTarget.current = collapsed
@@ -634,11 +645,12 @@ export function DocumentEditor({
                 : null
             : "collapse";
         writeToolbarCollapsed(deviceStorage(), userId, collapsed);
-        setDevicePreferences((previous) => ({
-            ...previous,
+        setDevicePreferences((prev) => ({
+            ...prev,
             toolbarCollapsed: collapsed,
         }));
     };
+
     const [historyOpen, setHistoryOpen] = useState(false);
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
     const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
@@ -652,9 +664,9 @@ export function DocumentEditor({
         | { mode: "source"; start: number; end: number }
         | null
     >(null);
-    const [activeCommands, setActiveCommands] = useState<
-        DocumentToolbarActiveCommands
-    >({});
+    const [activeCommands, setActiveCommands] = useState<ToolbarCommandState>(
+        {},
+    );
     const [copied, setCopied] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [initError, setInitError] = useState<string | null>(null);
@@ -664,22 +676,15 @@ export function DocumentEditor({
     const [mergeBody, setMergeBody] = useState("");
     const conflictVersion = snapshot.conflict?.version;
     useEffect(() => {
-        // The merge box starts from the local draft; the cloud version is shown beside it and never pasted in.
         if (conflictVersion !== undefined) setMergeBody(snapshot.body);
     }, [conflictVersion]);
-    const saveStatusLabel = {
-        saved: "已保存",
-        dirty: "未保存",
-        saving: "正在保存…",
-        error: "保存失败",
-        conflict: "版本冲突",
-    }[snapshot.saveStatus];
+
     const hasConflict = snapshot.saveStatus === "conflict" ||
         snapshot.conflict !== null;
     useEffect(() => {
-        // 冲突解除后重置；下一次冲突应重新弹出。
         if (!hasConflict) setConflictDismissed(false);
     }, [hasConflict]);
+
     const [paperSettings, setPaperSettings] = useState<
         DocumentSettingsDto | null
     >(null);
@@ -692,16 +697,16 @@ export function DocumentEditor({
     paperSettingsRef.current = paperSettings;
     const paginationRef = useRef<DocumentPagination | null>(null);
     const paginationViewportRef = useRef<HTMLDivElement>(null);
+
     const loadPaper = useCallback(async () => {
         if (!documentId) return;
         try {
             const settings = await api<DocumentSettingsDto>(
                 `/api/documents/${encodeURIComponent(documentId)}/settings`,
             );
-            // Opening the dialog refetches; an unchanged result must keep its
-            // identity, or the open form resets over the user's choices.
-            setPaperSettings((previous) =>
-                previous?.updatedAt === settings.updatedAt ? previous : settings
+            // Keep identity when unchanged so an open form does not reset over user edits.
+            setPaperSettings((prev) =>
+                prev?.updatedAt === settings.updatedAt ? prev : settings
             );
             setPaperError(null);
         } catch (error) {
@@ -710,6 +715,7 @@ export function DocumentEditor({
             );
         }
     }, [documentId]);
+
     const needsPagination = viewMode === "page" || printRequested ||
         snapshot.body.includes("<!-- pagebreak -->");
     useEffect(() => {
@@ -719,11 +725,11 @@ export function DocumentEditor({
     // 4. Refs for editor DOM and instances
     const editorRootRef = useRef<HTMLDivElement>(null);
     const editorHandleRef = useRef<MarkdownEditorHandle | null>(null);
-    const lastEditorBodyRef = useRef<string>("");
+    const lastEditorBodyRef = useRef("");
     const fileInputRef = useRef<HTMLInputElement>(null);
     const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
-    // Keep mobile keyboard resizes from leaving the toolbar or focused editor
-    // caret outside the visual viewport.
+
+    // Keep mobile keyboard resizes from leaving the toolbar or focused caret outside the visual viewport.
     useEffect(() => {
         const container = editorRootRef.current?.closest<HTMLElement>(
             ".document-editor-container",
@@ -750,11 +756,8 @@ export function DocumentEditor({
             if (!scrollArea) return;
 
             const view = editorHandleRef.current?.view;
-            const hasEditorFocus = Boolean(
-                view?.dom.contains(document.activeElement),
-            );
-            const previousContainerBehavior = container.style.scrollBehavior;
-            const previousAreaBehavior = scrollArea.style.scrollBehavior;
+            const prevContainerBehavior = container.style.scrollBehavior;
+            const prevAreaBehavior = scrollArea.style.scrollBehavior;
             container.style.scrollBehavior = "auto";
             scrollArea.style.scrollBehavior = "auto";
             try {
@@ -776,17 +779,17 @@ export function DocumentEditor({
                     container.scrollTop += toolbarRect.top - toolbarTop;
                 }
 
-                if (!view || !hasEditorFocus) return;
+                if (!view || !view.dom.contains(document.activeElement)) return;
 
-                const getVisibleContentBounds = () => {
+                const visibleBounds = () => {
                     const rootRect = container.getBoundingClientRect();
                     const areaRect = scrollArea.getBoundingClientRect();
-                    const currentToolbarRect = toolbar?.getBoundingClientRect();
                     return {
                         top: Math.max(
                             rootRect.top,
                             areaRect.top,
-                            currentToolbarRect?.bottom ?? rootRect.top,
+                            toolbar?.getBoundingClientRect().bottom ??
+                                rootRect.top,
                             viewportTop,
                         ),
                         bottom: Math.min(
@@ -798,44 +801,43 @@ export function DocumentEditor({
                 };
 
                 for (let attempt = 0; attempt < 2; attempt += 1) {
-                    const bounds = getVisibleContentBounds();
+                    const bounds = visibleBounds();
                     const caret = resolveEditorCaretRect(view);
                     if (caret.top < bounds.top - 1) {
                         scrollArea.scrollTop -= bounds.top - caret.top;
                     } else if (caret.bottom > bounds.bottom + 1) {
-                        scrollArea.scrollTop += caret.bottom -
-                            bounds.bottom;
+                        scrollArea.scrollTop += caret.bottom - bounds.bottom;
                     }
 
-                    const updatedBounds = getVisibleContentBounds();
-                    const updatedCaret = resolveEditorCaretRect(view);
+                    const nextBounds = visibleBounds();
+                    const nextCaret = resolveEditorCaretRect(view);
                     if (
-                        updatedCaret.top >= updatedBounds.top - 1 &&
-                        updatedCaret.bottom <= updatedBounds.bottom + 1
+                        nextCaret.top >= nextBounds.top - 1 &&
+                        nextCaret.bottom <= nextBounds.bottom + 1
                     ) break;
 
                     if (
-                        updatedCaret.bottom > updatedBounds.bottom + 1 &&
+                        nextCaret.bottom > nextBounds.bottom + 1 &&
                         scrollArea.scrollTop >=
-                            scrollArea.scrollHeight -
-                                scrollArea.clientHeight - 1
+                            scrollArea.scrollHeight - scrollArea.clientHeight -
+                                1
                     ) {
-                        container.scrollTop += updatedCaret.bottom -
-                            updatedBounds.bottom;
+                        container.scrollTop += nextCaret.bottom -
+                            nextBounds.bottom;
                     } else if (
-                        updatedCaret.top < updatedBounds.top - 1 &&
+                        nextCaret.top < nextBounds.top - 1 &&
                         scrollArea.scrollTop <= 1
                     ) {
                         container.scrollTop = Math.max(
                             0,
                             container.scrollTop -
-                                (updatedBounds.top - updatedCaret.top),
+                                (nextBounds.top - nextCaret.top),
                         );
                     }
                 }
             } finally {
-                container.style.scrollBehavior = previousContainerBehavior;
-                scrollArea.style.scrollBehavior = previousAreaBehavior;
+                container.style.scrollBehavior = prevContainerBehavior;
+                scrollArea.style.scrollBehavior = prevAreaBehavior;
             }
         };
         const scheduleAdjustment = () => {
@@ -867,21 +869,18 @@ export function DocumentEditor({
         };
     }, [editorReady, richMode]);
 
-    // 5. Notify parent of save changes & dirty guard
+    // 5. Notify parent of save changes, dirty guard & beforeunload
     const prevSaveStatusRef = useRef(snapshot.saveStatus);
     useEffect(() => {
         if (prevSaveStatusRef.current !== snapshot.saveStatus) {
             if (
                 snapshot.saveStatus === "saved" &&
                 prevSaveStatusRef.current === "saving"
-            ) {
-                onChanged?.();
-            }
+            ) onChanged?.();
             prevSaveStatusRef.current = snapshot.saveStatus;
         }
     }, [snapshot.saveStatus, onChanged]);
 
-    // An uncreated note has no local draft, so a failed POST is unsafe.
     useEffect(() => {
         const isUnsaved = snapshot.saveStatus === "dirty" ||
             snapshot.saveStatus === "error" || hasConflict;
@@ -890,9 +889,7 @@ export function DocumentEditor({
                 (isNewSession && !snapshot.document &&
                     snapshot.saveStatus === "error"));
         onDirtyChange?.(hasUnsafePersist);
-        return () => {
-            onDirtyChange?.(false);
-        };
+        return () => onDirtyChange?.(false);
     }, [
         snapshot.saveStatus,
         snapshot.localDraftError,
@@ -902,7 +899,6 @@ export function DocumentEditor({
         onDirtyChange,
     ]);
 
-    // Flush/persist on beforeunload
     useEffect(() => {
         const handleBeforeUnload = (event: BeforeUnloadEvent) => {
             if (
@@ -922,9 +918,8 @@ export function DocumentEditor({
             }
         };
         globalThis.addEventListener("beforeunload", handleBeforeUnload);
-        return () => {
+        return () =>
             globalThis.removeEventListener("beforeunload", handleBeforeUnload);
-        };
     }, [
         session,
         snapshot.saveStatus,
@@ -934,7 +929,7 @@ export function DocumentEditor({
         isNewSession,
     ]);
 
-    // 6. Asset upload handler (POST /api/documents/:id/assets multipart)
+    // 6. Asset upload handler
     const handleUpload = useCallback(async (file: File): Promise<string> => {
         if (!VALID_IMAGE_MIME_TYPES[file.type]) {
             throw new Error("仅支持 PNG、JPEG、WebP 格式图片");
@@ -942,17 +937,13 @@ export function DocumentEditor({
         if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
             throw new Error("图片大小不能超过 10 MB");
         }
-        const formData = new FormData();
-        // Assets belong to a persisted document.
         const id = session.getSnapshot().document?.id;
         if (!id) throw new Error("请先输入笔记内容再上传图片");
+        const formData = new FormData();
         formData.append("file", file);
         const result = await api<DocumentAssetDto>(
             `/api/documents/${encodeURIComponent(id)}/assets`,
-            {
-                method: "POST",
-                body: formData,
-            },
+            { method: "POST", body: formData },
         );
         return result.assetId;
     }, [session]);
@@ -961,28 +952,19 @@ export function DocumentEditor({
         setUploadError(message);
     }, []);
 
-    // 7. Dynamic import and mount of Milkdown (#110 createMarkdownEditor) in continuous mode
-    // Gated on isDocumentReady so it reliably mounts after initial loading finishes
+    // 7. Dynamic import and mount of Milkdown in rich modes
     const isDocumentReady = !snapshot.loading &&
         (Boolean(snapshot.document) || isNewSession) &&
         (!needsPagination || !documentId || Boolean(paperSettings));
 
     useEffect(() => {
-        if (
-            !richMode || !isDocumentReady ||
-            !editorRootRef.current
-        ) {
-            return;
-        }
+        if (!richMode || !isDocumentReady || !editorRootRef.current) return;
 
         let isMounted = true;
-        let createdHandle: MarkdownEditorHandle | null = null;
-
         const initEditor = async () => {
             try {
                 setInitError(null);
-                // Exception (Issue #102 §14.3.1 lazy chunk boundary):
-                // Milkdown/ProseMirror runtime must not be statically imported to protect the initial bundle.
+                // Exception (lazy chunk boundary): keep Milkdown/ProseMirror dynamically imported.
                 const { createMarkdownEditor } = await import(
                     "../markdown-editor/runtime.ts"
                 );
@@ -995,13 +977,10 @@ export function DocumentEditor({
                     onUpload: handleUpload,
                     onError: handleUploadError,
                     onToolbarStateChange: (view) =>
-                        setActiveCommands(
-                            getDocumentToolbarState(view.state),
-                        ),
+                        setActiveCommands(getDocumentToolbarState(view.state)),
                 });
                 const paper = paperSettingsRef.current;
                 if (paper && paginationViewportRef.current) {
-                    // Pagination is an optional editor capability, not an initial editor dependency.
                     const { createDocumentPagination } = await import(
                         "./document-pagination.ts"
                     );
@@ -1025,11 +1004,10 @@ export function DocumentEditor({
                 }
                 const initialBody = session.getSnapshot().body;
                 lastEditorBodyRef.current = initialBody;
-                createdHandle = await createMarkdownEditor(
+                const handle = await createMarkdownEditor(
                     editorRootRef.current,
                     initialBody,
                     (event) => {
-                        // user-only events dirty
                         if (event.origin === "user") {
                             lastEditorBodyRef.current = event.markdown;
                             session.edit({ body: event.markdown });
@@ -1037,25 +1015,20 @@ export function DocumentEditor({
                     },
                     {
                         plugins,
-                        onComposition: (event) => {
-                            // IME callbacks session composing
-                            session.setComposing(event.type !== "end");
-                        },
+                        onComposition: (event) =>
+                            session.setComposing(event.type !== "end"),
                     },
                 );
-
                 if (!isMounted) {
-                    void createdHandle.destroy();
+                    void handle.destroy();
                 } else {
-                    editorHandleRef.current = createdHandle;
-                    paginationRef.current?.attach(createdHandle);
+                    editorHandleRef.current = handle;
+                    paginationRef.current?.attach(handle);
                     setEditorReady((value) => value + 1);
                 }
             } catch (err) {
                 if (isMounted) {
-                    setInitError(
-                        err instanceof Error ? err.message : "请重试",
-                    );
+                    setInitError(err instanceof Error ? err.message : "请重试");
                 }
             }
         };
@@ -1066,11 +1039,9 @@ export function DocumentEditor({
             isMounted = false;
             paginationRef.current?.destroy();
             paginationRef.current = null;
-            if (editorHandleRef.current) {
-                const h = editorHandleRef.current;
-                editorHandleRef.current = null;
-                void h.destroy();
-            }
+            const handle = editorHandleRef.current;
+            editorHandleRef.current = null;
+            if (handle) void handle.destroy();
         };
     }, [
         handleUpload,
@@ -1082,11 +1053,10 @@ export function DocumentEditor({
         needsPagination,
     ]);
 
-    // 8. Programmatic synchronization into rich editor (draft apply, restore, source switch)
+    // 8. Programmatic synchronization into rich editor
     useEffect(() => {
         if (
-            richMode &&
-            editorHandleRef.current &&
+            richMode && editorHandleRef.current &&
             snapshot.body !== lastEditorBodyRef.current
         ) {
             lastEditorBodyRef.current = snapshot.body;
@@ -1094,7 +1064,7 @@ export function DocumentEditor({
         }
     }, [snapshot.body, richMode]);
 
-    // 9. Document analysis: word count, reading minutes, outline (deferred for long docs)
+    // 9. Document analysis, pagination sync & print
     const analysis = useDeferredDocumentAnalysis(snapshot.body);
 
     useEffect(() => {
@@ -1131,31 +1101,22 @@ export function DocumentEditor({
         snapshot.title,
         snapshot.document,
     ]);
-    // 10. Toolbar action handlers
-    const handleToolbarCommand = (command: MarkdownEditorCommand) => {
-        if (richMode && editorHandleRef.current) {
-            if (command === "link") {
-                setLinkHref("");
-                setLinkOpen(true);
-            } else editorHandleRef.current.executeCommand(command);
-        }
-    };
 
-    const handleInsertPageBreak = () => {
-        if (richMode && editorHandleRef.current) {
-            insertDocumentPageBreak(editorHandleRef.current);
-        } else if (viewMode === "source") {
-            const textarea = sourceTextareaRef.current;
-            if (!textarea) return;
-            const start = textarea.selectionStart;
-            const end = textarea.selectionEnd;
-            const current = snapshot.body;
-            const insert = "\n<!-- pagebreak -->\n";
-            const next = current.slice(0, start) + insert + current.slice(end);
-            session.edit({ body: next });
+    // 10. Toolbar, source splicing, upload, copy/export & AI handlers
+    const spliceSource = (
+        start: number,
+        end: number,
+        insert: string,
+        sourceText: string,
+        focusAfter?: HTMLTextAreaElement,
+    ) => {
+        session.edit({
+            body: sourceText.slice(0, start) + insert + sourceText.slice(end),
+        });
+        if (focusAfter) {
             setTimeout(() => {
-                textarea.focus();
-                textarea.setSelectionRange(
+                focusAfter.focus();
+                focusAfter.setSelectionRange(
                     start + insert.length,
                     start + insert.length,
                 );
@@ -1163,15 +1124,35 @@ export function DocumentEditor({
         }
     };
 
-    const handleUploadImageClick = () => {
-        fileInputRef.current?.click();
+    const handleToolbarCommand = (command: MarkdownEditorCommand) => {
+        if (!richMode || !editorHandleRef.current) return;
+        if (command === "link") {
+            setLinkHref("");
+            setLinkOpen(true);
+        } else {
+            editorHandleRef.current.executeCommand(command);
+        }
+    };
+
+    const handleInsertPageBreak = () => {
+        if (richMode && editorHandleRef.current) {
+            insertDocumentPageBreak(editorHandleRef.current);
+        } else if (viewMode === "source" && sourceTextareaRef.current) {
+            const ta = sourceTextareaRef.current;
+            spliceSource(
+                ta.selectionStart,
+                ta.selectionEnd,
+                "\n<!-- pagebreak -->\n",
+                snapshot.body,
+                ta,
+            );
+        }
     };
 
     const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = "";
         if (!file || isUploading) return;
-
         try {
             setIsUploading(true);
             setUploadError(null);
@@ -1186,20 +1167,17 @@ export function DocumentEditor({
                     },
                 );
             } else {
-                const textarea = sourceTextareaRef.current;
-                const start = textarea?.selectionStart ??
+                const ta = sourceTextareaRef.current;
+                const start = ta?.selectionStart ??
                     session.getSnapshot().body.length;
-                const end = textarea?.selectionEnd ?? start;
-
+                const end = ta?.selectionEnd ?? start;
                 const assetId = await handleUpload(file);
-                const markdownImage = `![${file.name}](asset://${assetId})\n`;
-
-                // Preserve interim typing: read latest DOM value or session snapshot
-                const currentText = textarea?.value ??
-                    session.getSnapshot().body;
-                const next = currentText.slice(0, start) + markdownImage +
-                    currentText.slice(end);
-                session.edit({ body: next });
+                spliceSource(
+                    start,
+                    end,
+                    `![${file.name}](asset://${assetId})\n`,
+                    ta?.value ?? session.getSnapshot().body,
+                );
             }
         } catch (err) {
             setUploadError(
@@ -1210,7 +1188,6 @@ export function DocumentEditor({
         }
     };
 
-    // 11. Copy and Export Markdown handlers (Markdown body unchanged, no implicit H1)
     const handleCopyMarkdown = async () => {
         try {
             await navigator.clipboard.writeText(snapshot.body);
@@ -1222,18 +1199,17 @@ export function DocumentEditor({
     };
 
     const handleExportMarkdown = () => {
-        const blob = new Blob([snapshot.body], {
-            type: "text/markdown;charset=utf-8",
-        });
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(
+            new Blob([snapshot.body], { type: "text/markdown;charset=utf-8" }),
+        );
         const a = document.createElement("a");
         a.href = url;
-        const filename = documentDisplayTitle(snapshot.title, snapshot.body)
-            .replace(
+        a.download = `${
+            documentDisplayTitle(snapshot.title, snapshot.body).replace(
                 /[\\/:*?"<>|]/g,
                 "_",
-            );
-        a.download = `${filename}.md`;
+            )
+        }.md`;
         a.click();
         URL.revokeObjectURL(url);
     };
@@ -1255,11 +1231,10 @@ export function DocumentEditor({
                 }
             }
         } else if (viewMode === "source" && sourceTextareaRef.current) {
-            const textarea = sourceTextareaRef.current;
-            const start = textarea.selectionStart;
-            const end = textarea.selectionEnd;
+            const { selectionStart: start, selectionEnd: end, value } =
+                sourceTextareaRef.current;
             if (end > start) {
-                selectedText = textarea.value.slice(start, end).trim();
+                selectedText = value.slice(start, end).trim();
                 if (selectedText) {
                     aiAssistSelectionRef.current = {
                         mode: "source",
@@ -1279,23 +1254,19 @@ export function DocumentEditor({
 
     const handleAiAppendToEnd = (text: string) => {
         const currentBody = session.getSnapshot().body;
-        const nextBody = currentBody.trim().length > 0
-            ? `${currentBody.replace(/\s+$/, "")}\n\n${text}`
-            : text;
-        session.edit({ body: nextBody });
+        session.edit({
+            body: currentBody.trim().length > 0
+                ? `${currentBody.replace(/\s+$/, "")}\n\n${text}`
+                : text,
+        });
     };
 
     const handleAiReplaceSelection = (text: string) => {
         const range = aiAssistSelectionRef.current;
-        if (!range) {
-            handleAiAppendToEnd(text);
-            return;
-        }
-        if (range.mode === "rich" && richMode && editorHandleRef.current) {
+        if (range?.mode === "rich" && richMode && editorHandleRef.current) {
             const { view } = editorHandleRef.current;
             if (
-                range.from < range.to &&
-                range.to <= view.state.doc.content.size
+                range.from < range.to && range.to <= view.state.doc.content.size
             ) {
                 view.dispatch(
                     view.state.tr.insertText(text, range.from, range.to),
@@ -1303,101 +1274,84 @@ export function DocumentEditor({
                 editorHandleRef.current.focus();
                 return;
             }
-        }
-        if (range.mode === "source" && viewMode === "source") {
+        } else if (range?.mode === "source" && viewMode === "source") {
             const current = session.getSnapshot().body;
             if (range.start < range.end && range.end <= current.length) {
-                const next = current.slice(0, range.start) + text +
-                    current.slice(range.end);
-                session.edit({ body: next });
+                spliceSource(range.start, range.end, text, current);
                 return;
             }
         }
         handleAiAppendToEnd(text);
     };
 
-    // 12. Conflict resolution
     const handleResolveConflict = async (
         choice: "server" | "local" | "new",
     ) => {
         const newDocId = await session.resolveConflict(choice);
         if (newDocId === null) {
-            throw new Error(
-                session.getSnapshot().error ?? "处理冲突失败",
-            );
+            throw new Error(session.getSnapshot().error ?? "处理冲突失败");
         }
-        if (choice === "new") {
-            onOpenDocument?.(newDocId);
-        }
+        if (choice === "new") onOpenDocument?.(newDocId);
         onChanged?.();
     };
 
-    // 13. Outline click focus
+    const focusOutlineHeading = (index: number) => {
+        if (!richMode) return;
+        const heading = editorRootRef.current?.querySelectorAll(
+            "h1, h2, h3, h4, h5, h6",
+        )?.[index];
+        const handle = editorHandleRef.current;
+        if (!heading || !handle) return;
+        const pos = handle.view.posAtDOM(heading, 0);
+        handle.view.dispatch(
+            handle.view.state.tr.setSelection(
+                TextSelection.near(handle.view.state.doc.resolve(pos)),
+            ),
+        );
+        handle.focus();
+        heading.scrollIntoView({ behavior: "auto", block: "start" });
+    };
+
     const handleOutlineSelectHeading = (index: number) => {
         if (narrow) {
             onOutlineDrawerChange(false, false);
             requestAnimationFrame(() => focusOutlineHeading(index));
-            return;
-        }
-        focusOutlineHeading(index);
-    };
-    const focusOutlineHeading = (index: number) => {
-        if (richMode) {
-            const headings = editorRootRef.current?.querySelectorAll(
-                "h1, h2, h3, h4, h5, h6",
-            );
-            const heading = headings?.[index];
-            const handle = editorHandleRef.current;
-            if (heading && handle) {
-                const pos = handle.view.posAtDOM(heading, 0);
-                handle.view.dispatch(handle.view.state.tr.setSelection(
-                    TextSelection.near(handle.view.state.doc.resolve(pos)),
-                ));
-                handle.focus();
-                heading.scrollIntoView({ behavior: "auto", block: "start" });
-            }
+        } else {
+            focusOutlineHeading(index);
         }
     };
 
-    // 14. Composite focusout / blur check: autosave when focus leaves editor entirely
+    // Autosave when focus leaves editor, its portalled menus, and same-doc masthead tasks.
     const handleContainerBlur = (e: FocusEvent<HTMLDivElement>) => {
-        const relatedTarget = e.relatedTarget;
-        const belongsToDocumentMenu = relatedTarget instanceof Element &&
-            relatedTarget.closest("[data-document-editor-owner]")
+        const related = e.relatedTarget;
+        const belongsToMenu = related instanceof Element &&
+            related.closest("[data-document-editor-owner]")
                     ?.getAttribute("data-document-editor-owner") ===
                 documentEditorOwner;
-        const belongsToSameDocumentTask = Boolean(documentId) &&
-            relatedTarget instanceof Element &&
-            relatedTarget.closest(".home-masthead__task")?.getAttribute(
-                    "data-note-id",
-                ) === documentId;
+        const belongsToTask = Boolean(documentId) &&
+            related instanceof Element &&
+            related.closest(".home-masthead__task")
+                    ?.getAttribute("data-note-id") === documentId;
         if (
             e.currentTarget &&
-            !e.currentTarget.contains(relatedTarget as Node | null) &&
-            !belongsToDocumentMenu &&
-            !belongsToSameDocumentTask
+            !e.currentTarget.contains(related as Node | null) &&
+            !belongsToMenu && !belongsToTask
         ) {
             void session.save("autosave");
         }
     };
 
-    // 15. Keydown listener for container (Ctrl/Cmd+S, shortcuts §32)
     const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const isMod = e.ctrlKey || e.metaKey;
-        if (!isMod) return;
-
-        if (e.key === "s" || e.key === "S") {
+        if (!e.ctrlKey && !e.metaKey) return;
+        const key = e.key.toLowerCase();
+        if (key === "s") {
             e.preventDefault();
             void session.save("manual");
-            return;
-        }
-
-        // Fresh Issue 102 §32 rich shortcuts: Ctrl+K (link), Ctrl+Shift+X (strike)
-        if (richMode && editorHandleRef.current) {
-            if (e.key === "k" || e.key === "K") {
+        } else if (richMode && editorHandleRef.current) {
+            if (key === "k") {
                 e.preventDefault();
                 handleToolbarCommand("link");
-            } else if (e.shiftKey && (e.key === "x" || e.key === "X")) {
+            } else if (e.shiftKey && key === "x") {
                 e.preventDefault();
                 editorHandleRef.current.executeCommand("strike");
             }
@@ -1405,7 +1359,7 @@ export function DocumentEditor({
     };
 
     // 16. Initial Loading & Fatal Error state
-    if (!isNewSession && !snapshot.document && !snapshot.error) {
+    if (!isNewSession && !snapshot.document) {
         return (
             <div className="document-editor-container document-editor-state">
                 {leading && (
@@ -1416,45 +1370,53 @@ export function DocumentEditor({
                         {leading}
                     </header>
                 )}
-                <LoadingState density="default">正在加载笔记…</LoadingState>
+                {snapshot.error
+                    ? (
+                        <div className="document-editor-state-body">
+                            <p className="document-load-error">
+                                {snapshot.error}
+                            </p>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setInitError(null);
+                                    void session.load().catch((err: unknown) =>
+                                        setInitError(
+                                            err instanceof Error
+                                                ? err.message
+                                                : "加载笔记失败",
+                                        )
+                                    );
+                                }}
+                            >
+                                重试加载
+                            </Button>
+                        </div>
+                    )
+                    : (
+                        <LoadingState density="default">
+                            正在加载笔记…
+                        </LoadingState>
+                    )}
             </div>
         );
     }
 
-    if (!isNewSession && snapshot.error && !snapshot.document) {
-        return (
-            <div className="document-editor-container document-editor-state">
-                {leading && (
-                    <header
-                        key="editor-header"
-                        className="document-editor-header document-editor-header--bare"
-                    >
-                        {leading}
-                    </header>
-                )}
-                <div className="document-editor-state-body">
-                    <p className="document-load-error">
-                        {snapshot.error}
-                    </p>
-                    <Button
-                        type="button"
-                        onClick={() => {
-                            setInitError(null);
-                            void session.load().catch((error: unknown) =>
-                                setInitError(
-                                    error instanceof Error
-                                        ? error.message
-                                        : "加载笔记失败",
-                                )
-                            );
-                        }}
-                    >
-                        重试加载
-                    </Button>
-                </div>
-            </div>
-        );
-    }
+    const outlineView = (
+        <Suspense
+            fallback={
+                <LoadingState density="compact">正在加载大纲…</LoadingState>
+            }
+        >
+            <DocumentOutline
+                outline={analysis.outline}
+                onSelectHeading={handleOutlineSelectHeading}
+                onClose={closeOutline}
+            />
+        </Suspense>
+    );
+
+    const CopyIcon = copied ? Check : Copy;
 
     return (
         <div
@@ -1467,7 +1429,6 @@ export function DocumentEditor({
             onKeyDown={handleContainerKeyDown}
             onBlur={handleContainerBlur}
         >
-            {/* Hidden file input for image uploads */}
             <input
                 ref={fileInputRef}
                 type="file"
@@ -1476,12 +1437,8 @@ export function DocumentEditor({
                 onChange={(e) => void handleFileSelected(e)}
             />
 
-            {/* Local Draft Offer Banner */}
             {snapshot.draft && (
-                <div
-                    className="document-draft-offer-banner"
-                    role="alert"
-                >
+                <div className="document-draft-offer-banner" role="alert">
                     <span>
                         发现未同步的草稿（更新于{" "}
                         {new Date(snapshot.draft.updatedAt).toLocaleString(
@@ -1494,7 +1451,8 @@ export function DocumentEditor({
                             type="button"
                             size="sm"
                             variant="default"
-                            onClick={() => session.applyDraft()}
+                            onClick={() =>
+                                session.applyDraft()}
                         >
                             恢复草稿
                         </Button>
@@ -1502,7 +1460,8 @@ export function DocumentEditor({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() => void session.discardDraft()}
+                            onClick={() =>
+                                void session.discardDraft()}
                         >
                             放弃草稿
                         </Button>
@@ -1510,78 +1469,50 @@ export function DocumentEditor({
                 </div>
             )}
 
-            {/* Error banner if upload or save error */}
             {(uploadError ||
                 (snapshot.error && (!hasConflict || conflictDismissed))) && (
-                <StatusBanner
-                    tone="error"
-                    className="document-editor-alert"
-                >
-                    <span>
-                        {uploadError || snapshot.error}
-                        {!uploadError && snapshot.saveStatus === "error" &&
-                            "；当前修改已保留，请重试保存"}
-                    </span>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            setUploadError(null);
-                            if (hasConflict) {
-                                setConflictDismissed(false);
-                            } else if (snapshot.error) {
-                                void session.save("manual");
-                            }
-                        }}
-                    >
-                        {hasConflict
-                            ? "查看冲突"
-                            : snapshot.error
-                            ? "重试保存"
-                            : "关闭"}
-                    </Button>
-                </StatusBanner>
+                <EditorErrorBanner
+                    message={
+                        <>
+                            {uploadError || snapshot.error}
+                            {!uploadError && snapshot.saveStatus === "error" &&
+                                "；当前修改已保留，请重试保存"}
+                        </>
+                    }
+                    actionLabel={hasConflict
+                        ? "查看冲突"
+                        : snapshot.error
+                        ? "重试保存"
+                        : "关闭"}
+                    onAction={() => {
+                        setUploadError(null);
+                        if (hasConflict) setConflictDismissed(false);
+                        else if (snapshot.error) void session.save("manual");
+                    }}
+                />
             )}
 
-            {/* Init error banner with retry */}
             {initError && (
-                <StatusBanner
-                    tone="error"
-                    className="document-editor-alert"
-                >
-                    <span>编辑器加载失败：{initError}</span>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            setInitError(null);
-                            setInitKey((k) => k + 1);
-                        }}
-                    >
-                        重试加载
-                    </Button>
-                </StatusBanner>
+                <EditorErrorBanner
+                    message={`编辑器加载失败：${initError}`}
+                    actionLabel="重试加载"
+                    onAction={() => {
+                        setInitError(null);
+                        setInitKey((k) => k + 1);
+                    }}
+                />
             )}
 
             {paperError && (
-                <StatusBanner tone="error" className="document-editor-alert">
-                    <span>{paperError}</span>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                            void loadPaper()}
-                    >
-                        重试
-                    </Button>
-                </StatusBanner>
+                <EditorErrorBanner
+                    message={paperError}
+                    actionLabel="重试"
+                    onAction={() => void loadPaper()}
+                />
             )}
-            {/* Header & Controls */}
+
             <header key="editor-header" className="document-editor-header">
                 {leading}
-                {/* Document Title Input */}
                 <div className="document-title-wrapper">
                     <input
                         ref={setTitleInput}
@@ -1591,8 +1522,6 @@ export function DocumentEditor({
                         aria-label="笔记标题"
                         value={snapshot.title}
                         onPointerDown={(e) => {
-                            // A press focuses with the caret alone; the
-                            // mark lasts until the title loses focus.
                             e.currentTarget.dataset.focusOrigin = "pointer";
                         }}
                         onBlur={(e) => {
@@ -1603,13 +1532,11 @@ export function DocumentEditor({
                         onCompositionStart={() => session.setComposing(true)}
                         onCompositionEnd={() => session.setComposing(false)}
                         onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                                if (
-                                    e.nativeEvent.isComposing ||
-                                    e.keyCode === 229
-                                ) {
-                                    return;
-                                }
+                            if (
+                                e.key === "Enter" &&
+                                !e.nativeEvent.isComposing &&
+                                e.keyCode !== 229
+                            ) {
                                 e.preventDefault();
                                 if (richMode) editorHandleRef.current?.focus();
                             }
@@ -1619,24 +1546,13 @@ export function DocumentEditor({
                 <div className="document-editor-header-main">
                     <div className="document-editor-header-actions">
                         {!showToolbar && (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <Button
-                                            ref={formatButtonRef}
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            aria-label="显示格式工具栏"
-                                            aria-pressed={false}
-                                            onClick={toggleToolbar}
-                                        />
-                                    }
-                                >
-                                    <Type size="1em" className="icon-sm" />
-                                </TooltipTrigger>
-                                <TooltipContent>显示格式工具栏</TooltipContent>
-                            </Tooltip>
+                            <EditorIconButton
+                                buttonRef={formatButtonRef}
+                                label="显示格式工具栏"
+                                pressed={false}
+                                icon={<Type size="1em" className="icon-sm" />}
+                                onClick={toggleToolbar}
+                            />
                         )}
                         <EditorAiAssistTrigger
                             buttonRef={aiAssistButtonRef}
@@ -1644,56 +1560,27 @@ export function DocumentEditor({
                             open={aiAssistOpen}
                             onOpen={handleOpenAiAssist}
                         />
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        ref={outlineButtonRef}
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label="大纲"
-                                        aria-pressed={visibleOutline}
-                                        disabled={viewMode === "source"}
-                                        onClick={() => {
-                                            if (narrow) {
-                                                onOutlineDrawerChange(
-                                                    !outlineDrawerOpen,
-                                                );
-                                            } else {
-                                                updateOutline(!showOutline);
-                                            }
-                                        }}
-                                    />
+                        <EditorIconButton
+                            buttonRef={outlineButtonRef}
+                            label="大纲"
+                            pressed={visibleOutline}
+                            disabled={viewMode === "source"}
+                            icon={<BookOpen size="1em" className="icon-sm" />}
+                            onClick={() =>
+                                narrow
+                                    ? onOutlineDrawerChange(!outlineDrawerOpen)
+                                    : updateOutline(!showOutline)}
+                        />
+                        <EditorIconButton
+                            label="历史版本"
+                            icon={<History size="1em" className="icon-sm" />}
+                            onClick={async () => {
+                                if (snapshot.saveStatus === "dirty") {
+                                    await session.save("manual");
                                 }
-                            >
-                                <BookOpen size="1em" className="icon-sm" />
-                            </TooltipTrigger>
-                            <TooltipContent>大纲</TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label="历史版本"
-                                        onClick={async () => {
-                                            if (
-                                                snapshot.saveStatus === "dirty"
-                                            ) {
-                                                await session.save("manual");
-                                            }
-                                            setHistoryOpen(true);
-                                        }}
-                                    />
-                                }
-                            >
-                                <History size="1em" className="icon-sm" />
-                            </TooltipTrigger>
-                            <TooltipContent>历史版本</TooltipContent>
-                        </Tooltip>
+                                setHistoryOpen(true);
+                            }}
+                        />
                         <DropdownMenu>
                             <Tooltip>
                                 <TooltipTrigger
@@ -1727,10 +1614,9 @@ export function DocumentEditor({
                                         void session.updatePresentation({
                                             isHomeFixed: !snapshot.document
                                                 ?.isHomeFixed,
-                                        })
-                                            .then((saved) => {
-                                                if (saved) onChanged?.();
-                                            });
+                                        }).then((saved) => {
+                                            if (saved) onChanged?.();
+                                        });
                                     }}
                                 >
                                     <Pin
@@ -1772,19 +1658,10 @@ export function DocumentEditor({
                                 <DropdownMenuItem
                                     onClick={() => void handleCopyMarkdown()}
                                 >
-                                    {copied
-                                        ? (
-                                            <Check
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                        )
-                                        : (
-                                            <Copy
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                        )}
+                                    <CopyIcon
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
                                     <span>复制 Markdown</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
@@ -1810,7 +1687,6 @@ export function DocumentEditor({
                 </div>
             </header>
 
-            {/* Toolbar: Formatting disabled in source mode per §32 */}
             {showToolbar && (
                 <div
                     ref={toolbarContainerRef}
@@ -1821,43 +1697,25 @@ export function DocumentEditor({
                         activeCommands={viewMode === "source"
                             ? undefined
                             : activeCommands}
-                        onUndo={() => {
-                            if (richMode && editorHandleRef.current) {
-                                editorHandleRef.current.undo();
-                            }
-                        }}
-                        onRedo={() => {
-                            if (richMode && editorHandleRef.current) {
-                                editorHandleRef.current.redo();
-                            }
-                        }}
+                        onUndo={() =>
+                            richMode && editorHandleRef.current?.undo()}
+                        onRedo={() =>
+                            richMode && editorHandleRef.current?.redo()}
                         onCommand={handleToolbarCommand}
                         onInsertPageBreak={handleInsertPageBreak}
-                        onUploadImage={handleUploadImageClick}
+                        onUploadImage={() => fileInputRef.current?.click()}
                     />
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    ref={toolbarCollapseRef}
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="document-toolbar-collapse"
-                                    aria-label="隐藏格式工具栏"
-                                    aria-pressed
-                                    onClick={toggleToolbar}
-                                />
-                            }
-                        >
-                            <ChevronUp size="1em" className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>隐藏格式工具栏</TooltipContent>
-                    </Tooltip>
+                    <EditorIconButton
+                        buttonRef={toolbarCollapseRef}
+                        label="隐藏格式工具栏"
+                        pressed
+                        className="document-toolbar-collapse"
+                        icon={<ChevronUp size="1em" className="icon-md" />}
+                        onClick={toggleToolbar}
+                    />
                 </div>
             )}
 
-            {/* Workspace Content Area: Editor + Outline */}
             <div className="document-editor-content-layout">
                 <div
                     className="document-editor-scroll-area"
@@ -1874,15 +1732,12 @@ export function DocumentEditor({
                             ? "分页预览"
                             : undefined}
                     >
-                        {/* Continuous Mode Container */}
                         <div
                             ref={editorRootRef}
                             className={`document-continuous-editor ${
                                 richMode ? "block" : "hidden"
                             }`}
                         />
-
-                        {/* Source Mode Container */}
                         {viewMode === "source" && (
                             <div className="document-source-editor">
                                 <Textarea
@@ -1924,15 +1779,11 @@ export function DocumentEditor({
                             label="调整大纲宽度"
                             value={effectiveOutlineWidth}
                             min={OUTLINE_WIDTH.min}
-                            max={editorWidth > 0
-                                ? Math.max(
-                                    OUTLINE_WIDTH.min,
-                                    Math.min(
-                                        OUTLINE_WIDTH.max,
-                                        editorWidth - BREAKPOINTS.small,
-                                    ),
-                                )
-                                : OUTLINE_WIDTH.max}
+                            max={maxPaneWidth(
+                                editorWidth,
+                                BREAKPOINTS.small,
+                                OUTLINE_WIDTH,
+                            )}
                             defaultValue={OUTLINE_WIDTH.default}
                             presets={{
                                 narrow: OUTLINE_WIDTH.min,
@@ -1949,22 +1800,11 @@ export function DocumentEditor({
                                     value,
                                 )}
                         />
-                        <Suspense
-                            fallback={
-                                <LoadingState density="compact">
-                                    正在加载大纲…
-                                </LoadingState>
-                            }
-                        >
-                            <DocumentOutline
-                                outline={analysis.outline}
-                                onSelectHeading={handleOutlineSelectHeading}
-                                onClose={closeOutline}
-                            />
-                        </Suspense>
+                        {outlineView}
                     </div>
                 )}
             </div>
+
             <div className="document-editor-status-bar">
                 <DocumentModeSwitch
                     mode={viewMode}
@@ -1994,27 +1834,13 @@ export function DocumentEditor({
                                 className="icon-sm animate-spin"
                             />
                         )}
-                        {saveStatusLabel}
+                        {SAVE_STATUS_LABELS[snapshot.saveStatus]}
                     </span>
                 </div>
             </div>
+
             {narrow && outlineDrawerOpen && richMode && outlineDrawerMount &&
-                createPortal(
-                    <Suspense
-                        fallback={
-                            <LoadingState density="compact">
-                                正在加载大纲…
-                            </LoadingState>
-                        }
-                    >
-                        <DocumentOutline
-                            outline={analysis.outline}
-                            onSelectHeading={handleOutlineSelectHeading}
-                            onClose={closeOutline}
-                        />
-                    </Suspense>,
-                    outlineDrawerMount,
-                )}
+                createPortal(outlineView, outlineDrawerMount)}
 
             <DocumentPaperSettingsDialog
                 documentId={documentId}
@@ -2079,7 +1905,6 @@ export function DocumentEditor({
                     </form>
                 </DialogContent>
             </Dialog>
-            {/* History Dialog */}
             <DocumentHistoryDialog
                 open={historyOpen}
                 onOpenChange={setHistoryOpen}
@@ -2092,8 +1917,6 @@ export function DocumentEditor({
                 isDirty={snapshot.saveStatus === "dirty"}
                 onSaveDirtyFirst={() => session.save("manual")}
             />
-
-            {/* Conflict Dialog */}
             <ConflictDialog
                 open={hasConflict && !conflictDismissed}
                 serverVersion={snapshot.conflict}

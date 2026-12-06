@@ -1,6 +1,7 @@
 import {
     type CSSProperties,
     lazy,
+    type ReactNode,
     type RefObject,
     Suspense,
     useCallback,
@@ -26,7 +27,9 @@ import { DocumentsSidebar } from "./DocumentsSidebar.tsx";
 import { WindowOverlay } from "../../components/ui/window-overlay.tsx";
 import { PaneResizeHandle } from "../../components/searcher/PaneResizeHandle.tsx";
 import {
+    deviceStorage,
     effectivePaneWidth,
+    maxPaneWidth,
     readSidebarWidth,
     SIDEBAR_WIDTH,
     writeSidebarWidth,
@@ -42,13 +45,7 @@ import { WorkspaceActivity } from "./WorkspaceActivity.ts";
 
 /** A wider sidebar never leaves the editor narrower than at the persistent threshold. */
 const MIN_EDITOR_WIDTH = BREAKPOINTS.notesSidebar - SIDEBAR_WIDTH.default;
-function deviceStorage(): Storage | null {
-    try {
-        return globalThis.localStorage;
-    } catch {
-        return null;
-    }
-}
+
 /**
  * The drawer opens on the navigation, not in its search field: the current
  * note (the tree's roving stop or the open list row), else the tree, else the
@@ -62,7 +59,9 @@ function drawerInitialFocus(overlay: HTMLElement): HTMLElement {
         overlay.querySelector<HTMLElement>('[role="tree"]') ??
         overlay;
 }
+
 const DocumentEditor = lazy(() => import("../documents/DocumentEditor.tsx"));
+
 export interface DocumentsWorkspaceProps {
     state: DocumentsRoute;
     userId: string;
@@ -99,6 +98,25 @@ export interface DocumentsWorkspaceProps {
         toggles: readonly PendingTaskToggle[],
     ) => void;
     onTaskConflict?: (document: DocumentDto) => void;
+}
+
+function EditorPanePlaceholder({
+    leading,
+    children,
+}: {
+    leading: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <div className="documents-editor-empty">
+            {leading && (
+                <div className="document-editor-header document-editor-header--bare">
+                    {leading}
+                </div>
+            )}
+            {children}
+        </div>
+    );
 }
 
 export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
@@ -155,9 +173,10 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             props.sidebarTriggerRef.current = element;
             if (element && triggerFocusPending.current) {
                 triggerFocusPending.current = false;
-                const active = document.activeElement;
+                const current = document.activeElement;
                 if (
-                    !active || active === document.body || !active.isConnected
+                    !current || current === document.body ||
+                    !current.isConnected
                 ) {
                     element.focus();
                 }
@@ -165,6 +184,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         },
         [props.sidebarTriggerRef],
     );
+    const closeDrawer = (restoreFocus: boolean) => {
+        if (props.sidebarPersistent) return;
+        setRestoreDrawerFocus(restoreFocus);
+        props.onSidebarOpenChange(false);
+    };
+    const setOutline = (open: boolean, restoreFocus = true) => {
+        setOutlineRestoreFocus(restoreFocus);
+        setOutlineOpen(open);
+    };
+
     useEffect(() => {
         if (!props.sidebarPersistent) return;
         const target = toggleFocus.current;
@@ -175,6 +204,18 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             props.sidebarTriggerRef.current?.focus();
         }
     }, [props.sidebarOpen, props.sidebarPersistent, props.sidebarTriggerRef]);
+    useEffect(() => {
+        if (props.sidebarOpen) setRestoreDrawerFocus(true);
+    }, [props.sidebarOpen]);
+    useEffect(() => {
+        if (props.sidebarOpen && !props.sidebarPersistent) {
+            setOutline(false, false);
+        }
+    }, [props.sidebarOpen, props.sidebarPersistent]);
+    useEffect(() => {
+        if (!props.narrow) setOutlineOpen(false);
+    }, [props.narrow]);
+
     const sidebarToggle =
         props.fullScreen || (props.sidebarPersistent && props.sidebarOpen)
             ? null
@@ -201,8 +242,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     setRestoreDrawerFocus(true);
                                     toggleFocus.current = "expand";
                                     if (!props.sidebarOpen) {
-                                        setOutlineRestoreFocus(false);
-                                        setOutlineOpen(false);
+                                        setOutline(false, false);
                                     }
                                     props.onSidebarOpenChange(
                                         !props.sidebarOpen,
@@ -216,47 +256,21 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     <TooltipContent>展开笔记侧栏</TooltipContent>
                 </Tooltip>
             );
-    useEffect(() => {
-        if (props.sidebarOpen) setRestoreDrawerFocus(true);
-    }, [props.sidebarOpen]);
-    useEffect(() => {
-        if (props.sidebarOpen && !props.sidebarPersistent) {
-            setOutlineRestoreFocus(false);
-            setOutlineOpen(false);
-        }
-    }, [props.sidebarOpen, props.sidebarPersistent]);
-    useEffect(() => {
-        if (!props.narrow) setOutlineOpen(false);
-    }, [props.narrow]);
+
     const openDocument = async (id: string) => {
         const opened = await props.onOpenDocument(id);
-        if (opened) {
-            if (!props.sidebarPersistent) {
-                setRestoreDrawerFocus(true);
-                props.onSidebarOpenChange(false);
-            }
-        }
+        if (opened) closeDrawer(true);
         return opened;
     };
     const newDocument = async (
         target: { notebookId: string | null; isHomeFixed: boolean },
     ) => {
-        if (props.state.view === "documents/new") {
-            if (!props.sidebarPersistent) {
-                setRestoreDrawerFocus(false);
-                props.onSidebarOpenChange(false);
-            }
-            setFocusTitleSignal((value) => (value ?? 0) + 1);
-            return;
-        }
-        if (await props.onNewDocument(target)) {
+        if (props.state.view !== "documents/new") {
+            if (!await props.onNewDocument(target)) return;
             setNewSession((value) => value + 1);
-            if (!props.sidebarPersistent) {
-                setRestoreDrawerFocus(false);
-                props.onSidebarOpenChange(false);
-            }
-            setFocusTitleSignal((value) => (value ?? 0) + 1);
         }
+        closeDrawer(false);
+        setFocusTitleSignal((value) => (value ?? 0) + 1);
     };
     const editorKey = props.state.view === "documents/new" ||
             (props.state.view === "documents/edit" &&
@@ -268,6 +282,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     useEffect(() => {
         setOutlineOpen(false);
     }, [editorKey]);
+
     return (
         <div
             ref={layoutRef}
@@ -320,15 +335,14 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         onDocumentTrashed={props.onDocumentTrashed}
                         onOpenTrash={props.onOpenTrash}
                         noteNotebooks={noteNotebooks}
-                        onCollapse={props.sidebarPersistent
-                            ? () => {
+                        onCollapse={() => {
+                            if (props.sidebarPersistent) {
                                 toggleFocus.current = "collapse";
                                 props.onSidebarOpenChange(false);
+                            } else {
+                                closeDrawer(true);
                             }
-                            : () => {
-                                setRestoreDrawerFocus(true);
-                                props.onSidebarOpenChange(false);
-                            }}
+                        }}
                         collapseRef={collapseRef}
                     />
                 </nav>
@@ -337,10 +351,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         type="button"
                         className="documents-drawer-dismiss"
                         aria-label="关闭笔记侧栏"
-                        onClick={() => {
-                            setRestoreDrawerFocus(true);
-                            props.onSidebarOpenChange(false);
-                        }}
+                        onClick={() => closeDrawer(true)}
                     />
                 )}
             </WindowOverlay>
@@ -351,15 +362,11 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     label="调整侧栏宽度"
                     value={effectiveSidebarWidth}
                     min={SIDEBAR_WIDTH.min}
-                    max={hostWidth > 0
-                        ? Math.max(
-                            SIDEBAR_WIDTH.min,
-                            Math.min(
-                                SIDEBAR_WIDTH.max,
-                                hostWidth - MIN_EDITOR_WIDTH,
-                            ),
-                        )
-                        : SIDEBAR_WIDTH.max}
+                    max={maxPaneWidth(
+                        hostWidth,
+                        MIN_EDITOR_WIDTH,
+                        SIDEBAR_WIDTH,
+                    )}
                     defaultValue={SIDEBAR_WIDTH.default}
                     presets={{
                         narrow: SIDEBAR_WIDTH.min,
@@ -376,10 +383,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             <WindowOverlay
                 open={props.narrow && outlineOpen}
                 active={active}
-                onOpenChange={(open) => {
-                    setOutlineRestoreFocus(true);
-                    setOutlineOpen(open);
-                }}
+                onOpenChange={(open) => setOutline(open, true)}
                 restoreFocus={outlineRestoreFocus}
                 restoreFocusRef={outlineTriggerRef}
                 label="笔记大纲"
@@ -389,10 +393,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     type="button"
                     className="documents-drawer-dismiss"
                     aria-label="关闭笔记大纲"
-                    onClick={() => {
-                        setOutlineRestoreFocus(true);
-                        setOutlineOpen(false);
-                    }}
+                    onClick={() => setOutline(false, true)}
                 />
                 <div
                     ref={setOutlineMount}
@@ -402,12 +403,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             <main className="documents-editor-pane">
                 {props.state.view === "documents/root"
                     ? (
-                        <div className="documents-editor-empty">
-                            {sidebarToggle && (
-                                <div className="document-editor-header document-editor-header--bare">
-                                    {sidebarToggle}
-                                </div>
-                            )}
+                        <EditorPanePlaceholder leading={sidebarToggle}>
                             {props.restoring
                                 ? (
                                     <LoadingState density="compact">
@@ -423,21 +419,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                         density="compact"
                                     />
                                 )}
-                        </div>
+                        </EditorPanePlaceholder>
                     )
                     : (
                         <Suspense
                             fallback={
-                                <div className="documents-editor-empty">
-                                    {sidebarToggle && (
-                                        <div className="document-editor-header document-editor-header--bare">
-                                            {sidebarToggle}
-                                        </div>
-                                    )}
+                                <EditorPanePlaceholder leading={sidebarToggle}>
                                     <LoadingState density="compact">
                                         正在加载编辑器…
                                     </LoadingState>
-                                </div>
+                                </EditorPanePlaceholder>
                             }
                         >
                             <DocumentEditor
@@ -462,9 +453,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     refresh();
                                 }}
                                 userId={props.userId}
-                                onOpenDocument={(id) => {
-                                    void openDocument(id);
-                                }}
+                                onOpenDocument={(id) => void openDocument(id)}
                                 onDirtyChange={props.onDirtyChange}
                                 onChanged={refresh}
                                 onDocumentUpdated={props.onDocumentUpdated}
@@ -482,12 +471,8 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     open,
                                     restoreFocus = true,
                                 ) => {
-                                    setOutlineRestoreFocus(restoreFocus);
-                                    if (open && !props.sidebarPersistent) {
-                                        setRestoreDrawerFocus(false);
-                                        props.onSidebarOpenChange(false);
-                                    }
-                                    setOutlineOpen(open);
+                                    if (open) closeDrawer(false);
+                                    setOutline(open, restoreFocus);
                                 }}
                                 focusTitleSignal={props.state.view ===
                                         "documents/new"

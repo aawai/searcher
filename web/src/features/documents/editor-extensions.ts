@@ -36,57 +36,36 @@ interface MdastNode {
     children?: MdastNode[];
 }
 
-function isMdastNode(value: unknown): value is MdastNode {
-    return typeof value === "object" && value !== null && "type" in value;
-}
+const isExactPageBreakNode = (node: MdastNode): boolean =>
+    (node.type === "html" && node.value === EXACT_PAGEBREAK) ||
+    (node.type === "paragraph" &&
+        Array.isArray(node.children) &&
+        node.children.length === 1 &&
+        node.children[0].type === "html" &&
+        node.children[0].value === EXACT_PAGEBREAK);
 
-/**
- * Remark plugin converting exact `<!-- pagebreak -->` HTML comments
- * into semantic AST nodes of type "pagebreak".
- */
+/** Remark plugin converting exact `<!-- pagebreak -->` comments into semantic AST nodes. */
 export const remarkPageBreakPlugin = $remark(
     "remarkPageBreak",
     () => () => (tree: unknown) => {
-        if (!isMdastNode(tree) || !Array.isArray(tree.children)) return;
-        const transformed: MdastNode[] = [];
-        for (const child of tree.children) {
-            if (
-                child.type === "paragraph" &&
-                Array.isArray(child.children) &&
-                child.children.length === 1 &&
-                child.children[0].type === "html" &&
-                child.children[0].value === EXACT_PAGEBREAK
-            ) {
-                transformed.push({ type: "pagebreak" });
-            } else if (
-                child.type === "html" &&
-                child.value === EXACT_PAGEBREAK
-            ) {
-                transformed.push({ type: "pagebreak" });
-            } else {
-                transformed.push(child);
-            }
-        }
-        tree.children = transformed;
+        if (
+            typeof tree !== "object" || tree === null || !("type" in tree) ||
+            !Array.isArray((tree as MdastNode).children)
+        ) return;
+        const root = tree as MdastNode;
+        root.children = root.children!.map((child) =>
+            isExactPageBreakNode(child) ? { type: "pagebreak" } : child
+        );
     },
 );
 
-/**
- * Custom Milkdown/ProseMirror atomic block node for PageBreak.
- * - Atomic block node: selectable, deletable with Backspace/Delete.
- * - Non-editable presentation in continuous layout with light separator.
- * - Serializes strictly to canonical `<!-- pagebreak -->`.
- */
+/** Custom Milkdown/ProseMirror atomic block node for PageBreak. */
 export const pagebreakNode = $node("pagebreak", () => ({
     group: "block",
     atom: true,
     selectable: true,
     draggable: false,
-    parseDOM: [
-        {
-            tag: "div[data-pagebreak]",
-        },
-    ],
+    parseDOM: [{ tag: "div[data-pagebreak]" }],
     toDOM: () => [
         "div",
         {
@@ -114,12 +93,9 @@ export const pagebreakNode = $node("pagebreak", () => ({
     },
 }));
 
-/**
- * Ensures that if a pagebreak is the terminal block node in the document,
- * an empty paragraph is appended so the user can continue typing.
- */
-export const trailingPageBreakNormalizerPlugin = $prose(() => {
-    return new Plugin({
+/** Appends an empty paragraph whenever a pagebreak is the terminal block node. */
+export const trailingPageBreakNormalizerPlugin = $prose(() =>
+    new Plugin({
         key: new PluginKey("trailingPageBreakNormalizer"),
         view(view) {
             queueMicrotask(() => {
@@ -128,7 +104,8 @@ export const trailingPageBreakNormalizerPlugin = $prose(() => {
                     view.state.doc.lastChild?.type.name !== "pagebreak"
                 ) return;
                 view.dispatch(
-                    view.state.tr.setMeta(originMetaKey, "normalization")
+                    view.state.tr
+                        .setMeta(originMetaKey, "normalization")
                         .setMeta("addToHistory", false),
                 );
             });
@@ -140,18 +117,14 @@ export const trailingPageBreakNormalizerPlugin = $prose(() => {
             newState: EditorState,
         ) {
             const { doc, schema } = newState;
-            if (doc.lastChild && doc.lastChild.type.name === "pagebreak") {
-                const tr = newState.tr;
-                const emptyP = schema.nodes.paragraph.create();
-                tr.insert(doc.content.size, emptyP);
-                tr.setMeta(originMetaKey, "normalization");
-                tr.setMeta("addToHistory", false);
-                return tr;
-            }
-            return null;
+            if (doc.lastChild?.type.name !== "pagebreak") return null;
+            return newState.tr
+                .insert(doc.content.size, schema.nodes.paragraph.create())
+                .setMeta(originMetaKey, "normalization")
+                .setMeta("addToHistory", false);
         },
-    });
-});
+    })
+);
 
 function createDocumentToolbarStatePlugin(
     onToolbarStateChange: (view: EditorView) => void,
@@ -161,11 +134,11 @@ function createDocumentToolbarStatePlugin(
             view(view) {
                 onToolbarStateChange(view);
                 return {
-                    update(view, previousState) {
+                    update(view, prev) {
                         if (
-                            view.state.selection.eq(previousState.selection) &&
-                            view.state.doc.eq(previousState.doc) &&
-                            view.state.storedMarks === previousState.storedMarks
+                            view.state.selection.eq(prev.selection) &&
+                            view.state.doc.eq(prev.doc) &&
+                            view.state.storedMarks === prev.storedMarks
                         ) return;
                         onToolbarStateChange(view);
                     },
@@ -175,44 +148,26 @@ function createDocumentToolbarStatePlugin(
     );
 }
 
-/**
- * Resolves an image URL safely:
- * - Internal `asset://<assetId>` -> authenticated owner endpoint `/api/documents/${documentId}/assets/${assetId}`
- * - Rejects path traversal or malicious characters in assetId
- * - External images (`https://...`, `http://...`, `data:...`, relative) allowed per core
- */
+/** Resolves `asset://<assetId>` to the authenticated owner endpoint while allowing external URLs. */
 export function resolveDocumentImageSrc(
     src: string,
     documentId: string,
 ): string {
-    if (!src || typeof src !== "string") {
-        return "";
-    }
+    if (!src || typeof src !== "string") return "";
     const trimmed = src.trim();
-    if (trimmed.startsWith("asset://")) {
-        const assetId = trimmed.slice("asset://".length).trim();
-        // Safe check: alphanumeric, hyphens, underscores, dots (no path traversal .. or slashes)
-        if (
-            assetId.length === 0 ||
-            assetId.includes("..") ||
-            assetId.includes("/") ||
-            assetId.includes("\\") ||
-            !/^[a-zA-Z0-9_\-\.]+$/.test(assetId)
-        ) {
-            return "";
-        }
-        return `/api/documents/${encodeURIComponent(documentId)}/assets/${
-            encodeURIComponent(assetId)
-        }`;
-    }
-    return trimmed;
+    if (!trimmed.startsWith("asset://")) return trimmed;
+    const assetId = trimmed.slice("asset://".length).trim();
+    if (
+        assetId.length === 0 ||
+        assetId.includes("..") ||
+        !/^[a-zA-Z0-9_.-]+$/.test(assetId)
+    ) return "";
+    return `/api/documents/${encodeURIComponent(documentId)}/assets/${
+        encodeURIComponent(assetId)
+    }`;
 }
 
-/**
- * Custom ProseMirror NodeView for rendering image nodes.
- * Renders `/api/documents/:id/assets/:assetId` safely while preserving
- * the underlying canonical `asset://` schema attribute.
- */
+/** Custom ProseMirror NodeView preserving canonical `asset://` attributes. */
 export class DocumentImageView implements NodeView {
     readonly dom: HTMLElement;
     private readonly img: HTMLImageElement;
@@ -235,24 +190,17 @@ export class DocumentImageView implements NodeView {
         const rawSrc = typeof node.attrs.src === "string" ? node.attrs.src : "";
         this.img.src = resolveDocumentImageSrc(rawSrc, this.documentId);
         this.img.alt = typeof node.attrs.alt === "string" ? node.attrs.alt : "";
-
         if (
             typeof node.attrs.title === "string" && node.attrs.title.length > 0
-        ) {
-            this.img.title = node.attrs.title;
-        } else {
-            this.img.removeAttribute("title");
-        }
-
+        ) this.img.title = node.attrs.title;
+        else this.img.removeAttribute("title");
         this.img.setAttribute("data-canonical-src", rawSrc);
         this.img.setAttribute("contenteditable", "false");
         this.img.setAttribute("loading", "lazy");
     }
 
     update(node: ProseNode): boolean {
-        if (node.type.name !== "image") {
-            return false;
-        }
+        if (node.type.name !== "image") return false;
         this.updateAttributes(node);
         return true;
     }
@@ -269,8 +217,8 @@ export class DocumentImageView implements NodeView {
 export function createDocumentImageNodeViewPlugin(
     documentId: string | (() => string),
 ): MilkdownPlugin {
-    return $prose(() => {
-        return new Plugin({
+    return $prose(() =>
+        new Plugin({
             key: new PluginKey("documentImageNodeView"),
             props: {
                 nodeViews: {
@@ -285,8 +233,8 @@ export function createDocumentImageNodeViewPlugin(
                         ),
                 },
             },
-        });
-    });
+        })
+    );
 }
 
 interface TrackedUpload {
@@ -299,19 +247,19 @@ const imageUploadTrackerKey = new PluginKey<TrackedUpload[]>(
     "documentImageUploadTracker",
 );
 
-function isEditorDead(view: EditorView): boolean {
-    if (!view.dom) {
-        return true;
-    }
-    if ("isDestroyed" in view && Boolean(view.isDestroyed)) {
-        return true;
-    }
-    return typeof view.dom.isConnected === "boolean" && !view.dom.isConnected;
-}
-/**
- * Inserts an image node safely at the resolved selection or mapped position.
- * If target position is between block nodes, wraps in a paragraph.
- */
+const isEditorDead = (view: EditorView): boolean =>
+    !view.dom ||
+    ("isDestroyed" in view && Boolean(view.isDestroyed)) ||
+    (typeof view.dom.isConnected === "boolean" && !view.dom.isConnected);
+
+const clampRange = (docSize: number, from: number, to: number) => {
+    const clampedFrom = Math.max(0, Math.min(docSize, from));
+    return {
+        from: clampedFrom,
+        to: Math.max(clampedFrom, Math.min(docSize, to)),
+    };
+};
+
 function insertCanonicalImageNode(
     view: EditorView,
     from: number,
@@ -320,7 +268,7 @@ function insertCanonicalImageNode(
     altText: string,
     metaToRemove?: string,
 ): void {
-    const schema = view.state.schema;
+    const { schema } = view.state;
     const imageType = schema.nodes.image;
     if (!imageType) return;
 
@@ -329,35 +277,25 @@ function insertCanonicalImageNode(
         alt: altText,
         title: "",
     });
-
     const tr = view.state.tr;
     if (metaToRemove) {
-        tr.setMeta(imageUploadTrackerKey, {
-            type: "remove",
-            id: metaToRemove,
-        });
+        tr.setMeta(imageUploadTrackerKey, { type: "remove", id: metaToRemove });
     }
-
-    const docSize = tr.doc.content.size;
-    const clampedFrom = Math.max(0, Math.min(docSize, from));
-    const clampedTo = Math.max(clampedFrom, Math.min(docSize, to));
-
-    const $pos = tr.doc.resolve(clampedFrom);
+    const range = clampRange(tr.doc.content.size, from, to);
+    const $pos = tr.doc.resolve(range.from);
     if ($pos.parent.inlineContent) {
-        tr.replaceWith(clampedFrom, clampedTo, img);
+        tr.replaceWith(range.from, range.to, img);
     } else {
         const paragraphType = schema.nodes.paragraph;
-        const p = paragraphType ? paragraphType.create(null, img) : img;
-        tr.insert(clampedFrom, p);
+        tr.insert(
+            range.from,
+            paragraphType ? paragraphType.create(null, img) : img,
+        );
     }
     tr.scrollIntoView();
     view.dispatch(tr);
 }
 
-/**
- * Validates file MIME and size, executes async upload, tracks position via bookmark
- * mapping across intermediate edits, and safely inserts the canonical image node.
- */
 async function uploadAndInsertFile(
     view: EditorView,
     file: File,
@@ -373,20 +311,12 @@ async function uploadAndInsertFile(
         options.onError("图片大小不能超过 10 MB");
         return false;
     }
-
-    if (isEditorDead(view)) {
-        return false;
-    }
+    if (isEditorDead(view)) return false;
 
     const doc = view.state.doc;
-    const clampedFrom = Math.max(0, Math.min(doc.content.size, initialFrom));
-    const clampedTo = Math.max(
-        clampedFrom,
-        Math.min(doc.content.size, initialTo),
-    );
-    const sel = TextSelection.create(doc, clampedFrom, clampedTo);
-    const bookmark = sel.getBookmark();
-
+    const range = clampRange(doc.content.size, initialFrom, initialTo);
+    const bookmark = TextSelection.create(doc, range.from, range.to)
+        .getBookmark();
     const uploadId = `upload_${Date.now()}_${
         Math.random().toString(36).slice(2, 9)
     }`;
@@ -394,11 +324,7 @@ async function uploadAndInsertFile(
     view.dispatch(
         view.state.tr.setMeta(imageUploadTrackerKey, {
             type: "add",
-            item: {
-                id: uploadId,
-                documentId: options.documentId,
-                bookmark,
-            },
+            item: { id: uploadId, documentId: options.documentId, bookmark },
         }),
     );
 
@@ -414,72 +340,72 @@ async function uploadAndInsertFile(
                 }),
             );
         }
-        const message = err instanceof Error ? err.message : "图片上传失败";
-        options.onError(message);
+        options.onError(err instanceof Error ? err.message : "图片上传失败");
         return false;
     }
 
-    // Safety check after async await: verify editor is still alive
-    if (isEditorDead(view)) {
-        return false;
-    }
+    if (isEditorDead(view)) return false;
 
-    // Retrieve the mapped bookmark after intermediate document edits
-    const uploadList = imageUploadTrackerKey.getState(view.state) ?? [];
-    const tracked = uploadList.find((u) => u.id === uploadId);
+    const tracked = (imageUploadTrackerKey.getState(view.state) ?? []).find(
+        (u) => u.id === uploadId,
+    );
+    if (tracked && tracked.documentId !== options.documentId) return false;
 
-    // Guard against document mismatch
-    if (tracked && tracked.documentId !== options.documentId) {
-        return false;
-    }
-
-    let targetFrom = view.state.selection.from;
-    let targetTo = view.state.selection.to;
-
-    if (tracked) {
-        const resolved = tracked.bookmark.resolve(view.state.doc);
-        targetFrom = resolved.from;
-        targetTo = resolved.to;
-    }
-
+    const resolved = tracked
+        ? tracked.bookmark.resolve(view.state.doc)
+        : view.state.selection;
     const canonicalSrc = assetId.startsWith("asset://")
         ? assetId
         : `asset://${assetId}`;
     const altText = file.name ? file.name.replace(/\.[^/.]+$/, "") : "";
-
     insertCanonicalImageNode(
         view,
-        targetFrom,
-        targetTo,
+        resolved.from,
+        resolved.to,
         canonicalSrc,
         altText,
         uploadId,
     );
+    return true;
+}
 
+function handleTransferredImages(
+    view: EditorView,
+    event: Event,
+    fileList: FileList | null | undefined,
+    from: number,
+    to: number,
+    options: DocumentExtensionOptions,
+): boolean {
+    const images = Array.from(fileList ?? []).filter((f) =>
+        f.type.startsWith("image/")
+    );
+    if (images.length === 0) return false;
+    event.preventDefault();
+    for (const file of images) {
+        void uploadAndInsertFile(view, file, from, to, options);
+    }
     return true;
 }
 
 export function createDocumentImageUploadPlugin(
     options: DocumentExtensionOptions,
 ): MilkdownPlugin {
-    return $prose(() => {
-        return new Plugin<TrackedUpload[]>({
+    return $prose(() =>
+        new Plugin<TrackedUpload[]>({
             key: imageUploadTrackerKey,
             state: {
                 init: () => [],
-                apply: (tr, value) => {
+                apply(tr, value) {
                     const meta = tr.getMeta(imageUploadTrackerKey) as
                         | { type: "add"; item: TrackedUpload }
                         | { type: "remove"; id: string }
                         | undefined;
-
-                    let list = value;
-                    if (meta?.type === "add") {
-                        list = [...list, meta.item];
-                    } else if (meta?.type === "remove") {
-                        list = list.filter((u) => u.id !== meta.id);
-                    }
-
+                    let list = meta?.type === "add"
+                        ? [...value, meta.item]
+                        : meta?.type === "remove"
+                        ? value.filter((u) => u.id !== meta.id)
+                        : value;
                     if (tr.docChanged) {
                         list = list.map((u) => ({
                             ...u,
@@ -490,138 +416,82 @@ export function createDocumentImageUploadPlugin(
                 },
             },
             props: {
-                handlePaste: (view, event) => {
-                    const clipboardData = event.clipboardData;
-                    if (!clipboardData) return false;
-
-                    const files = Array.from(clipboardData.files || []);
-                    const imageFiles = files.filter((f) =>
-                        f.type.startsWith("image/")
-                    );
-
-                    // Preserve normal text/HTML paste completely
-                    if (imageFiles.length === 0) {
-                        return false;
-                    }
-
-                    event.preventDefault();
-                    for (const file of imageFiles) {
-                        void uploadAndInsertFile(
-                            view,
-                            file,
-                            view.state.selection.from,
-                            view.state.selection.to,
-                            options,
-                        );
-                    }
-                    return true;
-                },
+                handlePaste: (view, event) =>
+                    handleTransferredImages(
+                        view,
+                        event,
+                        event.clipboardData?.files,
+                        view.state.selection.from,
+                        view.state.selection.to,
+                        options,
+                    ),
                 handleDrop: (view, event, _slice, moved) => {
                     if (moved) return false;
-
-                    const dataTransfer = event.dataTransfer;
-                    if (!dataTransfer) return false;
-
-                    const files = Array.from(dataTransfer.files || []);
-                    const imageFiles = files.filter((f) =>
-                        f.type.startsWith("image/")
+                    const pos = view.posAtCoords({
+                        left: event.clientX,
+                        top: event.clientY,
+                    })?.pos ?? view.state.selection.from;
+                    return handleTransferredImages(
+                        view,
+                        event,
+                        event.dataTransfer?.files,
+                        pos,
+                        pos,
+                        options,
                     );
-
-                    // Preserve normal text/object drop completely
-                    if (imageFiles.length === 0) {
-                        return false;
-                    }
-
-                    event.preventDefault();
-                    const coords = { left: event.clientX, top: event.clientY };
-                    const dropPos = view.posAtCoords(coords)?.pos ??
-                        view.state.selection.from;
-
-                    for (const file of imageFiles) {
-                        void uploadAndInsertFile(
-                            view,
-                            file,
-                            dropPos,
-                            dropPos,
-                            options,
-                        );
-                    }
-                    return true;
                 },
             },
-        });
-    });
+        })
+    );
 }
 
-/**
- * Public programmatic image upload helper for UI toolbar button or file picker.
- */
+/** Public programmatic image upload helper for UI toolbar button or file picker. */
 export async function uploadAndInsertDocumentImage(
     handle: MarkdownEditorHandle,
     file: File,
     options: DocumentExtensionOptions,
 ): Promise<boolean> {
-    if (!handle?.view || isEditorDead(handle.view)) {
-        return false;
-    }
-    return await uploadAndInsertFile(
-        handle.view,
-        file,
-        handle.view.state.selection.from,
-        handle.view.state.selection.to,
-        options,
-    );
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { from, to } = handle.view.state.selection;
+    return await uploadAndInsertFile(handle.view, file, from, to, options);
 }
 
-/**
- * UI helper to insert an atomic PageBreak block at current editor selection.
- * Preserves exact `<!-- pagebreak -->` comment on serialization.
- * Safely appends trailing paragraph if inserted at the end of the document.
- */
+/** Inserts an atomic PageBreak block at current selection and ensures a trailing editable paragraph. */
 export function insertDocumentPageBreak(handle: MarkdownEditorHandle): void {
-    if (!handle?.view || isEditorDead(handle.view)) {
+    if (!handle?.view || isEditorDead(handle.view) || handle.view.composing) {
         return;
     }
     const { view } = handle;
-    if (view.composing) {
-        return;
-    }
-
     const { state, dispatch } = view;
     const pagebreakType = state.schema.nodes.pagebreak;
     if (!pagebreakType) return;
 
-    const tr = state.tr;
-    tr.replaceSelectionWith(pagebreakType.create());
-    tr.scrollIntoView();
+    const tr = state.tr.replaceSelectionWith(pagebreakType.create())
+        .scrollIntoView();
     const insertedAtEnd = tr.doc.lastChild?.type.name === "pagebreak";
     dispatch(tr);
 
-    if (insertedAtEnd) {
-        const nextDoc = view.state.doc;
-        if (nextDoc.lastChild?.type.name === "paragraph") {
-            const targetPos = nextDoc.content.size - 1;
-            const sel = TextSelection.create(nextDoc, targetPos);
-            view.dispatch(view.state.tr.setSelection(sel));
-        } else if (nextDoc.lastChild?.type.name === "pagebreak") {
-            const emptyP = state.schema.nodes.paragraph.create();
-            const tr2 = view.state.tr.insert(nextDoc.content.size, emptyP);
-            const sel = TextSelection.create(tr2.doc, tr2.doc.content.size - 1);
-            tr2.setSelection(sel);
-            dispatch(tr2);
-        }
+    if (!insertedAtEnd) return;
+    const nextDoc = view.state.doc;
+    if (nextDoc.lastChild?.type.name === "paragraph") {
+        view.dispatch(
+            view.state.tr.setSelection(
+                TextSelection.create(nextDoc, nextDoc.content.size - 1),
+            ),
+        );
+    } else if (nextDoc.lastChild?.type.name === "pagebreak") {
+        const tr2 = view.state.tr.insert(
+            nextDoc.content.size,
+            state.schema.nodes.paragraph.create(),
+        );
+        dispatch(
+            tr2.setSelection(
+                TextSelection.create(tr2.doc, tr2.doc.content.size - 1),
+            ),
+        );
     }
 }
 
-/**
- * Creates the complete set of Document-specific Milkdown plugins for M4:
- * 1. Remark pagebreak AST transformer (<!-- pagebreak -->)
- * 2. Milkdown pagebreak schema node & serializer
- * 3. Trailing pagebreak normalizer plugin
- * 4. Document image NodeView plugin (resolves canonical asset:// to owner endpoint safely)
- * 5. Document image paste & drop upload plugin (with MIME/size checks & async position tracking)
- * 6. Optional toolbar state observer (selection, stored marks and document updates)
- */
 export function createDocumentExtensions(
     options: DocumentExtensionOptions,
 ): MilkdownPlugin[] {

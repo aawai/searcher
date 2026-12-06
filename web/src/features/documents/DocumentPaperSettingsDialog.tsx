@@ -1,15 +1,3 @@
-/**
- * Document Paper & Print Settings Dialog
- *
- * Provides physical paper size, orientation, and margin configuration
- * conforming to:
- * - A4 and US Letter physical specifications
- * - Portrait / Landscape orientation switching
- * - 5mm to 50mm margins per side with server-backed persistence
- * - Client-side validation and graceful API error/retry handling
- * - Controlled onSaved callback invoked strictly upon verified server persistence
- */
-
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { DocumentSettingsDto } from "@shared/documents.ts";
 import {
@@ -42,18 +30,11 @@ export interface DocumentPaperSettingsDialogProps {
     onSaved: (settings: DocumentSettingsDto) => void;
 }
 
-interface DocumentPaperSettingsFormProps {
-    documentId: string;
-    settings: DocumentSettingsDto | null;
-    onClose: () => void;
-    onSaved: (settings: DocumentSettingsDto) => void;
-}
-
-const MARGIN_PRESETS = {
-    standard: 20,
-    narrow: 12.7,
-    wide: 25.4,
-} as const;
+const MARGIN_PRESETS = [
+    { key: "standard", label: "标准 20 mm", mm: 20 },
+    { key: "narrow", label: "窄 12.7 mm", mm: 12.7 },
+    { key: "wide", label: "宽 25.4 mm", mm: 25.4 },
+] as const;
 
 type MarginSide = "top" | "right" | "bottom" | "left";
 type Margins = Record<MarginSide, number>;
@@ -65,26 +46,26 @@ const MARGIN_FIELDS: readonly { side: MarginSide; label: string }[] = [
     { side: "left", label: "左边距" },
 ];
 
-function marginsFrom(settings: DocumentSettingsDto | null): Margins {
-    const source = settings ?? DEFAULT_PAPER_SETTINGS;
+const marginsFrom = (settings: DocumentSettingsDto | null): Margins => {
+    const s = settings ?? DEFAULT_PAPER_SETTINGS;
     return {
-        top: source.marginTopMm,
-        right: source.marginRightMm,
-        bottom: source.marginBottomMm,
-        left: source.marginLeftMm,
+        top: s.marginTopMm,
+        right: s.marginRightMm,
+        bottom: s.marginBottomMm,
+        left: s.marginLeftMm,
     };
-}
+};
 
-function isValidMargin(value: number): boolean {
-    return Number.isFinite(value) && value >= 5 && value <= 50;
-}
+const isValidMargin = (value: number) =>
+    Number.isFinite(value) && value >= 5 && value <= 50;
 
-function DocumentPaperSettingsForm({
+export function DocumentPaperSettingsDialog({
     documentId,
     settings,
-    onClose,
+    open,
+    onOpenChange,
     onSaved,
-}: DocumentPaperSettingsFormProps) {
+}: DocumentPaperSettingsDialogProps) {
     const [paperSize, setPaperSize] = useState<"a4" | "letter">(
         settings?.paperSize ?? DEFAULT_PAPER_SETTINGS.paperSize,
     );
@@ -94,18 +75,13 @@ function DocumentPaperSettingsForm({
     const [margins, setMargins] = useState<Margins>(() =>
         marginsFrom(settings)
     );
-    // Sides that failed the last submit; each clears when its field changes.
-    const [invalidSides, setInvalidSides] = useState<readonly MarginSide[]>(
-        [],
-    );
+    const [invalidSides, setInvalidSides] = useState<readonly MarginSide[]>([]);
     const marginInputs = useRef<Partial<Record<MarginSide, HTMLInputElement>>>(
         {},
     );
-
-    const [submitting, setSubmitting] = useState<boolean>(false);
+    const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Sync form state when server settings prop updates
     useEffect(() => {
         setPaperSize(settings?.paperSize ?? DEFAULT_PAPER_SETTINGS.paperSize);
         setOrientation(
@@ -116,34 +92,25 @@ function DocumentPaperSettingsForm({
         setError(null);
     }, [settings]);
 
-    const activePreset = (["standard", "narrow", "wide"] as const).find(
-        (key) => {
-            const presetMm = MARGIN_PRESETS[key];
-            return margins.top === presetMm &&
-                margins.right === presetMm &&
-                margins.bottom === presetMm &&
-                margins.left === presetMm;
-        },
-    ) ?? null;
+    const activePreset =
+        MARGIN_PRESETS.find(({ mm }) =>
+            margins.top === mm && margins.right === mm &&
+            margins.bottom === mm && margins.left === mm
+        )?.key ?? null;
 
-    const applyPreset = (presetMm: number) => {
-        setMargins({
-            top: presetMm,
-            right: presetMm,
-            bottom: presetMm,
-            left: presetMm,
-        });
+    const applyPreset = (mm: number) => {
+        setMargins({ top: mm, right: mm, bottom: mm, left: mm });
         setInvalidSides([]);
         setError(null);
     };
 
     const setMargin = (side: MarginSide, raw: string) => {
         const parsed = parseFloat(raw);
-        setMargins((current) => ({
-            ...current,
+        setMargins((cur) => ({
+            ...cur,
             [side]: Number.isFinite(parsed) ? parsed : 0,
         }));
-        setInvalidSides((current) => current.filter((s) => s !== side));
+        setInvalidSides((cur) => cur.filter((s) => s !== side));
         setError(null);
     };
 
@@ -157,28 +124,22 @@ function DocumentPaperSettingsForm({
             marginInputs.current[invalid[0]]?.focus();
             return;
         }
-
         setSubmitting(true);
         setError(null);
-
         try {
-            const payload = {
-                paperSize,
-                orientation,
-                marginTopMm: margins.top,
-                marginRightMm: margins.right,
-                marginBottomMm: margins.bottom,
-                marginLeftMm: margins.left,
-            };
-
             const saved = await api<DocumentSettingsDto>(
                 `/api/documents/${encodeURIComponent(documentId)}/settings`,
-                json("PUT", payload),
+                json("PUT", {
+                    paperSize,
+                    orientation,
+                    marginTopMm: margins.top,
+                    marginRightMm: margins.right,
+                    marginBottomMm: margins.bottom,
+                    marginLeftMm: margins.left,
+                }),
             );
-
-            // Controlled server-saved invocation; no fake persisted success
             onSaved(saved);
-            onClose();
+            onOpenChange(false);
         } catch (err) {
             setError(
                 err instanceof Error ? err.message : "保存设置失败，请重试",
@@ -189,169 +150,6 @@ function DocumentPaperSettingsForm({
     };
 
     return (
-        <div className="document-paper-settings">
-            {error && (
-                <StatusBanner tone="error" density="compact">
-                    {error}
-                </StatusBanner>
-            )}
-
-            <form
-                noValidate
-                onSubmit={handleSubmit}
-                className="document-paper-form"
-            >
-                <SettingsGroup>
-                    <SettingsRow title="纸张规格">
-                        <RadioGroup
-                            id="paper-size-select"
-                            variant="segmented"
-                            aria-label="纸张规格"
-                            value={paperSize}
-                            disabled={submitting}
-                            onValueChange={(next) =>
-                                setPaperSize(next as "a4" | "letter")}
-                        >
-                            <RadioGroupItem value="a4">A4</RadioGroupItem>
-                            <RadioGroupItem value="letter">
-                                US Letter
-                            </RadioGroupItem>
-                        </RadioGroup>
-                    </SettingsRow>
-                    <SettingsRow title="版面方向">
-                        <RadioGroup
-                            id="paper-orientation-select"
-                            variant="segmented"
-                            aria-label="版面方向"
-                            value={orientation}
-                            disabled={submitting}
-                            onValueChange={(next) =>
-                                setOrientation(
-                                    next as "portrait" | "landscape",
-                                )}
-                        >
-                            <RadioGroupItem value="portrait">
-                                纵向
-                            </RadioGroupItem>
-                            <RadioGroupItem value="landscape">
-                                横向
-                            </RadioGroupItem>
-                        </RadioGroup>
-                    </SettingsRow>
-                </SettingsGroup>
-
-                <SettingsGroup
-                    title="页边距"
-                    headingLevel={3}
-                    footer="每边 5–50 mm。"
-                >
-                    <SettingsRow title="预设">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-pressed={activePreset === "standard"}
-                            disabled={submitting}
-                            onClick={() => applyPreset(MARGIN_PRESETS.standard)}
-                        >
-                            标准 20 mm
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-pressed={activePreset === "narrow"}
-                            disabled={submitting}
-                            onClick={() => applyPreset(MARGIN_PRESETS.narrow)}
-                        >
-                            窄 12.7 mm
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-pressed={activePreset === "wide"}
-                            disabled={submitting}
-                            onClick={() => applyPreset(MARGIN_PRESETS.wide)}
-                        >
-                            宽 25.4 mm
-                        </Button>
-                    </SettingsRow>
-                    {MARGIN_FIELDS.map(({ side, label }) => {
-                        const id = `margin-${side}-input`;
-                        const invalid = invalidSides.includes(side);
-                        const value = margins[side];
-                        return (
-                            <SettingsRow
-                                key={side}
-                                title={label}
-                                labelFor={id}
-                                message={invalid
-                                    ? (
-                                        <span role="alert">
-                                            {`${label}须在 5–50 mm 之间`}
-                                        </span>
-                                    )
-                                    : undefined}
-                                messageId={`${id}-error`}
-                                invalid={invalid}
-                            >
-                                <Input
-                                    ref={(node: HTMLInputElement | null) => {
-                                        if (node) {
-                                            marginInputs.current[side] = node;
-                                        }
-                                    }}
-                                    id={id}
-                                    type="number"
-                                    min={5}
-                                    max={50}
-                                    step="any"
-                                    disabled={submitting}
-                                    aria-invalid={invalid || undefined}
-                                    aria-describedby={invalid
-                                        ? `${id}-error`
-                                        : undefined}
-                                    value={Number.isFinite(value) ? value : ""}
-                                    onChange={(e) =>
-                                        setMargin(side, e.target.value)}
-                                />
-                                <span>mm</span>
-                            </SettingsRow>
-                        );
-                    })}
-                </SettingsGroup>
-
-                <DialogFooter>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={submitting}
-                        onClick={onClose}
-                    >
-                        取消
-                    </Button>
-                    <Button
-                        type="submit"
-                        variant="default"
-                        disabled={submitting}
-                    >
-                        {submitting ? "保存中…" : "保存"}
-                    </Button>
-                </DialogFooter>
-            </form>
-        </div>
-    );
-}
-
-export function DocumentPaperSettingsDialog({
-    documentId,
-    settings,
-    open,
-    onOpenChange,
-    onSaved,
-}: DocumentPaperSettingsDialogProps) {
-    return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="document-paper-dialog" surface="grouped">
                 <DialogHeader>
@@ -360,13 +158,147 @@ export function DocumentPaperSettingsDialog({
                         仅影响此笔记的分页与打印。
                     </DialogDescription>
                 </DialogHeader>
+                <div className="document-paper-settings">
+                    {error && (
+                        <StatusBanner tone="error" density="compact">
+                            {error}
+                        </StatusBanner>
+                    )}
+                    <form
+                        noValidate
+                        onSubmit={handleSubmit}
+                        className="document-paper-form"
+                    >
+                        <SettingsGroup>
+                            <SettingsRow title="纸张规格">
+                                <RadioGroup
+                                    id="paper-size-select"
+                                    variant="segmented"
+                                    aria-label="纸张规格"
+                                    value={paperSize}
+                                    disabled={submitting}
+                                    onValueChange={(next) =>
+                                        setPaperSize(next as "a4" | "letter")}
+                                >
+                                    <RadioGroupItem value="a4">
+                                        A4
+                                    </RadioGroupItem>
+                                    <RadioGroupItem value="letter">
+                                        US Letter
+                                    </RadioGroupItem>
+                                </RadioGroup>
+                            </SettingsRow>
+                            <SettingsRow title="版面方向">
+                                <RadioGroup
+                                    id="paper-orientation-select"
+                                    variant="segmented"
+                                    aria-label="版面方向"
+                                    value={orientation}
+                                    disabled={submitting}
+                                    onValueChange={(next) =>
+                                        setOrientation(
+                                            next as "portrait" | "landscape",
+                                        )}
+                                >
+                                    <RadioGroupItem value="portrait">
+                                        纵向
+                                    </RadioGroupItem>
+                                    <RadioGroupItem value="landscape">
+                                        横向
+                                    </RadioGroupItem>
+                                </RadioGroup>
+                            </SettingsRow>
+                        </SettingsGroup>
 
-                <DocumentPaperSettingsForm
-                    documentId={documentId}
-                    settings={settings}
-                    onClose={() => onOpenChange(false)}
-                    onSaved={onSaved}
-                />
+                        <SettingsGroup
+                            title="页边距"
+                            headingLevel={3}
+                            footer="每边 5–50 mm。"
+                        >
+                            <SettingsRow title="预设">
+                                {MARGIN_PRESETS.map(({ key, label, mm }) => (
+                                    <Button
+                                        key={key}
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        aria-pressed={activePreset === key}
+                                        disabled={submitting}
+                                        onClick={() => applyPreset(mm)}
+                                    >
+                                        {label}
+                                    </Button>
+                                ))}
+                            </SettingsRow>
+                            {MARGIN_FIELDS.map(({ side, label }) => {
+                                const id = `margin-${side}-input`;
+                                const invalid = invalidSides.includes(side);
+                                const value = margins[side];
+                                return (
+                                    <SettingsRow
+                                        key={side}
+                                        title={label}
+                                        labelFor={id}
+                                        message={invalid
+                                            ? (
+                                                <span role="alert">
+                                                    {`${label}须在 5–50 mm 之间`}
+                                                </span>
+                                            )
+                                            : undefined}
+                                        messageId={`${id}-error`}
+                                        invalid={invalid}
+                                    >
+                                        <Input
+                                            ref={(
+                                                node: HTMLInputElement | null,
+                                            ) => {
+                                                if (node) {
+                                                    marginInputs.current[side] =
+                                                        node;
+                                                }
+                                            }}
+                                            id={id}
+                                            type="number"
+                                            min={5}
+                                            max={50}
+                                            step="any"
+                                            disabled={submitting}
+                                            aria-invalid={invalid || undefined}
+                                            aria-describedby={invalid
+                                                ? `${id}-error`
+                                                : undefined}
+                                            value={Number.isFinite(value)
+                                                ? value
+                                                : ""}
+                                            onChange={(e) =>
+                                                setMargin(side, e.target.value)}
+                                        />
+                                        <span>mm</span>
+                                    </SettingsRow>
+                                );
+                            })}
+                        </SettingsGroup>
+
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                disabled={submitting}
+                                onClick={() => onOpenChange(false)}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                type="submit"
+                                variant="default"
+                                disabled={submitting}
+                            >
+                                {submitting ? "保存中…" : "保存"}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </div>
             </DialogContent>
         </Dialog>
     );

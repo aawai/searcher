@@ -29,6 +29,20 @@ import type {
 
 export type { MarkdownEditorCommand, MarkdownEditorCommandParams };
 
+const dispatchClosed =
+    (dispatch: EditorView["dispatch"]) => (tr: Transaction) => {
+        closeHistory(tr);
+        dispatch(tr);
+    };
+
+const SIMPLE_COMMANDS = {
+    bold: toggleStrongCommand,
+    italic: toggleEmphasisCommand,
+    strike: toggleStrikethroughCommand,
+    inlineCode: toggleInlineCodeCommand,
+    horizontalRule: insertHrCommand,
+} as const;
+
 /** Formatting must use the visible selection, even before selectionchange delivery. */
 export function syncNativeTextSelection(view: EditorView): void {
     if (
@@ -52,49 +66,36 @@ export function syncNativeTextSelection(view: EditorView): void {
     }
 }
 
-/**
- * Toggles a heading level or turns it back into a paragraph if all textblocks
- * in the current selection already match the target level.
- */
 function toggleHeading(ctx: Ctx, level: 1 | 2 | 3): boolean {
     const view = ctx.get(editorViewCtx);
-    const schema = ctx.get(schemaCtx);
-    const headingType = schema.nodes.heading;
-    const paragraphType = schema.nodes.paragraph;
-    if (!headingType || !paragraphType) return false;
+    const { heading, paragraph } = ctx.get(schemaCtx).nodes;
+    if (!heading || !paragraph) return false;
 
     const { state, dispatch } = view;
-    const { from, to } = state.selection;
     let allMatch = true;
     let count = 0;
-
-    state.doc.nodesBetween(from, to, (node: Node) => {
-        if (node.isTextblock) {
-            count++;
-            if (node.type !== headingType || node.attrs.level !== level) {
-                allMatch = false;
-            }
+    state.doc.nodesBetween(state.selection.from, state.selection.to, (node) => {
+        if (!node.isTextblock) return;
+        count++;
+        if (node.type !== heading || node.attrs.level !== level) {
+            allMatch = false;
         }
     });
-
-    const targetType = count > 0 && allMatch ? paragraphType : headingType;
-    const targetAttrs = count > 0 && allMatch ? {} : { level };
-    return setBlockType(targetType, targetAttrs)(state, (tr: Transaction) => {
-        closeHistory(tr);
-        dispatch(tr);
-    });
+    const toParagraph = count > 0 && allMatch;
+    return setBlockType(
+        toParagraph ? paragraph : heading,
+        toParagraph ? {} : { level },
+    )(state, dispatchClosed(dispatch));
 }
 
-/**
- * Checks if every textblock in selection is inside a node of nodeType.
- */
 function isInsideNodeType(state: EditorState, nodeType: NodeType): boolean {
-    const { from, to } = state.selection;
     let allInside = true;
     let count = 0;
-
-    state.doc.nodesBetween(from, to, (node: Node, pos: number) => {
-        if (node.isTextblock) {
+    state.doc.nodesBetween(
+        state.selection.from,
+        state.selection.to,
+        (node, pos) => {
+            if (!node.isTextblock) return;
             count++;
             const $pos = state.doc.resolve(pos);
             let found = false;
@@ -105,47 +106,30 @@ function isInsideNodeType(state: EditorState, nodeType: NodeType): boolean {
                 }
             }
             if (!found) allInside = false;
-        }
-    });
-
+        },
+    );
     return count > 0 && allInside;
 }
 
-/**
- * Toggles blockquote wrapping or lifts content out if already inside blockquote.
- */
 function toggleBlockquote(ctx: Ctx): boolean {
     const view = ctx.get(editorViewCtx);
-    const schema = ctx.get(schemaCtx);
-    const blockquoteType = schema.nodes.blockquote;
-    if (!blockquoteType) return false;
-
-    const { state, dispatch } = view;
-    if (isInsideNodeType(state, blockquoteType)) {
-        return lift(state, (tr: Transaction) => {
-            closeHistory(tr);
-            dispatch(tr);
-        });
-    }
-    return wrapIn(blockquoteType)(state, (tr: Transaction) => {
-        closeHistory(tr);
-        dispatch(tr);
-    });
+    const blockquote = ctx.get(schemaCtx).nodes.blockquote;
+    if (!blockquote) return false;
+    const cmd = isInsideNodeType(view.state, blockquote)
+        ? lift
+        : wrapIn(blockquote);
+    return cmd(view.state, dispatchClosed(view.dispatch));
 }
 
-/**
- * Retrieves all list item nodes covered by current selection.
- */
 function getSelectedListItems(state: EditorState, listItemType: NodeType) {
-    const { from, to } = state.selection;
     const items: Array<{ node: Node; pos: number }> = [];
-
-    state.doc.nodesBetween(from, to, (node: Node, pos: number) => {
-        if (node.type === listItemType) {
-            items.push({ node, pos });
-        }
-    });
-
+    state.doc.nodesBetween(
+        state.selection.from,
+        state.selection.to,
+        (node, pos) => {
+            if (node.type === listItemType) items.push({ node, pos });
+        },
+    );
     if (items.length === 0) {
         const { $from } = state.selection;
         for (let d = $from.depth; d > 0; d--) {
@@ -156,160 +140,90 @@ function getSelectedListItems(state: EditorState, listItemType: NodeType) {
             }
         }
     }
-
     return items;
 }
 
-/**
- * Finds the nearest list ancestor (bullet_list or ordered_list) for an item position.
- */
 function getParentList(
     state: EditorState,
     itemPos: number,
-    bulletListType: NodeType,
-    orderedListType: NodeType,
+    bulletList: NodeType,
+    orderedList: NodeType,
 ) {
     const $pos = state.doc.resolve(itemPos);
     for (let d = $pos.depth; d > 0; d--) {
         const node = $pos.node(d);
-        if (node.type === bulletListType || node.type === orderedListType) {
+        if (node.type === bulletList || node.type === orderedList) {
             return { node, depth: d, pos: $pos.before(d) };
         }
     }
     return null;
 }
 
-/**
- * Toggles list item between bullet, ordered, task, or lifts out if already matching.
- */
 function toggleList(
     ctx: Ctx,
     targetKind: "bullet" | "ordered" | "task",
 ): boolean {
     const view = ctx.get(editorViewCtx);
-    const schema = ctx.get(schemaCtx);
-    const bulletListType = schema.nodes.bullet_list;
-    const orderedListType = schema.nodes.ordered_list;
-    const listItemType = schema.nodes.list_item;
-    if (!bulletListType || !orderedListType || !listItemType) return false;
+    const {
+        bullet_list: bulletList,
+        ordered_list: orderedList,
+        list_item: listItem,
+    } = ctx.get(schemaCtx).nodes;
+    if (!bulletList || !orderedList || !listItem) return false;
 
     const { state, dispatch } = view;
-    const items = getSelectedListItems(state, listItemType);
+    const targetListType = targetKind === "ordered" ? orderedList : bulletList;
+    const items = getSelectedListItems(state, listItem);
 
     if (items.length > 0) {
         const allSame = items.every(({ node, pos }) => {
-            const parent = getParentList(
-                state,
-                pos,
-                bulletListType,
-                orderedListType,
-            );
-            if (!parent) return false;
-            if (targetKind === "bullet") {
-                return (
-                    parent.node.type === bulletListType &&
-                    (node.attrs.checked === null ||
-                        node.attrs.checked === undefined)
-                );
-            } else if (targetKind === "ordered") {
-                return parent.node.type === orderedListType;
-            } else if (targetKind === "task") {
-                return (
-                    parent.node.type === bulletListType &&
-                    node.attrs.checked !== null &&
-                    node.attrs.checked !== undefined
-                );
-            }
-            return false;
+            const parent = getParentList(state, pos, bulletList, orderedList);
+            if (!parent || parent.node.type !== targetListType) return false;
+            const isTask = node.attrs.checked != null;
+            return targetKind === "ordered" ||
+                (targetKind === "task" ? isTask : !isTask);
         });
-
         if (allSame) {
-            return liftListItem(listItemType)(state, (tr: Transaction) => {
-                closeHistory(tr);
-                dispatch(tr);
-            });
+            return liftListItem(listItem)(state, dispatchClosed(dispatch));
         }
 
-        // Convert parents and items to targetKind
         const tr = state.tr;
         const parents = new Map<number, { node: Node; pos: number }>();
         for (const { pos } of items) {
-            const p = getParentList(
-                state,
-                pos,
-                bulletListType,
-                orderedListType,
-            );
+            const p = getParentList(state, pos, bulletList, orderedList);
             if (p) parents.set(p.pos, p);
         }
-
         for (const [pPos, p] of parents) {
-            if (targetKind === "ordered" && p.node.type !== orderedListType) {
-                tr.setNodeMarkup(pPos, orderedListType);
-            } else if (
-                (targetKind === "bullet" || targetKind === "task") &&
-                p.node.type !== bulletListType
-            ) {
-                tr.setNodeMarkup(pPos, bulletListType);
+            if (p.node.type !== targetListType) {
+                tr.setNodeMarkup(pPos, targetListType);
             }
         }
-
         for (const { node, pos } of items) {
-            const nextAttrs = { ...node.attrs };
-            if (targetKind === "ordered") {
-                nextAttrs.listType = "ordered";
-                nextAttrs.checked = null;
-            } else if (targetKind === "bullet") {
-                nextAttrs.listType = "bullet";
-                nextAttrs.checked = null;
-            } else if (targetKind === "task") {
-                nextAttrs.listType = "bullet";
-                if (
-                    nextAttrs.checked === null ||
-                    nextAttrs.checked === undefined
-                ) {
-                    nextAttrs.checked = false;
-                }
-            }
-            tr.setNodeMarkup(pos, undefined, nextAttrs);
+            tr.setNodeMarkup(pos, undefined, {
+                ...node.attrs,
+                listType: targetKind === "ordered" ? "ordered" : "bullet",
+                checked: targetKind === "task"
+                    ? (node.attrs.checked ?? false)
+                    : null,
+            });
         }
-
-        closeHistory(tr);
-        dispatch(tr);
+        dispatchClosed(dispatch)(tr);
         return true;
     }
 
-    // Not in list: wrap in target list type
-    if (targetKind === "ordered") {
-        return wrapInList(orderedListType)(state, (tr: Transaction) => {
-            closeHistory(tr);
-            dispatch(tr);
-        });
-    } else if (targetKind === "bullet") {
-        return wrapInList(bulletListType)(state, (tr: Transaction) => {
-            closeHistory(tr);
-            dispatch(tr);
-        });
-    } else if (targetKind === "task") {
-        return wrapInList(bulletListType)(state, (tr: Transaction) => {
-            tr.doc.descendants((node: Node, pos: number) => {
-                if (
-                    node.type === listItemType &&
-                    (node.attrs.checked === null ||
-                        node.attrs.checked === undefined)
-                ) {
+    return wrapInList(targetListType)(state, (tr) => {
+        if (targetKind === "task") {
+            tr.doc.descendants((node, pos) => {
+                if (node.type === listItem && node.attrs.checked == null) {
                     tr.setNodeMarkup(pos, undefined, {
                         ...node.attrs,
                         checked: false,
                     });
                 }
             });
-            closeHistory(tr);
-            dispatch(tr);
-        });
-    }
-
-    return false;
+        }
+        dispatchClosed(dispatch)(tr);
+    });
 }
 
 function linkRangeAtCursor(
@@ -321,28 +235,26 @@ function linkRangeAtCursor(
     let start = -1;
     let end = offset;
     let result: { from: number; to: number } | null = null;
+    const record = () => {
+        if (start >= 0 && start <= $from.pos && $from.pos <= end) {
+            result = { from: start, to: end };
+        }
+    };
     $from.parent.forEach((node) => {
         const next = offset + node.nodeSize;
         if (node.marks.some((candidate) => candidate.eq(mark))) {
             if (start < 0) start = offset;
             end = next;
         } else {
-            if (start >= 0 && start <= $from.pos && $from.pos <= end) {
-                result = { from: start, to: end };
-            }
+            record();
             start = -1;
         }
         offset = next;
     });
-    if (start >= 0 && start <= $from.pos && $from.pos <= end) {
-        result = { from: start, to: end };
-    }
+    record();
     return result;
 }
 
-/**
- * Toggles a link mark on the selection or inserts a link if selection is collapsed.
- */
 function toggleLink(
     ctx: Ctx,
     params?: { href?: string; title?: string },
@@ -350,25 +262,22 @@ function toggleLink(
     const view = ctx.get(editorViewCtx);
     const schema = ctx.get(schemaCtx);
     const commands = ctx.get(commandsCtx);
-    const linkMarkType = schema.marks.link;
-    if (!linkMarkType) return false;
+    const linkMark = schema.marks.link;
+    if (!linkMark) return false;
 
     const { state, dispatch } = view;
     const { from, to, empty, $from } = state.selection;
+    const existingMark = $from.marks().find((m) => m.type === linkMark);
 
-    const hasLinkMarkInRange = state.doc.rangeHasMark(from, to, linkMarkType);
-    const existingMarkAtCursor = $from.marks().find((m: Mark) =>
-        m.type === linkMarkType
-    );
-
-    // If no params given, and we have an existing link: toggle off / remove link
-    if (!params && (hasLinkMarkInRange || existingMarkAtCursor)) {
-        if (existingMarkAtCursor && empty) {
-            const range = linkRangeAtCursor(state, existingMarkAtCursor);
+    if (
+        !params && (state.doc.rangeHasMark(from, to, linkMark) || existingMark)
+    ) {
+        if (existingMark && empty) {
+            const range = linkRangeAtCursor(state, existingMark);
             if (!range) return false;
-            const tr = state.tr.removeMark(range.from, range.to, linkMarkType);
-            closeHistory(tr);
-            dispatch(tr);
+            dispatchClosed(dispatch)(
+                state.tr.removeMark(range.from, range.to, linkMark),
+            );
             return true;
         }
         return commands.call(toggleLinkCommand.key);
@@ -376,72 +285,42 @@ function toggleLink(
 
     const href = params?.href ?? "https://";
     const title = params?.title ?? "";
+    if (!empty) return commands.call(toggleLinkCommand.key, { href, title });
 
-    if (empty) {
-        if (existingMarkAtCursor) {
-            // Update existing link href/title across contiguous text nodes
-            const range = linkRangeAtCursor(state, existingMarkAtCursor);
-            if (!range) return false;
-            const newMark = linkMarkType.create({ href, title });
-            const tr = state.tr
-                .removeMark(range.from, range.to, linkMarkType)
-                .addMark(range.from, range.to, newMark);
-            closeHistory(tr);
-            dispatch(tr);
-            return true;
-        }
-
-        // Insert link text with mark
-        const text = title || href || "链接";
-        const mark = linkMarkType.create({ href, title });
-        const textNode = schema.text(text, [mark]);
-        const tr = state.tr.replaceSelectionWith(textNode, false);
-        closeHistory(tr);
-        dispatch(tr);
+    const mark = linkMark.create({ href, title });
+    if (existingMark) {
+        const range = linkRangeAtCursor(state, existingMark);
+        if (!range) return false;
+        dispatchClosed(dispatch)(
+            state.tr.removeMark(range.from, range.to, linkMark)
+                .addMark(range.from, range.to, mark),
+        );
         return true;
     }
-
-    return commands.call(toggleLinkCommand.key, { href, title });
+    dispatchClosed(dispatch)(
+        state.tr.replaceSelectionWith(
+            schema.text(title || href || "链接", [mark]),
+            false,
+        ),
+    );
+    return true;
 }
 
-/**
- * Toggles a fenced code block or converts it back to a paragraph if already inside.
- */
-function toggleCodeBlock(
-    ctx: Ctx,
-    params?: { language?: string },
-): boolean {
+function toggleCodeBlock(ctx: Ctx, params?: { language?: string }): boolean {
     const view = ctx.get(editorViewCtx);
-    const schema = ctx.get(schemaCtx);
-    const codeBlockType = schema.nodes.code_block;
-    const paragraphType = schema.nodes.paragraph;
-    if (!codeBlockType || !paragraphType) return false;
+    const { code_block: codeBlock, paragraph } = ctx.get(schemaCtx).nodes;
+    if (!codeBlock || !paragraph) return false;
 
     const { state, dispatch } = view;
-    const { $from } = state.selection;
-
-    if ($from.parent.type === codeBlockType) {
-        return setBlockType(paragraphType)(state, (tr: Transaction) => {
-            closeHistory(tr);
-            dispatch(tr);
-        });
-    }
-
-    const language = params?.language ?? "";
-    return setBlockType(codeBlockType, { language })(
-        state,
-        (tr: Transaction) => {
-            closeHistory(tr);
-            dispatch(tr);
-        },
-    );
+    const cmd = state.selection.$from.parent.type === codeBlock
+        ? setBlockType(paragraph)
+        : setBlockType(codeBlock, { language: params?.language ?? "" });
+    return cmd(state, dispatchClosed(dispatch));
 }
 
 /**
  * Executes a shared markdown editor command within the Milkdown context.
- *
- * Honors ProseMirror IME composition state: commands return `false` during active composition
- * to prevent character corruption. Selection and history (undo/redo) are preserved.
+ * Returns `false` during active IME composition to prevent character corruption.
  */
 export function executeCommand<
     C extends MarkdownEditorCommand = MarkdownEditorCommand,
@@ -451,22 +330,17 @@ export function executeCommand<
     params?: MarkdownEditorCommandParams[C],
 ): boolean {
     const view = ctx.get(editorViewCtx);
-    if (view.composing) {
-        return false;
-    }
+    if (view.composing) return false;
 
     syncNativeTextSelection(view);
     const commands = ctx.get(commandsCtx);
 
+    if (command in SIMPLE_COMMANDS) {
+        return commands.call(
+            SIMPLE_COMMANDS[command as keyof typeof SIMPLE_COMMANDS].key,
+        );
+    }
     switch (command) {
-        case "bold":
-            return commands.call(toggleStrongCommand.key);
-        case "italic":
-            return commands.call(toggleEmphasisCommand.key);
-        case "strike":
-            return commands.call(toggleStrikethroughCommand.key);
-        case "inlineCode":
-            return commands.call(toggleInlineCodeCommand.key);
         case "heading1":
             return toggleHeading(ctx, 1);
         case "heading2":
@@ -491,15 +365,11 @@ export function executeCommand<
                 ctx,
                 params as { language?: string } | undefined,
             );
-        case "horizontalRule":
-            return commands.call(insertHrCommand.key);
         case "table":
             return commands.call(
                 insertTableCommand.key,
-                (params as { rows?: number; cols?: number }) ?? {
-                    rows: 3,
-                    cols: 3,
-                },
+                (params as { rows?: number; cols?: number }) ??
+                    { rows: 3, cols: 3 },
             );
         default:
             return false;
