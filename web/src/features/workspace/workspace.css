@@ -7,6 +7,7 @@
     min-height: 0;
     color: var(--foreground);
 }
+
 .workspace-body {
     flex: 1;
     min-height: 0;
@@ -14,23 +15,24 @@
     overscroll-behavior: contain;
     padding: var(--space-4);
 }
+
 .workspace-body:has([data-workspace-editor]) {
     overflow: hidden;
 }
-/* The notes footer owns its own symmetric inset down to the window edge. */
+
 .workspace-body:has(> .library-pane--notes) {
     padding-block-end: 0;
 }
-/* An open notes drawer's grouped canvas reaches the window edges: the body's
-   inset is part of it, not a white frame around it. Same delayed switch as
-   the layout (documents-workspace.css), so closing fades before it clears. */
+
 .workspace-body:has(> .library-pane--notes .documents-layout:is([data-drawer], [data-outline-drawer])) {
     transition: background-color 0s linear var(--motion-base);
 }
+
 .workspace-body:has(> .library-pane--notes .documents-layout:is([data-drawer="open"], [data-outline-drawer="open"])) {
     background-color: var(--surface-grouped-canvas);
     transition-delay: 0s;
 }
+
 .workspace-root {
     display: flex;
     flex-direction: column;
@@ -38,14 +40,7 @@
     width: 100%;
     min-width: 0;
 }
-.workspace-root-controls {
-    flex: 0 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-control-gap);
-    width: 100%;
-    min-width: 0;
-}
+
 .workspace-toolbar-actions {
     display: flex;
     align-items: center;

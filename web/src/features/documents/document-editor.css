@@ -2,15 +2,42 @@
 @import "../../components/searcher/markdown.css";
 @import "./document-pagination.css";
 
-/* Document Editor Styling (Issue #102 M4) */
-
-.document-editor-container {
+/* Shared layout & typography primitives */
+.document-editor-container,
+.document-editor-scroll-area,
+.document-editor-readable-wrapper,
+.document-source-editor,
+.document-outline-sidebar,
+.document-outline-list,
+.document-editor-state-body,
+.dialog-panel.document-history-dialog,
+.dialog-panel.document-paper-dialog,
+.document-history-body,
+.document-history-list-pane,
+.document-history-preview,
+.document-history-versions,
+.document-history-preview-titles,
+.document-paper-settings,
+.document-paper-form {
     display: flex;
     flex-direction: column;
+}
+
+.document-copy-status,
+.document-save-status,
+.document-metadata-bar,
+.document-history-reason,
+.document-history-date,
+.document-history-preview-meta {
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+/* Container & Header */
+.document-editor-container {
     height: 100%;
     min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden auto;
     width: 100%;
     background-color: transparent;
     container-type: inline-size;
@@ -21,13 +48,6 @@
     --document-mode-target: var(--control-touch-target);
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-    .document-editor-container {
-        --document-mode-target: var(--control-compact-height);
-    }
-}
-
-/* Header & Top Bar */
 .document-editor-header {
     display: flex;
     flex-direction: row;
@@ -40,50 +60,28 @@
     z-index: var(--elevation-local-10);
 }
 
-/* The leading toggle and the title keep their row; on a narrow editor the
-   actions wrap below instead of squeezing the title. */
-.document-editor-header-main {
+.document-editor-header-main,
+.document-editor-header-actions,
+.document-draft-offer-actions {
     display: flex;
     align-items: center;
     gap: var(--space-control-gap);
-    min-width: 0;
 }
-@container (max-width: 639px) {
-    .document-editor-header {
-        padding: var(--space-2) var(--space-3);
-        row-gap: var(--space-1);
-        border-bottom: 1px solid var(--border-subtle);
-    }
 
-    .document-title-wrapper {
-        margin: 0;
-    }
-
-    .document-editor-header-main {
-        flex: 1 1 100%;
-    }
-
-    .document-editor-header-actions {
-        margin-left: 0;
-    }
+.document-editor-header-main {
+    min-width: 0;
 }
 
 .document-editor-header-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-control-gap);
     flex-wrap: wrap;
     margin-left: auto;
 }
 
 .document-copy-status {
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     white-space: nowrap;
 }
 
-/* Document Title Input (Separate from Markdown body, no implicit H1) */
 .document-title-wrapper {
     flex: 1 1 calc(var(--control-touch-target) * 3);
     min-width: 0;
@@ -91,13 +89,6 @@
     margin: 0 auto;
 }
 
-/* The title reads as the document's heading, not a boxed field: no resting
-   border or fill. Keyboard focus draws the text-field ring (the field's own
-   border turning --ring plus the 1px inset), inside the input's box so no
-   ancestor's overflow clips it; the transparent border reserves its space.
-   Focus that follows a pointer press (data-focus-origin="pointer") shows only
-   the caret. The inline padding is cancelled by an equal negative margin, so
-   the text keeps its line. */
 .document-title-input {
     width: calc(100% + 2 * var(--space-2));
     margin-inline: calc(-1 * var(--space-2));
@@ -126,34 +117,17 @@
     box-shadow: var(--shadow-field-focus);
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .document-title-input {
-        transition: none;
-    }
-}
-
-@media (forced-colors: active) {
-    .document-title-input:focus-visible:not([data-focus-origin="pointer"]) {
-        border-color: Highlight;
-        outline: var(--space-half) solid Highlight;
-        outline-offset: calc(-1 * var(--space-half));
-    }
-}
-
-/* Save Status Indicator */
+/* Save Status & Metadata Bar */
 .document-save-status {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     user-select: none;
     white-space: nowrap;
 }
 
-.document-save-status[data-status="saved"],
-.document-save-status[data-status="saving"] {
+.document-save-status:is([data-status="saved"], [data-status="saving"]) {
     color: var(--muted);
 }
 
@@ -161,31 +135,25 @@
     color: var(--warning);
 }
 
-.document-save-status[data-status="error"] {
+.document-save-status:is([data-status="error"], [data-status="conflict"]) {
     color: var(--danger);
 }
 
 .document-save-status[data-status="conflict"] {
-    color: var(--danger);
     font-weight: var(--font-title-weight);
 }
 
-/* Metadata Bar (Word count, reading time) */
 .document-metadata-bar {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
     min-height: var(--control-compact-height);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-variant-numeric: tabular-nums;
     color: var(--muted);
     user-select: none;
 }
 
-/* Dedicated static footer strip below the scroll viewport so content never
-   scrolls underneath or collides with the mode switch and metadata stats. */
 .document-editor-status-bar {
     position: relative;
     flex-shrink: 0;
@@ -218,19 +186,6 @@
     color: var(--muted);
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-    .document-mode-trigger.button {
-        --touch-target-size: var(--control-touch-target);
-    }
-}
-
-@media (hover: hover) {
-    .document-mode-trigger.button:hover {
-        color: var(--foreground);
-        background: var(--surface-soft);
-    }
-}
-
 .document-mode-trigger.button[data-open] {
     color: var(--foreground);
     background: var(--surface-soft);
@@ -240,46 +195,31 @@
     min-width: 168px;
 }
 
-@container (max-width: 432px) {
-    .document-editor-status-bar {
-        padding-inline: var(--space-3);
-    }
-
-    .document-metadata-bar {
-        flex-wrap: nowrap;
-        justify-content: flex-end;
-        gap: var(--space-2);
-        min-inline-size: 0;
-        white-space: nowrap;
-    }
-
-    .document-metadata-bar > :first-child {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-}
-
-/* Toolbar container: the toolbar plus the collapse chevron at its first row's end. */
-.document-toolbar-container {
+/* Toolbar */
+.document-toolbar-container,
+.document-editor-toolbar {
     display: flex;
-    align-items: flex-start;
     background-color: var(--surface);
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
     z-index: var(--elevation-local-5);
 }
+
+.document-toolbar-container {
+    align-items: flex-start;
+}
+
 .document-toolbar-container > .document-editor-toolbar {
     flex: 1;
     min-width: 0;
     border-bottom: 0;
 }
+
 .document-toolbar-collapse {
     flex: none;
     margin: var(--space-1) var(--space-3) 0 0;
 }
 
-/* Header without a title: the host's navigation toggle in an otherwise empty row. */
 .document-editor-header--bare {
     position: absolute;
     top: 0;
@@ -287,23 +227,12 @@
     min-height: var(--control-input-height);
     padding-block: 0;
 }
-@media (pointer: coarse) {
-    .document-editor-header--bare {
-        min-height: var(--control-touch-target);
-    }
-}
 
-/* Toolbar */
 .document-editor-toolbar {
-    display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-1);
     padding: var(--space-1) var(--space-3);
-    background-color: var(--surface);
-    border-bottom: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-    z-index: var(--elevation-local-5);
 }
 
 .document-editor-toolbar-group {
@@ -329,79 +258,7 @@
     color: var(--accent);
 }
 
-@media (hover: hover) {
-    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"]:hover {
-        background-color: var(--accent-soft);
-        color: var(--accent);
-    }
-}
-
-@media (forced-colors: active) {
-    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"] {
-        background-color: Highlight;
-        color: HighlightText;
-        forced-color-adjust: none;
-    }
-}
-
-@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-    .document-editor-toolbar,
-    .document-editor-toolbar-group {
-        gap: var(--space-half);
-    }
-    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"]),
-    .document-toolbar-collapse {
-        width: var(--control-compact-height);
-        min-width: var(--control-compact-height);
-        height: var(--control-compact-height);
-        min-height: var(--control-compact-height);
-    }
-}
-
-/* Touch-capable or non-hover pointers keep 44x44px hit targets. */
-@media (pointer: coarse) {
-    .document-editor-header button,
-    .document-editor-header [role="button"],
-    .document-editor-toolbar button,
-    .document-editor-toolbar [role="button"],
-    .document-toolbar-collapse {
-        min-height: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-        padding: var(--space-2);
-    }
-}
-
-/* Narrow editor layout keeps the toolbar sticky and horizontally scrollable. */
-@media (max-width: 639px) {
-    .document-toolbar-container {
-        position: sticky;
-        top: 0;
-        z-index: var(--elevation-local-5);
-    }
-    .document-toolbar-collapse {
-        margin: var(--space-2) var(--space-2) 0 0;
-    }
-    .document-editor-toolbar {
-        position: static;
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        overflow-y: hidden;
-        overscroll-behavior-x: contain;
-        scroll-padding-inline: var(--space-3);
-        padding: var(--space-2);
-        gap: var(--space-1);
-    }
-    .document-editor-toolbar-divider {
-        flex: 0 0 1px;
-    }
-    .document-editor-container {
-        scroll-padding-block-start: calc(
-            var(--control-touch-target) + var(--space-4) + 1px
-        );
-    }
-}
-
-/* Main Content Workspace Layout (Editor + Outline) */
+/* Content Layout & Continuous Editor */
 .document-editor-content-layout {
     display: flex;
     flex: 1;
@@ -410,13 +267,8 @@
     overflow: hidden;
 }
 
-/* Editor Scroll & Readable Container */
 .document-editor-scroll-area {
-    /* Comfortable bottom breathing room below the last paragraph above the
-       static status footer. */
     --document-status-clearance: var(--space-6);
-    display: flex;
-    flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -425,35 +277,18 @@
     scroll-behavior: smooth;
 }
 
-/* Page view: keep bottom breathing room below the last sheet. */
 .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
     padding-block-end: calc(var(--space-4) + var(--document-status-clearance));
-}
-
-/* Reduced motion: programmatic and anchor scrolls jump instead of gliding. */
-@media (prefers-reduced-motion: reduce) {
-    .document-editor-scroll-area {
-        scroll-behavior: auto;
-    }
-}
-
-@media (max-width: 639px) {
-    .document-editor-scroll-area {
-        padding: var(--space-3);
-    }
 }
 
 .document-editor-readable-wrapper {
     width: 100%;
     max-width: var(--editor-readable-width);
     margin: 0 auto;
-    display: flex;
-    flex-direction: column;
     flex: 1;
     min-height: 0;
 }
 
-/* Live Preview Continuous Mode (ProseMirror & Milkdown) */
 .document-continuous-editor {
     flex: 1;
     min-height: 400px;
@@ -475,49 +310,36 @@
     margin: var(--space-control-gap) 0;
 }
 
-.document-continuous-editor .ProseMirror h1 {
-    font-family: var(--font-serif);
-    font-size: var(--font-markdown-title-size);
-    line-height: 1.25;
+.document-continuous-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
     font-weight: var(--font-title-weight);
     margin: var(--space-markdown-heading-before) 0
         var(--space-markdown-heading-after);
     color: var(--foreground);
     scroll-margin-top: 80px;
+}
+
+.document-continuous-editor .ProseMirror :is(h1, h2, h3) {
+    font-family: var(--font-serif);
+}
+
+.document-continuous-editor .ProseMirror h1 {
+    font-size: var(--font-markdown-title-size);
+    line-height: 1.25;
 }
 
 .document-continuous-editor .ProseMirror h2 {
-    font-family: var(--font-serif);
     font-size: var(--font-markdown-section-size);
     line-height: 1.3;
-    font-weight: var(--font-title-weight);
-    margin: var(--space-markdown-heading-before) 0
-        var(--space-markdown-heading-after);
-    color: var(--foreground);
-    scroll-margin-top: 80px;
 }
 
 .document-continuous-editor .ProseMirror h3 {
-    font-family: var(--font-serif);
     font-size: var(--font-markdown-subsection-size);
     line-height: 1.35;
-    font-weight: var(--font-title-weight);
-    margin: var(--space-markdown-heading-before) 0
-        var(--space-markdown-heading-after);
-    color: var(--foreground);
-    scroll-margin-top: 80px;
 }
 
-.document-continuous-editor .ProseMirror h4,
-.document-continuous-editor .ProseMirror h5,
-.document-continuous-editor .ProseMirror h6 {
+.document-continuous-editor .ProseMirror :is(h4, h5, h6) {
     font-size: 1em;
     line-height: 1.4;
-    font-weight: var(--font-title-weight);
-    margin: var(--space-markdown-heading-before) 0
-        var(--space-markdown-heading-after);
-    color: var(--foreground);
-    scroll-margin-top: 80px;
 }
 
 .document-continuous-editor .ProseMirror blockquote {
@@ -527,8 +349,6 @@
     color: var(--muted);
 }
 
-/* The reset strips list markers; restore them as rendered Markdown does.
-   Task rows are flex boxes and show their checkbox instead. */
 .document-continuous-editor .ProseMirror ul {
     list-style-type: disc;
 }
@@ -537,8 +357,7 @@
     list-style-type: decimal;
 }
 
-.document-continuous-editor .ProseMirror ul,
-.document-continuous-editor .ProseMirror ol {
+.document-continuous-editor .ProseMirror :is(ul, ol) {
     margin: var(--space-1) 0;
     padding-left: var(--space-markdown-list-indent);
 }
@@ -586,8 +405,7 @@
     font-size: var(--font-body-size);
 }
 
-.document-continuous-editor .ProseMirror th,
-.document-continuous-editor .ProseMirror td {
+.document-continuous-editor .ProseMirror :is(th, td) {
     border: 1px solid var(--border);
     padding: var(--space-2) var(--space-3);
     text-align: left;
@@ -609,23 +427,22 @@
     align-items: baseline;
     gap: var(--space-control-gap);
 }
+
 .document-continuous-editor .markdown-list-item-content {
     min-width: 0;
     flex: 1;
 }
-/* The row is a flex box, so the paragraph margin cannot collapse through it:
-   without this the first line sits below the checkbox centred on --task-row-hit. */
+
 .document-continuous-editor li[data-item-type="task"] > .markdown-list-item-content > :first-child {
     margin-block-start: 0;
 }
+
 .document-continuous-editor li[data-item-type="task"] > .markdown-list-item-content > :last-child {
     margin-block-end: 0;
 }
 
-/* Source View (Plain text Markdown textarea) */
+/* Source View */
 .document-source-editor {
-    display: flex;
-    flex-direction: column;
     flex: 1;
     min-height: 400px;
     width: 100%;
@@ -652,13 +469,14 @@
     border-color: transparent;
 }
 
-/* Outline Panel (Headings tree) */
+/* Outline Panel */
 .document-outline-panel {
     position: relative;
     width: var(--document-outline-width);
     flex-shrink: 0;
     min-height: 0;
 }
+
 .document-outline-resize {
     position: absolute;
     inset-block: 0;
@@ -676,8 +494,6 @@
     flex-shrink: 0;
     border-left: 1px solid var(--border-subtle);
     background-color: var(--surface-l3);
-    display: flex;
-    flex-direction: column;
     overflow-y: auto;
     padding: var(--space-3);
     gap: var(--space-control-gap);
@@ -701,9 +517,10 @@
     min-height: var(--control-height);
 }
 
-.document-outline-empty {
+.document-outline-empty,
+.document-history-empty {
     margin: 0;
-    padding: var(--space-4) 0;
+    padding-block: var(--space-4);
     color: var(--muted);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
@@ -711,8 +528,6 @@
 }
 
 .document-outline-list {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     list-style: none;
     padding: 0;
@@ -725,11 +540,6 @@
     justify-content: flex-start;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-@container (max-width: 639px) {
-    .document-draft-offer-banner {
-        flex-wrap: wrap;
-    }
 }
 
 .document-outline-item-btn[data-level="1"] {
@@ -756,28 +566,28 @@
     padding-left: calc(var(--space-6) + var(--space-6));
 }
 
-/* Local Draft Banner */
-.document-draft-offer-banner {
+/* Banners & Editor States */
+.document-draft-offer-banner,
+.document-editor-container > .document-editor-alert {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-4);
+    flex-shrink: 0;
+}
+
+.document-draft-offer-banner {
     background-color: var(--warning-soft);
     color: var(--foreground);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
-    flex-shrink: 0;
 }
 
 .document-draft-offer-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-control-gap);
     flex-shrink: 0;
 }
 
-/* Editor states: loading and fatal load error */
 .document-editor-state {
     align-items: center;
     justify-content: center;
@@ -785,8 +595,6 @@
 }
 
 .document-editor-state-body {
-    display: flex;
-    flex-direction: column;
     align-items: center;
     gap: var(--space-3);
     max-width: 360px;
@@ -800,43 +608,40 @@
     line-height: var(--font-body-line-height);
 }
 
-/* Editor alerts: save, upload, initialization, paper settings */
 .document-editor-container > .document-editor-alert {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-4);
     border-radius: 0;
-    flex-shrink: 0;
 }
 
-/* History dialog */
-.dialog-panel.document-history-dialog {
-    display: flex;
-    flex-direction: column;
+/* History & Paper Settings Dialogs */
+.dialog-panel.document-history-dialog,
+.dialog-panel.document-paper-dialog {
     gap: var(--space-4);
-    width: min(calc(100vw - var(--space-6)), 48rem);
-    max-height: 85vh;
     overflow: hidden;
 }
 
-.document-history-dialog > [data-slot="dialog-header"] {
+.dialog-panel.document-history-dialog {
+    width: min(calc(100vw - var(--space-6)), 48rem);
+    max-height: 85vh;
+}
+
+.dialog-panel.document-paper-dialog {
+    width: min(calc(100vw - var(--space-6)), 36rem);
+    max-height: 90vh;
+}
+
+:is(.document-history-dialog, .document-paper-dialog) > [data-slot="dialog-header"] {
     margin: 0;
 }
 
-.document-history-body {
-    display: flex;
+.document-history-body,
+.document-paper-settings {
     flex: 1;
-    flex-direction: column;
     gap: var(--space-4);
     min-height: 0;
 }
 
 .document-history-list-pane,
 .document-history-preview {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
     min-height: 0;
 }
@@ -850,32 +655,21 @@
     min-width: 0;
 }
 
-.document-history-label {
-    padding-inline-start: var(--space-3);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-weight: var(--font-title-weight);
-    color: var(--muted);
-}
-
-.document-history-versions {
-    display: flex;
+.document-history-versions,
+.document-paper-form {
     flex: 1;
-    flex-direction: column;
-    gap: var(--space-1);
     min-height: 0;
     margin: calc(-1 * var(--space-1));
     padding: var(--space-1);
     overflow-y: auto;
 }
 
-.document-history-empty {
-    margin: 0;
-    padding-block: var(--space-4);
-    text-align: center;
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    color: var(--muted);
+.document-history-versions {
+    gap: var(--space-1);
+}
+
+.document-paper-form > * {
+    flex: none;
 }
 
 [data-slot="button"].document-history-version {
@@ -897,13 +691,12 @@
 
 .document-history-reason,
 .document-history-date {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-body-weight);
     color: var(--muted);
 }
 
-.document-history-date {
+.document-history-date,
+.document-history-preview-meta {
     font-variant-numeric: tabular-nums;
 }
 
@@ -915,8 +708,6 @@
 }
 
 .document-history-preview-titles {
-    display: flex;
-    flex-direction: column;
     min-width: 0;
 }
 
@@ -930,9 +721,6 @@
 }
 
 .document-history-preview-meta {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-variant-numeric: tabular-nums;
     color: var(--muted);
 }
 
@@ -955,15 +743,100 @@
     color: var(--foreground);
 }
 
-.document-history-placeholder {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    justify-content: center;
-    min-height: 0;
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    color: var(--muted);
+/* Container, media & accessibility adaptations */
+@container (max-width: 639px) {
+    .document-editor-header {
+        padding: var(--space-2) var(--space-3);
+        row-gap: var(--space-1);
+        border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .document-title-wrapper {
+        margin: 0;
+    }
+
+    .document-editor-header-main {
+        flex: 1 1 100%;
+    }
+
+    .document-editor-header-actions {
+        margin-left: 0;
+    }
+
+    .document-draft-offer-banner {
+        flex-wrap: wrap;
+    }
+}
+
+@container (max-width: 432px) {
+    .document-editor-status-bar {
+        padding-inline: var(--space-3);
+    }
+
+    .document-metadata-bar {
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+        gap: var(--space-2);
+        min-inline-size: 0;
+        white-space: nowrap;
+    }
+
+    .document-metadata-bar > :first-child {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+@media (hover: hover) {
+    .document-mode-trigger.button:hover {
+        color: var(--foreground);
+        background: var(--surface-soft);
+    }
+
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"]:hover {
+        background-color: var(--accent-soft);
+        color: var(--accent);
+    }
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
+    .document-editor-container {
+        --document-mode-target: var(--control-compact-height);
+    }
+
+    .document-mode-trigger.button {
+        --touch-target-size: var(--control-touch-target);
+    }
+
+    .document-editor-toolbar,
+    .document-editor-toolbar-group {
+        gap: var(--space-half);
+    }
+
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"]),
+    .document-toolbar-collapse {
+        width: var(--control-compact-height);
+        min-width: var(--control-compact-height);
+        height: var(--control-compact-height);
+        min-height: var(--control-compact-height);
+    }
+}
+
+@media (pointer: coarse) {
+    .document-editor-header--bare {
+        min-height: var(--control-touch-target);
+    }
+
+    .document-editor-header button,
+    .document-editor-header [role="button"],
+    .document-editor-toolbar button,
+    .document-editor-toolbar [role="button"],
+    .document-toolbar-collapse {
+        min-height: var(--control-touch-target);
+        min-width: var(--control-touch-target);
+        padding: var(--space-2);
+    }
 }
 
 @media (min-width: 768px) {
@@ -978,38 +851,62 @@
     }
 }
 
-/* Paper settings dialog */
-.dialog-panel.document-paper-dialog {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-    width: min(calc(100vw - var(--space-6)), 36rem);
-    max-height: 90vh;
-    overflow: hidden;
+@media (max-width: 639px) {
+    .document-toolbar-container {
+        position: sticky;
+        top: 0;
+        z-index: var(--elevation-local-5);
+    }
+
+    .document-toolbar-collapse {
+        margin: var(--space-2) var(--space-2) 0 0;
+    }
+
+    .document-editor-toolbar {
+        position: static;
+        flex-wrap: nowrap;
+        overflow: auto hidden;
+        overscroll-behavior-x: contain;
+        scroll-padding-inline: var(--space-3);
+        padding: var(--space-2);
+        gap: var(--space-1);
+    }
+
+    .document-editor-toolbar-divider {
+        flex: 0 0 1px;
+    }
+
+    .document-editor-container {
+        scroll-padding-block-start: calc(
+            var(--control-touch-target) + var(--space-4) + 1px
+        );
+    }
+
+    .document-editor-scroll-area {
+        padding: var(--space-3);
+    }
 }
 
-.document-paper-dialog > [data-slot="dialog-header"] {
-    margin: 0;
+@media (forced-colors: active) {
+    .document-title-input:focus-visible:not([data-focus-origin="pointer"]) {
+        border-color: Highlight;
+        outline: var(--space-half) solid Highlight;
+        outline-offset: calc(-1 * var(--space-half));
+    }
+
+    .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"] {
+        background-color: Highlight;
+        color: HighlightText;
+        forced-color-adjust: none;
+    }
 }
 
-.document-paper-settings {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--space-4);
-    min-height: 0;
-}
+@media (prefers-reduced-motion: reduce) {
+    .document-title-input {
+        transition: none;
+    }
 
-/* Two grouped lists then the footer; the groups' own spacing separates them. */
-.document-paper-form {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    margin: calc(-1 * var(--space-1));
-    padding: var(--space-1);
-    overflow-y: auto;
-}
-.document-paper-form > * {
-    flex: none;
+    .document-editor-scroll-area {
+        scroll-behavior: auto;
+    }
 }

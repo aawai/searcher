@@ -1,7 +1,44 @@
-/* ==========================================================================
-   Admin Console — Users & Audit Views
-   Strictly references tokens.css variables (or locally defined custom props).
-   ========================================================================== */
+/* Admin Console — Users & Audit Views
+   Strictly references tokens.css variables (or locally defined custom props). */
+
+/* Shared layout & typography primitives */
+.admin-user-text,
+.admin-ua-audit-action-stack,
+.admin-inspector-body,
+.admin-inspector-identity,
+.admin-inspector-list,
+.admin-inspector-copy-wrap,
+.admin-protected-notice-body,
+.admin-audit-inspector-section,
+.admin-ua-user-card,
+.admin-ua-audit-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.admin-protected-tag,
+.admin-user-handle,
+.admin-actor-chip,
+.admin-meta-chip,
+.admin-inspector-handle,
+.admin-inline-alert,
+.admin-audit-inspector-time,
+.admin-audit-inspector-subtitle,
+.admin-raw-json > summary,
+.admin-ua-card-time {
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.admin-ua-audit-id,
+.admin-mono-value,
+.admin-mono-tag,
+.admin-cli-snippet,
+.admin-raw-json-pre {
+    font-family: var(--font-mono);
+    font-size: var(--font-code-size);
+    line-height: var(--font-code-line-height);
+}
 
 .admin-ua-toolbar {
     justify-content: space-between;
@@ -46,10 +83,7 @@
     flex: 0 0 auto;
 }
 
-.admin-ua-state-card {
-    overflow: hidden;
-}
-
+.admin-ua-state-card,
 .admin-ua-table-surface {
     overflow: hidden;
 }
@@ -63,16 +97,13 @@
     min-width: 220px;
 }
 
-.admin-ua-nowrap {
+.admin-ua-nowrap,
+.admin-ua-audit-action-col {
     white-space: nowrap;
 }
 
 .admin-ua-muted {
     color: var(--muted);
-}
-
-.admin-tabular {
-    font-variant-numeric: tabular-nums;
 }
 
 .admin-ua-cell-actions {
@@ -89,7 +120,6 @@
     flex-shrink: 0;
 }
 
-/* Refresh spin respects reduced motion */
 @keyframes admin-ua-spin {
     from {
         transform: rotate(0deg);
@@ -103,7 +133,6 @@
     animation: admin-ua-spin 900ms linear infinite;
 }
 
-/* Pill icon alignment */
 .admin-pill-icon {
     width: 12px;
     height: 12px;
@@ -117,15 +146,12 @@
     gap: var(--space-1);
 }
 
-/* Protected indicator for peer admin accounts */
 .admin-protected-tag {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     padding: 0 var(--space-2);
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     white-space: nowrap;
 }
@@ -151,12 +177,6 @@
     text-align: start;
     cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard);
-}
-
-@media (hover: hover) {
-    .admin-user-identity-btn:hover {
-        background: var(--surface-hover);
-    }
 }
 
 .admin-user-identity-btn:focus-visible {
@@ -195,13 +215,14 @@
 }
 
 .admin-user-text {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-half);
     min-width: 0;
 }
 
-.admin-user-name-line {
+.admin-user-name-line,
+.admin-inspector-name-row,
+.admin-audit-inspector-action,
+.admin-ua-audit-card-flow {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -217,12 +238,14 @@
     overflow-wrap: anywhere;
 }
 
-.admin-user-handle {
-    display: block;
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
+.admin-user-handle,
+.admin-inspector-handle {
     color: var(--muted);
     overflow-wrap: anywhere;
+}
+
+.admin-user-handle {
+    display: block;
 }
 
 /* Audit Table & Chips */
@@ -233,8 +256,6 @@
     border-radius: var(--radius-sm);
     background: var(--surface-soft);
     color: var(--foreground);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     max-width: 100%;
     overflow-wrap: anywhere;
@@ -245,13 +266,7 @@
     font-weight: var(--font-body-weight);
 }
 
-.admin-ua-audit-action-col {
-    white-space: nowrap;
-}
-
 .admin-ua-audit-action-stack {
-    display: flex;
-    flex-direction: column;
     align-items: flex-start;
     gap: var(--space-1);
 }
@@ -272,9 +287,6 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
     color: var(--muted);
     overflow-wrap: anywhere;
 }
@@ -301,7 +313,8 @@
     min-width: 0;
 }
 
-.admin-ua-audit-summary-cell {
+.admin-ua-audit-summary-cell,
+.admin-inspector-copy-cell {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -312,12 +325,6 @@
 .admin-ua-detail-btn {
     flex-shrink: 0;
     color: var(--muted);
-}
-
-@media (hover: hover) {
-    .admin-ua-detail-btn:hover {
-        color: var(--foreground);
-    }
 }
 
 .admin-meta-chips {
@@ -336,8 +343,6 @@
     padding: var(--space-half) var(--space-2);
     border-radius: var(--radius-sm);
     background: var(--surface-soft);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     overflow-wrap: anywhere;
 }
 
@@ -358,8 +363,6 @@
 
 /* Inspector & Dialog Details */
 .admin-inspector-body {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
 }
@@ -379,18 +382,10 @@
     border: 1px solid var(--border-subtle);
 }
 
-.admin-inspector-identity {
-    display: flex;
-    flex-direction: column;
+.admin-inspector-identity,
+.admin-inspector-copy-wrap {
     gap: var(--space-1);
     min-width: 0;
-}
-
-.admin-inspector-name-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
 }
 
 .admin-inspector-name {
@@ -401,16 +396,7 @@
     overflow-wrap: anywhere;
 }
 
-.admin-inspector-handle {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    color: var(--muted);
-    overflow-wrap: anywhere;
-}
-
 .admin-inspector-list {
-    display: flex;
-    flex-direction: column;
     margin: 0;
     border-radius: var(--control-radius);
     border: 1px solid var(--border);
@@ -427,45 +413,30 @@
     line-height: var(--font-body-line-height);
 }
 
-.admin-inspector-row + .admin-inspector-row {
+.admin-inspector-row + .admin-inspector-row,
+.admin-ua-user-card + .admin-ua-user-card,
+.admin-ua-audit-card + .admin-ua-audit-card {
     border-top: 1px solid var(--border-subtle);
 }
 
-.admin-inspector-row dt {
-    margin: 0;
-    min-width: 0;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    font-weight: var(--font-label-weight);
-    overflow-wrap: anywhere;
-}
-
+.admin-inspector-row dt,
 .admin-inspector-row dd {
     margin: 0;
     min-width: 0;
-    color: var(--foreground);
     overflow-wrap: anywhere;
 }
 
-.admin-inspector-copy-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    min-width: 0;
+.admin-inspector-row dt {
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    font-weight: var(--font-label-weight);
 }
 
-.admin-inspector-copy-cell {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-width: 0;
+.admin-inspector-row dd {
+    color: var(--foreground);
 }
 
 .admin-mono-value {
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
     color: var(--foreground);
     overflow-wrap: anywhere;
     min-width: 0;
@@ -475,9 +446,6 @@
     padding: var(--space-half) var(--space-2);
     border-radius: var(--radius-sm);
     background: var(--surface-soft);
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
     color: var(--muted);
     overflow-wrap: anywhere;
 }
@@ -486,8 +454,6 @@
     margin: 0;
     padding: var(--space-1) var(--space-3);
     color: var(--danger);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .admin-protected-notice {
@@ -510,8 +476,6 @@
 }
 
 .admin-protected-notice-body {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
 }
@@ -529,15 +493,15 @@
     border-radius: var(--radius-sm);
     background: var(--surface-code-well);
     border: 1px solid var(--border-subtle);
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
     color: var(--foreground);
     overflow-x: auto;
     user-select: all;
 }
 
-.admin-inspector-footer {
+.admin-inspector-footer,
+.admin-audit-inspector-head,
+.admin-ua-user-card-meta,
+.admin-ua-audit-card-foot {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -559,38 +523,12 @@
     margin-inline-start: auto;
 }
 
-/* Audit Inspector Specifics */
-.admin-audit-inspector-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-}
-
-.admin-audit-inspector-action {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
-.admin-audit-inspector-time {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
 .admin-audit-inspector-section {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
 }
 
 .admin-audit-inspector-subtitle {
     margin: 0;
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-title-weight);
     color: var(--muted);
 }
@@ -609,8 +547,6 @@
 
 .admin-raw-json > summary {
     padding: var(--space-2) var(--space-3);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     color: var(--muted);
     cursor: pointer;
@@ -626,9 +562,6 @@
     margin: 0;
     padding: var(--space-3);
     border-top: 1px solid var(--border-subtle);
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
     color: var(--foreground);
     overflow-x: auto;
     max-height: 220px;
@@ -642,19 +575,13 @@
 
 .admin-ua-user-card,
 .admin-ua-audit-card {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-3) var(--space-4);
     min-width: 0;
 }
 
-.admin-ua-user-card + .admin-ua-user-card,
-.admin-ua-audit-card + .admin-ua-audit-card {
-    border-top: 1px solid var(--border-subtle);
-}
-
-.admin-ua-user-card-head {
+.admin-ua-user-card-head,
+.admin-ua-audit-card-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -664,14 +591,6 @@
 
 .admin-ua-user-card-identity {
     flex: 1 1 auto;
-}
-
-.admin-ua-user-card-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
 }
 
 .admin-ua-user-card-actions {
@@ -687,35 +606,6 @@
     justify-content: flex-end;
 }
 
-.admin-ua-card-time {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
-.admin-ua-audit-card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
-.admin-ua-audit-card-flow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
-.admin-ua-audit-card-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-}
-
 .admin-ua-audit-card-foot .admin-ua-detail-btn {
     margin-inline-start: auto;
     margin-inline-end: calc(-1 * var(--space-2));
@@ -726,10 +616,21 @@
     display: none;
 }
 
+@media (hover: hover) {
+    .admin-user-identity-btn:hover {
+        background: var(--surface-hover);
+    }
+
+    .admin-ua-detail-btn:hover {
+        color: var(--foreground);
+    }
+}
+
 @media (max-width: 1023px) {
     .admin-ua-audit-toolbar {
         flex-wrap: wrap;
     }
+
     .admin-ua-audit-controls {
         flex: 1 1 auto;
         flex-wrap: wrap;
@@ -741,9 +642,11 @@
     .admin-ua-audit-date-col {
         display: none;
     }
+
     .admin-ua-user-date-inline {
         display: block;
     }
+
     .admin-ua-audit-tablet-time {
         display: block;
         font-size: var(--font-metadata-size);
@@ -758,17 +661,21 @@
     .admin-ua-hide-narrow {
         display: none;
     }
+
     .admin-ua-mobile-list {
         display: block;
     }
+
     .admin-ua-search-field {
         flex-basis: 100%;
         min-width: 0;
         max-width: none;
     }
+
     .admin-ua-audit-controls {
         width: 100%;
     }
+
     .admin-ua-toolbar [data-slot="radio-group"][data-variant="segmented"] {
         width: 100%;
         min-width: 0;
@@ -776,28 +683,23 @@
         grid-auto-flow: column;
         grid-auto-columns: minmax(0, 1fr);
     }
+
     .admin-ua-toolbar [data-slot="radio-group"][data-variant="segmented"] .radio-item {
         min-width: 0;
         padding-inline: var(--space-2);
     }
+
     [data-slot="select-trigger"].admin-ua-toolbar-select {
         flex: 1 1 140px;
         max-width: none;
     }
+
     .admin-inspector-row {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-1);
     }
 }
 
-/* Dark theme polish */
-@media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .admin-user-avatar {
-        border-color: var(--border);
-    }
-}
-
-/* High contrast theme */
 @media (forced-colors: none) {
     [data-contrast="more"] .admin-user-avatar,
     [data-contrast="more"] .admin-actor-chip,
@@ -808,6 +710,7 @@
     [data-contrast="more"] .admin-raw-json {
         border: 1px solid var(--border);
     }
+
     [data-contrast="more"] .admin-ua-user-card + .admin-ua-user-card,
     [data-contrast="more"] .admin-ua-audit-card + .admin-ua-audit-card,
     [data-contrast="more"] .admin-ua-user-card-actions,
@@ -816,7 +719,6 @@
     }
 }
 
-/* Forced colors (Windows High Contrast) */
 @media (forced-colors: active) {
     .admin-user-avatar,
     .admin-actor-chip,
@@ -828,11 +730,11 @@
     }
 }
 
-/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
     .admin-spin {
         animation: none;
     }
+
     .admin-user-identity-btn {
         transition: none;
     }

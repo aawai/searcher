@@ -1,12 +1,15 @@
 /* Home search and app plate share the Material elevation. */
-
-.home {
+.home,
+.hero {
     width: 100%;
-    flex: 1;
-    min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
+}
+
+.home {
+    flex: 1;
+    min-height: 0;
     padding-block-end: calc(
         max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) +
         env(safe-area-inset-bottom, 0px)
@@ -14,21 +17,7 @@
 }
 
 .hero {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
     padding: var(--space-home-hero-inset) var(--space-4) 0;
-}
-
-/* Phones: the search box rests at the centre of the free area and rises to
-   --home-hero-inset-engaged while it is in use (focused, or showing an inline
-   answer), so suggestions and the answer clear the soft keyboard. Kept without
-   padding-block-start interpolation to avoid per-frame layout reflow. */
-@media (max-width: 767px) {
-    .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
-        padding-block-start: var(--home-hero-inset-engaged);
-    }
 }
 
 .pinned-area {
@@ -46,19 +35,7 @@
     pointer-events: none;
 }
 
-@media (max-width: 767px) {
-    .pinned-area {
-        margin: var(--space-4) auto var(--space-8);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .pinned-area {
-        transition: none;
-    }
-}
-
-/* Arranging apps: one floating capsule above the grid; Done is the only primary. */
+/* Arranging apps capsule */
 .home-managing-bar {
     align-self: center;
     display: flex;
@@ -73,16 +50,31 @@
     box-shadow: var(--shadow-elevation-material);
 }
 
-/* Forced colours drop the shadow that edges the bar (A7). */
-@media (forced-colors: active) {
-    .home-managing-bar {
-        outline: 1px solid CanvasText;
-    }
-}
-
 .home-managing-text {
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     font-weight: var(--font-label-weight);
     color: var(--foreground);
+}
+
+@media (max-width: 767px) {
+    .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
+        padding-block-start: var(--home-hero-inset-engaged);
+    }
+
+    .pinned-area {
+        margin: var(--space-4) auto var(--space-8);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pinned-area {
+        transition: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .home-managing-bar {
+        outline: 1px solid CanvasText;
+    }
 }

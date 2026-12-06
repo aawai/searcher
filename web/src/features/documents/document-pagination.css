@@ -1,5 +1,4 @@
 /* Production Document Pagination Styling (Issue #147) */
-
 .pagination-viewport {
     position: relative;
     width: 100%;
@@ -8,14 +7,14 @@
 }
 
 .pagination-viewport[data-mode="continuous"][data-scroll-owner="viewport"] {
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden auto;
     max-height: 100%;
     background: var(--surface-solid);
     padding: var(--space-card-padding);
 }
 
-.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"] {
+.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"],
+.document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"] {
     overflow: visible;
     max-height: none;
     background: transparent;
@@ -42,24 +41,14 @@
 }
 
 .pagination-viewport[data-mode="page"][data-scroll-owner="viewport"] {
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden auto;
     max-height: 100%;
 }
 
 .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
     min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    /* Keep width-driven paper scaling independent of vertical scrollbar visibility. */
+    overflow: hidden auto;
     scrollbar-gutter: stable;
-}
-
-.document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"] {
-    overflow: visible;
-    max-height: none;
-    background: transparent;
-    padding: 0;
 }
 
 .document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="page"][data-scroll-owner="outer"] {
@@ -125,10 +114,9 @@
 
 .pagination-viewport[data-mode="page"] :is(h1, h2, h3, h4, h5, h6) {
     break-after: avoid;
-    break-inside: avoid;
 }
 
-.pagination-viewport[data-mode="page"] :is(p, li, blockquote) {
+.pagination-viewport[data-mode="page"] :is(h1, h2, h3, h4, h5, h6, p, li, blockquote, tr, img) {
     break-inside: avoid;
 }
 
@@ -153,10 +141,6 @@
     vertical-align: top;
 }
 
-.pagination-viewport[data-mode="page"] tr {
-    break-inside: avoid;
-}
-
 .pagination-viewport[data-mode="page"] img {
     max-width: var(--page-content-width);
     max-height: var(--page-content-height);
@@ -164,7 +148,6 @@
     height: auto;
     object-fit: contain;
     display: block;
-    break-inside: avoid;
 }
 
 .pagination-viewport[data-mode="continuous"] img {
@@ -198,23 +181,23 @@
     border: 0;
 }
 
+.pagination-viewport[data-mode="continuous"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node, .milkdown-pagebreak-separator) {
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
 .pagination-viewport[data-mode="continuous"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {
     user-select: none;
     margin-block: var(--space-row-gap);
     padding: var(--space-control-gap);
     text-align: center;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     border-block: 1px dashed var(--border);
     background: var(--surface-soft);
 }
 
 .pagination-viewport[data-mode="continuous"] .milkdown-pagebreak-separator {
     display: inline-block;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
 }
 
 .pagination-viewport[data-mode="page"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {

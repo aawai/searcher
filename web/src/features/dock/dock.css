@@ -14,11 +14,13 @@
     pointer-events: auto;
 }
 
-/* Position from the effective edge supplied by WorkspaceDock. */
-.dock-container[data-edge="bottom"] {
-    bottom: max(var(--space-3), env(safe-area-inset-bottom, var(--space-3)));
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) {
     left: 50%;
     transform: translateX(-50%);
+}
+
+.dock-container[data-edge="bottom"] {
+    bottom: max(var(--space-3), env(safe-area-inset-bottom, var(--space-3)));
 }
 
 .dock-container[data-edge="top"] {
@@ -26,94 +28,49 @@
         calc((var(--topbar-height) - var(--dock-size)) / 2),
         env(safe-area-inset-top, 0px)
     );
-    left: 50%;
-    transform: translateX(-50%);
     max-width: calc(
-        100vw - 2 * (var(--space-page-inline) + var(--space-10) * 2 + var(--space-7))
+        100vw - 2 * (var(--space-page-inline) + var(--space-10) * 2 +
+        var(--space-7))
     );
+}
+
+.dock-container:is([data-edge="left"], [data-edge="right"]) {
+    top: 50%;
+    transform: translateY(-50%);
 }
 
 .dock-container[data-edge="left"] {
     left: max(var(--space-3), env(safe-area-inset-left, var(--space-3)));
-    top: 50%;
-    transform: translateY(-50%);
 }
 
 .dock-container[data-edge="right"] {
     right: max(var(--space-3), env(safe-area-inset-right, var(--space-3)));
-    top: 50%;
-    transform: translateY(-50%);
 }
 
-/* Auto-hide edge bridge padding (desktop only) */
-@media (min-width: 768px) {
-    .dock-container[data-edge="bottom"][data-auto-hide="true"] {
-        bottom: 0;
-        padding-bottom: max(
-            var(--space-3),
-            env(safe-area-inset-bottom, var(--space-3))
-        );
-        padding-top: var(--space-2);
-    }
-
-    .dock-container[data-edge="top"][data-auto-hide="true"] {
-        top: 0;
-        padding-top: max(
-            calc((var(--topbar-height) - var(--dock-size)) / 2),
-            env(safe-area-inset-top, 0px)
-        );
-        padding-bottom: var(--space-2);
-    }
-
-    .dock-container[data-edge="left"][data-auto-hide="true"] {
-        left: 0;
-        padding-left: max(
-            var(--space-3),
-            env(safe-area-inset-left, var(--space-3))
-        );
-        padding-right: var(--space-2);
-    }
-
-    .dock-container[data-edge="right"][data-auto-hide="true"] {
-        right: 0;
-        padding-right: max(
-            var(--space-3),
-            env(safe-area-inset-right, var(--space-3))
-        );
-        padding-left: var(--space-2);
-    }
-}
-
-/* Mobile bottom spacing and width preserve the safe area and touch targets. */
-@media (max-width: 767px) {
-    .dock-container[data-edge="bottom"] {
-        bottom: max(var(--space-2), env(safe-area-inset-bottom,
-            var(--space-2)));
-        width: max-content;
-        max-width: calc(100vw - var(--space-4));
-    }
-}
-
-/* The dock bar */
-.dock-bar {
-    --dock-rest-opacity: 1;
-    --dock-travel-x: 0px;
-    --dock-travel-y: var(--space-2);
+/* Dock bar */
+.dock-bar,
+.dock-ball {
     pointer-events: auto;
     display: flex;
     align-items: center;
-    box-sizing: border-box;
     background: var(--material-regular-sheen), var(--material-regular);
     -webkit-backdrop-filter: var(--material-regular-filter);
     backdrop-filter: var(--material-regular-filter);
     border: none;
     box-shadow: var(--shadow-elevation-material);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.dock-bar {
+    --dock-rest-opacity: 1;
+    --dock-travel-x: 0px;
+    --dock-travel-y: var(--space-2);
+    box-sizing: border-box;
     border-radius: var(--shape-dock-radius);
     padding: var(--space-1);
     gap: var(--space-1);
     opacity: var(--dock-rest-opacity);
-    user-select: none;
-    -webkit-user-select: none;
     touch-action: pan-x pan-y;
     transition: opacity var(--motion-base) var(--ease-out-expo),
         translate var(--motion-base) var(--ease-out-expo),
@@ -122,7 +79,6 @@
 }
 
 .dock-container[data-edge="top"] .dock-bar {
-    --dock-travel-x: 0px;
     --dock-travel-y: calc(-1 * var(--space-2));
     max-width: 100%;
 }
@@ -142,6 +98,11 @@
         opacity: 0;
         translate: var(--dock-travel-x) var(--dock-travel-y);
     }
+
+    .dock-ball {
+        opacity: 0;
+        translate: var(--dock-ball-travel) 0;
+    }
 }
 
 .dock-bar[data-ending-style] {
@@ -149,37 +110,15 @@
     translate: var(--dock-travel-x) var(--dock-travel-y);
 }
 
-.dock-container[data-edge="bottom"] .dock-bar,
-.dock-container[data-edge="top"] .dock-bar {
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-bar {
     flex-direction: row;
 }
 
-.dock-container[data-edge="left"] .dock-bar,
-.dock-container[data-edge="right"] .dock-bar {
+.dock-container:is([data-edge="left"], [data-edge="right"]) :is(.dock-bar, .dock-group) {
     flex-direction: column;
 }
 
-/* Fixed bar thickness applies only at desktop capacity. */
-@media (min-width: 768px) {
-    .dock-container[data-edge="bottom"] .dock-bar,
-    .dock-container[data-edge="top"] .dock-bar {
-        height: var(--dock-size);
-    }
-
-    .dock-container[data-edge="left"] .dock-bar,
-    .dock-container[data-edge="right"] .dock-bar {
-        width: var(--dock-size);
-    }
-}
-
-@media (max-width: 767px) {
-    .dock-bar {
-        min-height: var(--dock-size);
-        max-width: 100%;
-    }
-}
-
-/* Edge trigger and peek handle for auto-hide */
+/* Edge trigger & peek handle */
 .dock-edge-trigger {
     position: absolute;
     display: flex;
@@ -195,36 +134,34 @@
     pointer-events: auto;
 }
 
-.dock-container[data-edge="right"] .dock-edge-trigger {
-    right: 0;
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-edge-trigger {
     top: 50%;
     transform: translateY(-50%);
     width: 14px;
     height: min(44vh, 220px);
+}
+
+.dock-container[data-edge="right"] .dock-edge-trigger {
+    right: 0;
 }
 
 .dock-container[data-edge="left"] .dock-edge-trigger {
     left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 14px;
-    height: min(44vh, 220px);
+}
+
+.dock-container:is([data-edge="top"], [data-edge="bottom"]) .dock-edge-trigger {
+    left: 50%;
+    transform: translateX(-50%);
+    height: 14px;
+    width: min(44vw, 240px);
 }
 
 .dock-container[data-edge="bottom"] .dock-edge-trigger {
     bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    height: 14px;
-    width: min(44vw, 240px);
 }
 
 .dock-container[data-edge="top"] .dock-edge-trigger {
     top: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    height: 14px;
-    width: min(44vw, 240px);
 }
 
 .dock-peek-handle {
@@ -246,23 +183,12 @@
     height: 3px;
 }
 
-@media (hover: hover) {
-    .dock-edge-trigger:hover .dock-peek-handle {
-        background: var(--dock-peek-bg-hover);
-    }
-}
-
-/* System and App groups */
+/* System & App groups */
 .dock-group {
     display: flex;
     align-items: center;
     gap: var(--space-1);
     box-sizing: border-box;
-}
-
-.dock-container[data-edge="left"] .dock-group,
-.dock-container[data-edge="right"] .dock-group {
-    flex-direction: column;
 }
 
 .dock-group--system {
@@ -272,8 +198,7 @@
 .dock-group--apps {
     flex-shrink: 1;
     min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: auto hidden;
     max-width: min(52vw, 480px);
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -283,80 +208,31 @@
     display: none;
 }
 
-.dock-group--apps[data-overflow-start] {
-    --dock-apps-fade-start: var(--space-4);
+.dock-group[data-overflow-start] {
+    --dock-fade-start: var(--space-4);
 }
 
-.dock-group--apps[data-overflow-end] {
-    --dock-apps-fade-end: var(--space-4);
+.dock-group[data-overflow-end] {
+    --dock-fade-end: var(--space-4);
 }
 
-.dock-group--apps:is([data-overflow-start], [data-overflow-end]) {
-    -webkit-mask-image: linear-gradient(
-        to right,
+.dock-group:is([data-overflow-start], [data-overflow-end]) {
+    --dock-fade-mask: linear-gradient(
+        var(--dock-fade-dir, to right),
         transparent,
-        var(--foreground) var(--dock-apps-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-apps-fade-end, 0px)),
+        var(--foreground) var(--dock-fade-start, 0px),
+        var(--foreground) calc(100% - var(--dock-fade-end, 0px)),
         transparent
     );
-    mask-image: linear-gradient(
-        to right,
-        transparent,
-        var(--foreground) var(--dock-apps-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-apps-fade-end, 0px)),
-        transparent
-    );
+    -webkit-mask-image: var(--dock-fade-mask);
+    mask-image: var(--dock-fade-mask);
 }
 
-.dock-container[data-edge="left"] .dock-group--apps,
-.dock-container[data-edge="right"] .dock-group--apps {
-    overflow-y: auto;
-    overflow-x: hidden;
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-group--apps {
+    --dock-fade-dir: to bottom;
+    overflow: hidden auto;
     max-height: min(45vh, 400px);
     max-width: none;
-}
-
-.dock-container[data-edge="left"] .dock-group--apps:is([data-overflow-start], [data-overflow-end]),
-.dock-container[data-edge="right"] .dock-group--apps:is([data-overflow-start], [data-overflow-end]) {
-    -webkit-mask-image: linear-gradient(
-        to bottom,
-        transparent,
-        var(--foreground) var(--dock-apps-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-apps-fade-end, 0px)),
-        transparent
-    );
-    mask-image: linear-gradient(
-        to bottom,
-        transparent,
-        var(--foreground) var(--dock-apps-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-apps-fade-end, 0px)),
-        transparent
-    );
-}
-
-.dock-group--system[data-overflow-start] {
-    --dock-system-fade-start: var(--space-4);
-}
-
-.dock-group--system[data-overflow-end] {
-    --dock-system-fade-end: var(--space-4);
-}
-
-.dock-group--system:is([data-overflow-start], [data-overflow-end]) {
-    -webkit-mask-image: linear-gradient(
-        to right,
-        transparent,
-        var(--foreground) var(--dock-system-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-system-fade-end, 0px)),
-        transparent
-    );
-    mask-image: linear-gradient(
-        to right,
-        transparent,
-        var(--foreground) var(--dock-system-fade-start, 0px),
-        var(--foreground) calc(100% - var(--dock-system-fade-end, 0px)),
-        transparent
-    );
 }
 
 .dock-container[data-edge="top"] .dock-group--apps {
@@ -364,51 +240,23 @@
     min-width: var(--dock-item-size);
 }
 
-@media (max-width: 767px) {
-    .dock-group--system {
-        flex: 0 1 auto;
-        min-width: 0;
-        overflow-x: auto;
-        overflow-y: hidden;
-        scrollbar-width: none;
-    }
-
-    .dock-group--system::-webkit-scrollbar {
-        display: none;
-    }
-
-    .dock-group--apps {
-        flex: 0 1 auto;
-        min-width: var(--dock-item-size);
-        max-width: none;
-    }
-}
-
-/* Divider between groups */
+/* Divider */
 .dock-divider {
     background: color-mix(in oklab, var(--foreground) 14%, transparent);
     border-radius: var(--radius-pill);
     flex-shrink: 0;
 }
 
-.dock-container[data-edge="bottom"] .dock-divider,
-.dock-container[data-edge="top"] .dock-divider {
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-divider {
     width: var(--space-hairline);
     height: 18px;
     margin: 0 var(--space-1);
 }
 
-.dock-container[data-edge="left"] .dock-divider,
-.dock-container[data-edge="right"] .dock-divider {
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-divider {
     height: var(--space-hairline);
     width: 18px;
     margin: var(--space-1) 0;
-}
-
-@media (forced-colors: active) {
-    .dock-divider {
-        background: CanvasText;
-    }
 }
 
 /* Dock items */
@@ -422,7 +270,6 @@
     height: var(--dock-item-size);
     min-width: var(--dock-item-size);
     min-height: var(--dock-item-size);
-    /* Concentric with the bar: inset from --shape-dock-radius in rounded mode, pill in pill mode. */
     border-radius: var(--shape-dock-inner-radius);
     border: none;
     background: transparent;
@@ -438,133 +285,25 @@
     -webkit-tap-highlight-color: transparent;
 }
 
-.dock-item > svg,
-.dock-item > .dock-glyph {
+.dock-item > :is(svg, .dock-glyph) {
     transition: transform var(--motion-fast) var(--ease-out-expo);
 }
 
-.dock-item:focus-visible {
+.dock-item:focus-visible,
+.dock-ball:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
-}
-
-@media (hover: hover) {
-    .dock-item:hover {
-        background: var(--surface-highlight);
-    }
-
-    .dock-item:hover > svg,
-    .dock-item:hover > .dock-glyph {
-        transform: scale(1.1);
-    }
 }
 
 .dock-item:active {
     transform: scale(0.94);
 }
 
-.dock-item:active > svg,
-.dock-item:active > .dock-glyph {
+.dock-item:active > :is(svg, .dock-glyph) {
     transform: scale(0.92);
 }
 
-/* Active system entry: accent glyph + long length bar below/beside. */
-.dock-item[data-active="true"] {
-    color: var(--accent);
-}
-
-/* Light & Dark glass refinements and adaptive wallpaper polarity */
-@media (forced-colors: none) {
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]) {
-        color: color-mix(in oklab, var(--foreground) 78%, transparent);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):focus-visible {
-        color: var(--foreground);
-    }
-
-    @media (hover: hover) {
-        :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):hover {
-            color: var(--foreground);
-        }
-    }
-
-    .dock-item[data-active="true"] {
-        background: color-mix(in oklab, var(--accent) 12%, transparent);
-    }
-
-    @media (hover: hover) {
-        .dock-item[data-active="true"]:hover {
-            background: color-mix(in oklab, var(--accent) 16%, transparent);
-        }
-    }
-
-    @media (prefers-reduced-transparency: no-preference) {
-        @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .dock-bar {
-                background: var(--material-obsidian-regular);
-                -webkit-backdrop-filter: var(--material-obsidian-filter);
-                backdrop-filter: var(--material-obsidian-filter);
-            }
-
-            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .dock-item:not([data-active="true"]) {
-                color: color-mix(in oklab, var(--foreground) 88%, transparent);
-            }
-        }
-    }
-
-    @media (prefers-reduced-transparency: no-preference) {
-        :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .dock-bar {
-            background: var(--material-pearl-regular);
-            -webkit-backdrop-filter: var(--material-pearl-filter);
-            backdrop-filter: var(--material-pearl-filter);
-        }
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]) {
-        color: color-mix(in oklab, var(--foreground) 78%, transparent);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]):focus-visible {
-        color: var(--foreground);
-    }
-
-    @media (hover: hover) {
-        [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]):hover {
-            color: var(--foreground);
-        }
-    }
-}
-
-/* Auto-hidden slide out (after rest opacity rules so it always wins) */
-.dock-container[data-auto-hidden="true"] .dock-bar,
-[data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"] .dock-container[data-auto-hidden="true"] .dock-bar {
-    --dock-rest-opacity: 0;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.dock-container[data-edge="right"][data-auto-hidden="true"] .dock-bar {
-    translate: calc(100% + var(--space-3)) 0;
-}
-
-.dock-container[data-edge="left"][data-auto-hidden="true"] .dock-bar {
-    translate: calc(-1 * (100% + var(--space-3))) 0;
-}
-
-.dock-container[data-edge="bottom"][data-auto-hidden="true"] .dock-bar {
-    translate: 0 calc(100% + var(--space-3));
-}
-
-.dock-container[data-edge="top"][data-auto-hidden="true"] .dock-bar {
-    translate: 0 calc(-1 * (100% + var(--space-3)));
-}
-
-/* One bar under (beside, on a side Dock) the icon carries the window state.
-   Length rather than colour tells the states apart: 14px active, 8px open,
-   4px minimized. */
-.dock-item[data-window-status],
-.dock-item[data-active="true"] {
+.dock-item[data-window-status] {
     --dock-mark-scale: 0.5714;
 }
 
@@ -573,11 +312,11 @@
 }
 
 .dock-item[data-active="true"] {
+    color: var(--accent);
     --dock-mark-scale: 1;
 }
 
-.dock-item[data-window-status]::after,
-.dock-item[data-active="true"]::after {
+.dock-item:is([data-window-status], [data-active="true"])::after {
     content: "";
     position: absolute;
     bottom: 1px;
@@ -615,15 +354,6 @@
     right: 1px;
 }
 
-/* Forced colours repaint a currentColor background Canvas, erasing the bar (A7). */
-@media (forced-colors: active) {
-    .dock-item[data-window-status]::after,
-    .dock-item[data-active="true"]::after {
-        background: CanvasText;
-    }
-}
-
-/* Labels remain available to assistive technology. */
 .dock-item-label {
     position: absolute;
     width: 1px;
@@ -636,17 +366,6 @@
     border: 0;
 }
 
-@media (max-width: 767px) {
-    .dock-item--system {
-        width: auto;
-        min-width: var(--dock-item-size);
-        height: var(--dock-item-size);
-        min-height: var(--dock-item-size);
-        padding: 0 var(--space-2);
-    }
-}
-
-/* Icon glyph in dock */
 .dock-glyph {
     width: var(--dock-glyph-size);
     height: var(--dock-glyph-size);
@@ -665,15 +384,6 @@
     transform: scale(0.92);
 }
 
-.dock-item.is-drag-preview {
-    box-shadow: var(--shadow-l3);
-    background: var(--surface-solid);
-    border: var(--space-hairline) solid var(--border);
-    border-radius: var(--shape-dock-inner-radius);
-    z-index: var(--elevation-drag);
-}
-
-/* Actions button */
 .dock-item--action {
     color: var(--muted);
     flex-shrink: 0;
@@ -688,13 +398,7 @@
     color: var(--danger);
 }
 
-@media (hover: hover) {
-    .dock-item--action:hover {
-        color: var(--foreground);
-    }
-}
-
-/* Floating Ball when collapsed */
+/* Floating ball when collapsed */
 .dock-ball {
     --dock-ball-inset-top: max(
         var(--workspace-top-inset),
@@ -707,39 +411,18 @@
     --dock-ball-travel: var(--space-2);
     position: fixed;
     z-index: var(--elevation-dock);
-    pointer-events: auto;
     width: var(--dock-ball-size);
     height: var(--dock-ball-size);
     min-width: var(--control-touch-target);
     min-height: var(--control-touch-target);
     border-radius: var(--radius-pill);
-    border: none;
-    background: var(--material-regular-sheen), var(--material-regular);
-    -webkit-backdrop-filter: var(--material-regular-filter);
-    backdrop-filter: var(--material-regular-filter);
-    box-shadow: var(--shadow-elevation-material);
-    display: flex;
-    align-items: center;
     justify-content: center;
     cursor: pointer;
     color: var(--foreground);
     touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
     transition: opacity var(--motion-base) var(--ease-standard),
         translate var(--motion-base) var(--ease-standard),
         transform var(--motion-fast) var(--ease-standard);
-}
-
-.dock-ball:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-@media (hover: hover) {
-    .dock-ball:hover {
-        transform: scale(1.08);
-    }
 }
 
 .dock-ball:active {
@@ -761,93 +444,18 @@
     transition: none;
 }
 
-@starting-style {
-    .dock-ball {
-        opacity: 0;
-        translate: var(--dock-ball-travel) 0;
-    }
-}
-
 .dock-ball[data-ending-style] {
     opacity: 0;
     translate: var(--dock-ball-travel) 0;
 }
 
-.dock-container[data-modal-active="true"] .dock-bar,
-.dock-container[data-modal-active="true"] .dock-edge-trigger,
+.dock-container[data-modal-active="true"] :is(.dock-bar, .dock-edge-trigger),
 .dock-ball[data-modal-active="true"] {
     pointer-events: none;
     opacity: 0.5;
 }
 
-/* Reduced transparency; forced colours repaint the bar Canvas but keep its alpha. */
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-    .dock-bar,
-    .dock-ball {
-        --dock-rest-opacity: 1;
-        background: var(--surface-l3);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-}
-
-/* Forced colours drop the floating shadow that edges the bar and the ball (A7). */
-@media (forced-colors: active) {
-    .dock-bar,
-    .dock-ball {
-        outline: 1px solid CanvasText;
-    }
-}
-
-/* High contrast theme: the same opaque bar; its frame comes from --shadow-l2. */
-@media (forced-colors: none) {
-    [data-contrast="more"] :is(.dock-bar, .dock-ball) {
-        background: var(--surface-l3);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-}
-
-/* Reduced motion: retain opacity transitions, disable spatial travel and scale */
-@media (prefers-reduced-motion: reduce) {
-    .dock-bar,
-    .dock-container[data-edge="top"] .dock-bar,
-    .dock-container[data-edge="left"] .dock-bar,
-    .dock-container[data-edge="right"] .dock-bar {
-        --dock-travel-x: 0px;
-        --dock-travel-y: 0px;
-        transition: opacity var(--motion-base) var(--ease-standard);
-    }
-
-    .dock-container[data-edge][data-auto-hidden="true"] .dock-bar {
-        translate: 0 0;
-    }
-
-    .dock-ball,
-    .dock-ball[data-ball-side="left"],
-    .dock-ball[data-ball-side="right"] {
-        --dock-ball-travel: 0px;
-        transition: opacity var(--motion-base) var(--ease-standard);
-    }
-
-    .dock-ball:hover,
-    .dock-ball:active,
-    .dock-item:active,
-    .dock-item:hover > svg,
-    .dock-item:hover > .dock-glyph,
-    .dock-item:active > svg,
-    .dock-item:active > .dock-glyph {
-        transform: none;
-    }
-
-    .dock-item,
-    .dock-item > svg,
-    .dock-item > .dock-glyph {
-        transition: none;
-        animation: none;
-    }
-}
-
+/* Management dialog & menus */
 .dialog-panel.dock-management {
     width: min(
         calc(100vw - var(--space-6)),
@@ -863,20 +471,28 @@
     margin-bottom: var(--space-4);
 }
 
-/* Management modal content: the dialog panel is the only scroller (tiny viewports). */
-.dock-management-content {
+.dock-management-content,
+.dock-control-section {
     display: flex;
     flex-direction: column;
+}
+
+.dock-management-content {
     gap: var(--space-4);
 }
 
-.dock-management-system-label {
+.dock-management-system-label,
+.dock-control-row-label {
     display: inline-flex;
     align-items: center;
+}
+
+.dock-management-system-label {
     gap: var(--space-3);
 }
 
-.dock-management-system-label > svg {
+.dock-management-system-label > svg,
+.dock-control-row-label > svg {
     color: var(--muted);
 }
 
@@ -899,30 +515,24 @@
     box-shadow: var(--dock-popover-dark-shadow);
 }
 
-:is(.dock-options-menu, .dock-context-menu)[data-side="left"]:is([data-starting-style], [data-ending-style]) {
+:is(.dock-options-menu, .dock-context-menu):is([data-starting-style], [data-ending-style]) {
     opacity: 0;
+}
+
+:is(.dock-options-menu, .dock-context-menu)[data-side="left"]:is([data-starting-style], [data-ending-style]) {
     transform: translateX(8px) scale(0.96);
 }
 
 :is(.dock-options-menu, .dock-context-menu)[data-side="right"]:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
     transform: translateX(-8px) scale(0.96);
 }
 
 :is(.dock-options-menu, .dock-context-menu)[data-side="top"]:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
     transform: translateY(8px) scale(0.96);
 }
 
 :is(.dock-options-menu, .dock-context-menu)[data-side="bottom"]:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
     transform: translateY(-8px) scale(0.96);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    :is(.dock-options-menu, .dock-context-menu):is([data-starting-style], [data-ending-style]) {
-        transform: none;
-    }
 }
 
 .dock-options-menu.dock-control-popover {
@@ -932,21 +542,12 @@
     border-radius: var(--radius);
 }
 
-@media (max-width: 767px) {
-    .dock-options-menu.dock-control-popover {
-        width: auto;
-        min-width: 168px;
-    }
-}
-
 .dock-context-menu {
     min-width: 176px;
     padding: 6px;
 }
 
 .dock-control-section {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-1) var(--space-2);
 }
@@ -998,31 +599,6 @@
     outline-offset: -2px;
 }
 
-@media (hover: hover) {
-    .dock-edge-btn:hover {
-        color: var(--foreground);
-        background: color-mix(in oklab, var(--foreground) 6%, transparent);
-    }
-}
-
-.dock-edge-btn[data-active="true"] {
-    background: var(--surface-solid);
-    color: var(--accent);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08),
-        0 0 0 0.5px var(--border);
-}
-
-@media (forced-colors: active) {
-    .dock-edge-btn[data-active="true"] {
-        outline: 1px solid Highlight;
-        color: Highlight;
-    }
-}
-
-[data-contrast="more"] .dock-edge-btn[data-active="true"] {
-    outline: 1px solid var(--border-control);
-}
-
 .dock-control-row {
     display: flex;
     align-items: center;
@@ -1033,15 +609,9 @@
 }
 
 .dock-control-row-label {
-    display: inline-flex;
-    align-items: center;
     gap: var(--space-2);
     font-size: var(--font-body-size);
     color: var(--foreground);
-}
-
-.dock-control-row-label > svg {
-    color: var(--muted);
 }
 
 .dock-menu-item-text {
@@ -1064,4 +634,269 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+}
+
+/* Hover states (before active overrides) */
+@media (hover: hover) {
+    .dock-edge-trigger:hover .dock-peek-handle {
+        background: var(--dock-peek-bg-hover);
+    }
+
+    .dock-item:hover {
+        background: var(--surface-highlight);
+    }
+
+    .dock-item:hover > :is(svg, .dock-glyph) {
+        transform: scale(1.1);
+    }
+
+    .dock-item--action:hover {
+        color: var(--foreground);
+    }
+
+    .dock-ball:hover {
+        transform: scale(1.08);
+    }
+
+    .dock-edge-btn:hover {
+        color: var(--foreground);
+        background: color-mix(in oklab, var(--foreground) 6%, transparent);
+    }
+}
+
+.dock-edge-btn[data-active="true"] {
+    background: var(--surface-solid);
+    color: var(--accent);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px var(--border);
+}
+
+[data-contrast="more"] .dock-edge-btn[data-active="true"] {
+    outline: 1px solid var(--border-control);
+}
+
+/* Glass refinements & adaptive wallpaper polarity */
+@media (forced-colors: none) {
+    :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]),
+    [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]) {
+        color: color-mix(in oklab, var(--foreground) 78%, transparent);
+    }
+
+    :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):focus-visible,
+    [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]):focus-visible {
+        color: var(--foreground);
+    }
+
+    .dock-item[data-active="true"] {
+        background: color-mix(in oklab, var(--accent) 12%, transparent);
+    }
+
+    @media (hover: hover) {
+        :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):hover,
+        [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]):hover {
+            color: var(--foreground);
+        }
+
+        .dock-item[data-active="true"]:hover {
+            background: color-mix(in oklab, var(--accent) 16%, transparent);
+        }
+    }
+
+    @media (prefers-reduced-transparency: no-preference) {
+        @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
+            blur(1px))) {
+            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .dock-bar {
+                background: var(--material-obsidian-regular);
+                -webkit-backdrop-filter: var(--material-obsidian-filter);
+                backdrop-filter: var(--material-obsidian-filter);
+            }
+
+            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .dock-item:not([data-active="true"]) {
+                color: color-mix(in oklab, var(--foreground) 88%, transparent);
+            }
+        }
+
+        :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .dock-bar {
+            background: var(--material-pearl-regular);
+            -webkit-backdrop-filter: var(--material-pearl-filter);
+            backdrop-filter: var(--material-pearl-filter);
+        }
+    }
+
+    [data-contrast="more"] :is(.dock-bar, .dock-ball) {
+        background: var(--surface-l3);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+/* Auto-hidden slide out (after rest opacity rules so it always wins) */
+.dock-container[data-auto-hidden="true"] .dock-bar,
+[data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"] .dock-container[data-auto-hidden="true"] .dock-bar {
+    --dock-rest-opacity: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.dock-container[data-edge="right"][data-auto-hidden="true"] .dock-bar {
+    translate: calc(100% + var(--space-3)) 0;
+}
+
+.dock-container[data-edge="left"][data-auto-hidden="true"] .dock-bar {
+    translate: calc(-1 * (100% + var(--space-3))) 0;
+}
+
+.dock-container[data-edge="bottom"][data-auto-hidden="true"] .dock-bar {
+    translate: 0 calc(100% + var(--space-3));
+}
+
+.dock-container[data-edge="top"][data-auto-hidden="true"] .dock-bar {
+    translate: 0 calc(-1 * (100% + var(--space-3)));
+}
+
+/* Responsive & accessibility overrides */
+@media (min-width: 768px) {
+    .dock-container[data-edge="bottom"][data-auto-hide="true"] {
+        bottom: 0;
+        padding-bottom: max(
+            var(--space-3),
+            env(safe-area-inset-bottom, var(--space-3))
+        );
+        padding-top: var(--space-2);
+    }
+
+    .dock-container[data-edge="top"][data-auto-hide="true"] {
+        top: 0;
+        padding-top: max(
+            calc((var(--topbar-height) - var(--dock-size)) / 2),
+            env(safe-area-inset-top, 0px)
+        );
+        padding-bottom: var(--space-2);
+    }
+
+    .dock-container[data-edge="left"][data-auto-hide="true"] {
+        left: 0;
+        padding-left: max(
+            var(--space-3),
+            env(safe-area-inset-left, var(--space-3))
+        );
+        padding-right: var(--space-2);
+    }
+
+    .dock-container[data-edge="right"][data-auto-hide="true"] {
+        right: 0;
+        padding-right: max(
+            var(--space-3),
+            env(safe-area-inset-right, var(--space-3))
+        );
+        padding-left: var(--space-2);
+    }
+
+    .dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-bar {
+        height: var(--dock-size);
+    }
+
+    .dock-container:is([data-edge="left"], [data-edge="right"]) .dock-bar {
+        width: var(--dock-size);
+    }
+}
+
+@media (max-width: 767px) {
+    .dock-container[data-edge="bottom"] {
+        bottom: max(var(--space-2), env(safe-area-inset-bottom,
+            var(--space-2)));
+        width: max-content;
+        max-width: calc(100vw - var(--space-4));
+    }
+
+    .dock-bar {
+        min-height: var(--dock-size);
+        max-width: 100%;
+    }
+
+    .dock-group--system {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: auto hidden;
+        scrollbar-width: none;
+    }
+
+    .dock-group--system::-webkit-scrollbar {
+        display: none;
+    }
+
+    .dock-group--apps {
+        flex: 0 1 auto;
+        min-width: var(--dock-item-size);
+        max-width: none;
+    }
+
+    .dock-item--system {
+        width: auto;
+        padding: 0 var(--space-2);
+    }
+
+    .dock-options-menu.dock-control-popover {
+        width: auto;
+        min-width: 168px;
+    }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .dock-bar,
+    .dock-ball {
+        --dock-rest-opacity: 1;
+        background: var(--surface-l3);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .dock-divider,
+    .dock-item:is([data-window-status], [data-active="true"])::after {
+        background: CanvasText;
+    }
+
+    .dock-bar,
+    .dock-ball {
+        outline: 1px solid CanvasText;
+    }
+
+    .dock-edge-btn[data-active="true"] {
+        outline: 1px solid Highlight;
+        color: Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dock-bar,
+    .dock-container[data-edge] .dock-bar {
+        --dock-travel-x: 0px;
+        --dock-travel-y: 0px;
+        transition: opacity var(--motion-base) var(--ease-standard);
+    }
+
+    .dock-container[data-edge][data-auto-hidden="true"] .dock-bar {
+        translate: 0 0;
+    }
+
+    .dock-ball,
+    .dock-ball[data-ball-side] {
+        --dock-ball-travel: 0px;
+        transition: opacity var(--motion-base) var(--ease-standard);
+    }
+
+    .dock-ball:hover,
+    .dock-ball:active,
+    .dock-item:active,
+    .dock-item:is(:hover, :active) > :is(svg, .dock-glyph),
+    :is(.dock-options-menu, .dock-context-menu):is([data-starting-style], [data-ending-style]) {
+        transform: none;
+    }
+
+    .dock-item,
+    .dock-item > :is(svg, .dock-glyph) {
+        transition: none;
+        animation: none;
+    }
 }

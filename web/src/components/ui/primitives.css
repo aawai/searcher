@@ -1,27 +1,13 @@
-/* ==========================================================================
-   Searcher UI Primitives - single visual owner for shadcn/Base UI controls.
-   Contract: docs/design/VISUAL_LANGUAGE.md
-   ========================================================================== */
+/* Searcher UI Primitives - single visual owner for shadcn/Base UI controls.
+   Contract: docs/design/VISUAL_LANGUAGE.md */
 
-/* --------------------------------------------------------------------------
-   Touch target (A2): the one hit-area rule. A host opts in by setting
-   --touch-target-size; its ::after is centred on the host and spans
-   `(100% − size) / 2` inward from each edge, so a smaller host gains a hit
-   area of that size while its visible size and layout stay unchanged; a larger
-   host, or the unset 0px, leaves the pseudo-element inside the host. Each side
-   grows by (size − visible size) / 2; controls whose gap to a neighbour cannot
-   hold both sides' growth grow visibly instead, as do replaced elements
-   (<input>) and stacked rows (menu items).
-   Features opt in with `.touch-target` or by setting the property on a host.
-   -------------------------------------------------------------------------- */
+/* Touch target (A2): opt-in hit area via --touch-target-size on host. */
 @property --touch-target-size {
     syntax: "<length>";
     inherits: false;
     initial-value: 0px;
 }
 
-/* The property does not inherit, so a nested host never picks up its parent's
-   target; only the host's own pseudo-element reads it. */
 :where(.switch, .button, .radio-item, [data-slot="checkbox"], .touch-target)::after {
     --touch-target-size: inherit;
     content: "";
@@ -29,16 +15,110 @@
     inset: calc((100% - var(--touch-target-size)) / 2);
 }
 
-@media (pointer: coarse) {
-    :where(.switch, .button:not(.button--sm, .button--link, .button--content), [data-slot="radio-group"][data-variant="segmented"] .radio-item, .touch-target) {
-        position: relative;
-        --touch-target-size: var(--control-touch-target);
-    }
+/* Shared focus, disabled, typography, backdrop & floating layer primitives */
+.switch:focus-visible,
+.radio-item:focus-visible,
+.slider-thumb:focus-visible,
+.slider-thumb:has(:focus-visible),
+.button:focus-visible,
+[data-slot="tabs-tab"]:focus-visible,
+[data-slot="checkbox"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
 }
 
-/* --------------------------------------------------------------------------
-   Switch
-   -------------------------------------------------------------------------- */
+.switch[data-disabled],
+.radio-item[data-disabled],
+[data-slot="checkbox"][data-disabled],
+.cn-input:disabled,
+.cn-textarea:disabled,
+[data-slot="native-select"]:disabled,
+[data-slot="select-trigger"]:is(:disabled, [data-disabled]) {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
+}
+
+.card-description,
+.menu-label,
+[data-slot="badge"],
+.tooltip-content,
+[data-slot="table-head"] {
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.sheet-head,
+.sheet-title,
+[data-slot="dialog-title"],
+[data-slot="alert-dialog-title"] {
+    font-size: var(--font-title-size);
+    line-height: var(--font-title-line-height);
+    font-weight: var(--font-title-weight);
+}
+
+.select-item-text,
+.select-trigger-value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[data-slot="badge"] > svg,
+[data-slot="breadcrumb-separator"] > svg {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+}
+
+.sheet-backdrop,
+.dialog-backdrop,
+[data-slot="alert-dialog-backdrop"] {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    background: var(--surface-scrim);
+}
+
+.menu-popup,
+[data-slot="popover-content"] {
+    inset: auto;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--material-thick-sheen), var(--material-thick);
+    -webkit-backdrop-filter: var(--material-thick-filter);
+    backdrop-filter: var(--material-thick-filter);
+    box-shadow: var(--shadow-elevation-floating);
+    color: var(--foreground);
+    outline: none;
+}
+
+.menu-popup,
+[data-slot="popover-content"],
+.tooltip-content {
+    transform-origin: var(--transform-origin);
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        transform var(--motion-fast) var(--ease-standard);
+}
+
+:is(.menu-popup, [data-slot="popover-content"], .tooltip-content):is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    transform: scale(0.98);
+}
+
+:is(.menu-popup, .sheet-backdrop, .sheet, [data-slot="popover-content"])[data-ending-style] {
+    pointer-events: none;
+}
+
+/* Switch */
 .switch {
     position: relative;
     display: inline-flex;
@@ -63,25 +143,6 @@
     background: var(--accent);
 }
 
-@media (hover: hover) {
-    .switch:not([data-disabled]):not([data-checked]):hover {
-        background: color-mix(in srgb, var(--foreground) 24%, var(--surface-soft));
-    }
-    .switch[data-checked]:not([data-disabled]):hover {
-        background: var(--accent-hover);
-    }
-}
-
-.switch:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-.switch[data-disabled] {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-}
-
 .switch-thumb {
     pointer-events: none;
     display: block;
@@ -101,54 +162,13 @@
 
 .switch[data-checked] .switch-thumb {
     transform: translateX(16px);
-    background: var(--switch-thumb);
 }
 
 .switch[data-size="sm"][data-checked] .switch-thumb {
     transform: translateX(14px);
 }
 
-/* Forced colours repaint the track and thumb Canvas and drop the thumb's
-   shadow: the thumb takes the text colour, the checked track Highlight (A7). */
-@media (forced-colors: active) {
-    .switch {
-        border: 1px solid ButtonBorder;
-    }
-    .switch-thumb {
-        background: CanvasText;
-    }
-    .switch[data-checked] {
-        background: Highlight;
-        border-color: Highlight;
-    }
-    .switch[data-checked] .switch-thumb {
-        background: HighlightText;
-    }
-}
-
-/* High contrast theme (not under a system palette): keep explicit track border
-   and high-contrast thumb without relying on shadows. */
-@media (forced-colors: none) {
-    [data-contrast="more"] .switch {
-        border: 1px solid var(--border-control);
-        background: var(--surface-soft);
-    }
-    [data-contrast="more"] .switch[data-checked] {
-        background: var(--accent);
-        border-color: var(--accent);
-    }
-    [data-contrast="more"] .switch-thumb {
-        background: var(--foreground);
-        box-shadow: none;
-    }
-    [data-contrast="more"] .switch[data-checked] .switch-thumb {
-        background: var(--accent-foreground);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Radio Group: default list, segmented and swatch variants
-   -------------------------------------------------------------------------- */
+/* Radio Group */
 .radio-group {
     display: flex;
     flex-wrap: wrap;
@@ -171,19 +191,8 @@
     cursor: pointer;
 }
 
-/* Rows: the radios sit in separate list rows, so the group adds no box of its own. */
 [data-slot="radio-group"][data-variant="rows"] {
     display: contents;
-}
-
-.radio-item:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-.radio-item[data-disabled] {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
 }
 
 .radio-circle {
@@ -213,7 +222,6 @@
     background: var(--accent-foreground);
 }
 
-/* Segmented: 2–4 mutually exclusive options. */
 [data-slot="radio-group"][data-variant="segmented"] {
     display: inline-grid;
     grid-auto-flow: column;
@@ -228,6 +236,7 @@
 }
 
 [data-slot="radio-group"][data-variant="segmented"] .radio-item {
+    min-width: var(--control-touch-target);
     min-height: calc(var(--control-height) - var(--space-1));
     justify-content: center;
     text-align: center;
@@ -241,14 +250,8 @@
         box-shadow var(--motion-fast) var(--ease-standard);
 }
 
-[data-slot="radio-group"][data-variant="segmented"] .radio-item .radio-circle {
+[data-slot="radio-group"]:is([data-variant="segmented"], [data-variant="swatch"]) .radio-circle {
     display: none;
-}
-
-/* Options sit 2px apart, so their hit areas grow only vertically; every
-   option is at least a touch target wide instead. */
-[data-slot="radio-group"][data-variant="segmented"] .radio-item {
-    min-width: var(--control-touch-target);
 }
 
 [data-slot="radio-group"][data-variant="segmented"] .radio-item::after {
@@ -266,7 +269,6 @@
     box-shadow: var(--shadow-control-thumb);
 }
 
-/* Swatch: color dots, names only in aria-label / tooltip. */
 [data-slot="radio-group"][data-variant="swatch"] {
     display: flex;
     flex-wrap: wrap;
@@ -288,11 +290,6 @@
     background: transparent;
 }
 
-[data-slot="radio-group"][data-variant="swatch"] .radio-circle {
-    display: none;
-}
-
-/* The ring hugs the colour dot so the item can grow for touch. */
 [data-slot="radio-group"][data-variant="swatch"] .radio-item > :last-child {
     border-radius: var(--radius-pill);
 }
@@ -305,67 +302,7 @@
     outline-offset: 0;
 }
 
-@media (pointer: coarse) {
-    .radio-item {
-        min-height: var(--control-touch-target);
-    }
-    [data-slot="radio-group"][data-variant="swatch"] {
-        gap: 0;
-    }
-    [data-slot="radio-group"][data-variant="swatch"] .radio-item {
-        width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-        height: var(--control-touch-target);
-    }
-}
-
-/* Forced colours erase accent fills and thumb shadows, so checked states
-   switch to system colours: a Highlight dot, a Highlight segment, and an
-   outline around the chosen swatch (A7). A Highlight fill under text opts out
-   of adjustment: the text backplate would paint Canvas over it; the focus
-   ring then names its system colour itself. */
-@media (forced-colors: active) {
-    .radio-item[data-checked] .radio-circle {
-        border-color: Highlight;
-    }
-    .radio-indicator {
-        background: Highlight;
-    }
-    [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
-        forced-color-adjust: none;
-        background: Highlight;
-        color: HighlightText;
-    }
-    [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked]:focus-visible {
-        outline-color: CanvasText;
-    }
-    [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] > :last-child {
-        outline: 2px solid Highlight;
-        outline-offset: 2px;
-    }
-}
-
-/* High contrast theme (not under a system palette): the chosen segment is a
-   highlight fill, as the reference's forced colours draw it; its focus ring
-   takes the text colour beside that fill. */
-@media (forced-colors: none) {
-    [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
-        background: var(--accent);
-        color: var(--accent-foreground);
-        box-shadow: none;
-    }
-    [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked]:focus-visible {
-        outline-color: var(--foreground);
-    }
-    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
-        box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 14%, transparent),
-            var(--shadow-control-thumb);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Slider
-   -------------------------------------------------------------------------- */
+/* Slider */
 .slider,
 .slider-control {
     position: relative;
@@ -407,37 +344,7 @@
     box-shadow: var(--shadow-switch-thumb);
 }
 
-.slider-thumb:focus-visible,
-.slider-thumb:has(:focus-visible) {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Forced colours repaint the track, range and thumb Canvas (A7). */
-@media (forced-colors: active) {
-    .slider-track {
-        background: GrayText;
-    }
-    .slider-range {
-        background: Highlight;
-    }
-    .slider-thumb {
-        border: 2px solid ButtonText;
-        background: ButtonFace;
-    }
-}
-
-/* High contrast theme (not under a system palette): the track takes the
-   boundary colour so the unfilled part reads on any surface. */
-@media (forced-colors: none) {
-    [data-contrast="more"] .slider-track {
-        background: var(--border);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Separator
-   -------------------------------------------------------------------------- */
+/* Separator */
 .separator {
     flex-shrink: 0;
     background: var(--border);
@@ -453,9 +360,7 @@
     align-self: stretch;
 }
 
-/* --------------------------------------------------------------------------
-   Card: solid framed content surface. Never nest cards.
-   -------------------------------------------------------------------------- */
+/* Card */
 .card {
     display: flex;
     flex-direction: column;
@@ -479,8 +384,6 @@
 }
 
 .card-description {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     color: var(--muted);
 }
 
@@ -497,9 +400,7 @@
     flex-wrap: wrap;
 }
 
-/* --------------------------------------------------------------------------
-   Button
-   -------------------------------------------------------------------------- */
+/* Button */
 .button {
     min-height: var(--control-height);
     display: inline-flex;
@@ -525,19 +426,13 @@
 .button:where(:not(.button--icon, .button--link, .button--content)) {
     border-radius: var(--shape-button-radius);
 }
-/* Press feedback (T7). `scale` composes with any feature `transform` rather
-   than replacing it; link and content triggers are not pressable surfaces. */
+
 .button:active:not(:disabled, [data-disabled], .button--link, .button--content) {
-    scale: .97;
+    scale: 0.97;
 }
 
 .button--sm:active:not(:disabled, [data-disabled], .button--link, .button--content) {
-    scale: .98;
-}
-
-.button:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    scale: 0.98;
 }
 
 .button--sm {
@@ -557,35 +452,12 @@
     width: var(--control-compact-height);
 }
 
-/* Compact buttons sit in tight toolbars whose gaps cannot hold a hit area. */
-@media (pointer: coarse) {
-    .button--sm {
-        min-height: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-    }
-    .button--sm.button--icon {
-        width: var(--control-touch-target);
-    }
-}
-
-/* Primary: one per region. */
 .button--primary {
     background: var(--accent);
     color: var(--accent-foreground);
     box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
 }
 
-@media (hover: hover) {
-    .button--primary:hover {
-        background: var(--accent-hover);
-    }
-}
-
-.button--primary:active {
-    background: var(--accent-active);
-}
-
-/* Secondary: crisp framed workbench button. */
 .button--subtle {
     background: var(--surface-solid);
     border-color: var(--field-border);
@@ -605,47 +477,8 @@
     box-shadow: none;
 }
 
-@media (hover: hover) {
-    .button--subtle:hover {
-        background: var(--surface-soft);
-        border-color: var(--field-border-hover);
-    }
-
-    [data-theme="dark"] .button--subtle:hover {
-        background: color-mix(in srgb, var(--foreground) 8%, var(--surface-soft));
-        border-color: var(--field-border-hover);
-    }
-
-    .button--subtle[aria-pressed="true"]:hover {
-        background: var(--accent-soft);
-        border-color: var(--accent-border);
-    }
-}
-
-@media (forced-colors: active) {
-    .button--subtle {
-        border-color: ButtonBorder;
-    }
-    .button--subtle[aria-pressed="true"] {
-        background: Highlight;
-        color: HighlightText;
-        border-color: Highlight;
-    }
-}
-
 .button--ghost {
     background: transparent;
-}
-
-@media (hover: hover) {
-    .button--ghost:hover {
-        background: var(--surface-soft);
-    }
-}
-
-.button--ghost:active,
-.button--subtle:active {
-    background: color-mix(in srgb, var(--foreground) 10%, var(--surface-soft));
 }
 
 .button--link {
@@ -656,20 +489,6 @@
     border-color: transparent;
 }
 
-@media (hover: hover) {
-    .button--link:hover {
-        text-decoration: underline;
-    }
-}
-
-/* A link-styled action is still a control: coarse pointers get the full row. */
-@media (pointer: coarse) {
-    .button--link {
-        min-height: var(--control-touch-target);
-    }
-}
-
-/* A content consumption trigger, not a conventional action control. */
 .button.button--content {
     display: block;
     min-height: var(--control-touch-target);
@@ -690,39 +509,15 @@
     color: var(--danger);
 }
 
-@media (hover: hover) {
-    .button--danger:hover {
-        background: color-mix(in srgb, var(--danger) 16%, transparent);
-        border-color: color-mix(in srgb, var(--danger) 36%, transparent);
-    }
-}
-
 .button--ghost-danger {
     background: transparent;
     color: var(--danger);
 }
 
-@media (hover: hover) {
-    .button--ghost-danger:hover {
-        background: color-mix(in srgb, var(--danger) 10%, transparent);
-    }
-}
-
-.button--ghost-danger:active {
-    background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-
-/* Inside confirmation dialogs the destructive action is the primary one. */
 [data-slot="alert-dialog-content"] .button--danger {
     border-color: transparent;
     background: var(--danger);
     color: var(--surface-solid);
-}
-
-@media (hover: hover) {
-    [data-slot="alert-dialog-content"] .button--danger:hover {
-        background: color-mix(in srgb, var(--danger) 88%, var(--foreground));
-    }
 }
 
 .button:disabled,
@@ -730,9 +525,7 @@
     opacity: var(--opacity-disabled);
 }
 
-/* --------------------------------------------------------------------------
-   Menus (dropdown + context) & Select: Top Layer popover
-   -------------------------------------------------------------------------- */
+/* Menus & Select */
 .select-popup {
     min-width: max(200px, var(--anchor-width, 200px));
 }
@@ -743,50 +536,12 @@
     scrollbar-width: thin;
 }
 
-.select-item-text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .menu-popup {
-    inset: auto;
-    margin: 0;
-    border: 1px solid var(--border);
     z-index: var(--elevation-menu);
     min-width: 192px;
     max-width: min(320px, calc(100vw - var(--space-6)));
     padding: var(--space-1);
-    border-radius: var(--radius);
-    background: var(--material-thick-sheen), var(--material-thick);
-    -webkit-backdrop-filter: var(--material-thick-filter);
-    backdrop-filter: var(--material-thick-filter);
-    box-shadow: var(--shadow-elevation-floating);
-    color: var(--foreground);
     font-size: var(--font-body-size);
-    outline: none;
-    transform-origin: var(--transform-origin);
-    transition: opacity var(--motion-fast) var(--ease-standard),
-        transform var(--motion-fast) var(--ease-standard);
-}
-
-.menu-popup[data-starting-style],
-.menu-popup[data-ending-style] {
-    opacity: 0;
-    transform: scale(.98);
-}
-
-.menu-popup[data-ending-style] {
-    pointer-events: none;
-}
-
-/* Forced colours drop the floating shadow that edges the popup (A7). */
-@media (forced-colors: active) {
-    .menu-popup {
-        outline: 1px solid CanvasText;
-    }
 }
 
 .menu-item {
@@ -805,10 +560,6 @@
     color: var(--muted);
 }
 
-/* Highlight is a neutral fill; the 3:1 indicator is the keyboard focus ring,
-   inset so it never changes the row height. Base UI focuses the item under the
-   pointer too, and the browser keeps that focus "visible" after a keyboard
-   open, so the item being hovered shows the fill alone. */
 .menu-item[data-highlighted] {
     background: var(--surface-highlight);
 }
@@ -843,7 +594,6 @@
     color: inherit;
 }
 
-/* Radio and select items keep the indicator slot so a check never shifts the row. */
 .menu-item-indicator[data-unchecked],
 [data-slot="select-item"]:not([data-selected]) > .menu-item-indicator {
     visibility: hidden;
@@ -858,37 +608,12 @@
 .menu-label {
     padding: var(--space-1) var(--space-2);
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
 }
 
-@media (pointer: coarse) {
-    .menu-item {
-        min-height: var(--control-touch-target);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Sheet (mobile bottom sheet, backed by Drawer)
-   -------------------------------------------------------------------------- */
+/* Sheet */
 .sheet-backdrop {
-    position: fixed;
-    inset: 0;
-    width: auto;
-    height: auto;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    overflow: hidden;
-    background: var(--surface-scrim);
     z-index: var(--elevation-sheet-backdrop);
-}
-
-.sheet-backdrop[data-ending-style] {
-    pointer-events: none;
 }
 
 .sheet {
@@ -905,10 +630,6 @@
     flex-direction: column;
 }
 
-.sheet[data-ending-style] {
-    pointer-events: none;
-}
-
 .sheet-head {
     flex: 0 0 auto;
     display: flex;
@@ -916,21 +637,13 @@
     justify-content: space-between;
     gap: var(--space-3);
     padding: var(--space-4) var(--space-4) var(--space-3);
-    font-size: var(--font-title-size);
-    line-height: var(--font-title-line-height);
-    font-weight: var(--font-title-weight);
 }
 
 .sheet-title {
     margin: 0;
-    font-size: var(--font-title-size);
-    line-height: var(--font-title-line-height);
-    font-weight: var(--font-title-weight);
 }
 
-/* --------------------------------------------------------------------------
-   Field: label + control layout for standalone forms
-   -------------------------------------------------------------------------- */
+/* Field & Text inputs */
 .field {
     display: grid;
     gap: var(--space-2);
@@ -943,12 +656,6 @@
     color: var(--danger);
 }
 
-/* --------------------------------------------------------------------------
-   Text inputs (Input / Textarea / NativeSelect): the single field owner.
-   A thin --field-border is a visual rule; fields are identified by their
-   mandatory placeholder or value (VISUAL_LANGUAGE 1.4.11). Focus is the
-   field's own border turned --ring plus a 1px inset: 2px, no gap or halo.
-   -------------------------------------------------------------------------- */
 .cn-input,
 .cn-textarea,
 [data-slot="native-select"],
@@ -966,33 +673,20 @@
         background-color var(--motion-fast) var(--ease-standard);
 }
 
-/* Search and filter boxes are toolbar controls: soft fill, no visible border. */
 .cn-input[data-variant="search"] {
     border-color: transparent;
     background: var(--surface-soft);
 }
-/* High contrast theme: the search box keeps the field frame like every other
-   field; focus and invalid keep their own border. */
-@media (forced-colors: none) {
-    [data-contrast="more"] .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
-        border-color: var(--field-border);
-    }
-}
 
-/* Hover deepens only the resting border; focus and invalid keep their own. */
-@media (hover: hover) {
-    .cn-input:not([data-variant="search"]):hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
-    .cn-textarea:hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
-    [data-slot="native-select"]:hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
-    [data-slot="select-trigger"]:hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
-        border-color: var(--field-border-hover);
-    }
+.cn-input,
+[data-slot="native-select"],
+[data-slot="select-trigger"] {
+    height: var(--control-input-height);
+    border-radius: var(--shape-field-radius);
 }
 
 .cn-input {
-    height: var(--control-input-height);
     padding: 0 var(--space-3);
-    border-radius: var(--shape-field-radius);
 }
 
 .cn-textarea {
@@ -1003,9 +697,7 @@
 }
 
 [data-slot="native-select"] {
-    height: var(--control-input-height);
     padding: 0 var(--space-7) 0 var(--space-3);
-    border-radius: var(--shape-field-radius);
     appearance: none;
 }
 
@@ -1019,9 +711,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    height: var(--control-input-height);
     padding: 0 var(--space-2) 0 var(--space-3);
-    border-radius: var(--shape-field-radius);
     text-align: start;
     cursor: default;
     user-select: none;
@@ -1032,14 +722,6 @@
     padding: 0 var(--space-2);
 }
 
-.select-trigger-value {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .select-trigger-indicator {
     display: inline-flex;
     align-items: center;
@@ -1047,64 +729,23 @@
     color: var(--muted);
 }
 
-[data-slot="select-value"][data-placeholder] {
-    color: var(--muted);
-}
-
+[data-slot="select-value"][data-placeholder],
 .cn-input::placeholder,
 .cn-textarea::placeholder {
     color: var(--muted);
 }
 
-.cn-input:focus-visible,
-.cn-textarea:focus-visible,
-[data-slot="native-select"]:focus-visible,
-[data-slot="select-trigger"]:focus-visible {
+:is(.cn-input, .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"]):focus-visible {
     border-color: var(--ring);
     box-shadow: var(--shadow-field-focus);
 }
 
-.cn-input[aria-invalid="true"],
-.cn-textarea[aria-invalid="true"],
-[data-slot="native-select"][aria-invalid="true"],
-[data-slot="select-trigger"][aria-invalid="true"] {
+:is(.cn-input, .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"])[aria-invalid="true"] {
     border-color: var(--danger);
 }
 
-.cn-input[aria-invalid="true"]:focus-visible,
-.cn-textarea[aria-invalid="true"]:focus-visible,
-[data-slot="native-select"][aria-invalid="true"]:focus-visible,
-[data-slot="select-trigger"][aria-invalid="true"]:focus-visible {
+:is(.cn-input, .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"])[aria-invalid="true"]:focus-visible {
     box-shadow: var(--shadow-field-invalid-focus);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .cn-input,
-    .cn-textarea,
-    [data-slot="native-select"],
-    [data-slot="select-trigger"] {
-        transition: none;
-    }
-}
-
-/* Forced colors drop box-shadow and repaint borders, so focus needs an outline. */
-@media (forced-colors: active) {
-    .cn-input:focus-visible,
-    .cn-textarea:focus-visible,
-    [data-slot="native-select"]:focus-visible,
-    [data-slot="select-trigger"]:focus-visible {
-        outline: 2px solid Highlight;
-        outline-offset: -2px;
-    }
-}
-
-.cn-input:disabled,
-.cn-textarea:disabled,
-[data-slot="native-select"]:disabled,
-[data-slot="select-trigger"]:disabled,
-[data-slot="select-trigger"][data-disabled] {
-    cursor: not-allowed;
-    opacity: var(--opacity-disabled);
 }
 
 .native-select-indicator {
@@ -1116,23 +757,7 @@
     pointer-events: none;
 }
 
-@media (pointer: coarse) {
-    .cn-input,
-    [data-slot="native-select"],
-    [data-slot="select-trigger"] {
-        min-height: var(--control-touch-target);
-    }
-    .cn-input,
-    .cn-textarea,
-    [data-slot="native-select"],
-    [data-slot="select-trigger"] {
-        font-size: var(--font-input-touch-size);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Tabs (segmented look by default, underline-free line variant)
-   -------------------------------------------------------------------------- */
+/* Tabs */
 [data-slot="tabs-list"] {
     display: inline-flex;
     align-items: center;
@@ -1179,17 +804,6 @@
     border-radius: var(--shape-segment-inner-radius);
 }
 
-@media (hover: hover) {
-    [data-slot="tabs-tab"]:hover {
-        color: var(--foreground);
-    }
-}
-
-[data-slot="tabs-tab"]:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
 [data-slot="tabs-tab"][data-selected] {
     background: var(--surface-control-thumb);
     color: var(--foreground);
@@ -1201,37 +815,7 @@
     box-shadow: none;
 }
 
-/* Forced colours erase the active tab's thumb fill and shadow (A7); see the
-   radio group for why the Highlight fill opts out of adjustment. */
-@media (forced-colors: active) {
-    [data-slot="tabs-tab"][data-selected],
-    [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
-        forced-color-adjust: none;
-        background: Highlight;
-        color: HighlightText;
-    }
-    [data-slot="tabs-tab"][data-selected]:focus-visible {
-        outline-color: CanvasText;
-    }
-}
-
-/* High contrast theme (not under a system palette): the active tab is a
-   highlight fill, like the chosen segment. */
-@media (forced-colors: none) {
-    [data-contrast="more"] [data-slot="tabs-tab"][data-selected],
-    [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
-        background: var(--accent);
-        color: var(--accent-foreground);
-        box-shadow: none;
-    }
-    [data-contrast="more"] [data-slot="tabs-tab"][data-selected]:focus-visible {
-        outline-color: var(--foreground);
-    }
-}
-
-[data-slot="tabs-tab"]:disabled,
-[data-slot="tabs-tab"][data-disabled],
-[data-slot="tabs-tab"][aria-disabled="true"] {
+[data-slot="tabs-tab"]:is(:disabled, [data-disabled], [aria-disabled="true"]) {
     opacity: var(--opacity-disabled);
     pointer-events: none;
 }
@@ -1245,9 +829,7 @@
     justify-content: flex-start;
 }
 
-/* --------------------------------------------------------------------------
-   Badge: quiet count / status chip
-   -------------------------------------------------------------------------- */
+/* Badge */
 [data-slot="badge"] {
     display: inline-flex;
     align-items: center;
@@ -1257,16 +839,9 @@
     height: var(--icon-lg);
     padding: 0 var(--space-2);
     border-radius: var(--radius-pill);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-}
-
-[data-slot="badge"] > svg {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
 }
 
 [data-slot="badge"][data-variant="default"] {
@@ -1284,9 +859,7 @@
     color: var(--danger);
 }
 
-/* --------------------------------------------------------------------------
-   Checkbox
-   -------------------------------------------------------------------------- */
+/* Checkbox */
 [data-slot="checkbox"] {
     position: relative;
     --touch-target-size: var(--space-6);
@@ -1317,69 +890,15 @@
     background: var(--accent);
 }
 
-[data-slot="checkbox"]:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-[data-slot="checkbox"][data-disabled] {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-}
-
-@media (forced-colors: active) {
-    [data-slot="checkbox"] {
-        border-color: ButtonText;
-        background: Canvas;
-        color: HighlightText;
-    }
-    [data-slot="checkbox"][data-checked] {
-        forced-color-adjust: none;
-        border-color: Highlight;
-        background: Highlight;
-        color: HighlightText;
-    }
-    [data-slot="checkbox"][data-checked]:focus-visible {
-        outline-color: CanvasText;
-    }
-}
-
-@media (pointer: coarse) {
-    [data-slot="checkbox"] {
-        --touch-target-size: var(--control-touch-target);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Dialog / AlertDialog: overlay layer
-   -------------------------------------------------------------------------- */
+/* Dialog / AlertDialog */
 .dialog-backdrop,
 [data-slot="alert-dialog-backdrop"] {
-    position: fixed;
-    inset: 0;
-    width: auto;
-    height: auto;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    overflow: hidden;
     z-index: var(--elevation-modal-backdrop);
-    background: var(--surface-scrim);
     transition: opacity var(--motion-panel) var(--ease-out-expo);
 }
 
-.dialog-backdrop[data-starting-style],
-.dialog-backdrop[data-ending-style],
-[data-slot="alert-dialog-backdrop"][data-starting-style],
-[data-slot="alert-dialog-backdrop"][data-ending-style] {
+:is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"]):is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-}
-
-.dialog-backdrop[data-ending-style],
-[data-slot="alert-dialog-backdrop"][data-ending-style] {
-    pointer-events: none;
 }
 
 .dialog-panel,
@@ -1435,8 +954,7 @@
     overflow: hidden;
 }
 
-.dialog-panel[data-scrollable] > [data-slot="dialog-header"],
-.dialog-panel[data-scrollable] > [data-slot="dialog-footer"] {
+.dialog-panel[data-scrollable] > :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) {
     flex: none;
 }
 
@@ -1446,40 +964,20 @@
     width: min(calc(100vw - var(--space-6)), var(--dialog-width-sm));
 }
 
-/* Forced colours drop the shadow that edges the panel (A7). */
-@media (forced-colors: active) {
-    .dialog-panel,
-    [data-slot="alert-dialog-content"] {
-        outline: 1px solid CanvasText;
-    }
-}
-
-/* A dialog holding a grouped form is the grouped-list canvas end to end, the
-   same pairing as the settings window: groups (`--surface`) read against it,
-   and the title and footer share it, so no band separates them. */
 .dialog-panel[data-surface="grouped"] {
     background: var(--surface-grouped-canvas);
 }
 
-.dialog-panel[data-starting-style],
-.dialog-panel[data-ending-style],
-[data-slot="alert-dialog-content"][data-starting-style],
-[data-slot="alert-dialog-content"][data-ending-style] {
+:is(.dialog-panel, [data-slot="alert-dialog-content"]):is([data-starting-style], [data-ending-style]) {
     opacity: 0;
     transform: translate(-50%, calc(-50% + var(--space-2)));
 }
 
-.dialog-panel[data-placement="top"][data-starting-style],
-.dialog-panel[data-placement="top"][data-ending-style],
-.dialog-panel[data-placement="anchored"][data-starting-style],
-.dialog-panel[data-placement="anchored"][data-ending-style] {
+.dialog-panel:is([data-placement="top"], [data-placement="anchored"]):is([data-starting-style], [data-ending-style]) {
     transform: translate(-50%, var(--space-2));
 }
 
-.dialog-backdrop[data-ending-style],
-.dialog-panel[data-ending-style],
-[data-slot="alert-dialog-backdrop"][data-ending-style],
-[data-slot="alert-dialog-content"][data-ending-style] {
+:is(.dialog-backdrop, .dialog-panel, [data-slot="alert-dialog-backdrop"], [data-slot="alert-dialog-content"])[data-ending-style] {
     pointer-events: none;
     transition-duration: var(--motion-base);
     transition-timing-function: var(--ease-standard);
@@ -1489,9 +987,6 @@
 [data-slot="alert-dialog-title"] {
     display: block;
     margin: 0;
-    font-size: var(--font-title-size);
-    line-height: var(--font-title-line-height);
-    font-weight: var(--font-title-weight);
 }
 
 [data-slot="dialog-description"],
@@ -1533,32 +1028,13 @@
     margin-top: 0;
 }
 
-@media (max-width: 639px) {
-    [data-slot="dialog-footer"] > .button,
-    [data-slot="alert-dialog-footer"] > .button {
-        flex: 1 1 100%;
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Popover / Tooltip: floating layer (Top Layer popover)
-   -------------------------------------------------------------------------- */
+/* Popover / Tooltip */
 [data-slot="popover-content"] {
-    inset: auto;
-    margin: 0;
-    border: 1px solid var(--border);
     overflow: visible;
     z-index: var(--elevation-popover);
     width: 288px;
     max-width: calc(100vw - var(--space-6));
     padding: var(--space-3);
-    border-radius: var(--radius);
-    background: var(--material-thick-sheen), var(--material-thick);
-    -webkit-backdrop-filter: var(--material-thick-filter);
-    backdrop-filter: var(--material-thick-filter);
-    box-shadow: var(--shadow-elevation-floating);
-    color: var(--foreground);
-    outline: none;
 }
 
 .tooltip-content {
@@ -1573,91 +1049,10 @@
     border-radius: calc(var(--control-radius) - 2px);
     background: var(--foreground);
     color: var(--background);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     overflow-wrap: anywhere;
 }
 
-/* Forced colours drop the shadow and the inverted fill that edge these layers (A7). */
-@media (forced-colors: active) {
-    [data-slot="popover-content"],
-    .tooltip-content {
-        outline: 1px solid CanvasText;
-    }
-}
-
-/* Popover and tooltip pop in from their anchor: fade plus a 2% scale. */
-[data-slot="popover-content"],
-.tooltip-content {
-    transform-origin: var(--transform-origin);
-    transition: opacity var(--motion-fast) var(--ease-standard),
-        transform var(--motion-fast) var(--ease-standard);
-}
-
-[data-slot="popover-content"][data-starting-style],
-[data-slot="popover-content"][data-ending-style],
-.tooltip-content[data-starting-style],
-.tooltip-content[data-ending-style] {
-    opacity: 0;
-    transform: scale(.98);
-}
-
-[data-slot="popover-content"][data-ending-style] {
-    pointer-events: none;
-}
-
-/* Reduced motion keeps the opacity timeline while dropping travel and scale. */
-@media (prefers-reduced-motion: reduce) {
-    .switch-thumb {
-        transition: none;
-    }
-
-    .button:active:not(:disabled, [data-disabled], .button--link, .button--content) {
-        scale: none;
-    }
-
-    .menu-popup[data-starting-style],
-    .menu-popup[data-ending-style],
-    [data-slot="popover-content"][data-starting-style],
-    [data-slot="popover-content"][data-ending-style],
-    .tooltip-content[data-starting-style],
-    .tooltip-content[data-ending-style] {
-        transform: none;
-    }
-
-    .sheet[data-starting-style],
-    .sheet[data-ending-style] {
-        opacity: 0;
-    }
-
-    .dialog-panel[data-starting-style],
-    .dialog-panel[data-ending-style],
-    [data-slot="alert-dialog-content"][data-starting-style],
-    [data-slot="alert-dialog-content"][data-ending-style] {
-        transform: translate(-50%, -50%);
-    }
-
-    .dialog-panel[data-placement="top"][data-starting-style],
-    .dialog-panel[data-placement="top"][data-ending-style] {
-        transform: translateX(-50%);
-    }
-
-    .dialog-panel[data-placement="anchored"][data-starting-style],
-    .dialog-panel[data-placement="anchored"][data-ending-style] {
-        transform: translate(-50%, 0);
-    }
-}
-
-@media (pointer: coarse) {
-    [data-slot="tabs-tab"] {
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-    }
-}
-
-/* --------------------------------------------------------------------------
-   Table
-   -------------------------------------------------------------------------- */
+/* Table */
 [data-slot="table"] {
     width: 100%;
     border-collapse: collapse;
@@ -1673,8 +1068,6 @@
     padding: 0 var(--space-3);
     text-align: left;
     color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
     white-space: nowrap;
 }
@@ -1693,19 +1086,7 @@
     border-bottom: 0;
 }
 
-@media (hover: hover) {
-    [data-slot="table-body"] [data-slot="table-row"]:hover {
-        background: color-mix(in srgb, var(--foreground) 3%, transparent);
-    }
-}
-
-[data-slot="table-row"][data-state="selected"] {
-    background: var(--accent-soft);
-}
-
-/* --------------------------------------------------------------------------
-   Breadcrumb
-   -------------------------------------------------------------------------- */
+/* Breadcrumb */
 [data-slot="breadcrumb-list"] {
     margin: 0;
     padding: 0;
@@ -1719,7 +1100,315 @@
     color: var(--foreground);
 }
 
-[data-slot="breadcrumb-separator"] > svg {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
+/* Hover states (placed before :active and selected overrides) */
+@media (hover: hover) {
+    .switch:not([data-disabled]):not([data-checked]):hover {
+        background: color-mix(in srgb, var(--foreground) 24%,
+            var(--surface-soft));
+    }
+
+    .switch[data-checked]:not([data-disabled]):hover {
+        background: var(--accent-hover);
+    }
+
+    .button--primary:hover {
+        background: var(--accent-hover);
+    }
+
+    .button--subtle:hover {
+        background: var(--surface-soft);
+        border-color: var(--field-border-hover);
+    }
+
+    [data-theme="dark"] .button--subtle:hover {
+        background: color-mix(in srgb, var(--foreground) 8%,
+            var(--surface-soft));
+        border-color: var(--field-border-hover);
+    }
+
+    .button--subtle[aria-pressed="true"]:hover {
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+    }
+
+    .button--ghost:hover {
+        background: var(--surface-soft);
+    }
+
+    .button--link:hover {
+        text-decoration: underline;
+    }
+
+    .button--danger:hover {
+        background: color-mix(in srgb, var(--danger) 16%, transparent);
+        border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+    }
+
+    .button--ghost-danger:hover {
+        background: color-mix(in srgb, var(--danger) 10%, transparent);
+    }
+
+    [data-slot="alert-dialog-content"] .button--danger:hover {
+        background: color-mix(in srgb, var(--danger) 88%, var(--foreground));
+    }
+
+    .cn-input:not([data-variant="search"]):hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
+    .cn-textarea:hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
+    [data-slot="native-select"]:hover:not(:disabled, :focus-visible, [aria-invalid="true"]),
+    [data-slot="select-trigger"]:hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
+        border-color: var(--field-border-hover);
+    }
+
+    [data-slot="tabs-tab"]:hover {
+        color: var(--foreground);
+    }
+
+    [data-slot="table-body"] [data-slot="table-row"]:hover {
+        background: color-mix(in srgb, var(--foreground) 3%, transparent);
+    }
+}
+
+/* Active & selected states that must win over :hover */
+.button--primary:active {
+    background: var(--accent-active);
+}
+
+.button--ghost:active,
+.button--subtle:active {
+    background: color-mix(in srgb, var(--foreground) 10%, var(--surface-soft));
+}
+
+.button--ghost-danger:active {
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+[data-slot="table-row"][data-state="selected"] {
+    background: var(--accent-soft);
+}
+
+/* Pointer, viewport, contrast, forced-colors & motion adaptations */
+@media (pointer: coarse) {
+    :where(.switch, .button:not(.button--sm, .button--link, .button--content), [data-slot="radio-group"][data-variant="segmented"] .radio-item, .touch-target) {
+        position: relative;
+        --touch-target-size: var(--control-touch-target);
+    }
+
+    [data-slot="checkbox"] {
+        --touch-target-size: var(--control-touch-target);
+    }
+
+    .radio-item,
+    .button--link,
+    .menu-item,
+    .cn-input,
+    [data-slot="native-select"],
+    [data-slot="select-trigger"] {
+        min-height: var(--control-touch-target);
+    }
+
+    .button--sm,
+    [data-slot="tabs-tab"] {
+        min-width: var(--control-touch-target);
+        min-height: var(--control-touch-target);
+    }
+
+    .button--sm.button--icon {
+        width: var(--control-touch-target);
+    }
+
+    [data-slot="radio-group"][data-variant="swatch"] {
+        gap: 0;
+    }
+
+    [data-slot="radio-group"][data-variant="swatch"] .radio-item {
+        width: var(--control-touch-target);
+        min-height: var(--control-touch-target);
+        height: var(--control-touch-target);
+    }
+
+    .cn-input,
+    .cn-textarea,
+    [data-slot="native-select"],
+    [data-slot="select-trigger"] {
+        font-size: var(--font-input-touch-size);
+    }
+}
+
+@media (max-width: 639px) {
+    [data-slot="dialog-footer"] > .button,
+    [data-slot="alert-dialog-footer"] > .button {
+        flex: 1 1 100%;
+    }
+}
+
+@media (forced-colors: active) {
+    .switch {
+        border: 1px solid ButtonBorder;
+    }
+
+    .switch-thumb {
+        background: CanvasText;
+    }
+
+    .switch[data-checked] {
+        background: Highlight;
+        border-color: Highlight;
+    }
+
+    .switch[data-checked] .switch-thumb {
+        background: HighlightText;
+    }
+
+    .radio-item[data-checked] .radio-circle {
+        border-color: Highlight;
+    }
+
+    .radio-indicator,
+    .slider-range {
+        background: Highlight;
+    }
+
+    [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked],
+    [data-slot="tabs-tab"][data-selected],
+    [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected],
+    [data-slot="checkbox"][data-checked] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+    }
+
+    [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked]:focus-visible,
+    [data-slot="tabs-tab"][data-selected]:focus-visible,
+    [data-slot="checkbox"][data-checked]:focus-visible {
+        outline-color: CanvasText;
+    }
+
+    [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] > :last-child {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+
+    .slider-track {
+        background: GrayText;
+    }
+
+    .slider-thumb {
+        border: 2px solid ButtonText;
+        background: ButtonFace;
+    }
+
+    .button--subtle {
+        border-color: ButtonBorder;
+    }
+
+    .button--subtle[aria-pressed="true"] {
+        background: Highlight;
+        color: HighlightText;
+        border-color: Highlight;
+    }
+
+    .menu-popup,
+    .dialog-panel,
+    [data-slot="alert-dialog-content"],
+    [data-slot="popover-content"],
+    .tooltip-content {
+        outline: 1px solid CanvasText;
+    }
+
+    :is(.cn-input, .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"]):focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+
+    [data-slot="checkbox"] {
+        border-color: ButtonText;
+        background: Canvas;
+        color: HighlightText;
+    }
+
+    [data-slot="checkbox"][data-checked] {
+        border-color: Highlight;
+    }
+}
+
+@media (forced-colors: none) {
+    [data-contrast="more"] .switch {
+        border: 1px solid var(--border-control);
+        background: var(--surface-soft);
+    }
+
+    [data-contrast="more"] .switch[data-checked] {
+        background: var(--accent);
+        border-color: var(--accent);
+    }
+
+    [data-contrast="more"] .switch-thumb {
+        background: var(--foreground);
+        box-shadow: none;
+    }
+
+    [data-contrast="more"] .switch[data-checked] .switch-thumb {
+        background: var(--accent-foreground);
+    }
+
+    [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked],
+    [data-contrast="more"] [data-slot="tabs-tab"][data-selected],
+    [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
+        background: var(--accent);
+        color: var(--accent-foreground);
+        box-shadow: none;
+    }
+
+    [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked]:focus-visible,
+    [data-contrast="more"] [data-slot="tabs-tab"][data-selected]:focus-visible {
+        outline-color: var(--foreground);
+    }
+
+    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
+        box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 14%,
+            transparent),
+            var(--shadow-control-thumb);
+    }
+
+    [data-contrast="more"] .slider-track {
+        background: var(--border);
+    }
+
+    [data-contrast="more"] .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
+        border-color: var(--field-border);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .switch-thumb,
+    .cn-input,
+    .cn-textarea,
+    [data-slot="native-select"],
+    [data-slot="select-trigger"] {
+        transition: none;
+    }
+
+    .button:active:not(:disabled, [data-disabled], .button--link, .button--content) {
+        scale: none;
+    }
+
+    :is(.menu-popup, [data-slot="popover-content"], .tooltip-content):is([data-starting-style], [data-ending-style]) {
+        transform: none;
+    }
+
+    .sheet:is([data-starting-style], [data-ending-style]) {
+        opacity: 0;
+    }
+
+    :is(.dialog-panel, [data-slot="alert-dialog-content"]):is([data-starting-style], [data-ending-style]) {
+        transform: translate(-50%, -50%);
+    }
+
+    .dialog-panel[data-placement="top"]:is([data-starting-style], [data-ending-style]) {
+        transform: translateX(-50%);
+    }
+
+    .dialog-panel[data-placement="anchored"]:is([data-starting-style], [data-ending-style]) {
+        transform: translate(-50%, 0);
+    }
 }

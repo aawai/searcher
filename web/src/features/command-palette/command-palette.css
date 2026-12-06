@@ -49,20 +49,31 @@
     color: var(--muted);
 }
 
+.command-palette-kbd,
+.command-palette-group-label,
+.command-palette-option-subtitle,
+.command-palette-badge,
+.command-palette-footer {
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+
+.command-palette-kbd,
+.command-palette-badge {
+    padding: var(--space-half) var(--space-2);
+    background: var(--surface-soft);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .command-palette-kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: var(--space-half) var(--space-2);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
-    background: var(--surface-soft);
-    color: var(--muted);
     font-family: var(--font-mono);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    white-space: nowrap;
-    flex-shrink: 0;
 }
 
 .command-palette-body {
@@ -80,10 +91,7 @@
 
 .command-palette-group-label {
     padding: var(--space-1) var(--space-3);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
     font-weight: var(--font-label-weight);
-    line-height: var(--font-metadata-line-height);
 }
 
 .command-palette-option {
@@ -140,20 +148,15 @@
     gap: var(--space-half);
 }
 
-.command-palette-option-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: var(--font-label-weight);
-}
-
+.command-palette-option-title,
 .command-palette-option-subtitle {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
+}
+
+.command-palette-option-title {
+    font-weight: var(--font-label-weight);
 }
 
 .command-palette-calc-value {
@@ -164,14 +167,7 @@
 }
 
 .command-palette-badge {
-    padding: var(--space-half) var(--space-2);
     border-radius: var(--radius-pill);
-    background: var(--surface-soft);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    white-space: nowrap;
-    flex-shrink: 0;
 }
 
 .command-palette-badge--copied {
@@ -194,9 +190,6 @@
     gap: var(--space-3);
     padding: var(--space-2) var(--space-4);
     border-top: 1px solid var(--border-subtle);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
     flex: none;
 }
 

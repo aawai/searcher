@@ -4,40 +4,34 @@
 
 @media print {
     html:has(.document-print-root[data-print-active]),
-    body:has(.document-print-root[data-print-active]) {
+    body:has(.document-print-root[data-print-active]),
+    .document-print-root[data-print-active] {
         margin: 0;
         padding: 0;
         width: 100%;
         height: auto;
-        min-height: 0;
-        overflow: visible;
         background: var(--surface-document-print);
         color: var(--foreground-document-print);
+    }
+    html:has(.document-print-root[data-print-active]),
+    body:has(.document-print-root[data-print-active]) {
+        min-height: 0;
+        overflow: visible;
         print-color-adjust: exact;
     }
-
     body:has(.document-print-root[data-print-active]) > :not(.document-print-root[data-print-active]) {
         display: none;
     }
-
     .document-print-root[data-print-active] {
         display: block;
         position: static;
-        width: 100%;
-        height: auto;
-        margin: 0;
-        padding: 0;
-        background: var(--surface-document-print);
-        color: var(--foreground-document-print);
         font-size: var(--font-body-size);
         line-height: var(--font-body-line-height);
     }
-
     .document-print-header {
         margin-bottom: var(--space-6);
         break-after: avoid;
     }
-
     .document-print-title {
         font-family: var(--font-serif);
         font-size: var(--font-page-title-size);
@@ -45,17 +39,13 @@
         font-weight: var(--font-title-weight);
         margin: 0;
     }
-
     .document-print-body :is(h1, h2, h3, h4, h5, h6) {
         break-after: avoid;
         margin-block: var(--space-4) var(--space-2);
     }
-
-    /* Same serif role as the editor, so print wraps headings like the page view. */
     .document-print-body :is(h1, h2, h3) {
         font-family: var(--font-serif);
     }
-
     .document-print-body h1 {
         font-size: var(--font-markdown-title-size);
     }
@@ -79,7 +69,7 @@
         padding: var(--space-2) var(--space-3);
         text-align: left;
     }
-    .document-print-body tr {
+    .document-print-body :is(tr, img) {
         break-inside: avoid;
     }
     .document-print-body img {
@@ -88,7 +78,6 @@
         width: auto;
         height: auto;
         object-fit: contain;
-        break-inside: avoid;
     }
     .document-print-body pre {
         white-space: pre-wrap;

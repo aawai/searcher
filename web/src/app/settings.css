@@ -16,17 +16,6 @@
     top: var(--space-section);
     min-width: 0;
 }
-@media (forced-colors: none) {
-    .settings-layout:not([data-host-narrow="true"]) .settings-nav::after {
-        content: "";
-        position: absolute;
-        inset-block: 0;
-        inset-inline-end: calc(-1 * var(--space-4));
-        width: 1px;
-        background: var(--border-subtle);
-        pointer-events: none;
-    }
-}
 .settings-nav-title,
 .settings-back {
     display: none;
@@ -54,12 +43,6 @@
     text-decoration: none;
     transition: background var(--motion-fast) var(--ease-standard);
 }
-/* Width picks the layout, not the input: the two-column shell can be touched. */
-@media (pointer: coarse) {
-    .settings-nav-item {
-        min-height: var(--control-touch-target);
-    }
-}
 .settings-nav-item > svg {
     flex-shrink: 0;
     color: var(--muted);
@@ -68,8 +51,13 @@
     .settings-nav-item:hover {
         background: var(--surface-hover);
     }
+    .settings-row:not(.settings-row--vertical) .settings-row-control .settings-choice-select [data-slot="select-trigger"]:not([data-field="standalone"]):hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
+        border-color: var(--field-border-hover);
+        background: var(--surface-soft);
+    }
 }
-.settings-nav-item:focus-visible {
+.settings-nav-item:focus-visible,
+.wallpaper-card__main:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
@@ -97,9 +85,17 @@
         color: HighlightText;
     }
 }
-/* High contrast theme (not under a system palette): the current item is a
-   highlight fill, like the reference; the narrow list shows no current item. */
+/* High contrast theme & nav divider (not under a system palette). */
 @media (forced-colors: none) {
+    .settings-layout:not([data-host-narrow="true"]) .settings-nav::after {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: calc(-1 * var(--space-4));
+        width: 1px;
+        background: var(--border-subtle);
+        pointer-events: none;
+    }
     [data-contrast="more"] .settings-layout:not([data-host-narrow="true"]) .settings-nav-item[aria-current="page"] {
         background: var(--accent);
         color: var(--accent-foreground);
@@ -132,7 +128,8 @@
     line-height: var(--font-body-line-height);
     text-decoration: none;
 }
-.settings-back:focus-visible {
+.settings-back:focus-visible,
+.wallpaper-card__menu-trigger:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
@@ -245,12 +242,6 @@
     background: var(--surface-solid);
     text-align: start;
 }
-@media (hover: hover) {
-    .settings-row:not(.settings-row--vertical) .settings-row-control .settings-choice-select [data-slot="select-trigger"]:not([data-field="standalone"]):hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
-        border-color: var(--field-border-hover);
-        background: var(--surface-soft);
-    }
-}
 .settings-row:not(.settings-row--vertical) .settings-row-control .settings-choice-select [data-slot="select-trigger"]:not([data-field="standalone"]):focus-visible {
     border-color: var(--ring);
 }
@@ -317,7 +308,8 @@
     .wallpaper-history__grid {
         grid-template-columns: none;
         grid-auto-flow: column;
-        grid-auto-columns: calc(var(--control-touch-target) * 2 + var(--space-2));
+        grid-auto-columns: calc(var(--control-touch-target) * 2 +
+            var(--space-2));
         overflow-x: auto;
         overscroll-behavior-x: contain;
         scroll-snap-type: x proximity;
@@ -343,25 +335,21 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
-.wallpaper-card__main {
-    position: relative;
+.wallpaper-card__main,
+.wallpaper-card__thumbnail {
     display: block;
     width: 100%;
     height: 100%;
+}
+.wallpaper-card__main {
+    position: relative;
     margin: 0;
     padding: 0;
     border: 0;
     background: transparent;
     cursor: pointer;
 }
-.wallpaper-card__main:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
 .wallpaper-card__thumbnail {
-    display: block;
-    width: 100%;
-    height: 100%;
     object-fit: cover;
 }
 .wallpaper-card__current-badge {
@@ -404,10 +392,6 @@
     cursor: pointer;
     transition: opacity var(--motion-fast) var(--ease-standard);
 }
-.wallpaper-card__menu-trigger:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
 @media (hover: hover) and (pointer: fine) {
     .wallpaper-card__menu-trigger {
         opacity: 0;
@@ -423,40 +407,14 @@
         opacity: 0;
     }
 }
-@media (pointer: coarse) {
-    .wallpaper-card__menu-trigger {
-        width: var(--control-touch-target);
-        height: var(--control-touch-target);
-    }
-}
 
 /* AI providers and models */
-.settings-add-row {
-    width: 100%;
-    min-height: var(--row-min-height);
-    justify-content: flex-start;
-    padding-inline: var(--space-card-padding);
-    border-radius: 0;
-    color: var(--accent);
-}
-.settings-add-row:first-child {
-    border-start-start-radius: var(--radius);
-    border-start-end-radius: var(--radius);
-}
-.settings-add-row:last-child {
-    border-end-start-radius: var(--radius);
-    border-end-end-radius: var(--radius);
-}
-[data-slot="button"].settings-add-row:focus-visible,
-.settings-add-row:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
 .ai-provider-meta {
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
 }
-.ai-provider-form {
+.ai-provider-form,
+.model-config-dialog-body {
     display: grid;
     gap: var(--space-4);
 }
@@ -465,10 +423,6 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
-}
-.model-config-dialog-body {
-    display: grid;
-    gap: var(--space-4);
 }
 .reasoning-toggle-row {
     display: flex;
@@ -492,11 +446,6 @@
     gap: var(--space-2);
     min-height: var(--control-compact-height);
     cursor: pointer;
-}
-@media (pointer: coarse) {
-    .reasoning-level-item {
-        min-height: var(--control-touch-target);
-    }
 }
 .model-config-actions {
     display: flex;
@@ -533,6 +482,16 @@
 }
 .settings-shortcut-arg {
     color: var(--muted);
+}
+@media (pointer: coarse) {
+    .settings-nav-item,
+    .reasoning-level-item {
+        min-height: var(--control-touch-target);
+    }
+    .wallpaper-card__menu-trigger {
+        width: var(--control-touch-target);
+        height: var(--control-touch-target);
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .settings-nav-item,

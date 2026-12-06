@@ -1,17 +1,14 @@
-@import '../design-system/tokens.css';
+@import "../design-system/tokens.css";
+
 * {
     box-sizing: border-box;
 }
+
 html {
     min-width: 320px;
 }
-/* Scrollbars stay out of sight until their area scrolls (`data-scrolling`, set
-   by scroll-activity.ts and cleared after 800ms) or the pointer is on the thumb.
-   Chromium keeps arrow buttons when only the standard properties are set, so it
-   is styled through ::-webkit-scrollbar with the buttons removed; touch devices
-   keep their native overlay scrollbars. Browsers without the pseudo-element
-   (Firefox) use the standard properties and reveal the thumb while the area is
-   scrolled or hovered. */
+
+/* Scrollbars stay hidden until scrolling (`data-scrolling`) or thumb hover. */
 @supports selector(::-webkit-scrollbar) {
     @media (any-pointer: fine) {
         ::-webkit-scrollbar {
@@ -40,6 +37,7 @@ html {
         }
     }
 }
+
 @supports not selector(::-webkit-scrollbar) {
     * {
         scrollbar-width: thin;
@@ -50,6 +48,7 @@ html {
         scrollbar-color: var(--scrollbar-thumb) transparent;
     }
 }
+
 body {
     margin: 0;
     min-height: 100dvh;
@@ -58,52 +57,47 @@ body {
     font: var(--font-body-size)/var(--font-body-line-height) var(--font-sans);
     -webkit-font-smoothing: antialiased;
 }
+
 button,
 input,
 textarea,
 select {
     font: inherit;
 }
+
 button {
     cursor: pointer;
 }
+
 button:disabled {
     cursor: not-allowed;
     opacity: var(--opacity-disabled);
 }
+
 a {
     color: inherit;
     text-decoration: none;
 }
+
 :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
-/* Programmatic window re-activation from pointer/load keeps focus ringless
-   until the next keyboard interaction. */
+
 .window-frame [data-focus-origin="restore"]:focus-visible {
     outline: none;
     box-shadow: none;
 }
+
 @media (forced-colors: none) {
-    /* Disabled primary buttons stay legible in dark mode without muddy contrast. */
     [data-theme="dark"]:not([data-contrast="more"]) .button--primary:is(:disabled, [data-disabled]) {
         opacity: 1;
         background: color-mix(in srgb, var(--accent) 24%, var(--surface-soft));
         color: color-mix(in srgb, var(--foreground) 76%, transparent);
     }
 }
-.sr-only:where(:not(:focus-within, :active)) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: var(--space-visually-hidden-offset);
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-}
+
+.sr-only:where(:not(:focus-within, :active)),
 .skip-link:not(:focus-visible) {
     position: absolute;
     width: 1px;
@@ -115,6 +109,7 @@ a {
     white-space: nowrap;
     border: 0;
 }
+
 .skip-link:focus-visible {
     position: fixed;
     inset-block-start: var(--space-2);
@@ -126,32 +121,29 @@ a {
     color: var(--foreground);
     box-shadow: var(--shadow-l2);
 }
-@media (forced-colors: active) {
-    .skip-link:focus-visible {
-        border: 1px solid CanvasText;
-    }
-}
+
 .app-shell {
     min-height: 100dvh;
     position: relative;
     isolation: isolate;
 }
-.app-shell[data-home="true"] {
+
+.app-shell[data-home="true"],
+.app-shell[data-home="true"] > div:has(> .home) {
     display: flex;
     flex-direction: column;
 }
-.app-shell[data-home="true"] > .topbar,
-.app-shell[data-home="true"] > .connection-banner {
+
+.app-shell[data-home="true"] > :is(.topbar, .connection-banner) {
     flex-shrink: 0;
 }
+
 .app-shell[data-home="true"] > div:has(> .home) {
     flex: 1;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
 }
+
 .topbar {
-    /* Hit target of every top-bar control; touch raises it to 44px. */
     --topbar-target: var(--control-height);
     height: var(--topbar-height);
     display: flex;
@@ -160,14 +152,7 @@ a {
     padding: 0 var(--space-page-inline);
     gap: var(--space-section);
 }
-@media (pointer: coarse) {
-    .topbar {
-        --topbar-target: var(--control-touch-target);
-        height: auto;
-        min-height: var(--topbar-height);
-        padding-block: var(--space-2);
-    }
-}
+
 .connection-banner {
     display: flex;
     align-items: center;
@@ -181,58 +166,64 @@ a {
     position: relative;
     z-index: var(--elevation-dock);
 }
-/* Edges are optical: the wordmark's first letter and the identity glyph sit on
-   the page inline edge, their hit targets extend outward past it. */
-.wordmark-small {
+
+.wordmark-small,
+.top-actions a,
+.top-actions button {
     min-width: var(--topbar-target);
     min-height: var(--topbar-target);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding-inline: var(--space-2);
-    margin-inline-start: calc(-1 * var(--space-2));
     border-radius: var(--control-radius);
-    font-weight: var(--font-title-weight);
-    font-size: var(--font-brand-size);
-    line-height: 1;
-    letter-spacing: -.04em;
     color: var(--foreground);
-    text-decoration: none;
     transition: background var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
+
+.wordmark-small {
+    padding-inline: var(--space-2);
+    margin-inline-start: calc(-1 * var(--space-2));
+    font-weight: var(--font-title-weight);
+    font-size: var(--font-brand-size);
+    line-height: 1;
+    letter-spacing: -0.04em;
+    text-decoration: none;
+}
+
 .wordmark-small:lang(zh) {
     letter-spacing: normal;
 }
-@media (hover: hover) {
-    .wordmark-small:hover {
-        background: var(--surface-soft);
-    }
-}
-/* The brand's only accent: the wordmark's full stop. */
+
 .wordmark-dot {
     color: var(--accent);
 }
+
 .top-actions {
     display: flex;
     align-items: center;
     gap: var(--space-1);
 }
+
 .sync-status:empty {
     display: none;
 }
+
 .topbar:has(.sync-failed-badge) {
     height: auto;
     min-height: var(--topbar-height);
 }
+
 .top-actions:has(.sync-failed-badge) {
     flex-wrap: wrap;
     justify-content: flex-end;
     min-width: 0;
 }
+
 .top-actions .sync-status {
     order: 1;
 }
+
 .top-actions .sync-failed-badge {
     gap: var(--space-1);
     padding-inline: var(--space-2);
@@ -241,43 +232,30 @@ a {
     color: var(--danger);
     white-space: nowrap;
 }
+
 .top-actions a,
 .top-actions button {
-    min-width: var(--topbar-target);
-    min-height: var(--topbar-target);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     border: 0;
-    border-radius: var(--control-radius);
-    color: var(--foreground);
     background: transparent;
-    transition: background var(--motion-fast) var(--ease-standard),
-        box-shadow var(--motion-fast) var(--ease-standard);
 }
-@media (hover: hover) {
-    .top-actions a:hover,
-    .top-actions button:hover {
-        background: var(--surface-soft);
-    }
-}
+
 .top-actions [data-open],
 .top-actions .topbar-link--active {
     background: var(--surface-soft);
 }
+
 .topbar-icon-chip {
     display: inline-grid;
     place-items: center;
     color: inherit;
 }
-/* Appearance controls | identity. Outranks the primitive's stretch. The wide
-   margin keeps the small accent dot visibly in the appearance group rather
-   than reading as a status badge on the avatar beside it. */
+
 .top-actions .top-actions-separator[data-orientation="vertical"] {
     align-self: center;
     height: var(--space-4);
     margin-inline: var(--space-3);
 }
+
 .top-actions .user-link {
     gap: var(--space-2);
     padding: 0 var(--space-3);
@@ -285,6 +263,7 @@ a {
     font-size: var(--font-body-size);
     font-weight: var(--font-label-weight);
 }
+
 .top-actions .user-avatar-trigger {
     width: var(--topbar-target);
     height: var(--topbar-target);
@@ -292,10 +271,11 @@ a {
     margin-inline-end: calc((var(--space-6) - var(--topbar-target)) / 2);
     border-radius: var(--radius-pill);
 }
-/* A sync failure badge trails the identity, which then keeps its full box. */
+
 .top-actions:has(.sync-failed-badge) :is(.user-link, .user-avatar-trigger) {
     margin-inline-end: 0;
 }
+
 .user-avatar-badge {
     width: var(--space-6);
     height: var(--space-6);
@@ -310,37 +290,17 @@ a {
     place-items: center;
     line-height: 1;
 }
-/* With the Dock on the right, the identity glyph centres on the Dock's axis
-   (the Dock sits max(12px, safe area) from the edge and is --dock-size wide). */
-@media (min-width: 768px) {
-    .app-shell[data-dock-edge="right"] > .topbar {
-        padding-inline-end: calc(
-            max(var(--space-3), env(safe-area-inset-right, var(--space-3))) +
-            (var(--dock-size) - var(--space-6)) / 2
-        );
-    }
-}
-/* Home with a wallpaper image: controls sit straight on the wallpaper without
-   a top-edge veil or pill frames. The wallpaper halo keeps theme foreground
-   legible on any wallpaper (A6); Material appears only under the pointer, on
-   keyboard focus and while the control's popup is open. A sync failure keeps
-   its Material so it is never lost on the wallpaper. */
+
 .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions .user-link > span) {
     -webkit-text-stroke: var(--wallpaper-text-stroke);
     paint-order: stroke fill;
     text-shadow: var(--wallpaper-text-halo);
 }
+
 .app-shell[data-home][data-wallpaper-image="true"] .top-actions-separator {
     background: var(--border-on-wallpaper);
 }
-@media (hover: hover) {
-    .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):hover {
-        background: var(--topbar-adaptive-hover-bg);
-        -webkit-backdrop-filter: var(--topbar-adaptive-hover-filter);
-        backdrop-filter: var(--topbar-adaptive-hover-filter);
-        box-shadow: var(--topbar-adaptive-hover-shadow);
-    }
-}
+
 .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):is(:focus-visible, [data-open]),
 .app-shell[data-home][data-wallpaper-image="true"] .top-actions .topbar-link--active,
 .app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge {
@@ -349,86 +309,155 @@ a {
     backdrop-filter: var(--topbar-adaptive-hover-filter);
     box-shadow: var(--topbar-adaptive-hover-shadow);
 }
-@media (forced-colors: active) {
-    .app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge:not(:focus-visible) {
-        outline: 1px solid CanvasText;
-    }
-}
 
-/* Quietly soften the procedural scene only while a full masthead sheet is open. */
-@media (prefers-reduced-motion: no-preference) {
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"] .wallpaper-surface__scene {
-        transition: opacity var(--motion-base) var(--ease-standard);
-    }
-}
-@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
-        opacity: 0.42;
-    }
-}
 .user-menu-identity {
     display: grid;
     gap: var(--space-half);
     padding: var(--space-2) var(--space-2) var(--space-1);
     min-width: 0;
 }
+
 .user-menu-identity > span:first-child {
     font-weight: var(--font-title-weight);
     overflow-wrap: anywhere;
 }
+
 .user-menu-identity > span:last-child {
     color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
+
 .muted {
     color: var(--muted);
 }
-@media (max-width: 767px) {
-    .topbar {
-        padding-inline: var(--space-page-inline);
-    }
-    .top-actions .top-actions-separator[data-orientation="vertical"] {
-        margin-inline: var(--space-1);
-    }
-    .top-actions .user-link {
-        padding: 0 var(--space-2);
-        margin-inline-end: calc(-1 * var(--space-2));
-    }
-}
-/* Disable the root's geometry animation: top-level navigation only cross-fades. */
+
+/* View & loading transitions */
 ::view-transition-group(root) {
     animation: none;
 }
+
 ::view-transition-old(root) {
     animation: page-crossfade-out var(--motion-base) var(--ease-standard) both;
 }
+
 ::view-transition-new(root) {
     animation: page-crossfade-in var(--motion-base) var(--ease-standard) both;
 }
+
 @keyframes page-crossfade-out {
     to {
         opacity: 0;
     }
 }
+
 @keyframes page-crossfade-in {
     from {
         opacity: 0;
     }
 }
-@keyframes delayed-loading-reveal {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
+
 .loading-state[data-delayed-reveal="true"],
 .route-loading-fallback {
     opacity: 0;
-    animation: delayed-loading-reveal var(--motion-base) var(--ease-standard) 150ms both;
+    animation: page-crossfade-in var(--motion-base) var(--ease-standard) 150ms
+        both;
 }
+
+:root.shared-element-transition {
+    view-transition-name: none;
+}
+
+:root.shared-element-transition::view-transition-group(*) {
+    animation-duration: var(--motion-panel);
+    animation-timing-function: var(--ease-out-expo);
+}
+
+:root.shared-element-transition::view-transition-old(*) {
+    animation: page-crossfade-out var(--motion-panel) var(--ease-out-expo) both;
+}
+
+:root.shared-element-transition::view-transition-new(*) {
+    animation: page-crossfade-in var(--motion-panel) var(--ease-out-expo) both;
+}
+
+:root.theme-iris-transition::view-transition-old(root),
+:root.theme-iris-transition::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+:root.theme-iris-transition::view-transition-new(root) {
+    z-index: 1;
+}
+
+/* Media adaptations */
+@media (hover: hover) {
+    .wordmark-small:hover,
+    .top-actions a:hover,
+    .top-actions button:hover {
+        background: var(--surface-soft);
+    }
+
+    .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):hover {
+        background: var(--topbar-adaptive-hover-bg);
+        -webkit-backdrop-filter: var(--topbar-adaptive-hover-filter);
+        backdrop-filter: var(--topbar-adaptive-hover-filter);
+        box-shadow: var(--topbar-adaptive-hover-shadow);
+    }
+}
+
+@media (pointer: coarse) {
+    .topbar {
+        --topbar-target: var(--control-touch-target);
+        height: auto;
+        min-height: var(--topbar-height);
+        padding-block: var(--space-2);
+    }
+}
+
+@media (min-width: 768px) {
+    .app-shell[data-dock-edge="right"] > .topbar {
+        padding-inline-end: calc(
+            max(var(--space-3), env(safe-area-inset-right, var(--space-3))) +
+            (var(--dock-size) - var(--space-6)) / 2
+        );
+    }
+}
+
+@media (max-width: 767px) {
+    .top-actions .top-actions-separator[data-orientation="vertical"] {
+        margin-inline: var(--space-1);
+    }
+
+    .top-actions .user-link {
+        padding: 0 var(--space-2);
+        margin-inline-end: calc(-1 * var(--space-2));
+    }
+}
+
+@media (forced-colors: active) {
+    .skip-link:focus-visible {
+        border: 1px solid CanvasText;
+    }
+
+    .app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge:not(:focus-visible) {
+        outline: 1px solid CanvasText;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"] .wallpaper-surface__scene {
+        transition: opacity var(--motion-base) var(--ease-standard);
+    }
+}
+
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
+        opacity: 0.42;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .wordmark-small,
     .top-actions a,
@@ -438,7 +467,7 @@ a {
 
     .loading-state[data-delayed-reveal="true"],
     .route-loading-fallback {
-        animation: delayed-loading-reveal 1ms linear 150ms both;
+        animation: page-crossfade-in 1ms linear 150ms both;
     }
 
     ::view-transition-old(root),
@@ -446,56 +475,9 @@ a {
         animation: none;
         mix-blend-mode: normal;
     }
-}
 
-/* Shared-element transition (runSharedElementTransition): only the one named
-   object is captured, so unrelated page content never animates geometry. The
-   rules apply solely while a transition runs and leave route transitions alone. */
-:root.shared-element-transition {
-    view-transition-name: none;
-}
-:root.shared-element-transition::view-transition-group(*) {
-    animation-duration: var(--motion-panel);
-    animation-timing-function: var(--ease-out-expo);
-}
-:root.shared-element-transition::view-transition-old(*) {
-    animation: shared-element-out var(--motion-panel) var(--ease-out-expo) both;
-}
-:root.shared-element-transition::view-transition-new(*) {
-    animation: shared-element-in var(--motion-panel) var(--ease-out-expo) both;
-}
-@keyframes shared-element-out {
-    from {
-        opacity: 1;
-    }
-    to {
-        opacity: 0;
-    }
-}
-@keyframes shared-element-in {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    /* The UA group animation morphs width, height and transform. Disable it and
-       the image-pair animation: only old/new opacity may animate. */
     :root.shared-element-transition::view-transition-group(*),
     :root.shared-element-transition::view-transition-image-pair(*) {
         animation: none;
     }
-}
-
-/* Theme iris transition (runThemeIrisTransition): circular reveal driven via
-   WAAPI clip-path on ::view-transition-new(root); suppress default root crossfade. */
-:root.theme-iris-transition::view-transition-old(root),
-:root.theme-iris-transition::view-transition-new(root) {
-    animation: none;
-    mix-blend-mode: normal;
-}
-:root.theme-iris-transition::view-transition-new(root) {
-    z-index: 1;
 }
