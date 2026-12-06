@@ -1,4 +1,5 @@
 import { assertEquals } from "@std/assert";
+import type { ReactElement } from "react";
 import ReactDOMServer from "react-dom/server";
 import { THEME_IDS } from "@shared/contracts.ts";
 import { Button } from "../ui/button.tsx";
@@ -13,19 +14,32 @@ import {
     SecretInput,
 } from "./semantic.tsx";
 
+function assertHtml(
+    node: ReactElement,
+    present: readonly string[],
+    absent: readonly string[] = [],
+): void {
+    const html = ReactDOMServer.renderToString(node);
+    for (const s of present) {
+        assertEquals(html.includes(s), true, `missing: ${s}`);
+    }
+    for (const s of absent) {
+        assertEquals(html.includes(s), false, `unexpected: ${s}`);
+    }
+}
+
 Deno.test("SearchField: renders clear button only when non-empty and enabled", () => {
-    const emptyHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <SearchField
             value=""
             onValueChange={() => {}}
             placeholder="搜索"
             aria-label="筛选"
         />,
+        ['type="search"'],
+        ['aria-label="清除搜索"'],
     );
-    assertEquals(emptyHtml.includes('type="search"'), true);
-    assertEquals(emptyHtml.includes('aria-label="清除搜索"'), false);
-
-    const filledHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <SearchField
             value="hello"
             onValueChange={() => {}}
@@ -33,10 +47,9 @@ Deno.test("SearchField: renders clear button only when non-empty and enabled", (
             clearLabel="清空筛选"
             aria-label="筛选"
         />,
+        ['aria-label="清空筛选"'],
     );
-    assertEquals(filledHtml.includes('aria-label="清空筛选"'), true);
-
-    const disabledHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <SearchField
             value="hello"
             onValueChange={() => {}}
@@ -44,19 +57,17 @@ Deno.test("SearchField: renders clear button only when non-empty and enabled", (
             disabled
             aria-label="筛选"
         />,
+        [],
+        ['aria-label="清除搜索"'],
     );
-    assertEquals(disabledHtml.includes('aria-label="清除搜索"'), false);
 });
 
 Deno.test("SecretInput: toggles password input type and accessible pressed label", () => {
-    const hiddenHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <SecretInput placeholder="输入密码" aria-label="密码" />,
+        ['type="password"', 'aria-pressed="false"', 'aria-label="显示密码"'],
     );
-    assertEquals(hiddenHtml.includes('type="password"'), true);
-    assertEquals(hiddenHtml.includes('aria-pressed="false"'), true);
-    assertEquals(hiddenHtml.includes('aria-label="显示密码"'), true);
-
-    const visibleHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <SecretInput
             defaultVisible
             placeholder="输入密钥"
@@ -64,31 +75,22 @@ Deno.test("SecretInput: toggles password input type and accessible pressed label
             hideLabel="隐藏密钥"
             aria-label="密钥"
         />,
+        ['type="text"', 'aria-pressed="true"', 'aria-label="隐藏密钥"'],
     );
-    assertEquals(visibleHtml.includes('type="text"'), true);
-    assertEquals(visibleHtml.includes('aria-pressed="true"'), true);
-    assertEquals(visibleHtml.includes('aria-label="隐藏密钥"'), true);
 });
 
 Deno.test("UI variants: Button ghost-danger, Switch sm, and DialogFooter bordered", () => {
-    const buttonHtml = ReactDOMServer.renderToString(
-        <Button variant="ghost-danger">删除</Button>,
-    );
-    assertEquals(buttonHtml.includes("button--ghost-danger"), true);
-
-    const switchHtml = ReactDOMServer.renderToString(
-        <Switch size="sm" aria-label="紧凑开关" />,
-    );
-    assertEquals(switchHtml.includes('data-size="sm"'), true);
-
-    const footerHtml = ReactDOMServer.renderToString(
-        <DialogFooter bordered>操作</DialogFooter>,
-    );
-    assertEquals(footerHtml.includes('data-bordered="true"'), true);
+    assertHtml(<Button variant="ghost-danger">删除</Button>, [
+        "button--ghost-danger",
+    ]);
+    assertHtml(<Switch size="sm" aria-label="紧凑开关" />, ['data-size="sm"']);
+    assertHtml(<DialogFooter bordered>操作</DialogFooter>, [
+        'data-bordered="true"',
+    ]);
 });
 
 Deno.test("FormField: renders label, trailing accessory, hint and alert error with messageId", () => {
-    const hintHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <FormField
             label="用户名"
             labelFor="u-input"
@@ -102,13 +104,10 @@ Deno.test("FormField: renders label, trailing accessory, hint and alert error wi
                 aria-describedby="u-hint"
             />
         </FormField>,
+        ['for="u-input"', "3/32", 'id="u-hint"'],
+        ['role="alert"'],
     );
-    assertEquals(hintHtml.includes('for="u-input"'), true);
-    assertEquals(hintHtml.includes("3/32"), true);
-    assertEquals(hintHtml.includes('id="u-hint"'), true);
-    assertEquals(hintHtml.includes('role="alert"'), false);
-
-    const errorHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <FormField
             label="密码"
             labelFor="p-input"
@@ -122,73 +121,63 @@ Deno.test("FormField: renders label, trailing accessory, hint and alert error wi
                 aria-describedby="p-err"
             />
         </FormField>,
+        ['role="alert"', 'data-tone="danger"', "密码过短"],
     );
-    assertEquals(errorHtml.includes('role="alert"'), true);
-    assertEquals(errorHtml.includes('data-tone="danger"'), true);
-    assertEquals(errorHtml.includes("密码过短"), true);
 });
 
 Deno.test("EmptyState: renders illustration for default/compact and hides it for inline", () => {
-    const defaultHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <EmptyState illustration="empty-documents" title="暂无文档" />,
+        [
+            "empty-state__illustration",
+            'data-illustration="empty-documents"',
+            'data-size="md"',
+        ],
     );
-    assertEquals(defaultHtml.includes("empty-state__illustration"), true);
-    assertEquals(
-        defaultHtml.includes('data-illustration="empty-documents"'),
-        true,
-    );
-    assertEquals(defaultHtml.includes('data-size="md"'), true);
-
-    const compactHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <EmptyState
             density="compact"
             illustration="empty-apps"
             title="还没有应用"
         />,
+        ["empty-state__illustration", 'data-size="sm"'],
     );
-    assertEquals(compactHtml.includes("empty-state__illustration"), true);
-    assertEquals(compactHtml.includes('data-size="sm"'), true);
-
-    const customSizeHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <EmptyState
             density="compact"
             illustration="empty-apps"
             illustrationSize="md"
             title="还没有应用"
         />,
+        ['data-size="md"'],
     );
-    assertEquals(customSizeHtml.includes('data-size="md"'), true);
-
-    const inlineHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <EmptyState
             density="inline"
             illustration="no-results"
             title="暂无记录"
         />,
+        [],
+        ["empty-state__illustration"],
     );
-    assertEquals(inlineHtml.includes("empty-state__illustration"), false);
-
-    const actionOnlyHtml = ReactDOMServer.renderToString(
+    assertHtml(
         <EmptyState
             density="compact"
             illustration="empty-apps"
             illustrationSize="md"
             action={<button type="button">添加应用</button>}
         />,
+        ["empty-state__illustration", "添加应用"],
+        ["<h2", "<h3"],
     );
-    assertEquals(actionOnlyHtml.includes("empty-state__illustration"), true);
-    assertEquals(actionOnlyHtml.includes("添加应用"), true);
-    assertEquals(actionOnlyHtml.includes("<h2"), false);
-    assertEquals(actionOnlyHtml.includes("<h3"), false);
 });
 
 Deno.test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", () => {
     for (const theme of THEME_IDS) {
-        const html = ReactDOMServer.renderToString(
-            <ThemeCelestialIcon theme={theme} />,
-        );
-        assertEquals(html.includes('class="theme-celestial-icon"'), true);
-        assertEquals(html.includes('aria-hidden="true"'), true);
-        assertEquals(html.includes("var(--accent)"), true);
+        assertHtml(<ThemeCelestialIcon theme={theme} />, [
+            'class="theme-celestial-icon"',
+            'aria-hidden="true"',
+            "var(--accent)",
+        ]);
     }
 });

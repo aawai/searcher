@@ -24,13 +24,9 @@ Deno.test("Notes source-only queries remain visible and Unicode snippets keep wh
     );
     assertEquals(noteSearchPreview("", "", "").text, "空白笔记");
     const prefix = "🙂".repeat(30);
-    const preview = noteSearchPreview(
-        prefix + "命中" + "界".repeat(80),
-        prefix + "命中" + "界".repeat(80),
-        "命中",
-    );
+    const full = prefix + "命中" + "界".repeat(80);
     assertEquals(
-        preview.text,
+        noteSearchPreview(full, full, "命中").text,
         "…" + "🙂".repeat(20) + "命中" + "界".repeat(60) + "…",
     );
     assertEquals(highlightNoteText("a [.*] b", "[.*]"), [
@@ -41,38 +37,18 @@ Deno.test("Notes source-only queries remain visible and Unicode snippets keep wh
 });
 
 Deno.test("untitled notes do not repeat the derived title in the list snippet", () => {
-    assertEquals(
-        noteListSnippet({
-            title: null,
-            displayTitle: "少一点干扰，多一点专注。",
-            snippet: "少一点干扰，多一点专注。",
-        }),
-        "",
-    );
-    assertEquals(
-        noteListSnippet({
-            title: "  ",
-            displayTitle: "周会",
-            snippet: "周会 讨论排期与风险",
-        }),
-        "讨论排期与风险",
-    );
-    // An explicit title is not part of the body, so the snippet stays whole.
-    assertEquals(
-        noteListSnippet({
-            title: "周会",
-            displayTitle: "周会",
-            snippet: "周会 讨论排期与风险",
-        }),
-        "周会 讨论排期与风险",
-    );
-    // A derived title the snippet does not start with leaves it untouched.
-    assertEquals(
-        noteListSnippet({
-            title: null,
-            displayTitle: "标题",
-            snippet: "其他内容",
-        }),
-        "其他内容",
-    );
+    const cases: ReadonlyArray<
+        [string | null, string, string, string]
+    > = [
+        [null, "少一点干扰，多一点专注。", "少一点干扰，多一点专注。", ""],
+        ["  ", "周会", "周会 讨论排期与风险", "讨论排期与风险"],
+        ["周会", "周会", "周会 讨论排期与风险", "周会 讨论排期与风险"],
+        [null, "标题", "其他内容", "其他内容"],
+    ];
+    for (const [title, displayTitle, snippet, expected] of cases) {
+        assertEquals(
+            noteListSnippet({ title, displayTitle, snippet }),
+            expected,
+        );
+    }
 });

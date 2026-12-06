@@ -17,184 +17,173 @@ import {
     toggleReasoningLevel,
 } from "./ai-settings-helpers.ts";
 
-function makeProvider(
+const makeProvider = (
     id: string,
     overrides: Partial<AiProviderDto> = {},
-): AiProviderDto {
-    return {
-        id,
-        ownerUserId: "user-1",
-        scope: "user",
-        name: `Provider ${id}`,
-        baseUrl: "https://api.example.com/v1",
-        apiKeyMasked: "sk-***1234",
-        discoveryMode: "auto",
-        enabled: true,
-        createdAt: 0,
-        updatedAt: 0,
-        ...overrides,
-    };
-}
-
-function makeModel(
-    id: string,
-    overrides: Partial<AiModelDto> = {},
-): AiModelDto {
-    return {
-        id,
-        providerId: "prov-1",
-        modelId: id,
-        displayName: id,
-        enabled: true,
-        visibleToUsers: true,
-        isDefault: false,
-        providerEnabled: true,
-        supportsText: true,
-        supportsVision: false,
-        supportsTools: true,
-        supportsStreaming: true,
-        supportsReasoning: false,
-        reasoningEfforts: [],
-        defaultReasoningEffort: null,
-        reasoningCapabilitySource: "unknown",
-        metadataJson: null,
-        updatedAt: 0,
-        ...overrides,
-    };
-}
-
-Deno.test("getCapabilitySourceLabel & getReasoningEffortLabel map known values", () => {
-    assertEquals(getCapabilitySourceLabel("manual"), "手动配置");
-    assertEquals(getCapabilitySourceLabel("provider"), "服务商自动发现");
-    assertEquals(getCapabilitySourceLabel("preset"), "内置预设");
-    assertEquals(getCapabilitySourceLabel("inferred"), "名称推断");
-    assertEquals(getCapabilitySourceLabel(undefined), "未知");
-    assertEquals(getReasoningEffortLabel("none"), "关闭");
-    assertEquals(getReasoningEffortLabel("minimal"), "极低");
-    assertEquals(getReasoningEffortLabel("low"), "低");
-    assertEquals(getReasoningEffortLabel("medium"), "中");
-    assertEquals(getReasoningEffortLabel("high"), "高");
-    assertEquals(getReasoningEffortLabel("xhigh"), "极高");
-    assertEquals(getReasoningEffortLabel("max"), "最高");
-    assertEquals(getReasoningEffortLabel("auto"), "自动");
+): AiProviderDto => ({
+    id,
+    ownerUserId: "user-1",
+    scope: "user",
+    name: `Provider ${id}`,
+    baseUrl: "https://api.example.com/v1",
+    apiKeyMasked: "sk-***1234",
+    discoveryMode: "auto",
+    enabled: true,
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
 });
 
-Deno.test("describeReasoning formats supported, unsupported, and unknown states", () => {
-    assertEquals(
-        describeReasoning({
+const makeModel = (
+    id: string,
+    overrides: Partial<AiModelDto> = {},
+): AiModelDto => ({
+    id,
+    providerId: "prov-1",
+    modelId: id,
+    displayName: id,
+    enabled: true,
+    visibleToUsers: true,
+    isDefault: false,
+    providerEnabled: true,
+    supportsText: true,
+    supportsVision: false,
+    supportsTools: true,
+    supportsStreaming: true,
+    supportsReasoning: false,
+    reasoningEfforts: [],
+    defaultReasoningEffort: null,
+    reasoningCapabilitySource: "unknown",
+    metadataJson: null,
+    updatedAt: 0,
+    ...overrides,
+});
+
+Deno.test("capability source, reasoning effort labels, and describeReasoning", () => {
+    for (
+        const [source, label] of [
+            ["manual", "手动配置"],
+            ["provider", "服务商自动发现"],
+            ["preset", "内置预设"],
+            ["inferred", "名称推断"],
+            [undefined, "未知"],
+        ] as const
+    ) assertEquals(getCapabilitySourceLabel(source), label);
+
+    for (
+        const [effort, label] of [
+            ["none", "关闭"],
+            ["minimal", "极低"],
+            ["low", "低"],
+            ["medium", "中"],
+            ["high", "高"],
+            ["xhigh", "极高"],
+            ["max", "最高"],
+            ["auto", "自动"],
+        ] as const
+    ) assertEquals(getReasoningEffortLabel(effort), label);
+
+    const expectDesc = (
+        input: Parameters<typeof describeReasoning>[0],
+        label: string,
+        title: string,
+    ) => assertEquals(describeReasoning(input), { label, title });
+
+    expectDesc(
+        {
             status: "supported",
             levels: ["low", "high"],
             defaultLevel: "high",
             source: "manual",
-        }),
-        {
-            label: "推理：低/高（手动）",
-            title: "来源：手动配置，默认强度：高",
         },
+        "推理：低/高（手动）",
+        "来源：手动配置，默认强度：高",
     );
-    assertEquals(
-        describeReasoning({
+    expectDesc(
+        {
             status: "supported",
             levels: [],
             defaultLevel: undefined,
             source: "provider",
-        }),
-        {
-            label: "推理：支持",
-            title: "来源：服务商自动发现，默认强度：无",
         },
+        "推理：支持",
+        "来源：服务商自动发现，默认强度：无",
     );
-    assertEquals(
-        describeReasoning({
+    expectDesc(
+        {
             status: "unsupported",
             levels: [],
             defaultLevel: undefined,
             source: "preset",
-        }),
-        {
-            label: "无推理",
-            title: "该模型不支持推理或已手动关闭",
         },
+        "无推理",
+        "该模型不支持推理或已手动关闭",
     );
-    assertEquals(
-        describeReasoning({
+    expectDesc(
+        {
             status: "unknown",
             levels: [],
             defaultLevel: undefined,
             source: "unknown",
-        }),
-        {
-            label: "未识别推理能力",
-            title: "服务商未声明推理支持状态",
         },
+        "未识别推理能力",
+        "服务商未声明推理支持状态",
     );
 });
 
-Deno.test("isModelUsable & countTotalUsableModels respect provider enabled state", () => {
+Deno.test("model usability, filtering, capability summary, and batch toggle candidates", () => {
     const providers = [
         makeProvider("p1", { enabled: true }),
         makeProvider("p2", { enabled: false }),
     ];
-    const models = [
-        makeModel("m1", {
-            providerId: "p1",
-            enabled: true,
-            visibleToUsers: true,
-        }),
-        makeModel("m2", {
-            providerId: "p1",
-            enabled: true,
-            visibleToUsers: false,
-        }),
-        makeModel("m3", {
-            providerId: "p2",
-            enabled: true,
-            visibleToUsers: true,
-        }),
+    const usableModels = [
+        makeModel("m1", { providerId: "p1", visibleToUsers: true }),
+        makeModel("m2", { providerId: "p1", visibleToUsers: false }),
+        makeModel("m3", { providerId: "p2", visibleToUsers: true }),
     ];
-    assertEquals(isModelUsable(models[0]), true);
-    assertEquals(isModelUsable(models[1]), false);
-    assertEquals(countTotalUsableModels(providers, models), 1);
-});
+    assertEquals(isModelUsable(usableModels[0]), true);
+    assertEquals(isModelUsable(usableModels[1]), false);
+    assertEquals(countTotalUsableModels(providers, usableModels), 1);
 
-Deno.test("filterProviderModels matches displayName and modelId case-insensitively", () => {
-    const models = [
+    const searchModels = [
         makeModel("gpt-4o", { displayName: "GPT-4 Omni" }),
         makeModel("claude-3-7", { displayName: "Claude Sonnet" }),
     ];
-    assertEquals(filterProviderModels(models, "   ").length, 2);
-    assertEquals(
-        filterProviderModels(models, "OMNI").map((m) => m.id),
-        ["gpt-4o"],
-    );
-    assertEquals(
-        filterProviderModels(models, "3-7").map((m) => m.id),
-        ["claude-3-7"],
-    );
-});
+    assertEquals(filterProviderModels(searchModels, "   ").length, 2);
+    assertEquals(filterProviderModels(searchModels, "OMNI").map((m) => m.id), [
+        "gpt-4o",
+    ]);
+    assertEquals(filterProviderModels(searchModels, "3-7").map((m) => m.id), [
+        "claude-3-7",
+    ]);
 
-Deno.test("buildModelCapabilitySummary joins enabled capabilities", () => {
-    const full = makeModel("m1", {
-        supportsText: true,
-        supportsVision: true,
-        supportsTools: true,
-        supportsStreaming: true,
-    });
     assertEquals(
-        buildModelCapabilitySummary(full),
+        buildModelCapabilitySummary(makeModel("m1", { supportsVision: true })),
         "文本 · 视觉 · 工具 · 流式",
     );
+    assertEquals(
+        buildModelCapabilitySummary(
+            makeModel("m2", { supportsTools: false, supportsStreaming: false }),
+        ),
+        "文本",
+    );
 
-    const textOnly = makeModel("m2", {
-        supportsText: true,
-        supportsVision: false,
-        supportsTools: false,
-        supportsStreaming: false,
-    });
-    assertEquals(buildModelCapabilitySummary(textOnly), "文本");
+    const batchModels = [
+        makeModel("both-on", { enabled: true, visibleToUsers: true }),
+        makeModel("admin-only", { enabled: true, visibleToUsers: false }),
+        makeModel("both-off", { enabled: false, visibleToUsers: false }),
+    ];
+    const ids = (scope: "user" | "system", target: boolean) =>
+        selectBatchToggleCandidates(scope, batchModels, target).map((m) =>
+            m.id
+        );
+    assertEquals(ids("user", true), ["admin-only", "both-off"]);
+    assertEquals(ids("user", false), ["both-on"]);
+    assertEquals(ids("system", true), ["both-off"]);
+    assertEquals(ids("system", false), ["both-on", "admin-only"]);
 });
 
-Deno.test("resolveInitialReasoningConfig handles manual override and fallback", () => {
+Deno.test("reasoning config resolution, level toggling, and override payload construction", () => {
     const overridden = makeModel("gpt-4o", {
         metadataJson: JSON.stringify({
             capabilities: {
@@ -213,35 +202,30 @@ Deno.test("resolveInitialReasoningConfig handles manual override and fallback", 
         levels: ["low", "high"],
         defaultLevel: "high",
     });
+    assertEquals(
+        resolveInitialReasoningConfig(makeModel("plain-custom-model")),
+        {
+            enabled: false,
+            levels: ["low", "medium", "high"],
+            defaultLevel: "low",
+        },
+    );
 
-    const plain = makeModel("plain-custom-model", { metadataJson: null });
-    assertEquals(resolveInitialReasoningConfig(plain), {
-        enabled: false,
-        levels: ["low", "medium", "high"],
-        defaultLevel: "low",
+    const expectToggle = (
+        levels: Parameters<typeof toggleReasoningLevel>[0],
+        def: Parameters<typeof toggleReasoningLevel>[1],
+        toggle: Parameters<typeof toggleReasoningLevel>[2],
+        expLevels: Parameters<typeof toggleReasoningLevel>[0],
+        expDef: Parameters<typeof toggleReasoningLevel>[1],
+    ) => assertEquals(toggleReasoningLevel(levels, def, toggle), {
+        levels: expLevels,
+        defaultLevel: expDef,
     });
-});
+    expectToggle(["low", "medium"], "low", "low", ["medium"], "medium");
+    expectToggle(["medium"], "medium", "medium", [], null);
+    expectToggle([], null, "high", ["high"], "high");
+    expectToggle(["low"], "low", "high", ["low", "high"], "low");
 
-Deno.test("toggleReasoningLevel maintains valid defaultLevel", () => {
-    assertEquals(toggleReasoningLevel(["low", "medium"], "low", "low"), {
-        levels: ["medium"],
-        defaultLevel: "medium",
-    });
-    assertEquals(toggleReasoningLevel(["medium"], "medium", "medium"), {
-        levels: [],
-        defaultLevel: null,
-    });
-    assertEquals(toggleReasoningLevel([], null, "high"), {
-        levels: ["high"],
-        defaultLevel: "high",
-    });
-    assertEquals(toggleReasoningLevel(["low"], "low", "high"), {
-        levels: ["low", "high"],
-        defaultLevel: "low",
-    });
-});
-
-Deno.test("buildReasoningOverride constructs enabled and disabled payloads", () => {
     assertEquals(buildReasoningOverride(true, ["low", "high"], "high"), {
         enabled: true,
         levels: ["low", "high"],
@@ -257,28 +241,4 @@ Deno.test("buildReasoningOverride constructs enabled and disabled payloads", () 
         levels: [],
         defaultLevel: undefined,
     });
-});
-
-Deno.test("selectBatchToggleCandidates distinguishes user vs system scope", () => {
-    const models = [
-        makeModel("both-on", { enabled: true, visibleToUsers: true }),
-        makeModel("admin-only", { enabled: true, visibleToUsers: false }),
-        makeModel("both-off", { enabled: false, visibleToUsers: false }),
-    ];
-    assertEquals(
-        selectBatchToggleCandidates("user", models, true).map((m) => m.id),
-        ["admin-only", "both-off"],
-    );
-    assertEquals(
-        selectBatchToggleCandidates("user", models, false).map((m) => m.id),
-        ["both-on"],
-    );
-    assertEquals(
-        selectBatchToggleCandidates("system", models, true).map((m) => m.id),
-        ["both-off"],
-    );
-    assertEquals(
-        selectBatchToggleCandidates("system", models, false).map((m) => m.id),
-        ["both-on", "admin-only"],
-    );
 });

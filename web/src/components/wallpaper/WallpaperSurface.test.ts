@@ -1,136 +1,110 @@
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
-import { createElement } from "react";
+import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatWallpaperCss, WallpaperSurface } from "./WallpaperSurface.tsx";
 
+const UPLOADED = "/api/wallpaper/12345678-1234-1234-1234-123456789abc";
+
+function assertSurface(
+    props: ComponentProps<typeof WallpaperSurface>,
+    matches: readonly RegExp[],
+    notMatches: readonly RegExp[] = [],
+): void {
+    const html = renderToStaticMarkup(createElement(WallpaperSurface, props));
+    for (const re of matches) assertMatch(html, re);
+    for (const re of notMatches) assertNotMatch(html, re);
+}
+
 Deno.test("WallpaperSurface: formatWallpaperCss escapes URLs and rejects unsupported sources", () => {
-    // Empty / null / whitespace
-    assertEquals(formatWallpaperCss(""), "none");
-    assertEquals(formatWallpaperCss(null), "none");
-    assertEquals(formatWallpaperCss("   "), "none");
+    const valid: readonly string[] = [
+        UPLOADED,
+        "https://images.unsplash.com/photo-test",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+    ];
+    for (const url of valid) {
+        assertEquals(formatWallpaperCss(url), `url("${url}")`);
+    }
 
-    // Uploaded / HTTPS / Data URLs with proper url() wrapping and quotes
-    assertEquals(
-        formatWallpaperCss(
-            "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
-        ),
-        'url("/api/wallpaper/12345678-1234-1234-1234-123456789abc")',
-    );
-    assertEquals(
-        formatWallpaperCss("https://images.unsplash.com/photo-test"),
-        'url("https://images.unsplash.com/photo-test")',
-    );
-    assertEquals(
-        formatWallpaperCss("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="),
-        'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==")',
-    );
-
-    // Built-in botanical scenes render via canvas, not CSS url()
-    assertEquals(formatWallpaperCss("scene:botanical:auto"), "none");
-    assertEquals(formatWallpaperCss("scene:botanical:ginkgo"), "none");
-
-    // Rejection of unsupported or unsafe sources
-    assertEquals(
-        formatWallpaperCss("http://insecure.example.com/bg.jpg"),
-        "none",
-    );
-    assertEquals(
-        formatWallpaperCss("https://user:pass@example.com/bg.jpg"),
-        "none",
-    );
-    assertEquals(formatWallpaperCss("blob:https://example.com/uuid"), "none");
-    assertEquals(
-        formatWallpaperCss("data:text/html;base64,PHNjcmlwdD4="),
-        "none",
-    );
-    assertEquals(
-        formatWallpaperCss("linear-gradient(red, url('evil.js'))"),
-        "none",
-    );
+    const noneInputs: ReadonlyArray<string | null> = [
+        "",
+        null,
+        "   ",
+        "scene:botanical:auto",
+        "scene:botanical:ginkgo",
+        "http://insecure.example.com/bg.jpg",
+        "https://user:pass@example.com/bg.jpg",
+        "blob:https://example.com/uuid",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "linear-gradient(red, url('evil.js'))",
+    ];
+    for (const input of noneInputs) {
+        assertEquals(formatWallpaperCss(input), "none");
+    }
 });
 
 Deno.test("WallpaperSurface: substrate classifies image and rejected sources", () => {
-    const image = renderToStaticMarkup(createElement(WallpaperSurface, {
-        source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
-    }));
-    const rejected = renderToStaticMarkup(createElement(WallpaperSurface, {
-        source: "http://unsafe.example/image.jpg",
-    }));
-    const gradient = renderToStaticMarkup(createElement(WallpaperSurface, {
-        source: "linear-gradient(135deg, #555, #aaa)",
-        embedded: true,
-    }));
-    const scene = renderToStaticMarkup(createElement(WallpaperSurface, {
-        botanicalScene: "ginkgo",
-    }));
-    const combined = renderToStaticMarkup(createElement(WallpaperSurface, {
-        source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
+    assertSurface(
+        { source: UPLOADED },
+        [/data-substrate="image"/],
+        [/wallpaper-surface__mask/, /--wallpaper-mask/],
+    );
+    assertSurface(
+        { source: "http://unsafe.example/image.jpg" },
+        [/data-substrate="canvas"/],
+        [/wallpaper-surface__image/],
+    );
+    assertSurface(
+        { source: "linear-gradient(135deg, #555, #aaa)", embedded: true },
+        [/data-substrate="canvas"/],
+        [/wallpaper-surface__image/],
+    );
+    assertSurface(
+        { botanicalScene: "ginkgo" },
+        [
+            /data-substrate="canvas"/,
+            /data-wallpaper-scene="ginkgo"/,
+            /data-scene-side="right"/,
+        ],
+        [/wallpaper-surface__image/],
+    );
+    assertSurface({ source: UPLOADED, botanicalScene: "plum" }, [
+        /data-substrate="image"/,
+        /data-wallpaper-scene="plum"/,
+        /wallpaper-surface__image/,
+    ]);
+    assertSurface({ botanicalScene: "ginkgo", disableScene: true }, [], [
+        /data-wallpaper-scene/,
+    ]);
+    assertSurface({
+        source: UPLOADED,
         botanicalScene: "plum",
-    }));
-    const disabledScene = renderToStaticMarkup(createElement(WallpaperSurface, {
-        botanicalScene: "ginkgo",
-        disableScene: true,
-    }));
-    assertMatch(image, /data-substrate="image"/);
-    assertMatch(rejected, /data-substrate="canvas"/);
-    assertMatch(gradient, /data-substrate="canvas"/);
-    assertMatch(scene, /data-substrate="canvas"/);
-    assertMatch(scene, /data-wallpaper-scene="ginkgo"/);
-    assertMatch(scene, /data-scene-side="right"/);
-    assertNotMatch(scene, /wallpaper-surface__image/);
-    assertMatch(combined, /data-substrate="image"/);
-    assertMatch(combined, /data-wallpaper-scene="plum"/);
-    assertMatch(combined, /wallpaper-surface__image/);
-
-    const leftFocalScene = renderToStaticMarkup(
-        createElement(WallpaperSurface, {
-            source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
+        presentation: { composition: { focalX: 0.22, focalY: 0.5 } },
+    }, [/data-scene-side="left"/]);
+    assertSurface({ source: UPLOADED, derived: true }, [
+        /wallpaper-surface__mask/,
+    ]);
+    assertSurface({ source: UPLOADED, mode: "ambient" }, [
+        /data-substrate="image"/,
+        /data-wallpaper-mode="ambient"/,
+        /wallpaper-surface__image/,
+    ]);
+    assertSurface(
+        {
+            source: UPLOADED,
+            mode: "canvas",
+            backdropPolarity: "light",
             botanicalScene: "plum",
-            presentation: {
-                composition: { focalX: 0.22, focalY: 0.5 },
-            },
-        }),
+        },
+        [
+            /data-wallpaper-mode="canvas"/,
+            /data-substrate="canvas"/,
+            /data-wallpaper-scene="plum"/,
+        ],
+        [/wallpaper-surface__image/, /data-native-dark/],
     );
-    assertMatch(leftFocalScene, /data-scene-side="left"/);
-    assertNotMatch(disabledScene, /data-wallpaper-scene/);
-    assertNotMatch(rejected, /wallpaper-surface__image/);
-    assertNotMatch(gradient, /wallpaper-surface__image/);
-    assertNotMatch(image, /wallpaper-surface__mask/);
-    assertNotMatch(image, /--wallpaper-mask/);
-
-    const derivedSurface = renderToStaticMarkup(
-        createElement(WallpaperSurface, {
-            source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
-            derived: true,
-        }),
-    );
-    assertMatch(derivedSurface, /wallpaper-surface__mask/);
-
-    const ambientSurface = renderToStaticMarkup(
-        createElement(WallpaperSurface, {
-            source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
-            mode: "ambient",
-        }),
-    );
-    assertMatch(ambientSurface, /data-substrate="image"/);
-    assertMatch(ambientSurface, /data-wallpaper-mode="ambient"/);
-    assertMatch(ambientSurface, /wallpaper-surface__image/);
-
-    const canvasSurface = renderToStaticMarkup(createElement(WallpaperSurface, {
-        source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
-        mode: "canvas",
-        backdropPolarity: "light",
-        botanicalScene: "plum",
-    }));
-    assertMatch(canvasSurface, /data-wallpaper-mode="canvas"/);
-    assertMatch(canvasSurface, /data-substrate="canvas"/);
-    assertMatch(canvasSurface, /data-wallpaper-scene="plum"/);
-    assertNotMatch(canvasSurface, /wallpaper-surface__image/);
-    assertNotMatch(canvasSurface, /data-native-dark/);
-
-    const imagePolaritySurface = renderToStaticMarkup(
-        createElement(WallpaperSurface, {
-            source: "/api/wallpaper/12345678-1234-1234-1234-123456789abc",
+    assertSurface(
+        {
+            source: UPLOADED,
             mode: "image",
             backdropPolarity: "light",
             scheme: "dark",
@@ -139,8 +113,8 @@ Deno.test("WallpaperSurface: substrate classifies image and rejected sources", (
                 left: { lightness: 0.78, spread: 0.10 },
                 right: { lightness: 0.24, spread: 0.25 },
             },
-        }),
+        },
+        [/data-substrate="image"/],
+        [/data-native-dark/],
     );
-    assertMatch(imagePolaritySurface, /data-substrate="image"/);
-    assertNotMatch(imagePolaritySurface, /data-native-dark/);
 });

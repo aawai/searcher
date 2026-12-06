@@ -10,18 +10,19 @@ import {
     SHORTCUTS,
 } from "./shortcut-catalog.ts";
 
-Deno.test("catalog identifiers cannot hide shortcuts or ambiguous command prefixes", () => {
+Deno.test("catalog invariants, platform formatting, and shortcut matching", () => {
     assertEquals(
-        new Set(KEYBOARD_SHORTCUTS.map((entry) => entry.id)).size,
+        new Set(KEYBOARD_SHORTCUTS.map((e) => e.id)).size,
         KEYBOARD_SHORTCUTS.length,
     );
     assertEquals(
-        new Set(SEARCH_QUICK_COMMANDS.map((entry) => entry.prefix)).size,
+        new Set(SEARCH_QUICK_COMMANDS.map((e) => e.prefix)).size,
         SEARCH_QUICK_COMMANDS.length,
     );
-});
+    for (const entry of SEARCH_QUICK_COMMANDS) {
+        assertEquals(/^\/\S+$/u.test(entry.prefix), true);
+    }
 
-Deno.test("platform presentation keeps stable modifier order and readable accessible keys", () => {
     assertEquals(formatShortcut(SHORTCUTS.focusSearch.binding, "mac"), "⌘ K");
     assertEquals(
         formatShortcut(SHORTCUTS.focusSearch.binding, "other"),
@@ -47,9 +48,7 @@ Deno.test("platform presentation keeps stable modifier order and readable access
         formatShortcutAccessible(SHORTCUTS.noteStrike.binding, "mac"),
         "Command Shift X",
     );
-});
 
-Deno.test("shortcut matching normalizes key case but excludes extra modifiers and handled/composing events", () => {
     const event = {
         key: "K",
         ctrlKey: true,
@@ -110,13 +109,12 @@ Deno.test("shortcut matching normalizes key case but excludes extra modifiers an
     );
 });
 
-Deno.test("command parsing preserves boundaries whitespace case and all canonical targets", () => {
+Deno.test("parseCommandPrefix extracts command, engine, AI mode, and rest without pollution", () => {
     for (const entry of SEARCH_QUICK_COMMANDS) {
         const parsed = parseCommandPrefix(
             `  ${entry.prefix.toUpperCase()}\t query  `,
         );
-        assertEquals(parsed?.rest, "query");
-        assertEquals(parsed?.hasSpace, true);
+        assertEquals([parsed?.rest, parsed?.hasSpace], ["query", true]);
         assertEquals(
             parsed?.targetEngine,
             entry.target.type === "engine" ? entry.target.engine : undefined,
@@ -124,21 +122,63 @@ Deno.test("command parsing preserves boundaries whitespace case and all canonica
         assertEquals(parsed?.isAi, entry.target.type === "mode");
         assertEquals(parseCommandPrefix(`${entry.prefix}extra query`), null);
     }
-    assertEquals(parseCommandPrefix("/unknown query"), null);
-    assertEquals(parseCommandPrefix("query /g"), null);
-    assertEquals(parseCommandPrefix("/ba")?.hasSpace, false);
-});
 
-Deno.test("slash command triggers are single slash-prefixed tokens", () => {
-    for (const entry of SEARCH_QUICK_COMMANDS) {
-        assertEquals(/^\/\S+$/u.test(entry.prefix), true);
+    for (
+        const raw of [
+            "/unknown query",
+            "query /g",
+            "rust 教程",
+            "https://example.com",
+        ]
+    ) {
+        assertEquals(parseCommandPrefix(raw), null);
     }
+
+    const expectPrefix = (
+        input: string,
+        command: string,
+        rest: string,
+        targetEngine: "google" | "baidu" | "bing" | "duckduckgo" | undefined,
+        hasSpace: boolean,
+        prefix: string,
+        isAi = false,
+    ) => assertEquals(parseCommandPrefix(input), {
+        command,
+        rest,
+        isAi,
+        targetEngine,
+        hasSpace,
+        prefix,
+    });
+
+    expectPrefix("/g", "g", "", "google", false, "/g");
+    expectPrefix("/ba", "ba", "", "baidu", false, "/ba");
+    expectPrefix("/b ", "b", "", "bing", true, "/b ");
+    expectPrefix(
+        "/g rust language",
+        "g",
+        "rust language",
+        "google",
+        true,
+        "/g ",
+    );
+    expectPrefix("/d deno 2.0", "d", "deno 2.0", "duckduckgo", true, "/d ");
+    expectPrefix(
+        "/ai 今天天气怎么样",
+        "ai",
+        "今天天气怎么样",
+        undefined,
+        true,
+        "/ai ",
+        true,
+    );
 });
 
-Deno.test("matchSearchCommands lists by prefix or action, hides AI and personal commands by capability", () => {
+Deno.test("matchSearchCommands filters by prefix/action and capability scope", () => {
     const all = { aiAvailable: true, signedIn: true };
+    const guestCtx = { aiAvailable: false, signedIn: false };
     const ids = (raw: string, context = all) =>
-        matchSearchCommands(raw, context).map((entry) => entry.id);
+        matchSearchCommands(raw, context).map((e) => e.id);
 
     assertEquals(ids("hello"), []);
     assertEquals(ids("/g rust"), []);
@@ -147,10 +187,12 @@ Deno.test("matchSearchCommands lists by prefix or action, hides AI and personal 
     assertEquals(ids("/b"), ["bing", "baidu"]);
     assertEquals(ids("  /DARK"), ["theme-dark"]);
     assertEquals(ids("/壁纸"), ["wallpaper"]);
-
     assertEquals(ids("/ai", all), ["ai"]);
     assertEquals(ids("/ai", { aiAvailable: false, signedIn: true }), []);
-    const guest = ids("/", { aiAvailable: false, signedIn: false });
+    assertEquals(ids("/设置", guestCtx), ["settings"]);
+    assertEquals(ids("/快捷键", guestCtx), ["shortcuts"]);
+
+    const guest = ids("/", guestCtx);
     for (const hidden of ["ai", "trash", "notes", "apps"]) {
         assertEquals(guest.includes(hidden), false);
     }
@@ -165,85 +207,4 @@ Deno.test("matchSearchCommands lists by prefix or action, hides AI and personal 
     ) {
         assertEquals(guest.includes(kept), true);
     }
-});
-
-Deno.test("guests reach settings and the shortcut reference by command name", () => {
-    const guest = { aiAvailable: false, signedIn: false };
-    const ids = (raw: string) =>
-        matchSearchCommands(raw, guest).map((entry) => entry.id);
-    assertEquals(ids("/设置"), ["settings"]);
-    assertEquals(ids("/快捷键"), ["shortcuts"]);
-});
-
-Deno.test("parseCommandPrefix accurately extracts command, target engine, and rest query without pollution", () => {
-    // 1. Regular query without command
-    assertEquals(parseCommandPrefix("rust 教程"), null);
-    assertEquals(parseCommandPrefix("https://example.com"), null);
-
-    // 2. Command prefix without trailing space (user still typing the command itself)
-    const cmdOnlyG = parseCommandPrefix("/g");
-    assertEquals(cmdOnlyG, {
-        command: "g",
-        rest: "",
-        isAi: false,
-        targetEngine: "google",
-        hasSpace: false,
-        prefix: "/g",
-    });
-
-    const cmdOnlyBa = parseCommandPrefix("/ba");
-    assertEquals(cmdOnlyBa, {
-        command: "ba",
-        rest: "",
-        isAi: false,
-        targetEngine: "baidu",
-        hasSpace: false,
-        prefix: "/ba",
-    });
-
-    // 3. Command prefix followed by space but no keywords yet
-    const cmdSpaceEmpty = parseCommandPrefix("/b ");
-    assertEquals(cmdSpaceEmpty, {
-        command: "b",
-        rest: "",
-        isAi: false,
-        targetEngine: "bing",
-        hasSpace: true,
-        prefix: "/b ",
-    });
-
-    // 4. Command prefix with actual keyword: rest must be stripped of command prefix
-    const cmdWithQuery = parseCommandPrefix("/g rust language");
-    assertEquals(cmdWithQuery, {
-        command: "g",
-        rest: "rust language",
-        isAi: false,
-        targetEngine: "google",
-        hasSpace: true,
-        prefix: "/g ",
-    });
-    // The query used for suggestion / engine search must be the rest, never polluted by /g
-    assertEquals(cmdWithQuery?.rest.includes("/g"), false);
-
-    // 5. DuckDuckGo command
-    const ddg = parseCommandPrefix("/d deno 2.0");
-    assertEquals(ddg, {
-        command: "d",
-        rest: "deno 2.0",
-        isAi: false,
-        targetEngine: "duckduckgo",
-        hasSpace: true,
-        prefix: "/d ",
-    });
-
-    // 6. AI command
-    const aiCmd = parseCommandPrefix("/ai 今天天气怎么样");
-    assertEquals(aiCmd, {
-        command: "ai",
-        rest: "今天天气怎么样",
-        isAi: true,
-        targetEngine: undefined,
-        hasSpace: true,
-        prefix: "/ai ",
-    });
 });

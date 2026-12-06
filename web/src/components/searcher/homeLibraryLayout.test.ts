@@ -6,10 +6,12 @@ import {
 } from "./homeLibraryLayout.ts";
 import { type LauncherTile, pinnedRootTiles } from "./launcherTiles.ts";
 
-const app = (id: string): LauncherTile => ({
+const app = (id: string, isHomeFixed?: boolean): LauncherTile => ({
     type: "app",
     id,
-    app: { id, name: id, url: `https://example.com/${id}` },
+    app: isHomeFixed === undefined
+        ? { id, name: id, url: `https://example.com/${id}` }
+        : { id, name: id, url: `https://example.com/${id}`, isHomeFixed },
 });
 const folder = (id: string, large = true): LauncherTile => ({
     type: "folder",
@@ -17,15 +19,19 @@ const folder = (id: string, large = true): LauncherTile => ({
     group: { id, name: id, folderSize: large ? "large" : "small" },
     apps: [],
 });
-const apps = (n: number, prefix = "a") =>
-    Array.from({ length: n }, (_, i) => app(`${prefix}${i}`));
+const apps = (n: number, prefix = "a", isHomeFixed?: boolean) =>
+    Array.from({ length: n }, (_, i) => app(`${prefix}${i}`, isHomeFixed));
 const ids = (tiles: LauncherTile[]) => tiles.map((t) => t.id);
+const maxCol = (plan: ReturnType<typeof planHomeLibrary>) =>
+    Math.max(...plan.visible.map((item) => item.col));
+const rowCount = (plan: ReturnType<typeof planHomeLibrary>, row: number) =>
+    plan.visible.filter((item) => item.row === row).length;
 
 Deno.test("home balances nineteen tiles into five columns without another row", () => {
     const plan = planHomeLibrary({ tiles: apps(19), columns: 6, rows: 4 });
-    assertEquals(Math.max(...plan.visible.map((item) => item.col)), 4);
+    assertEquals(maxCol(plan), 4);
     assertEquals(Math.max(...plan.visible.map((item) => item.row)), 3);
-    assertEquals(plan.visible.filter((item) => item.row === 3).length, 4);
+    assertEquals(rowCount(plan, 3), 4);
     assertEquals(plan.overflow, []);
 });
 
@@ -36,10 +42,7 @@ Deno.test("home keeps eight tiles spread across the available width when resizin
             columns,
             rows: 4,
         });
-        assertEquals(
-            plan.visible.filter((item) => item.row === 0).length,
-            firstRow,
-        );
+        assertEquals(rowCount(plan, 0), firstRow);
         assertEquals(plan.overflow, []);
     }
 });
@@ -48,14 +51,14 @@ Deno.test("home keeps the capacity unless the trailing row is a lone tile", () =
     // 7 tiles in 5 columns = 5 + 2: the last row is not lonely, so the
     // responsive capacity is retained.
     const seven = planHomeLibrary({ tiles: apps(7), columns: 5, rows: 4 });
-    assertEquals(Math.max(...seven.visible.map((item) => item.col)), 4);
-    assertEquals(seven.visible.filter((item) => item.row === 1).length, 2);
+    assertEquals(maxCol(seven), 4);
+    assertEquals(rowCount(seven, 1), 2);
 
     const full = planHomeLibrary({ tiles: apps(12), columns: 6, rows: 4 });
-    assertEquals(Math.max(...full.visible.map((item) => item.col)), 5);
+    assertEquals(maxCol(full), 5);
     const capped = planHomeLibrary({ tiles: apps(19), columns: 6, rows: 3 });
     assertEquals(capped.more, { col: 5, row: 2, count: 2 });
-    assertEquals(Math.max(...capped.visible.map((item) => item.col)), 5);
+    assertEquals(maxCol(capped), 5);
 });
 
 Deno.test("large folders retain the six-column backfill rather than balancing", () => {
@@ -64,125 +67,63 @@ Deno.test("large folders retain the six-column backfill rather than balancing", 
         columns: 6,
         rows: 4,
     });
-    assertEquals(Math.max(...plan.visible.map((item) => item.col)), 5);
-    assertEquals(plan.visible.filter((item) => item.row === 3).length, 1);
+    assertEquals(maxCol(plan), 5);
+    assertEquals(rowCount(plan, 3), 1);
 });
 
 Deno.test("effective rows account for the bottom plate padding", () => {
-    // 1440x900: search centre 38% -> 342; search bottom 370; 20px gap -> plate
-    // top 390; 16px top padding -> grid top 406. 900 - 406 - 48 - 16 = 430;
-    // four 76px rows with three 12px gaps are 340px tall -> 4 rows.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 900,
-            gridTop: 406,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-        }),
-        4,
-    );
-    // 1366x768: search bottom 319.84; plate top 339.84; grid top 355.84.
-    // 768 - 355.84 - 48 - 16 = 348.16. Four 76px rows need 4 * 88 - 12 =
-    // 340px, so the fourth row fits; the trailing gap must not be counted.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 355.84,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-        }),
-        4,
-    );
-    // The same viewport with 84px rows needs 4 * 96 - 12 = 372px > 348.16.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 355.84,
-            rowPitch: 96,
-            rowGap: 12,
-            platePadding: 16,
-        }),
-        3,
-    );
-    // Exactly filling the space still fits; one pixel less drops the row.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 340 + 48 + 16,
-            gridTop: 0,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-        }),
-        4,
-    );
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 339 + 48 + 16,
-            gridTop: 0,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-        }),
-        3,
-    );
-    // The bottom padding can remove a row on its own.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 300,
-            rowPitch: 96,
-            platePadding: 32,
-        }),
-        4,
-    );
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 300,
-            rowPitch: 96,
-            platePadding: 40,
-        }),
-        3,
-    );
-    // With a 68px bottom dock (clearance = max(48, 68 + 12) = 80), 1440x900 still fits 4 rows
-    // (900 - 406 - 80 - 16 = 398 >= 340), while 1366x768 drops to 3 rows (768 - 355.84 - 80 - 16 = 316.16 < 340).
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 900,
-            gridTop: 406,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-            dockInsetBottom: 68,
-        }),
-        4,
-    );
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 355.84,
-            rowPitch: 88,
-            rowGap: 12,
-            platePadding: 16,
-            dockInsetBottom: 68,
-        }),
-        3,
-    );
-    // Mobile coarse pointer (rowGap = 4, dockInsetBottom = 64): enforces at least
-    // 16px clearance above the Dock (64 + 16 = 80px), dropping a row when < 80px remains.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 844,
-            gridTop: 480,
-            rowPitch: 72,
-            rowGap: 4,
-            platePadding: 8,
-            dockInsetBottom: 64,
-        }),
-        3,
-    );
+    const cases: ReadonlyArray<
+        readonly [
+            number,
+            number,
+            number,
+            number | undefined,
+            number | undefined,
+            number | undefined,
+            number,
+        ]
+    > = [
+        // 1440x900: 900 - 406 - 48 - 16 = 430; 4*88 - 12 = 340 -> 4 rows
+        [900, 406, 88, 12, 16, undefined, 4],
+        // 1366x768: 768 - 355.84 - 48 - 16 = 348.16 >= 340 -> 4 rows (trailing gap excluded)
+        [768, 355.84, 88, 12, 16, undefined, 4],
+        // Same viewport with 84px rows needs 4*96 - 12 = 372 > 348.16 -> 3 rows
+        [768, 355.84, 96, 12, 16, undefined, 3],
+        // Exact boundary fits; 1px less drops a row
+        [340 + 48 + 16, 0, 88, 12, 16, undefined, 4],
+        [339 + 48 + 16, 0, 88, 12, 16, undefined, 3],
+        // Bottom padding alone can remove a row
+        [768, 300, 96, undefined, 32, undefined, 4],
+        [768, 300, 96, undefined, 40, undefined, 3],
+        // 68px bottom dock (clearance = max(48, 68 + 12) = 80): 1440x900 keeps 4, 1366x768 drops to 3
+        [900, 406, 88, 12, 16, 68, 4],
+        [768, 355.84, 88, 12, 16, 68, 3],
+        // Mobile coarse pointer (rowGap=4, dockInsetBottom=64): >=16px clearance above Dock (80px)
+        [844, 480, 72, 4, 8, 64, 3],
+    ];
+    for (
+        const [
+            layoutViewportHeight,
+            gridTop,
+            rowPitch,
+            rowGap,
+            platePadding,
+            dockInsetBottom,
+            expected,
+        ] of cases
+    ) {
+        assertEquals(
+            effectiveRows({
+                layoutViewportHeight,
+                gridTop,
+                rowPitch,
+                ...(rowGap !== undefined ? { rowGap } : {}),
+                ...(platePadding !== undefined ? { platePadding } : {}),
+                ...(dockInsetBottom !== undefined ? { dockInsetBottom } : {}),
+            }),
+            expected,
+        );
+    }
 });
 
 Deno.test("large folder counts as 4 cells and 4 full rows fit exactly", () => {
@@ -207,7 +148,6 @@ Deno.test("exceeding capacity by one tile reserves the last cell for more", () =
     assertEquals(plan.visible.length, 12);
     assertEquals(ids(plan.overflow), ["a11", "a12"]);
     assertEquals(plan.more, { col: 3, row: 3, count: 2 });
-    assertEquals(plan.visible.length, 12);
     for (const v of plan.visible) {
         assertEquals(v.row + v.rowSpan <= 4, true);
         assertEquals(v.col === 3 && v.row === 3, false);
@@ -227,7 +167,6 @@ Deno.test("effective rows 3: a large folder crossing the limit goes to more", ()
         columns: 4,
         rows: 3,
     });
-    // Row 0 a0..a3, row 1 a4 a5 then folder doesn't fit at row1 (cols 2-3 ok!)
     // folder placed at (2,1) rows 1-2; z backfills; last cell (3,2) reserved.
     const folderPlacement = plan.visible.find((v) => v.tile.id === "folder:L");
     assertEquals(folderPlacement?.row, 1);
@@ -275,54 +214,22 @@ Deno.test("columns are at least 2", () => {
 });
 
 Deno.test("effectiveRows from viewport numbers", () => {
-    // 1440x900-like: (900 - 300 - 48) / 120 = 4.6 -> 4
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 900,
-            gridTop: 300,
-            rowPitch: 120,
-        }),
-        4,
-    );
-    // 1366x768-like: (768 - 300 - 48) / 120 = 3.5 -> 3
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 768,
-            gridTop: 300,
-            rowPitch: 120,
-        }),
-        3,
-    );
-    // Tall viewport is capped at 4.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 2000,
-            gridTop: 100,
-            rowPitch: 100,
-        }),
-        4,
-    );
-    // Minimum 1.
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 300,
-            gridTop: 280,
-            rowPitch: 120,
-        }),
-        1,
-    );
-    assertEquals(
-        effectiveRows({ layoutViewportHeight: 900, gridTop: 0, rowPitch: 0 }),
-        1,
-    );
-    assertEquals(
-        effectiveRows({
-            layoutViewportHeight: 900,
-            gridTop: 0,
-            rowPitch: Number.NaN,
-        }),
-        1,
-    );
+    const cases: ReadonlyArray<
+        readonly [number, number, number, number]
+    > = [
+        [900, 300, 120, 4], // 1440x900-like: (900 - 300 - 48) / 120 = 4.6 -> 4
+        [768, 300, 120, 3], // 1366x768-like: (768 - 300 - 48) / 120 = 3.5 -> 3
+        [2000, 100, 100, 4], // Tall viewport capped at 4
+        [300, 280, 120, 1], // Minimum 1
+        [900, 0, 0, 1],
+        [900, 0, Number.NaN, 1],
+    ];
+    for (const [layoutViewportHeight, gridTop, rowPitch, expected] of cases) {
+        assertEquals(
+            effectiveRows({ layoutViewportHeight, gridTop, rowPitch }),
+            expected,
+        );
+    }
 });
 
 Deno.test("visual order differs from canonical when a small tile backfills", () => {
@@ -334,24 +241,17 @@ Deno.test("visual order differs from canonical when a small tile backfills", () 
     // C backfills at (2,0) beside A, B; the folder wraps to row 1.
     assertEquals(visual, ["A", "B", "C", "folder:L"]);
 
-    assertEquals(
-        moveInVisualOrder(canonical, visual, "C", -1),
-        ["A", "C", "B", "folder:L"],
-    );
-    assertEquals(
-        moveInVisualOrder(canonical, visual, "B", 1),
-        ["A", "folder:L", "C", "B"],
-    );
-    assertEquals(
-        moveInVisualOrder(canonical, visual, "folder:L", -1),
-        canonical,
-    );
-    // No-ops at the ends.
-    assertEquals(moveInVisualOrder(canonical, visual, "A", -1), canonical);
-    assertEquals(
-        moveInVisualOrder(canonical, visual, "folder:L", 1),
-        canonical,
-    );
+    const moves: ReadonlyArray<readonly [string, -1 | 1, string[]]> = [
+        ["C", -1, ["A", "C", "B", "folder:L"]],
+        ["B", 1, ["A", "folder:L", "C", "B"]],
+        ["folder:L", -1, canonical],
+        // No-ops at the ends.
+        ["A", -1, canonical],
+        ["folder:L", 1, canonical],
+    ];
+    for (const [id, dir, expected] of moves) {
+        assertEquals(moveInVisualOrder(canonical, visual, id, dir), expected);
+    }
 });
 
 Deno.test("moveInVisualOrder ignores overflow tiles not in visual order", () => {
@@ -366,26 +266,11 @@ Deno.test("moveInVisualOrder ignores overflow tiles not in visual order", () => 
 });
 
 Deno.test("home plans pinned root tiles only and counts hidden pins in 更多", () => {
-    const root = (id: string, isHomeFixed: boolean): LauncherTile => ({
-        type: "app",
-        id,
-        app: {
-            id,
-            name: id,
-            url: `https://example.com/${id}`,
-            isHomeFixed,
-        },
-    });
-    const pinned = Array.from(
-        { length: 25 },
-        (_, i) => root(`pinned${i}`, true),
-    );
-    const library = Array.from(
-        { length: 4 },
-        (_, i) => root(`library${i}`, false),
-    );
     const plan = planHomeLibrary({
-        tiles: pinnedRootTiles([...library, ...pinned]),
+        tiles: pinnedRootTiles([
+            ...apps(4, "library", false),
+            ...apps(25, "pinned", true),
+        ]),
         columns: 6,
         rows: 4,
     });

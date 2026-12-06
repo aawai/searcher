@@ -1,8 +1,14 @@
 import { assertEquals, assertExists, assertStringIncludes } from "@std/assert";
-import { act } from "react";
-import type { DocumentDto, DocumentSummaryDto } from "@shared/documents.ts";
-import { setupUiSdkDom } from "../../components/ui/test-dom.ts";
+import type { DocumentSummaryDto } from "@shared/documents.ts";
 import { ApiError } from "../../lib/api.ts";
+import {
+    flushMicrotasks,
+    jsonResponse,
+    makeDocumentDto,
+    okEnvelopeResponse,
+    withMockFetch,
+} from "../../testing/helpers.ts";
+import { type MountedDomContext, withMounted } from "../../testing/react.ts";
 import {
     appendToNoteMarkdown,
     buildNoteMarkdown,
@@ -10,10 +16,7 @@ import {
     formatSaveToNoteError,
 } from "./save-to-note.ts";
 import type { SourceCitation } from "./types.ts";
-
-function setupDom() {
-    return setupUiSdkDom();
-}
+import { setInputValue } from "./test-helpers.ts";
 
 interface RecordedRequest {
     url: string;
@@ -21,20 +24,48 @@ interface RecordedRequest {
     body: unknown;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-    return new Response(JSON.stringify(body), {
-        status,
-        headers: { "Content-Type": "application/json" },
+function createFetchRecorder(
+    route: (req: RecordedRequest) => Response | undefined,
+) {
+    const requests: RecordedRequest[] = [];
+    const handler = ((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string"
+            ? input
+            : input instanceof URL
+            ? input.toString()
+            : input.url;
+        const req: RecordedRequest = {
+            url,
+            method: init?.method ?? "GET",
+            body: typeof init?.body === "string"
+                ? JSON.parse(init.body)
+                : undefined,
+        };
+        requests.push(req);
+        return Promise.resolve(
+            route(req) ??
+                jsonResponse({ status: false, message: "unexpected" }, 500),
+        );
+    }) as typeof fetch;
+    return { requests, handler };
+}
+
+async function clickButton(
+    ctx: MountedDomContext,
+    text: string,
+    selector = "button",
+) {
+    const btn = Array.from(
+        ctx.document.querySelectorAll<HTMLButtonElement>(selector),
+    ).find((el) => el.textContent?.includes(text));
+    assertExists(btn, `Expected "${selector}" containing "${text}"`);
+    await ctx.actFlush(async () => {
+        btn.click();
+        await flushMicrotasks(6);
     });
 }
 
-async function flushMicrotasks(rounds = 6): Promise<void> {
-    for (let i = 0; i < rounds; i++) {
-        await Promise.resolve();
-    }
-}
-
-Deno.test("save-to-note helpers: deriveSuggestedNoteTitle prefers explicit title, then first markdown line, then fallback", () => {
+Deno.test("save-to-note helpers: title suggestion, markdown sources, append separator, and 409 error", () => {
     assertEquals(
         deriveSuggestedNoteTitle("# Heading\nBody", "  什么是   SQLite WAL？ "),
         "什么是 SQLite WAL？",
@@ -45,13 +76,8 @@ Deno.test("save-to-note helpers: deriveSuggestedNoteTitle prefers explicit title
         ),
         "架构设计 概览",
     );
-    assertEquals(
-        deriveSuggestedNoteTitle("   \n---\n   "),
-        "AI 问答笔记",
-    );
-});
+    assertEquals(deriveSuggestedNoteTitle("   \n---\n   "), "AI 问答笔记");
 
-Deno.test("save-to-note helpers: buildNoteMarkdown appends deduplicated references with notes before web links", () => {
     const sources: SourceCitation[] = [
         { type: "web", title: "Deno Docs [v2]", url: "https://docs.deno.com" },
         { type: "document", documentId: "doc-1", title: "本地架构笔记" },
@@ -61,300 +87,161 @@ Deno.test("save-to-note helpers: buildNoteMarkdown appends deduplicated referenc
             url: "https://docs.deno.com",
         },
     ];
-    const markdown = buildNoteMarkdown("核心结论如下。\n\n", sources);
     assertEquals(
-        markdown,
-        [
-            "核心结论如下。",
-            "",
-            "## 参考来源",
-            "",
-            "- 笔记：本地架构笔记",
-            "- [Deno Docs \\[v2\\]](https://docs.deno.com)",
-        ].join("\n"),
+        buildNoteMarkdown("核心结论如下。\n\n", sources),
+        "核心结论如下。\n\n## 参考来源\n\n- 笔记：本地架构笔记\n- [Deno Docs \\[v2\\]](https://docs.deno.com)",
     );
     assertEquals(buildNoteMarkdown("纯正文  \n", []), "纯正文");
-});
 
-Deno.test("save-to-note helpers: appendToNoteMarkdown joins with horizontal rule and handles empty target", () => {
     assertEquals(
         appendToNoteMarkdown("已有正文\n\n", "新增内容"),
         "已有正文\n\n---\n\n新增内容",
     );
-    assertEquals(
-        appendToNoteMarkdown("   \n  ", "新增内容"),
-        "新增内容",
+    assertEquals(appendToNoteMarkdown("   \n  ", "新增内容"), "新增内容");
+    assertStringIncludes(
+        formatSaveToNoteError(new ApiError(409, "Version conflict"), "append"),
+        "版本冲突",
     );
-});
-
-Deno.test("save-to-note helpers: formatSaveToNoteError maps 409 conflict clearly", () => {
-    const conflictMsg = formatSaveToNoteError(
-        new ApiError(409, "Version conflict"),
-        "append",
-    );
-    assertStringIncludes(conflictMsg, "版本冲突");
 });
 
 Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape layer, and opens saved note", async () => {
-    const env = setupDom();
-    const originalFetch = globalThis.fetch;
-    const requests: RecordedRequest[] = [];
-
-    const createdDoc: DocumentDto = {
+    const createdDoc = makeDocumentDto({
         id: "doc-new-1",
         title: "自定义标题",
         displayTitle: "自定义标题",
         snippet: "答案正文",
-        notebookId: null,
-        isFavorite: false,
-        isHomeFixed: false,
-        homeSortOrder: 0,
-        createdAt: 1000,
-        updatedAt: 1000,
         body: "答案正文\n\n## 参考来源\n\n- [Example](https://example.com)",
-        version: 1,
-    };
-
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === "string"
-            ? input
-            : input instanceof URL
-            ? input.toString()
-            : input.url;
-        const method = init?.method ?? "GET";
-        const body = typeof init?.body === "string"
-            ? JSON.parse(init.body)
-            : undefined;
-        requests.push({ url, method, body });
-        if (url === "/api/documents" && method === "POST") {
-            return Promise.resolve(
-                jsonResponse({ status: true, data: createdDoc }),
-            );
-        }
-        return Promise.resolve(
-            jsonResponse({ status: false, message: "unexpected" }, 500),
-        );
-    }) as typeof fetch;
-
-    const { createRoot } = await import("react-dom/client");
-    const { SaveToNoteDialog } = await import("./SaveToNoteDialog.tsx");
-    const { EscapeLayerProvider, useEscapeLayerActive } = await import(
-        "../../components/ui/escape-layer-stack.tsx"
+    });
+    const { requests, handler } = createFetchRecorder((req) =>
+        req.url === "/api/documents" && req.method === "POST"
+            ? okEnvelopeResponse(createdDoc)
+            : undefined
     );
 
-    const container = env.document.createElement("div");
-    env.document.body.appendChild(container);
-    const root = createRoot(container);
+    await withMockFetch(handler, () =>
+        withMounted(async (ctx) => {
+            const { SaveToNoteDialog } = await import("./SaveToNoteDialog.tsx");
+            const { EscapeLayerProvider, useEscapeLayerActive } = await import(
+                "../../components/ui/escape-layer-stack.tsx"
+            );
 
-    let layerActive = false;
-    let openState = true;
-    const openedIds: string[] = [];
+            let layerActive = false;
+            let openState = true;
+            const openedIds: string[] = [];
+            const sampleMarkdown = "## 回答标题\n\n答案正文";
 
-    const sampleMarkdown = "## 回答标题\n\n答案正文";
+            function Harness() {
+                layerActive = useEscapeLayerActive("overlay");
+                return (
+                    <SaveToNoteDialog
+                        open={openState}
+                        onOpenChange={(next) => openState = next}
+                        content={sampleMarkdown}
+                        sources={[{
+                            type: "web",
+                            title: "Example",
+                            url: "https://example.com",
+                        }]}
+                        onOpenDocument={(id) => openedIds.push(id)}
+                    />
+                );
+            }
 
-    function Harness() {
-        layerActive = useEscapeLayerActive("overlay");
-        return (
-            <SaveToNoteDialog
-                open={openState}
-                onOpenChange={(next) => {
-                    openState = next;
-                }}
-                content={sampleMarkdown}
-                sources={[
-                    {
-                        type: "web",
-                        title: "Example",
-                        url: "https://example.com",
-                    },
-                ]}
-                onOpenDocument={(id) => openedIds.push(id)}
-            />
-        );
-    }
-
-    try {
-        await act(async () => {
-            root.render(
+            await ctx.render(
                 <EscapeLayerProvider>
                     <Harness />
                 </EscapeLayerProvider>,
             );
-            await flushMicrotasks();
-        });
+            assertEquals(layerActive, true);
 
-        assertEquals(layerActive, true);
-
-        const titleInput = env.document.querySelector<HTMLInputElement>(
-            'input[placeholder="输入笔记标题…"]',
-        );
-        assertExists(titleInput);
-        assertEquals(titleInput.value, "回答标题");
-
-        // Edit title via prototype value setter so React's value tracker detects the change
-        await act(async () => {
-            titleInput.focus();
-            const proto = Object.getPrototypeOf(titleInput) as object;
-            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-            if (setter) {
-                setter.call(titleInput, "自定义标题");
-            } else {
-                titleInput.value = "自定义标题";
-            }
-            titleInput.dispatchEvent(
-                new env.win.Event("input", {
-                    bubbles: true,
-                }) as unknown as Event,
+            const titleInput = ctx.mustQuery<HTMLInputElement>(
+                'input[placeholder="输入笔记标题…"]',
             );
-            titleInput.dispatchEvent(
-                new env.win.Event("change", {
-                    bubbles: true,
-                }) as unknown as Event,
+            assertEquals(titleInput.value, "回答标题");
+
+            await ctx.actFlush(async () => {
+                titleInput.focus();
+                setInputValue(titleInput, "自定义标题", ctx.env.win);
+                await flushMicrotasks(6);
+            });
+            assertEquals(titleInput.value, "自定义标题");
+
+            await clickButton(ctx, "存为新笔记");
+            assertEquals(requests, [{
+                url: "/api/documents",
+                method: "POST",
+                body: {
+                    title: "自定义标题",
+                    body:
+                        "## 回答标题\n\n答案正文\n\n## 参考来源\n\n- [Example](https://example.com)",
+                    isHomeFixed: false,
+                    isFavorite: false,
+                },
+            }]);
+            assertStringIncludes(
+                ctx.mustQuery('[role="status"]').textContent ?? "",
+                "已存为新笔记",
             );
-            await flushMicrotasks();
-        });
-        assertEquals(titleInput.value, "自定义标题");
 
-        const submitButton = Array.from(
-            env.document.querySelectorAll<HTMLButtonElement>("button"),
-        ).find((btn) => btn.textContent?.includes("存为新笔记"));
-        assertExists(submitButton);
-
-        await act(async () => {
-            submitButton.click();
-            await flushMicrotasks();
-        });
-
-        assertEquals(requests.length, 1);
-        assertEquals(requests[0].url, "/api/documents");
-        assertEquals(requests[0].method, "POST");
-        assertEquals(requests[0].body, {
-            title: "自定义标题",
-            body:
-                "## 回答标题\n\n答案正文\n\n## 参考来源\n\n- [Example](https://example.com)",
-            isHomeFixed: false,
-            isFavorite: false,
-        });
-
-        const statusNode = env.document.querySelector('[role="status"]');
-        assertExists(statusNode);
-        assertStringIncludes(statusNode.textContent ?? "", "已存为新笔记");
-
-        const openNoteBtn = Array.from(
-            env.document.querySelectorAll<HTMLButtonElement>("button"),
-        ).find((btn) => btn.textContent?.includes("打开笔记"));
-        assertExists(openNoteBtn);
-
-        await act(async () => {
-            openNoteBtn.click();
-            await flushMicrotasks();
-        });
-
-        assertEquals(openedIds, ["doc-new-1"]);
-        assertEquals(openState, false);
-    } finally {
-        await act(() => {
-            root.unmount();
-        });
-        globalThis.fetch = originalFetch;
-        env.restore();
-    }
+            await clickButton(ctx, "打开笔记");
+            assertEquals(openedIds, ["doc-new-1"]);
+            assertEquals(openState, false);
+        }));
 });
 
 Deno.test("SaveToNoteDialog: appends to an existing recent note with separator and handles 409 conflict", async () => {
-    const env = setupDom();
-    const originalFetch = globalThis.fetch;
-    const requests: RecordedRequest[] = [];
     let shouldConflict = true;
-
-    const recentNotes: DocumentSummaryDto[] = [
-        {
-            id: "doc-recent-1",
-            title: "周报草稿",
-            displayTitle: "周报草稿",
-            snippet: "本周进展",
-            notebookId: null,
-            isFavorite: false,
-            isHomeFixed: false,
-            homeSortOrder: 0,
-            createdAt: 1000,
-            updatedAt: 2000,
-        },
-    ];
-
-    const latestDoc: DocumentDto = {
-        ...recentNotes[0],
+    const latestDoc = makeDocumentDto({
+        id: "doc-recent-1",
+        title: "周报草稿",
+        displayTitle: "周报草稿",
+        snippet: "本周进展",
+        updatedAt: 2000,
         body: "已有内容",
         version: 4,
-    };
-
-    const updatedDoc: DocumentDto = {
+    });
+    const { body: _b, version: _v, ...recentSummary } = latestDoc;
+    const recentNotes: DocumentSummaryDto[] = [recentSummary];
+    const updatedDoc = {
         ...latestDoc,
         body: "已有内容\n\n---\n\n追加的 AI 回复",
         version: 5,
     };
 
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === "string"
-            ? input
-            : input instanceof URL
-            ? input.toString()
-            : input.url;
-        const method = init?.method ?? "GET";
-        const body = typeof init?.body === "string"
-            ? JSON.parse(init.body)
-            : undefined;
-        requests.push({ url, method, body });
-
+    const { requests, handler } = createFetchRecorder((req) => {
         if (
-            url === "/api/documents?scope=recent&limit=30" && method === "GET"
+            req.url === "/api/documents?scope=recent&limit=30" &&
+            req.method === "GET"
         ) {
-            return Promise.resolve(
-                jsonResponse({
-                    status: true,
-                    data: { items: recentNotes, nextCursor: null },
-                }),
-            );
+            return okEnvelopeResponse({ items: recentNotes, nextCursor: null });
         }
-        if (url === "/api/documents/doc-recent-1" && method === "GET") {
-            return Promise.resolve(
-                jsonResponse({ status: true, data: latestDoc }),
-            );
+        if (req.url === "/api/documents/doc-recent-1" && req.method === "GET") {
+            return okEnvelopeResponse(latestDoc);
         }
-        if (url === "/api/documents/doc-recent-1" && method === "PATCH") {
+        if (
+            req.url === "/api/documents/doc-recent-1" && req.method === "PATCH"
+        ) {
             if (shouldConflict) {
                 shouldConflict = false;
-                return Promise.resolve(
-                    jsonResponse(
-                        { status: false, message: "版本冲突" },
-                        409,
-                    ),
+                return jsonResponse(
+                    { status: false, message: "版本冲突" },
+                    409,
                 );
             }
-            return Promise.resolve(
-                jsonResponse({ status: true, data: updatedDoc }),
-            );
+            return okEnvelopeResponse(updatedDoc);
         }
-        return Promise.resolve(
-            jsonResponse({ status: false, message: "unexpected" }, 500),
-        );
-    }) as typeof fetch;
+        return undefined;
+    });
 
-    const { createRoot } = await import("react-dom/client");
-    const { SaveToNoteDialog } = await import("./SaveToNoteDialog.tsx");
-    const { EscapeLayerProvider } = await import(
-        "../../components/ui/escape-layer-stack.tsx"
-    );
+    await withMockFetch(handler, () =>
+        withMounted(async (ctx) => {
+            const { SaveToNoteDialog } = await import("./SaveToNoteDialog.tsx");
+            const { EscapeLayerProvider } = await import(
+                "../../components/ui/escape-layer-stack.tsx"
+            );
+            const openedIds: string[] = [];
 
-    const container = env.document.createElement("div");
-    env.document.body.appendChild(container);
-    const root = createRoot(container);
-
-    const openedIds: string[] = [];
-
-    try {
-        await act(async () => {
-            root.render(
+            await ctx.render(
                 <EscapeLayerProvider>
                     <SaveToNoteDialog
                         open
@@ -364,72 +251,37 @@ Deno.test("SaveToNoteDialog: appends to an existing recent note with separator a
                     />
                 </EscapeLayerProvider>,
             );
-            await flushMicrotasks();
-        });
 
-        // Switch to "追加到已有笔记" tab
-        const appendTab = Array.from(
-            env.document.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-        ).find((tab) => tab.textContent?.includes("追加到已有笔记"));
-        assertExists(appendTab);
+            await clickButton(ctx, "追加到已有笔记", '[role="tab"]');
+            assertEquals(
+                requests[0].url,
+                "/api/documents?scope=recent&limit=30",
+            );
+            assertStringIncludes(
+                ctx.document.body.textContent ?? "",
+                "周报草稿",
+            );
 
-        await act(async () => {
-            appendTab.click();
-            await flushMicrotasks();
-        });
+            await clickButton(ctx, "追加到笔记");
+            assertStringIncludes(
+                ctx.mustQuery('[role="alert"]').textContent ?? "",
+                "版本冲突",
+            );
 
-        // Recent notes should be fetched and rendered
-        assertEquals(requests[0].url, "/api/documents?scope=recent&limit=30");
-        assertStringIncludes(env.document.body.textContent ?? "", "周报草稿");
+            await clickButton(ctx, "追加到笔记");
+            const patches = requests.filter((r) => r.method === "PATCH");
+            assertEquals(patches.length, 2);
+            assertEquals(patches[1].body, {
+                version: 4,
+                body: "已有内容\n\n---\n\n追加的 AI 回复",
+                origin: "manual",
+            });
+            assertStringIncludes(
+                ctx.mustQuery('[role="status"]').textContent ?? "",
+                "已追加到笔记",
+            );
 
-        // First submit triggers 409 conflict
-        const appendSubmit = Array.from(
-            env.document.querySelectorAll<HTMLButtonElement>("button"),
-        ).find((btn) => btn.textContent?.includes("追加到笔记"));
-        assertExists(appendSubmit);
-
-        await act(async () => {
-            appendSubmit.click();
-            await flushMicrotasks();
-        });
-
-        const alertEl = env.document.querySelector('[role="alert"]');
-        assertExists(alertEl);
-        assertStringIncludes(alertEl.textContent ?? "", "版本冲突");
-
-        // Retry submit succeeds with latest version & separator
-        await act(async () => {
-            appendSubmit.click();
-            await flushMicrotasks();
-        });
-
-        const patchRequests = requests.filter((r) => r.method === "PATCH");
-        assertEquals(patchRequests.length, 2);
-        assertEquals(patchRequests[1].body, {
-            version: 4,
-            body: "已有内容\n\n---\n\n追加的 AI 回复",
-            origin: "manual",
-        });
-
-        const statusNode = env.document.querySelector('[role="status"]');
-        assertExists(statusNode);
-        assertStringIncludes(statusNode.textContent ?? "", "已追加到笔记");
-
-        const openNoteBtn = Array.from(
-            env.document.querySelectorAll<HTMLButtonElement>("button"),
-        ).find((btn) => btn.textContent?.includes("打开笔记"));
-        assertExists(openNoteBtn);
-
-        await act(async () => {
-            openNoteBtn.click();
-            await flushMicrotasks();
-        });
-        assertEquals(openedIds, ["doc-recent-1"]);
-    } finally {
-        await act(() => {
-            root.unmount();
-        });
-        globalThis.fetch = originalFetch;
-        env.restore();
-    }
+            await clickButton(ctx, "打开笔记");
+            assertEquals(openedIds, ["doc-recent-1"]);
+        }));
 });
