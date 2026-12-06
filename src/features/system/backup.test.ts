@@ -3,9 +3,15 @@ import * as fflate from "fflate";
 import { DatabaseSync } from "node:sqlite";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { eq } from "drizzle-orm";
-import { DatabaseStore, openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
+import { DatabaseStore } from "../../db/database.ts";
 import { preferences, users } from "../../db/schema.ts";
+import {
+    insertTestUser,
+    PNG_HEADER,
+    SVG_SAMPLE,
+    withTempDir,
+    withTestStore,
+} from "../../testing/helpers.ts";
 import { SystemService } from "./service.ts";
 import { SystemSettingsStore } from "./settings-store.ts";
 import { WallpaperService } from "../wallpaper/service.ts";
@@ -13,380 +19,198 @@ import { WebAppIconService } from "../webapp-icons/service.ts";
 import { DocumentsService } from "../documents/service.ts";
 import { DocumentAssetsService } from "../documents/assets.ts";
 
-const PNG_HEADER = new Uint8Array([
-    0x89,
-    0x50,
-    0x4e,
-    0x47,
-    0x0d,
-    0x0a,
-    0x1a,
-    0x0a,
-    0x00,
-    0x00,
-    0x00,
-    0x0d,
-]);
+const enc = (value: unknown): Uint8Array =>
+    new TextEncoder().encode(JSON.stringify(value));
+
+const patchZip = (
+    base: fflate.Unzipped,
+    updates: Record<string, Uint8Array | null>,
+): Uint8Array => {
+    const files: Record<string, Uint8Array> = { ...base };
+    for (const [k, v] of Object.entries(updates)) {
+        if (v === null) delete files[k];
+        else files[k] = v;
+    }
+    return fflate.zipSync(files);
+};
+
+interface BackupEnv {
+    dir: string;
+    wallpaperDir: string;
+    store: DatabaseStore;
+    wallpaperService: WallpaperService;
+    systemService: SystemService;
+    now: number;
+    addUser: (
+        username: string,
+        overrides?: Partial<typeof users.$inferInsert>,
+    ) => Promise<string>;
+    savePng: (userId: string) => Promise<string>;
+    backupFiles: () => Promise<fflate.Unzipped>;
+    assertValidation: (
+        zip: Uint8Array,
+        expectedValid: boolean,
+        pattern?: RegExp,
+    ) => Promise<void>;
+}
+
+async function withBackupEnv(
+    prefix: string,
+    fn: (env: BackupEnv) => Promise<void>,
+    opts: { fileDb?: boolean } = {},
+) {
+    await withTempDir(prefix, async (dir) => {
+        const dbPath = opts.fileDb ? `${dir}/searcher.sqlite` : ":memory:";
+        await withTestStore(async (store) => {
+            const now = Date.now();
+            const wallpaperDir = `${dir}/wallpapers`;
+            const wallpaperService = new WallpaperService(wallpaperDir);
+            const systemService = new SystemService({
+                store,
+                settingsStore: new SystemSettingsStore(`${dir}/settings.json`),
+                wallpaperService,
+                iconService: new WebAppIconService(`${dir}/icons`),
+                now: () => now,
+            });
+            await fn({
+                dir,
+                wallpaperDir,
+                store,
+                wallpaperService,
+                systemService,
+                now,
+                addUser: (username, overrides) =>
+                    insertTestUser(store, {
+                        username,
+                        createdAt: now,
+                        ...overrides,
+                    }),
+                savePng: async (userId) =>
+                    (await wallpaperService.saveWallpaper(userId, PNG_HEADER))
+                        .id,
+                backupFiles: async () =>
+                    fflate.unzipSync(await systemService.createFullBackupZip()),
+                assertValidation: async (zip, expectedValid, pattern) => {
+                    const res = await systemService.validateBackupZip(zip);
+                    assertEquals(res.valid, expectedValid);
+                    if (pattern) assertMatch(res.error ?? "", pattern);
+                },
+            });
+        }, dbPath);
+    });
+}
 
 Deno.test("backup prevalidation: focal handling supports old manifest and validates new 0..1", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_focal_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "focaluser",
-                displayName: "Focal User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        const { id: wallpaperId } = await wallpaperService.saveWallpaper(
+    await withBackupEnv("searcher_test_backup_focal_", async (env) => {
+        const userId = await env.addUser("focaluser");
+        const id = await env.savePng(userId);
+        const unzipped = await env.backupFiles();
+        const base = {
+            id,
             userId,
-            PNG_HEADER,
-        );
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        const zipBytes = await systemService.createFullBackupZip();
-        const unzipped = fflate.unzipSync(zipBytes);
-
-        // Case 1: Old manifest without focal coordinates (missing focalX, focalY)
-        const oldManifest = [
-            {
-                id: wallpaperId,
-                userId,
-                contentType: "image/png",
-                size: PNG_HEADER.length,
-                createdAt: now,
-            },
+            contentType: "image/png",
+            size: PNG_HEADER.length,
+            createdAt: env.now,
+        };
+        const cases: Array<[Record<string, unknown>, boolean, RegExp?]> = [
+            [base, true],
+            [{ ...base, focalX: 0.2, focalY: 0.8 }, true],
+            [{ ...base, focalX: 1.5, focalY: 0.8 }, false, /非法记录|字段缺失/],
+            [{ ...base, focalX: 0.5 }, true],
         ];
-        const oldZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(oldManifest),
-            ),
-        });
-        const oldValidation = await systemService.validateBackupZip(oldZip);
-        assertEquals(oldValidation.valid, true);
-
-        // Case 2: New manifest with valid focal coordinates (0.2, 0.8)
-        const newManifest = [
-            {
-                id: wallpaperId,
-                userId,
-                contentType: "image/png",
-                size: PNG_HEADER.length,
-                createdAt: now,
-                focalX: 0.2,
-                focalY: 0.8,
-            },
-        ];
-        const newZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(newManifest),
-            ),
-        });
-        const newValidation = await systemService.validateBackupZip(newZip);
-        assertEquals(newValidation.valid, true);
-
-        // Case 3: Invalid focal coordinates (focalX > 1)
-        const invalidFocalZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify([
-                    {
-                        ...newManifest[0],
-                        focalX: 1.5,
-                    },
-                ]),
-            ),
-        });
-        const invalidValidation = await systemService.validateBackupZip(
-            invalidFocalZip,
-        );
-        assertEquals(invalidValidation.valid, false);
-        assertMatch(invalidValidation.error ?? "", /非法记录|字段缺失/);
-
-        // Case 4: focalX present, focalY missing -> focalY defaults to 0.5 and the backup stays valid
-        const partialFocalZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify([
-                    {
-                        id: wallpaperId,
-                        userId,
-                        contentType: "image/png",
-                        size: PNG_HEADER.length,
-                        createdAt: now,
-                        focalX: 0.5,
-                    },
-                ]),
-            ),
-        });
-        const partialValidation = await systemService.validateBackupZip(
-            partialFocalZip,
-        );
-        assertEquals(partialValidation.valid, true);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+        for (const [entry, valid, pattern] of cases) {
+            await env.assertValidation(
+                patchZip(unzipped, {
+                    "assets/wallpapers/manifest.json": enc([entry]),
+                }),
+                valid,
+                pattern,
+            );
+        }
+    });
 });
 
 Deno.test("backup prevalidation: payload presence and rejects extra unmanifested payloads", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_payload_",
+    await withBackupEnv("searcher_test_backup_payload_", async (env) => {
+        const userId = await env.addUser("payloaduser");
+        const id = await env.savePng(userId);
+        const unzipped = await env.backupFiles();
+        const cases: Array<[Record<string, Uint8Array | null>, RegExp]> = [
+            [{ [`assets/wallpapers/${id}.bin`]: null }, /资源文件不存在/],
+            [
+                { "assets/wallpapers/extra-unmanifested.bin": PNG_HEADER },
+                /多余文件/,
+            ],
+            [
+                { "assets/wallpapers/manifest.json": null },
+                /缺少 manifest\.json 清单/,
+            ],
+        ];
+        for (const [patch, pattern] of cases) {
+            await env.assertValidation(
+                patchZip(unzipped, patch),
+                false,
+                pattern,
+            );
+        }
     });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "payloaduser",
-                displayName: "Payload User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        const { id: wallpaperId } = await wallpaperService.saveWallpaper(
-            userId,
-            PNG_HEADER,
-        );
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        const zipBytes = await systemService.createFullBackupZip();
-        const unzipped = fflate.unzipSync(zipBytes);
-
-        // Case 1: Payload missing for declared record
-        const missingPayloadFiles = { ...unzipped };
-        delete missingPayloadFiles[`assets/wallpapers/${wallpaperId}.bin`];
-        const missingPayloadZip = fflate.zipSync(missingPayloadFiles);
-        const missingRes = await systemService.validateBackupZip(
-            missingPayloadZip,
-        );
-        assertEquals(missingRes.valid, false);
-        assertMatch(missingRes.error ?? "", /资源文件不存在/);
-
-        // Case 2: Extra unmanifested payload in assets/wallpapers
-        const extraPayloadFiles = {
-            ...unzipped,
-            "assets/wallpapers/extra-unmanifested.bin": PNG_HEADER,
-        };
-        const extraPayloadZip = fflate.zipSync(extraPayloadFiles);
-        const extraRes = await systemService.validateBackupZip(extraPayloadZip);
-        assertEquals(extraRes.valid, false);
-        assertMatch(extraRes.error ?? "", /多余文件/);
-
-        // Case 3: Wallpaper payloads present but manifest.json missing
-        const noManifestFiles = { ...unzipped };
-        delete noManifestFiles["assets/wallpapers/manifest.json"];
-        const noManifestZip = fflate.zipSync(noManifestFiles);
-        const noManifestRes = await systemService.validateBackupZip(
-            noManifestZip,
-        );
-        assertEquals(noManifestRes.valid, false);
-        assertMatch(noManifestRes.error ?? "", /缺少 manifest\.json 清单/);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
 });
 
 Deno.test("backup prevalidation: enforces payload size and magic bytes content-type consistency", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_magic_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "magicuser",
-                displayName: "Magic User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        const { id: wallpaperId } = await wallpaperService.saveWallpaper(
+    await withBackupEnv("searcher_test_backup_magic_", async (env) => {
+        const userId = await env.addUser("magicuser");
+        const id = await env.savePng(userId);
+        const unzipped = await env.backupFiles();
+        const base = {
+            id,
             userId,
-            PNG_HEADER,
-        );
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        const zipBytes = await systemService.createFullBackupZip();
-        const unzipped = fflate.unzipSync(zipBytes);
-
-        // Case 1: Size mismatch (manifest size 99999 vs actual PNG_HEADER.length)
-        const sizeMismatchManifest = [
-            {
-                id: wallpaperId,
-                userId,
-                contentType: "image/png",
-                size: 99999,
-                createdAt: now,
-            },
+            contentType: "image/png",
+            size: PNG_HEADER.length,
+            createdAt: env.now,
+        };
+        const cases: Array<[Record<string, Uint8Array | null>, RegExp]> = [
+            [
+                {
+                    "assets/wallpapers/manifest.json": enc([
+                        { ...base, size: 99999 },
+                    ]),
+                },
+                /大小/,
+            ],
+            [
+                {
+                    [`assets/wallpapers/${id}.bin`]: SVG_SAMPLE,
+                    "assets/wallpapers/manifest.json": enc([
+                        { ...base, size: SVG_SAMPLE.length },
+                    ]),
+                },
+                /不是有效的图片/,
+            ],
+            [
+                {
+                    "assets/wallpapers/manifest.json": enc([
+                        { ...base, contentType: "image/jpeg" },
+                    ]),
+                },
+                /实际内容类型/,
+            ],
         ];
-        const sizeMismatchZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(sizeMismatchManifest),
-            ),
-        });
-        const sizeRes = await systemService.validateBackupZip(sizeMismatchZip);
-        assertEquals(sizeRes.valid, false);
-        assertMatch(sizeRes.error ?? "", /大小/);
-
-        // Case 2: SVG / non-raster payload
-        const svgPayload = new TextEncoder().encode(
-            "<svg xmlns='http://www.w3.org/2000/svg'><circle/></svg>",
-        );
-        const svgManifest = [
-            {
-                id: wallpaperId,
-                userId,
-                contentType: "image/png",
-                size: svgPayload.length,
-                createdAt: now,
-            },
-        ];
-        const svgZip = fflate.zipSync({
-            ...unzipped,
-            [`assets/wallpapers/${wallpaperId}.bin`]: svgPayload,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(svgManifest),
-            ),
-        });
-        const svgRes = await systemService.validateBackupZip(svgZip);
-        assertEquals(svgRes.valid, false);
-        assertMatch(svgRes.error ?? "", /不是有效的图片/);
-
-        // Case 3: Content-Type mismatch (manifest says image/jpeg, but payload has PNG magic bytes)
-        const mismatchManifest = [
-            {
-                id: wallpaperId,
-                userId,
-                contentType: "image/jpeg",
-                size: PNG_HEADER.length,
-                createdAt: now,
-            },
-        ];
-        const mismatchZip = fflate.zipSync({
-            ...unzipped,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(mismatchManifest),
-            ),
-        });
-        const mismatchRes = await systemService.validateBackupZip(mismatchZip);
-        assertEquals(mismatchRes.valid, false);
-        assertMatch(mismatchRes.error ?? "", /实际内容类型/);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+        for (const [patch, pattern] of cases) {
+            await env.assertValidation(
+                patchZip(unzipped, patch),
+                false,
+                pattern,
+            );
+        }
+    });
 });
 
 Deno.test("backup prevalidation: enforces per-user quota limit (max 5 wallpapers)", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_quota_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "quotauser",
-                displayName: "Quota User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        const zipBytes = await systemService.createFullBackupZip();
-        const unzipped = fflate.unzipSync(zipBytes);
-
-        // Create 6 wallpapers for the same user
+    await withBackupEnv("searcher_test_backup_quota_", async (env) => {
+        const userId = await env.addUser("quotauser");
+        const unzipped = await env.backupFiles();
         const records = [];
-        const extraFiles: Record<string, Uint8Array> = {};
+        const patch: Record<string, Uint8Array> = {};
         for (let i = 0; i < 6; i++) {
             const id = crypto.randomUUID();
             records.push({
@@ -394,442 +218,216 @@ Deno.test("backup prevalidation: enforces per-user quota limit (max 5 wallpapers
                 userId,
                 contentType: "image/png",
                 size: PNG_HEADER.length,
-                createdAt: now + i,
+                createdAt: env.now + i,
             });
-            extraFiles[`assets/wallpapers/${id}.bin`] = PNG_HEADER;
+            patch[`assets/wallpapers/${id}.bin`] = PNG_HEADER;
         }
-
-        const quotaZip = fflate.zipSync({
-            ...unzipped,
-            ...extraFiles,
-            "assets/wallpapers/manifest.json": new TextEncoder().encode(
-                JSON.stringify(records),
-            ),
-            "manifest.json": new TextEncoder().encode(
-                JSON.stringify({
-                    ...JSON.parse(
-                        new TextDecoder().decode(unzipped["manifest.json"]),
-                    ),
-                    assets: { wallpapersCount: 6, iconsCount: 0 },
-                }),
-            ),
+        patch["assets/wallpapers/manifest.json"] = enc(records);
+        patch["manifest.json"] = enc({
+            ...JSON.parse(new TextDecoder().decode(unzipped["manifest.json"])),
+            assets: { wallpapersCount: 6, iconsCount: 0 },
         });
-
-        const quotaRes = await systemService.validateBackupZip(quotaZip);
-        assertEquals(quotaRes.valid, false);
-        assertMatch(quotaRes.error ?? "", /配额限制/);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+        await env.assertValidation(
+            patchZip(unzipped, patch),
+            false,
+            /配额限制/,
+        );
+    });
 });
 
 Deno.test("backup prevalidation: enforces preference local refs exist AND are owned", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_pref_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userAlice = crypto.randomUUID();
-        const userBob = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userAlice,
-                username: "alice",
-                displayName: "Alice",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-            await db.insert(users).values({
-                id: userBob,
-                username: "bob",
-                displayName: "Bob",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        // Alice and Bob each have a wallpaper
-        const { id: aliceWallpaperId } = await wallpaperService.saveWallpaper(
-            userAlice,
-            PNG_HEADER,
-        );
-        const { id: bobWallpaperId } = await wallpaperService.saveWallpaper(
-            userBob,
-            PNG_HEADER,
-        );
-
-        // Alice legitimately uses her own wallpaper
-        await store.run(async (db) => {
+    await withBackupEnv("searcher_test_backup_pref_", async (env) => {
+        const userAlice = await env.addUser("alice");
+        const userBob = await env.addUser("bob");
+        const aliceWp = await env.savePng(userAlice);
+        const bobWp = await env.savePng(userBob);
+        await env.store.run(async (db) => {
             await db.insert(preferences).values({
                 userId: userAlice,
-                backgroundImage: `/api/wallpaper/${aliceWallpaperId}`,
+                backgroundImage: `/api/wallpaper/${aliceWp}`,
             });
         });
 
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
+        await env.assertValidation(
+            await env.systemService.createFullBackupZip(),
+            true,
+        );
 
-        const zipBytes = await systemService.createFullBackupZip();
-        const validCheck = await systemService.validateBackupZip(zipBytes);
-        assertEquals(validCheck.valid, true);
-
-        // Case 1: Preference references dangling non-existent wallpaper ID
         const danglingId = crypto.randomUUID();
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({ backgroundImage: `/api/wallpaper/${danglingId}` });
-        });
-        const danglingZip = await systemService.createFullBackupZip();
-        const danglingCheck = await systemService.validateBackupZip(
-            danglingZip,
-        );
-        assertEquals(danglingCheck.valid, false);
-        assertMatch(danglingCheck.error ?? "", /不存在/);
-
-        // Case 2: Alice references Bob's wallpaper (unowned cross-user reference)
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({ backgroundImage: `/api/wallpaper/${bobWallpaperId}` });
-        });
-        const unownedZip = await systemService.createFullBackupZip();
-        const unownedCheck = await systemService.validateBackupZip(unownedZip);
-        assertEquals(unownedCheck.valid, false);
-        assertMatch(unownedCheck.error ?? "", /不属于该用户/);
-
-        // Case 3: Alice references an external HTTPS image (not a local wallpaper)
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({ backgroundImage: "https://example.com/pic.jpg" });
-        });
-        const externalZip = await systemService.createFullBackupZip();
-        const externalCheck = await systemService.validateBackupZip(
-            externalZip,
-        );
-        assertEquals(externalCheck.valid, true);
-
-        // Case 4: Alice references dangling darkBackgroundImage
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({
-                    backgroundImage: `/api/wallpaper/${aliceWallpaperId}`,
+        const cases: Array<
+            [Partial<typeof preferences.$inferInsert>, boolean, RegExp?]
+        > = [
+            [
+                { backgroundImage: `/api/wallpaper/${danglingId}` },
+                false,
+                /不存在/,
+            ],
+            [
+                { backgroundImage: `/api/wallpaper/${bobWp}` },
+                false,
+                /不属于该用户/,
+            ],
+            [{ backgroundImage: "https://example.com/pic.jpg" }, true],
+            [
+                {
+                    backgroundImage: `/api/wallpaper/${aliceWp}`,
                     darkWallpaperMode: "custom",
                     darkBackgroundImage: `/api/wallpaper/${danglingId}`,
-                });
-        });
-        const danglingDarkZip = await systemService.createFullBackupZip();
-        const danglingDarkCheck = await systemService.validateBackupZip(
-            danglingDarkZip,
-        );
-        assertEquals(danglingDarkCheck.valid, false);
-        assertMatch(danglingDarkCheck.error ?? "", /不存在/);
-
-        // Case 5: Alice references Bob's wallpaper in darkBackgroundImage
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({
-                    darkBackgroundImage: `/api/wallpaper/${bobWallpaperId}`,
-                });
-        });
-        const unownedDarkZip = await systemService.createFullBackupZip();
-        const unownedDarkCheck = await systemService.validateBackupZip(
-            unownedDarkZip,
-        );
-        assertEquals(unownedDarkCheck.valid, false);
-        assertMatch(unownedDarkCheck.error ?? "", /不属于该用户/);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+                },
+                false,
+                /不存在/,
+            ],
+            [
+                { darkBackgroundImage: `/api/wallpaper/${bobWp}` },
+                false,
+                /不属于该用户/,
+            ],
+        ];
+        for (const [update, valid, pattern] of cases) {
+            await env.store.run(async (db) => {
+                await db.update(preferences).set(update);
+            });
+            await env.assertValidation(
+                await env.systemService.createFullBackupZip(),
+                valid,
+                pattern,
+            );
+        }
+    });
 });
 
 Deno.test("backup restore: validates before restore and fails closed on corrupted backup", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_restore_fail_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "restoreuser",
-                displayName: "Restore User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
+    await withBackupEnv("searcher_test_restore_fail_", async (env) => {
+        const userId = await env.addUser("restoreuser", {
+            displayName: "Restore User",
+        });
+        const wallpaperId = await env.savePng(userId);
+        const corruptedZip = patchZip(await env.backupFiles(), {
+            [`assets/wallpapers/${wallpaperId}.bin`]: null,
         });
 
-        const { id: wallpaperId } = await wallpaperService.saveWallpaper(
-            userId,
-            PNG_HEADER,
-        );
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        const zipBytes = await systemService.createFullBackupZip();
-        const unzipped = fflate.unzipSync(zipBytes);
-
-        // Corrupt by removing wallpaper payload
-        const corruptedFiles = { ...unzipped };
-        delete corruptedFiles[`assets/wallpapers/${wallpaperId}.bin`];
-        const corruptedZip = fflate.zipSync(corruptedFiles);
-
-        // Attempt restore - MUST throw before restore/snapshot
         await assertRejects(
-            async () => {
-                await systemService.restoreFromBackupZip(corruptedZip);
-            },
+            () => env.systemService.restoreFromBackupZip(corruptedZip),
             Error,
             "资源文件不存在",
         );
-        const remainingUsers = await store.run(async (db) =>
-            await db.select().from(users).where(eq(users.id, userId)).all()
+        const remainingUsers = await env.store.run((db) =>
+            db.select().from(users).where(eq(users.id, userId)).all()
         );
         assertEquals(remainingUsers.map((u) => u.displayName), [
             "Restore User",
         ]);
-        const stillStored = await wallpaperService.getWallpaper(
+        assertEquals(
+            (await env.wallpaperService.getWallpaper(wallpaperId, userId))
+                ?.record.id,
             wallpaperId,
-            userId,
         );
-        assertEquals(stillStored?.record.id, wallpaperId);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+    });
 });
 
 Deno.test("backup smoke: roundtrip full backup and restore preserves wallpaper files and database", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_test_smoke_" });
-    const dbFile = `${dir}/searcher.sqlite`;
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(dbFile);
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
-
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "smokeuser",
-                displayName: "Smoke User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
+    await withBackupEnv(
+        "searcher_test_smoke_",
+        async (env) => {
+            const userId = await env.addUser("smokeuser");
+            const wallpaperId = await env.savePng(userId);
+            await env.store.run(async (db) => {
+                await db.insert(preferences).values({
+                    userId,
+                    backgroundImage: `/api/wallpaper/${wallpaperId}`,
+                });
             });
-        });
 
-        // Save uploaded wallpaper
-        const { id: wallpaperId } = await wallpaperService.saveWallpaper(
-            userId,
-            PNG_HEADER,
-        );
-        await store.run(async (db) => {
-            await db.insert(preferences).values({
+            const documentsService = new DocumentsService(env.store);
+            const assetsService = new DocumentAssetsService(env.store);
+            const document = await documentsService.create(userId, {
+                title: "Backup document",
+                body: "Original body",
+            });
+            const asset = await assetsService.upload(userId, document.id, {
+                bytes: PNG_HEADER,
+                mimeType: "image/png",
+                originalName: "backup.png",
+            });
+            const saved = await documentsService.update(userId, document.id, {
+                version: document.version,
+                body: `![backup](asset://${asset.assetId})`,
+                origin: "manual",
+            });
+
+            const zipBytes = await env.systemService.createFullBackupZip();
+            const validation = await env.systemService.validateBackupZip(
+                zipBytes,
+            );
+            assertEquals(validation.valid, true);
+            assertEquals(validation.manifest?.assets.wallpapersCount, 1);
+
+            await env.wallpaperService.deleteWallpaper(wallpaperId, userId);
+            await env.store.run(async (db) => {
+                await db.update(preferences).set({ backgroundImage: null });
+            });
+            await documentsService.permanentDelete(
                 userId,
-                backgroundImage: `/api/wallpaper/${wallpaperId}`,
-            });
-        });
+                document.id,
+                saved.version,
+            );
+            assertEquals(
+                await env.wallpaperService.getWallpaper(wallpaperId, userId),
+                null,
+            );
 
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
+            const restoreResult = await env.systemService.restoreFromBackupZip(
+                zipBytes,
+            );
+            assertEquals(restoreResult.snapshotCreated, true);
+            assertEquals(restoreResult.manifest.appName, "Searcher");
+            assertEquals(restoreResult.warnings, []);
 
-        const documentsService = new DocumentsService(store);
-        const assetsService = new DocumentAssetsService(store);
-        const document = await documentsService.create(userId, {
-            title: "Backup document",
-            body: "Original body",
-        });
-        const asset = await assetsService.upload(userId, document.id, {
-            bytes: PNG_HEADER,
-            mimeType: "image/png",
-            originalName: "backup.png",
-        });
-        const saved = await documentsService.update(userId, document.id, {
-            version: document.version,
-            body: `![backup](asset://${asset.assetId})`,
-            origin: "manual",
-        });
-        // 1. Create full backup
-        const zipBytes = await systemService.createFullBackupZip();
+            const restoredWallpaper = await env.wallpaperService.getWallpaper(
+                wallpaperId,
+                userId,
+            );
+            assertEquals(restoredWallpaper !== null, true);
+            assertEquals(restoredWallpaper?.bytes, PNG_HEADER);
 
-        // 2. Validate backup
-        const validation = await systemService.validateBackupZip(zipBytes);
-        assertEquals(validation.valid, true);
-        assertEquals(validation.manifest?.assets.wallpapersCount, 1);
-
-        // 3. Mutate current state: delete wallpaper and modify preference
-        await wallpaperService.deleteWallpaper(wallpaperId, userId);
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({ backgroundImage: null });
-        });
-        await documentsService.permanentDelete(
-            userId,
-            document.id,
-            saved.version,
-        );
-
-        // Verify wallpaper was deleted
-        const deletedCheck = await wallpaperService.getWallpaper(
-            wallpaperId,
-            userId,
-        );
-        assertEquals(deletedCheck, null);
-
-        // 4. Restore from backup
-        const restoreResult = await systemService.restoreFromBackupZip(
-            zipBytes,
-        );
-        assertEquals(restoreResult.snapshotCreated, true);
-        assertEquals(restoreResult.manifest.appName, "Searcher");
-        assertEquals(restoreResult.warnings, []);
-
-        // 5. Verify restored state: wallpaper file is back and readable
-        const restoredWallpaper = await wallpaperService.getWallpaper(
-            wallpaperId,
-            userId,
-        );
-        assertEquals(restoredWallpaper !== null, true);
-        assertEquals(restoredWallpaper?.bytes, PNG_HEADER);
-
-        // 6. Verify restored preference in database
-        const restoredPrefs = await store.run(async (db) =>
-            await db.select({ bg: preferences.backgroundImage })
-                .from(preferences)
-                .all()
-        );
-        assertEquals(restoredPrefs[0]?.bg, `/api/wallpaper/${wallpaperId}`);
-        assertEquals(
-            (await documentsService.get(userId, document.id)).body,
-            saved.body,
-        );
-        assertEquals(
-            (await assetsService.read(userId, document.id, asset.assetId))
-                .bytes,
-            PNG_HEADER,
-        );
-        assertEquals(
-            (await documentsService.versions(userId, document.id)).map(
-                (version) => version.reason,
-            ),
-            ["manual", "snapshot"],
-        );
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+            const restoredPrefs = await env.store.run((db) =>
+                db.select({ bg: preferences.backgroundImage })
+                    .from(preferences)
+                    .all()
+            );
+            assertEquals(restoredPrefs[0]?.bg, `/api/wallpaper/${wallpaperId}`);
+            assertEquals(
+                (await documentsService.get(userId, document.id)).body,
+                saved.body,
+            );
+            assertEquals(
+                (await assetsService.read(userId, document.id, asset.assetId))
+                    .bytes,
+                PNG_HEADER,
+            );
+            assertEquals(
+                (await documentsService.versions(userId, document.id)).map(
+                    (v) => v.reason,
+                ),
+                ["manual", "snapshot"],
+            );
+        },
+        { fileDb: true },
+    );
 });
 
 Deno.test("backup prevalidation: wallpaperPresentations local references must exist and be owned by the user", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_comp_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userAlice = crypto.randomUUID();
-        const userBob = crypto.randomUUID();
-        const now = Date.now();
+    await withBackupEnv("searcher_test_backup_comp_", async (env) => {
+        const userAlice = await env.addUser("alice_comp");
+        const userBob = await env.addUser("bob_comp");
+        const aliceWp = await env.savePng(userAlice);
+        const bobWp = await env.savePng(userBob);
 
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userAlice,
-                username: "alice_comp",
-                displayName: "Alice Comp",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-            await db.insert(users).values({
-                id: userBob,
-                username: "bob_comp",
-                displayName: "Bob Comp",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        const { id: aliceWallpaperId } = await wallpaperService.saveWallpaper(
-            userAlice,
-            PNG_HEADER,
-        );
-        const { id: bobWallpaperId } = await wallpaperService.saveWallpaper(
-            userBob,
-            PNG_HEADER,
-        );
-
-        // Alice legitimately uses her own wallpaper in presentations
-        await store.run(async (db) => {
+        await env.store.run(async (db) => {
             await db.insert(preferences).values({
                 userId: userAlice,
                 wallpaperPresentations: JSON.stringify({
-                    [`/api/wallpaper/${aliceWallpaperId}`]: {
-                        focalX: 0.3,
-                        focalY: 0.7,
-                    },
+                    [`/api/wallpaper/${aliceWp}`]: { focalX: 0.3, focalY: 0.7 },
                     "https://example.com/remote.jpg": {
                         focalX: 0.5,
                         focalY: 0.5,
@@ -838,261 +436,191 @@ Deno.test("backup prevalidation: wallpaperPresentations local references must ex
             });
         });
 
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
+        await env.assertValidation(
+            await env.systemService.createFullBackupZip(),
+            true,
+        );
 
-        // Case 1: Valid composition passes
-        const validZip = await systemService.createFullBackupZip();
-        const validRes = await systemService.validateBackupZip(validZip);
-        assertEquals(validRes.valid, true);
-
-        // Case 2: Alice references Bob's wallpaper in presentations (unowned)
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({
-                    wallpaperPresentations: JSON.stringify({
-                        [`/api/wallpaper/${bobWallpaperId}`]: {
-                            focalX: 0.1,
-                            focalY: 0.9,
-                        },
-                    }),
+        const cases: Array<[Record<string, unknown>, RegExp]> = [
+            [
+                { [`/api/wallpaper/${bobWp}`]: { focalX: 0.1, focalY: 0.9 } },
+                /不属于该用户/,
+            ],
+            [
+                {
+                    [`/api/wallpaper/${crypto.randomUUID()}`]: {
+                        focalX: 0.5,
+                        focalY: 0.5,
+                    },
+                },
+                /不存在/,
+            ],
+        ];
+        for (const [presentations, pattern] of cases) {
+            await env.store.run(async (db) => {
+                await db.update(preferences).set({
+                    wallpaperPresentations: JSON.stringify(presentations),
                 });
-        });
-        const unownedZip = await systemService.createFullBackupZip();
-        const unownedRes = await systemService.validateBackupZip(unownedZip);
-        assertEquals(unownedRes.valid, false);
-        assertMatch(unownedRes.error ?? "", /不属于该用户/);
-
-        // Case 3: Alice references a dangling non-existent wallpaper in presentations
-        const danglingId = crypto.randomUUID();
-        await store.run(async (db) => {
-            await db.update(preferences)
-                .set({
-                    wallpaperPresentations: JSON.stringify({
-                        [`/api/wallpaper/${danglingId}`]: {
-                            focalX: 0.5,
-                            focalY: 0.5,
-                        },
-                    }),
-                });
-        });
-        const danglingZip = await systemService.createFullBackupZip();
-        const danglingRes = await systemService.validateBackupZip(danglingZip);
-        assertEquals(danglingRes.valid, false);
-        assertMatch(danglingRes.error ?? "", /不存在/);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+            });
+            await env.assertValidation(
+                await env.systemService.createFullBackupZip(),
+                false,
+                pattern,
+            );
+        }
+    });
 });
 
 Deno.test("backup concurrency: concurrent backup and delete produces consistent valid backup and ignores transient .deleting files", async () => {
-    const dir = await Deno.makeTempDir({
-        prefix: "searcher_test_backup_concurrent_",
-    });
-    const wallpaperDir = `${dir}/wallpapers`;
-    const iconDir = `${dir}/icons`;
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const settingsStore = new SystemSettingsStore(`${dir}/settings.json`);
-        const wallpaperService = new WallpaperService(wallpaperDir);
-        const iconService = new WebAppIconService(iconDir);
-        const userId = crypto.randomUUID();
-        const now = Date.now();
+    await withBackupEnv("searcher_test_backup_concurrent_", async (env) => {
+        const userId = await env.addUser("concurrent_user");
+        const wp1 = await env.savePng(userId);
+        const wp2 = await env.savePng(userId);
 
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: userId,
-                username: "concurrent_user",
-                displayName: "Concurrent User",
-                passwordHash: "dummyhash",
-                role: "user",
-                disabled: false,
-                authVersion: 1,
-                createdAt: now,
-                updatedAt: now,
-            });
-        });
-
-        // Save 2 wallpapers
-        const { id: wp1 } = await wallpaperService.saveWallpaper(
-            userId,
-            PNG_HEADER,
-        );
-        const { id: wp2 } = await wallpaperService.saveWallpaper(
-            userId,
-            PNG_HEADER,
-        );
-
-        // Simulate a transient .deleting or .tmp file in the wallpaper directory
         await Deno.writeTextFile(
-            `${wallpaperDir}/${wp1}.bin.deleting`,
+            `${env.wallpaperDir}/${wp1}.bin.deleting`,
             "transient-deleting",
         );
         await Deno.writeTextFile(
-            `${wallpaperDir}/staging-upload.tmp`,
+            `${env.wallpaperDir}/staging-upload.tmp`,
             "transient-upload",
         );
 
-        const systemService = new SystemService({
-            store,
-            settingsStore,
-            wallpaperService,
-            iconService,
-            now: () => now,
-        });
-
-        // Run concurrent backup and delete operations
         const [backupZip, deleteResult] = await Promise.all([
-            systemService.createFullBackupZip(),
-            wallpaperService.deleteWallpaper(wp2, userId),
+            env.systemService.createFullBackupZip(),
+            env.wallpaperService.deleteWallpaper(wp2, userId),
         ]);
-
         assertEquals(deleteResult, true);
+        await env.assertValidation(backupZip, true);
 
-        // Validate that the created backup is completely consistent and not corrupted
-        const validation = await systemService.validateBackupZip(backupZip);
-        assertEquals(validation.valid, true);
-
-        // Check that transient .deleting / .tmp files were NOT included in the archive
-        const unzipped = fflate.unzipSync(backupZip);
-        const paths = Object.keys(unzipped);
+        const paths = Object.keys(fflate.unzipSync(backupZip));
         assertEquals(paths.some((p) => p.includes(".deleting")), false);
         assertEquals(paths.some((p) => p.includes(".tmp")), false);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+    });
 });
 
 Deno.test("legacy backup: accepts old tables, preserves documents and ignores sticky data with warnings", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_legacy_backup_" });
-    const store = openDatabase(":memory:");
-    const legacyPath = `${dir}/legacy.sqlite`;
-    const legacyNative = new DatabaseSync(legacyPath);
-    const legacyStore = new DatabaseStore(legacyNative);
-    try {
-        await migrateDatabase(store);
-        // The last pre-unification release ends at migration 0023.
-        const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" })
-            .slice(0, 24);
-        legacyNative.exec(
-            "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at NUMERIC)",
-        );
-        for (const migration of migrations) {
-            legacyStore.migrate(migration.sql);
-            legacyNative.prepare(
-                "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-            ).run(migration.hash, migration.folderMillis);
+    await withBackupEnv("searcher_legacy_backup_", async (env) => {
+        const legacyPath = `${env.dir}/legacy.sqlite`;
+        const legacyNative = new DatabaseSync(legacyPath);
+        const legacyStore = new DatabaseStore(legacyNative);
+        try {
+            // The last pre-unification release ends at migration 0023.
+            const migrations = readMigrationFiles({
+                migrationsFolder: "./drizzle",
+            }).slice(0, 24);
+            legacyNative.exec(
+                "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at NUMERIC)",
+            );
+            for (const migration of migrations) {
+                legacyStore.migrate(migration.sql);
+                legacyNative.prepare(
+                    "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                ).run(migration.hash, migration.folderMillis);
+            }
+            legacyNative.exec(`
+                INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
+                    VALUES ('owner', 'owner', 'Owner', 'hash', 1, 1);
+                INSERT INTO documents (id, user_id, title, current_body, created_at, updated_at)
+                    VALUES ('kept', 'owner', 'Preserved document', 'quartz reference', 1, 1);
+                INSERT INTO document_versions (id, document_id, user_id, version, title, body, reason, created_at)
+                    VALUES ('version', 'kept', 'owner', 1, 'Preserved document', 'quartz reference', 'snapshot', 1);
+                INSERT INTO notes (id, user_id, title, current_body, content, created_at, updated_at)
+                    VALUES ('discarded', 'owner', 'Legacy paper', 'must not migrate', 'must not migrate', 1, 1);
+                INSERT INTO note_versions (id, note_id, user_id, version, body, created_at)
+                    VALUES ('legacy-version', 'discarded', 'owner', 1, 'must not migrate', 1);
+                INSERT INTO note_layouts (id, note_id, user_id, device_class, x, y, updated_at)
+                    VALUES ('legacy-layout', 'discarded', 'owner', 'desktop', 10, 20, 1);
+            `);
+            const baseFiles = await env.backupFiles();
+            const legacyManifest = enc({
+                version: "1.0.0",
+                createdAt: 1,
+                appName: "Searcher",
+                counts: {
+                    users: 1,
+                    webapps: 0,
+                    notes: 1,
+                    auditLogs: 0,
+                    aiProviders: 0,
+                    aiModels: 0,
+                },
+                assets: { wallpapersCount: 0, iconsCount: 0 },
+            });
+            const zip = patchZip(baseFiles, {
+                "database.sqlite": await Deno.readFile(legacyPath),
+                "manifest.json": legacyManifest,
+            });
+            const validation = await env.systemService.validateBackupZip(zip);
+            assertEquals(validation.valid, true);
+            assertEquals(validation.manifest?.counts.documents, 1);
+            assertEquals(validation.warnings?.length, 1);
+            assertMatch(
+                validation.warnings?.[0] ?? "",
+                /便签.*已忽略.*不会恢复/,
+            );
+
+            legacyNative.exec(
+                "UPDATE __drizzle_migrations SET hash='unknown-release' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
+            );
+            const incompatible = patchZip(baseFiles, {
+                "database.sqlite": await Deno.readFile(legacyPath),
+                "manifest.json": legacyManifest,
+            });
+            await env.assertValidation(incompatible, false, /迁移版本.*不兼容/);
+            await assertRejects(
+                () => env.systemService.restoreFromBackupZip(incompatible),
+                Error,
+                "迁移版本与当前服务不兼容",
+            );
+            assertEquals(
+                (await env.systemService.getOverview()).totalDocuments,
+                0,
+            );
+
+            const restored = await env.systemService.restoreFromBackupZip(zip);
+            assertEquals(restored.warnings, validation.warnings);
+            const document = await new DocumentsService(env.store).get(
+                "owner",
+                "kept",
+            );
+            assertEquals(document.body, "quartz reference");
+            assertEquals(document.displayTitle, "Preserved document");
+            assertEquals(
+                (await env.systemService.getOverview()).totalDocuments,
+                1,
+            );
+            await env.store.exclusiveNative((native) => {
+                assertEquals(
+                    native.prepare(
+                        "SELECT name FROM sqlite_master WHERE name IN ('notes', 'note_versions', 'note_layouts', 'notes_fts')",
+                    ).all(),
+                    [],
+                );
+                assertEquals(
+                    native.prepare("SELECT id FROM documents").all(),
+                    [{ id: "kept" }],
+                );
+                assertEquals(
+                    native.prepare("SELECT body FROM document_versions").all(),
+                    [{ body: "quartz reference" }],
+                );
+                return Promise.resolve();
+            });
+        } finally {
+            await legacyStore.close();
         }
-        legacyNative.exec(`
-            INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
-                VALUES ('owner', 'owner', 'Owner', 'hash', 1, 1);
-            INSERT INTO documents (id, user_id, title, current_body, created_at, updated_at)
-                VALUES ('kept', 'owner', 'Preserved document', 'quartz reference', 1, 1);
-            INSERT INTO document_versions (id, document_id, user_id, version, title, body, reason, created_at)
-                VALUES ('version', 'kept', 'owner', 1, 'Preserved document', 'quartz reference', 'snapshot', 1);
-            INSERT INTO notes (id, user_id, title, current_body, content, created_at, updated_at)
-                VALUES ('discarded', 'owner', 'Legacy paper', 'must not migrate', 'must not migrate', 1, 1);
-            INSERT INTO note_versions (id, note_id, user_id, version, body, created_at)
-                VALUES ('legacy-version', 'discarded', 'owner', 1, 'must not migrate', 1);
-            INSERT INTO note_layouts (id, note_id, user_id, device_class, x, y, updated_at)
-                VALUES ('legacy-layout', 'discarded', 'owner', 'desktop', 10, 20, 1);
-        `);
-        const service = new SystemService({
-            store,
-            settingsStore: new SystemSettingsStore(`${dir}/settings.json`),
-        });
-        const files = fflate.unzipSync(await service.createFullBackupZip());
-        files["database.sqlite"] = await Deno.readFile(legacyPath);
-        files["manifest.json"] = new TextEncoder().encode(JSON.stringify({
-            version: "1.0.0",
-            createdAt: 1,
-            appName: "Searcher",
-            counts: {
-                users: 1,
-                webapps: 0,
-                notes: 1,
-                auditLogs: 0,
-                aiProviders: 0,
-                aiModels: 0,
-            },
-            assets: { wallpapersCount: 0, iconsCount: 0 },
-        }));
-        const zip = fflate.zipSync(files);
-        const validation = await service.validateBackupZip(zip);
-        assertEquals(validation.valid, true);
-        assertEquals(validation.manifest?.counts.documents, 1);
-        assertEquals(validation.warnings?.length, 1);
-        assertMatch(validation.warnings?.[0] ?? "", /便签.*已忽略.*不会恢复/);
-        legacyNative.exec(
-            "UPDATE __drizzle_migrations SET hash='unknown-release' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
-        );
-        const incompatible = fflate.zipSync({
-            ...files,
-            "database.sqlite": await Deno.readFile(legacyPath),
-        });
-        const rejected = await service.validateBackupZip(incompatible);
-        assertEquals(rejected.valid, false);
-        assertMatch(rejected.error ?? "", /迁移版本.*不兼容/);
-        await assertRejects(
-            () => service.restoreFromBackupZip(incompatible),
-            Error,
-            "迁移版本与当前服务不兼容",
-        );
-        assertEquals((await service.getOverview()).totalDocuments, 0);
-        const restored = await service.restoreFromBackupZip(zip);
-        assertEquals(restored.warnings, validation.warnings);
-        const document = await new DocumentsService(store).get("owner", "kept");
-        assertEquals(document.body, "quartz reference");
-        assertEquals(document.displayTitle, "Preserved document");
-        assertEquals((await service.getOverview()).totalDocuments, 1);
-        await store.exclusiveNative((native) => {
-            assertEquals(
-                native.prepare(
-                    "SELECT name FROM sqlite_master WHERE name IN ('notes', 'note_versions', 'note_layouts', 'notes_fts')",
-                ).all(),
-                [],
-            );
-            assertEquals(
-                native.prepare("SELECT id FROM documents").all(),
-                [{ id: "kept" }],
-            );
-            assertEquals(
-                native.prepare("SELECT body FROM document_versions").all(),
-                [{ body: "quartz reference" }],
-            );
-            return Promise.resolve();
-        });
-    } finally {
-        await legacyStore.close();
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+    });
 });
 
 Deno.test("system overview and backup count only unified documents", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_document_stats_" });
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: "owner",
-                username: "owner",
-                displayName: "Owner",
-                passwordHash: "hash",
-                createdAt: 1,
-                updatedAt: 1,
-            });
+    await withBackupEnv("searcher_document_stats_", async (env) => {
+        await env.addUser("owner", {
+            id: "owner",
+            displayName: "Owner",
+            createdAt: 1,
         });
-        const documents = new DocumentsService(store);
+        const documents = new DocumentsService(env.store);
         await documents.create("owner", {
             title: null,
             body: "Home paper",
@@ -1107,19 +635,13 @@ Deno.test("system overview and backup count only unified documents", async () =>
             body: "",
         });
         await documents.softDelete("owner", deleted.id, deleted.version);
-        const service = new SystemService({
-            store,
-            settingsStore: new SystemSettingsStore(`${dir}/settings.json`),
-        });
-        assertEquals((await service.getOverview()).totalDocuments, 2);
-        const validation = await service.validateBackupZip(
-            await service.createFullBackupZip(),
+
+        assertEquals((await env.systemService.getOverview()).totalDocuments, 2);
+        const validation = await env.systemService.validateBackupZip(
+            await env.systemService.createFullBackupZip(),
         );
         assertEquals(validation.valid, true);
         assertEquals(validation.manifest?.counts.documents, 3);
         assertEquals(validation.warnings, []);
-    } finally {
-        await store.close();
-        await Deno.remove(dir, { recursive: true });
-    }
+    });
 });

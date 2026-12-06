@@ -2,6 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
+import * as v from "@valibot/valibot";
 import { responseMiddleware } from "../hono/middleware/response.ts";
 import { errorResponse } from "../hono/error.ts";
 import { Routes } from "../hono/routes.ts";
@@ -15,14 +16,13 @@ import {
     type ValidationSource,
     validator,
 } from "./hono.ts";
-import * as v from "@valibot/valibot";
 
-function createTestApp() {
+function createTestApp(maxBodySize?: number) {
     const app = new Hono<DefaultVariables>();
     app.use(responseMiddleware);
     app.onError(errorResponse);
-    const routes = new Routes<DefaultVariables>();
-    return { app, routes };
+    if (maxBodySize !== undefined) app.use(bodyLimit({ maxSize: maxBodySize }));
+    return { app, routes: new Routes<DefaultVariables>() };
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -33,22 +33,26 @@ function asRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
-function assertIssuePath(body: Record<string, unknown>, key: string): void {
+function assertValidationFailure(
+    body: Record<string, unknown>,
+    key: string,
+): void {
+    assertEquals(body.code, 400);
+    assertEquals(body.status, false);
     assertEquals(body.message, "请求参数校验失败");
     const data = body.data as { issues: unknown[] } | undefined;
     assert(
         Array.isArray(data?.issues),
         "data.issues 必须是 Valibot issue 数组",
     );
-    const hasKey = data.issues.some((issue: unknown) => {
-        if (typeof issue !== "object" || issue === null) {
-            return false;
-        }
-
-        const path = (issue as Record<string, unknown>).path;
-        return Array.isArray(path) && path.includes(key);
-    });
-    assert(hasKey, `issue path 必须包含 ${key}`);
+    assert(
+        data.issues.some((issue) => {
+            if (typeof issue !== "object" || issue === null) return false;
+            const path = (issue as Record<string, unknown>).path;
+            return Array.isArray(path) && path.includes(key);
+        }),
+        `issue path 必须包含 ${key}`,
+    );
 }
 
 Deno.test("validator 校验 query 并传递字段数据", async () => {
@@ -63,15 +67,14 @@ Deno.test("validator 校验 query 并传递字段数据", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request(
-            "http://localhost/valid-query?code=room-1&autoName=auto-1",
-        ),
+    const res = await app.request(
+        "http://localhost/valid-query?code=room-1&autoName=auto-1",
     );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { code: "room-1", autoName: "auto-1" });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, {
+        code: "room-1",
+        autoName: "auto-1",
+    });
 });
 
 Deno.test("validator query 失败返回 400 JSON envelope", async () => {
@@ -86,15 +89,12 @@ Deno.test("validator query 失败返回 400 JSON envelope", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/invalid-query?code=&autoName=auto-1"),
+    const res = await app.request(
+        "http://localhost/invalid-query?code=&autoName=auto-1",
     );
-
-    assertEquals(response.status, 400);
-    const body = asRecord(await response.json());
-    assertEquals(body.code, 400);
-    assertEquals(body.status, false);
-    assertIssuePath(body, "code");
+    assertEquals(res.status, 400);
+    const body = asRecord(await res.json());
+    assertValidationFailure(body, "code");
     assert(!JSON.stringify(body).includes("at "));
 });
 
@@ -108,20 +108,16 @@ Deno.test("validator 保留 JSON false 值", async () => {
     routes.mount(app);
 
     const rawBody = JSON.stringify({ active: false });
-    const response = await app.fetch(
-        new Request("http://localhost/json-false", {
-            method: "POST",
-            headers: {
-                "content-type": "application/json",
-                "content-length": String(rawBody.length),
-            },
-            body: rawBody,
-        }),
-    );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { active: false });
+    const res = await app.request("http://localhost/json-false", {
+        method: "POST",
+        headers: {
+            "content-type": "application/json",
+            "content-length": String(rawBody.length),
+        },
+        body: rawBody,
+    });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, { active: false });
 });
 
 Deno.test("validator malformed JSON 返回固定 400 envelope", async () => {
@@ -133,16 +129,13 @@ Deno.test("validator malformed JSON 返回固定 400 envelope", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/json-malformed", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: "{",
-        }),
-    );
-
-    assertEquals(response.status, 400);
-    assertEquals(await response.json(), {
+    const res = await app.request("http://localhost/json-malformed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{",
+    });
+    assertEquals(res.status, 400);
+    assertEquals(await res.json(), {
         code: 400,
         message: "请求数据格式错误，无法解析 JSON",
         status: false,
@@ -158,38 +151,31 @@ Deno.test("validator 缺少 JSON Content-Type 返回 Valibot 400", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/json-missing-content-type", {
+    const res = await app.request(
+        "http://localhost/json-missing-content-type",
+        {
             method: "POST",
             body: JSON.stringify({ active: false }),
-        }),
+        },
     );
-
-    assertEquals(response.status, 400);
-    const body = asRecord(await response.json());
-    assertEquals(body.code, 400);
-    assertEquals(body.status, false);
-    assertIssuePath(body, "active");
+    assertEquals(res.status, 400);
+    assertValidationFailure(asRecord(await res.json()), "active");
 });
 
 Deno.test("validator query 支持数组字段", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/valid-queries",
-        validator({
-            tags: query(v.pipe(v.array(v.string()), v.minLength(1))),
-        }),
+        validator({ tags: query(v.pipe(v.array(v.string()), v.minLength(1))) }),
         (c, data) => c.success(data),
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/valid-queries?tags=a&tags=b"),
+    const res = await app.request(
+        "http://localhost/valid-queries?tags=a&tags=b",
     );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { tags: ["a", "b"] });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, { tags: ["a", "b"] });
 });
 
 Deno.test("validator queries 将单值 query 参数归一化为数组", async () => {
@@ -203,13 +189,11 @@ Deno.test("validator queries 将单值 query 参数归一化为数组", async ()
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/valid-single-query-array?tags=a"),
+    const res = await app.request(
+        "http://localhost/valid-single-query-array?tags=a",
     );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { tags: ["a"] });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, { tags: ["a"] });
 });
 
 Deno.test("validator JSON 类型失败返回 400 issue", async () => {
@@ -221,19 +205,13 @@ Deno.test("validator JSON 类型失败返回 400 issue", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/json-invalid-type", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ active: "false" }),
-        }),
-    );
-
-    assertEquals(response.status, 400);
-    const body = asRecord(await response.json());
-    assertEquals(body.code, 400);
-    assertEquals(body.status, false);
-    assertIssuePath(body, "active");
+    const res = await app.request("http://localhost/json-invalid-type", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ active: "false" }),
+    });
+    assertEquals(res.status, 400);
+    assertValidationFailure(asRecord(await res.json()), "active");
 });
 
 Deno.test("validator 校验 param 并传递字段数据", async () => {
@@ -245,13 +223,9 @@ Deno.test("validator 校验 param 并传递字段数据", async () => {
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/items/42"),
-    );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { id: "42" });
+    const res = await app.request("http://localhost/items/42");
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, { id: "42" });
 });
 
 Deno.test("validator 校验 urlencoded form 并保留重复字段", async () => {
@@ -266,23 +240,20 @@ Deno.test("validator 校验 urlencoded form 并保留重复字段", async () => 
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/form-data", {
-            method: "POST",
-            headers: {
-                "content-type": "application/x-www-form-urlencoded",
-            },
-            body: new URLSearchParams([
-                ["title", "report"],
-                ["tags", "a"],
-                ["tags", "b"],
-            ]),
-        }),
-    );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, { title: "report", tags: ["a", "b"] });
+    const res = await app.request("http://localhost/form-data", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams([
+            ["title", "report"],
+            ["tags", "a"],
+            ["tags", "b"],
+        ]),
+    });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, {
+        title: "report",
+        tags: ["a", "b"],
+    });
 });
 
 Deno.test("validator 校验 header 与 cookie 并保留 source key 大小写", async () => {
@@ -299,26 +270,16 @@ Deno.test("validator 校验 header 与 cookie 并保留 source key 大小写", a
     const { app, routes } = createTestApp();
     routes.public.get(
         "/request-metadata",
-        validator({
-            "X-Trace-Id": headerSource,
-            session: cookieSource,
-        }),
+        validator({ "X-Trace-Id": headerSource, session: cookieSource }),
         (c, data) => c.success(data),
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/request-metadata", {
-            headers: {
-                "X-Trace-Id": "trace-1",
-                Cookie: "session=abc",
-            },
-        }),
-    );
-
-    assertEquals(response.status, 200);
-    const body = asRecord(await response.json());
-    assertEquals(body.data, {
+    const res = await app.request("http://localhost/request-metadata", {
+        headers: { "X-Trace-Id": "trace-1", Cookie: "session=abc" },
+    });
+    assertEquals(res.status, 200);
+    assertEquals(asRecord(await res.json()).data, {
         "X-Trace-Id": "trace-1",
         session: "abc",
     });
@@ -333,20 +294,15 @@ Deno.test("validator 解析 FormData 失败时返回固定错误消息且不泄�
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/form-malformed", {
-            method: "POST",
-            headers: {
-                "content-type":
-                    "multipart/form-data; boundary=invalid_boundary",
-            },
-            body: "--broken-stream",
-        }),
-    );
-
-    assertEquals(response.status, 400);
-    const body = asRecord(await response.json());
-    assertEquals(body, {
+    const res = await app.request("http://localhost/form-malformed", {
+        method: "POST",
+        headers: {
+            "content-type": "multipart/form-data; boundary=invalid_boundary",
+        },
+        body: "--broken-stream",
+    });
+    assertEquals(res.status, 400);
+    assertEquals(asRecord(await res.json()), {
         code: 400,
         message: "无法解析的表单数据",
         status: false,
@@ -354,11 +310,7 @@ Deno.test("validator 解析 FormData 失败时返回固定错误消息且不泄�
 });
 
 Deno.test("validator 流式超限请求体经 bodyLimit 抛出的 413 不被包装为 400", async () => {
-    const app = new Hono<DefaultVariables>();
-    app.use(responseMiddleware);
-    app.onError(errorResponse);
-    app.use(bodyLimit({ maxSize: 8 }));
-    const routes = new Routes<DefaultVariables>();
+    const { app, routes } = createTestApp(8);
     let handlerCalled = false;
     routes.public.post(
         "/json-streamed",
@@ -370,16 +322,13 @@ Deno.test("validator 流式超限请求体经 bodyLimit 抛出的 413 不被包�
     );
     routes.mount(app);
 
-    const response = await app.fetch(
-        new Request("http://localhost/json-streamed", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ data: "too big for limit" }),
-        }),
-    );
-
-    assertEquals(response.status, 413);
-    const body = asRecord(await response.json());
+    const res = await app.request("http://localhost/json-streamed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: "too big for limit" }),
+    });
+    assertEquals(res.status, 413);
+    const body = asRecord(await res.json());
     assertEquals(body.code, 413);
     assertEquals(body.status, false);
     assertEquals(handlerCalled, false);
@@ -405,7 +354,7 @@ Deno.test("validator 保留 JSON 请求体读取阶段抛出的 HTTPException �
             );
         },
     });
-    const response = await app.fetch(
+    const res = await app.fetch(
         new Request("http://localhost/json-read-error", {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -413,7 +362,6 @@ Deno.test("validator 保留 JSON 请求体读取阶段抛出的 HTTPException �
             duplex: "half",
         } as RequestInit),
     );
-
-    assertEquals(response.status, 413);
+    assertEquals(res.status, 413);
     assertEquals(handlerCalled, false);
 });

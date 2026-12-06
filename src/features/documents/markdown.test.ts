@@ -8,265 +8,165 @@ import {
 } from "./markdown.ts";
 
 Deno.test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与代码块", () => {
-    assertEquals(countOpenTasks(""), 0);
-    assertEquals(countOpenTasks("- [ ] 待办\n- [x] 完成\n- 普通列表"), 1);
-    assertEquals(
-        countOpenTasks("- [ ] 父任务\n  - [ ] 子任务\n  - [x] 完成"),
-        2,
-    );
-    assertEquals(countOpenTasks("1. [ ] 有序任务\n2. [x] 完成"), 1);
-    assertEquals(
-        countOpenTasks("```md\n- [ ] 示例\n```\n\n    - [ ] 缩进代码"),
-        0,
-    );
+    for (
+        const [md, expected] of [
+            ["", 0],
+            ["- [ ] 待办\n- [x] 完成\n- 普通列表", 1],
+            ["- [ ] 父任务\n  - [ ] 子任务\n  - [x] 完成", 2],
+            ["1. [ ] 有序任务\n2. [x] 完成", 1],
+            ["```md\n- [ ] 示例\n```\n\n    - [ ] 缩进代码", 0],
+        ] as const
+    ) {
+        assertEquals(countOpenTasks(md), expected);
+    }
 });
 
 Deno.test("documentDisplayTitle preserves explicit title precedence and first-block fallback boundary", () => {
-    assertEquals(documentDisplayTitle(" Explicit ", "# Heading"), "Explicit");
-    assertEquals(
-        documentDisplayTitle(null, "# Nullable title"),
-        "Nullable title",
-    );
-    assertEquals(documentDisplayTitle(null, ""), "无标题笔记");
-    assertEquals(
-        documentDisplayTitle("", "First **paragraph**.\n\nSecond paragraph."),
-        "First paragraph.",
-    );
-    assertEquals(
-        documentDisplayTitle("", "# " + "字".repeat(101)),
-        "字".repeat(100),
-    );
-    assertEquals(
-        documentDisplayTitle("", "```\nOnly code\n```\n\n<!-- pagebreak -->"),
-        "无标题笔记",
-    );
+    for (
+        const [title, body, expected] of [
+            [" Explicit ", "# Heading", "Explicit"],
+            [null, "# Nullable title", "Nullable title"],
+            [null, "", "无标题笔记"],
+            [
+                "",
+                "First **paragraph**.\n\nSecond paragraph.",
+                "First paragraph.",
+            ],
+            ["", "# " + "字".repeat(101), "字".repeat(100)],
+            ["", "```\nOnly code\n```\n\n<!-- pagebreak -->", "无标题笔记"],
+        ] as const
+    ) {
+        assertEquals(documentDisplayTitle(title, body), expected);
+    }
 });
 
-Deno.test("documentPlainText - extracts text from headers, paragraphs, and formatting", () => {
-    const md = `# Title
-## Subtitle
-
-This is **bold**, *italic*, ~~strikethrough~~, and [a link](https://example.com).
-`;
-    const plain = documentPlainText(md);
-    assertEquals(
-        plain,
-        "Title\nSubtitle\nThis is bold, italic, strikethrough, and a link.",
-    );
+Deno.test("documentPlainText - extracts headers, formatting, lists, tables, code and strips HTML", () => {
+    const cases: [string, string][] = [
+        [
+            "# Title\n## Subtitle\n\nThis is **bold**, *italic*, ~~strikethrough~~, and [a link](https://example.com).\n",
+            "Title\nSubtitle\nThis is bold, italic, strikethrough, and a link.",
+        ],
+        [
+            `Hello <script>alert('xss')</script> world! <div class="box">Inside box</div>`,
+            "Hello alert('xss') world! Inside box",
+        ],
+        [
+            "> Blockquote line\n\n- Item 1\n- Item 2\n\n| Header A | Header B |\n| --- | --- |\n| Cell 1 | Cell 2 |\n\n```ts\nconst answer = 42;\n```\n",
+            "Blockquote line\nItem 1\nItem 2\nHeader A\nHeader B\nCell 1\nCell 2\nconst answer = 42;",
+        ],
+    ];
+    for (const [md, expected] of cases) {
+        assertEquals(documentPlainText(md), expected);
+    }
 });
 
-Deno.test("documentPlainText - strips HTML tags safely", () => {
+Deno.test("documentSnippet - normalizes whitespace, respects maxLength, and handles empty input", () => {
     const md =
-        `Hello <script>alert('xss')</script> world! <div class="box">Inside box</div>`;
-    const plain = documentPlainText(md);
-    // Raw HTML tags stripped, text content preserved without tags
-    assertEquals(plain, "Hello alert('xss') world! Inside box");
-});
-
-Deno.test("documentPlainText - handles lists, blockquotes, tables, and code blocks", () => {
-    const md = `> Blockquote line
-
-- Item 1
-- Item 2
-
-| Header A | Header B |
-| --- | --- |
-| Cell 1 | Cell 2 |
-
-\`\`\`ts
-const answer = 42;
-\`\`\`
-`;
-    const plain = documentPlainText(md);
-    assertEquals(
-        plain,
-        "Blockquote line\nItem 1\nItem 2\nHeader A\nHeader B\nCell 1\nCell 2\nconst answer = 42;",
-    );
-});
-
-Deno.test("documentSnippet - normalizes whitespace and respects maxLength", () => {
-    const md = `# Document Heading
-
-First paragraph with lots of words that describe something very interesting.
-
-Second paragraph with more details.
-`;
+        "# Document Heading\n\nFirst paragraph with lots of words that describe something very interesting.\n\nSecond paragraph with more details.\n";
     const snippet = documentSnippet(md, 50);
     assertEquals(snippet.length <= 50, true);
     assertEquals(snippet.includes("\n"), false);
     assertEquals(snippet.startsWith("Document Heading First paragraph"), true);
-});
-
-Deno.test("documentSnippet - handles empty or whitespace input", () => {
     assertEquals(documentSnippet(""), "");
     assertEquals(documentSnippet("   \n\n  "), "");
 });
 
 Deno.test("documentSnippet - guarantees no raw HTML syntax or comment pagebreak", () => {
-    const md = `
-# Document with Breaks and Markup
-
-First paragraph content before the page break.
-
-<!-- pagebreak -->
-
-Second paragraph with <!-- page-break --> inline break and <span class="tag">highlighted</span> details.
-
-<!--
-pagebreak
--->
-
-<div class="card">
-    <p>Card body paragraph</p>
-</div>
-
-<!-- note: a > b arrow comment -->
-<style>
-.secret-class { display: none; }
-</style>
-<script>
-console.log("unwanted snippet script");
-</script>
-<custom-tag attribute="value">Inside custom tag</custom-tag>
-`;
+    const md = [
+        "# Document with Breaks and Markup",
+        "First paragraph content before the page break.",
+        "<!-- pagebreak -->",
+        'Second paragraph with <!-- page-break --> inline break and <span class="tag">highlighted</span> details.',
+        "<!--\npagebreak\n-->",
+        '<div class="card"><p>Card body paragraph</p></div>',
+        "<!-- note: a > b arrow comment -->",
+        "<style>.secret-class { display: none; }</style>",
+        '<script>console.log("unwanted snippet script");</script>',
+        '<custom-tag attribute="value">Inside custom tag</custom-tag>',
+    ].join("\n\n");
 
     const snippet = documentSnippet(md, 500);
-    // Must contain human-readable content
-    assertEquals(snippet.includes("First paragraph content"), true);
-    assertEquals(snippet.includes("Second paragraph with"), true);
-    assertEquals(snippet.includes("highlighted details"), true);
-    assertEquals(snippet.includes("Card body paragraph"), true);
-    assertEquals(snippet.includes("Inside custom tag"), true);
-
-    // Must NOT contain any raw HTML syntax, comment markers, or pagebreak tokens
-    assertEquals(snippet.includes("<!--"), false);
-    assertEquals(snippet.includes("-->"), false);
-    assertEquals(snippet.includes("pagebreak"), false);
-    assertEquals(snippet.includes("page-break"), false);
-    assertEquals(snippet.includes("<span"), false);
-    assertEquals(snippet.includes("</span>"), false);
-    assertEquals(snippet.includes("<div"), false);
-    assertEquals(snippet.includes("</div>"), false);
-    assertEquals(snippet.includes("<p>"), false);
-    assertEquals(snippet.includes("</p>"), false);
-    assertEquals(snippet.includes("<custom-tag"), false);
-    assertEquals(snippet.includes("secret-class"), false);
-    assertEquals(snippet.includes("unwanted snippet script"), false);
+    const present = [
+        "First paragraph content",
+        "Second paragraph with",
+        "highlighted details",
+        "Card body paragraph",
+        "Inside custom tag",
+    ];
+    const absent = [
+        "<!--",
+        "-->",
+        "pagebreak",
+        "page-break",
+        "<span",
+        "</span>",
+        "<div",
+        "</div>",
+        "<p>",
+        "</p>",
+        "<custom-tag",
+        "secret-class",
+        "unwanted snippet script",
+    ];
+    for (const s of present) assertEquals(snippet.includes(s), true);
+    for (const s of absent) assertEquals(snippet.includes(s), false);
 });
 
 Deno.test("documentPlainText and documentSnippet - preserve image reference alt text and exclude definition syntax", () => {
-    const md = `
-# Documentation
+    const md = [
+        "# Documentation",
+        "![System Architecture][arch-diag]\n![Database Schema][db-diag]",
+        '[arch-diag]: asset://arch-uuid-101 "Architecture Diagram"\n[db-diag]: asset://db-uuid-102',
+    ].join("\n\n");
 
-![System Architecture][arch-diag]
-![Database Schema][db-diag]
-
-[arch-diag]: asset://arch-uuid-101 "Architecture Diagram"
-[db-diag]: asset://db-uuid-102
-`;
-
-    const plain = documentPlainText(md);
-    assertEquals(plain.includes("System Architecture"), true);
-    assertEquals(plain.includes("Database Schema"), true);
-    assertEquals(plain.includes("arch-uuid-101"), false);
-    assertEquals(plain.includes("db-uuid-102"), false);
-    assertEquals(plain.includes("[arch-diag]:"), false);
-
-    const snippet = documentSnippet(md);
-    assertEquals(snippet.includes("System Architecture"), true);
-    assertEquals(snippet.includes("Database Schema"), true);
-    assertEquals(snippet.includes("arch-uuid-101"), false);
-    assertEquals(snippet.includes("[arch-diag]:"), false);
+    for (const out of [documentPlainText(md), documentSnippet(md)]) {
+        for (const s of ["System Architecture", "Database Schema"]) {
+            assertEquals(out.includes(s), true);
+        }
+        for (const s of ["arch-uuid-101", "db-uuid-102", "[arch-diag]:"]) {
+            assertEquals(out.includes(s), false);
+        }
+    }
 });
 
-Deno.test("documentAssetReferences - extracts direct and reference image asset IDs", () => {
-    const md = `
-# Title
-
-![Direct 1](asset://uuid-101)
-![Direct 2](asset://uuid-102 "Hover Title")
-
-![Ref Image][fig-a]
-![Collapsed Image][fig-b]
-![fig-b][]
-
-[fig-a]: asset://uuid-201
-[fig-b]: asset://uuid-202
-`;
-    const refs = documentAssetReferences(md);
-    assertEquals(refs.has("uuid-101"), true);
-    assertEquals(refs.has("uuid-102"), true);
-    assertEquals(refs.has("uuid-201"), true);
-    assertEquals(refs.has("uuid-202"), true);
-    assertEquals(refs.size, 4);
-});
-
-Deno.test("documentAssetReferences - ignores asset:// in code, plain text, and non-image links", () => {
-    const md = `
-Text mentioning asset://uuid-text directly.
-
-\`\`\`ts
-const img = "asset://uuid-code-block";
-\`\`\`
-
-Inline code \`asset://uuid-inline-code\`.
-
-Standard link: [Click here](asset://uuid-link)
-Reference link: [Click ref][link-ref]
-
-[link-ref]: asset://uuid-link-def
-External image: ![External](https://example.com/pic.png)
-`;
-    const refs = documentAssetReferences(md);
-    assertEquals(refs.size, 0);
-    assertEquals(refs.has("uuid-text"), false);
-    assertEquals(refs.has("uuid-code-block"), false);
-    assertEquals(refs.has("uuid-inline-code"), false);
-    assertEquals(refs.has("uuid-link"), false);
-    assertEquals(refs.has("uuid-link-def"), false);
-});
-
-Deno.test("documentAssetReferences - handles case-insensitive reference identifiers", () => {
-    const md = `
-![My Image][MY-FIG]
-
-[my-fig]: asset://case-insensitive-id
-`;
-    const refs = documentAssetReferences(md);
-    assertEquals(refs.has("case-insensitive-id"), true);
-    assertEquals(refs.size, 1);
-});
-
-Deno.test("documentAssetReferences - handles shortcut reference images and nested containers without code leakage", () => {
-    const md = `
-# Nested Content
-
-> Blockquote with shortcut image:
-> ![shortcut-fig]
-
-* List item with full reference:
-    * ![Nested Image][nested-def]
-
-\`\`\`markdown
-Code block mentions should NOT be asset references:
-![fake image in code](asset://fake-code-uuid)
-[fake-def]: asset://fake-code-uuid-2
-\`\`\`
-
-And inline code: \`![inline fake](asset://fake-inline-uuid)\`
-
-[shortcut-fig]: asset://shortcut-uuid-301
-[nested-def]: asset://nested-uuid-302
-`;
-
-    const refs = documentAssetReferences(md);
-    // Real images extracted
-    assertEquals(refs.has("shortcut-uuid-301"), true);
-    assertEquals(refs.has("nested-uuid-302"), true);
-    assertEquals(refs.size, 2);
-
-    // Code blocks and inline code MUST NOT be treated as asset references
-    assertEquals(refs.has("fake-code-uuid"), false);
-    assertEquals(refs.has("fake-code-uuid-2"), false);
-    assertEquals(refs.has("fake-inline-uuid"), false);
+Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested images and ignores code/text/links", () => {
+    const cases: [string, string[]][] = [
+        [
+            [
+                "# Title",
+                '![Direct 1](asset://uuid-101)\n![Direct 2](asset://uuid-102 "Hover Title")',
+                "![Ref Image][fig-a]\n![Collapsed Image][fig-b]\n![fig-b][]",
+                "[fig-a]: asset://uuid-201\n[fig-b]: asset://uuid-202",
+            ].join("\n\n"),
+            ["uuid-101", "uuid-102", "uuid-201", "uuid-202"],
+        ],
+        [
+            [
+                "Text mentioning asset://uuid-text directly.",
+                '```ts\nconst img = "asset://uuid-code-block";\n```',
+                "Inline code `asset://uuid-inline-code`.",
+                "Standard link: [Click here](asset://uuid-link)\nReference link: [Click ref][link-ref]",
+                "[link-ref]: asset://uuid-link-def\nExternal image: ![External](https://example.com/pic.png)",
+            ].join("\n\n"),
+            [],
+        ],
+        [
+            "![My Image][MY-FIG]\n\n[my-fig]: asset://case-insensitive-id",
+            ["case-insensitive-id"],
+        ],
+        [
+            [
+                "# Nested Content",
+                "> Blockquote with shortcut image:\n> ![shortcut-fig]",
+                "* List item with full reference:\n    * ![Nested Image][nested-def]",
+                "```markdown\n![fake image in code](asset://fake-code-uuid)\n[fake-def]: asset://fake-code-uuid-2\n```",
+                "And inline code: `![inline fake](asset://fake-inline-uuid)`",
+                "[shortcut-fig]: asset://shortcut-uuid-301\n[nested-def]: asset://nested-uuid-302",
+            ].join("\n\n"),
+            ["shortcut-uuid-301", "nested-uuid-302"],
+        ],
+    ];
+    for (const [md, expected] of cases) {
+        assertEquals(documentAssetReferences(md), new Set(expected));
+    }
 });

@@ -1,10 +1,9 @@
 import { assertEquals } from "@std/assert";
+import { insertTestUser, withTestStore } from "../../testing/helpers.ts";
 import { AuditService } from "./service.ts";
-import { openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
-import { users } from "../../db/schema.ts";
+
 Deno.test("AuditService: sanitizes sensitive fields like passwords, tokens, note contents", () => {
-    const raw = {
+    const sanitized = AuditService.sanitizeMetadata({
         username: "bob",
         password: "supersecretpassword",
         passwordHash: "hash123",
@@ -18,17 +17,21 @@ Deno.test("AuditService: sanitizes sensitive fields like passwords, tokens, note
             newPassword: "new",
             okField: "allowed",
         },
-    };
-
-    const sanitized = AuditService.sanitizeMetadata(raw);
+    });
     assertEquals(sanitized?.username, "bob");
-    assertEquals(sanitized?.password, undefined);
-    assertEquals(sanitized?.passwordHash, undefined);
-    assertEquals(sanitized?.token, undefined);
-    assertEquals(sanitized?.apiKey, undefined);
-    assertEquals(sanitized?.secret, undefined);
-    assertEquals(sanitized?.body, undefined);
-    assertEquals(sanitized?.content, undefined);
+    for (
+        const key of [
+            "password",
+            "passwordHash",
+            "token",
+            "apiKey",
+            "secret",
+            "body",
+            "content",
+        ]
+    ) {
+        assertEquals(sanitized?.[key], undefined);
+    }
     const nested = sanitized?.nested as Record<string, unknown>;
     assertEquals(nested?.currentPassword, undefined);
     assertEquals(nested?.newPassword, undefined);
@@ -36,42 +39,27 @@ Deno.test("AuditService: sanitizes sensitive fields like passwords, tokens, note
 });
 
 Deno.test("AuditService: logs and retrieves audit records", async () => {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    await withTestStore(async (store) => {
+        const audit = new AuditService({ store, now: () => 1000000 });
+        const id = await audit.log({
+            actorUserId: null,
+            action: "admin.user.create",
+            targetType: "user",
+            targetId: "target-123",
+            metadata: { username: "charlie" },
+        });
+        assertEquals(typeof id, "string");
 
-    const currentTime = 1000000;
-    const audit = new AuditService({
-        store,
-        now: () => currentTime,
+        const list = await audit.list();
+        assertEquals(list.total, 1);
+        assertEquals(list.items[0].action, "admin.user.create");
+        assertEquals(list.items[0].targetId, "target-123");
     });
-
-    const id = await audit.log({
-        actorUserId: null,
-        action: "admin.user.create",
-        targetType: "user",
-        targetId: "target-123",
-        metadata: { username: "charlie" },
-    });
-
-    assertEquals(typeof id, "string");
-
-    const list = await audit.list();
-    assertEquals(list.total, 1);
-    assertEquals(list.items[0].action, "admin.user.create");
-    assertEquals(list.items[0].targetId, "target-123");
-
-    await store.close();
 });
 
 Deno.test("AuditService: log persists metadata without secrets", async () => {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
-    try {
-        const audit = new AuditService({
-            store,
-            now: () => 1000000,
-        });
-
+    await withTestStore(async (store) => {
+        const audit = new AuditService({ store, now: () => 1000000 });
         await audit.log({
             actorUserId: null,
             action: "admin.user.create",
@@ -84,38 +72,22 @@ Deno.test("AuditService: log persists metadata without secrets", async () => {
                 body: "note body content",
             },
         });
-
         const { items } = await audit.list();
         assertEquals(items.length, 1);
         assertEquals(items[0].metadata, { username: "dave" });
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("AuditService: resolves actor display info, supports category filter and escaped keyword search", async () => {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
-    try {
+    await withTestStore(async (store) => {
         let currentTime = 2000000;
-        const audit = new AuditService({
-            store,
-            now: () => ++currentTime,
-        });
-
-        const actorId = crypto.randomUUID();
-        await store.run(async (db) => {
-            await db.insert(users).values({
-                id: actorId,
-                username: "audit_alice",
-                displayName: "Alice 管理员",
-                passwordHash: "dummy",
-                role: "admin",
-                disabled: false,
-                authVersion: 1,
-                createdAt: currentTime,
-                updatedAt: currentTime,
-            });
+        const audit = new AuditService({ store, now: () => ++currentTime });
+        const actorId = await insertTestUser(store, {
+            username: "audit_alice",
+            displayName: "Alice 管理员",
+            role: "admin",
+            createdAt: currentTime,
+            updatedAt: currentTime,
         });
 
         await audit.log({
@@ -143,46 +115,49 @@ Deno.test("AuditService: resolves actor display info, supports category filter a
         // Actor join & null handling
         const all = await audit.list();
         assertEquals(all.total, 3);
-        const userItem = all.items.find((i) =>
-            i.action === "admin.user.create"
+        const byAction = (action: string) =>
+            all.items.find((i) => i.action === action);
+        assertEquals(
+            byAction("admin.user.create")?.actorUsername,
+            "audit_alice",
         );
-        assertEquals(userItem?.actorUsername, "audit_alice");
-        assertEquals(userItem?.actorDisplayName, "Alice 管理员");
-
-        const missingActorItem = all.items.find((i) =>
-            i.action === "admin.backup.create"
+        assertEquals(
+            byAction("admin.user.create")?.actorDisplayName,
+            "Alice 管理员",
         );
-        assertEquals(missingActorItem?.actorUsername, null);
-        assertEquals(missingActorItem?.actorDisplayName, null);
-
-        const systemItem = all.items.find((i) =>
-            i.action === "ai.provider.create"
-        );
-        assertEquals(systemItem?.actorUserId, null);
-        assertEquals(systemItem?.actorUsername, null);
+        assertEquals(byAction("admin.backup.create")?.actorUsername, null);
+        assertEquals(byAction("admin.backup.create")?.actorDisplayName, null);
+        assertEquals(byAction("ai.provider.create")?.actorUserId, null);
+        assertEquals(byAction("ai.provider.create")?.actorUsername, null);
 
         // Category filtering
-        const catUser = await audit.list({ category: "user" });
-        assertEquals(catUser.items.map((i) => i.action), ["admin.user.create"]);
-        const catSystem = await audit.list({ category: "system" });
-        assertEquals(catSystem.items.map((i) => i.action), [
-            "admin.backup.create",
-        ]);
-        const catAi = await audit.list({ category: "ai" });
-        assertEquals(catAi.items.map((i) => i.action), ["ai.provider.create"]);
+        for (
+            const [category, expectedAction] of [
+                ["user", "admin.user.create"],
+                ["system", "admin.backup.create"],
+                ["ai", "ai.provider.create"],
+            ] as const
+        ) {
+            assertEquals(
+                (await audit.list({ category })).items.map((i) => i.action),
+                [expectedAction],
+            );
+        }
 
-        // Keyword search across actor username, displayName, targetId, metadata
-        assertEquals((await audit.list({ q: "Alice 管理员" })).total, 1);
-        assertEquals((await audit.list({ q: "audit_alice" })).total, 1);
-        assertEquals((await audit.list({ q: "OpenAI" })).total, 1);
-        assertEquals((await audit.list({ q: "nightly" })).total, 1);
-
-        // Escaped LIKE wildcards: `%` and `_` must match literally
-        assertEquals((await audit.list({ q: "100%real" })).total, 1);
-        assertEquals((await audit.list({ q: "100xreal" })).total, 0);
-        assertEquals((await audit.list({ q: "bob_target" })).total, 1);
-        assertEquals((await audit.list({ q: "bobxtarget" })).total, 0);
-    } finally {
-        await store.close();
-    }
+        // Keyword search & escaped LIKE wildcards (`%` and `_` match literally)
+        for (
+            const [q, expected] of [
+                ["Alice 管理员", 1],
+                ["audit_alice", 1],
+                ["OpenAI", 1],
+                ["nightly", 1],
+                ["100%real", 1],
+                ["100xreal", 0],
+                ["bob_target", 1],
+                ["bobxtarget", 0],
+            ] as const
+        ) {
+            assertEquals((await audit.list({ q })).total, expected, q);
+        }
+    });
 });

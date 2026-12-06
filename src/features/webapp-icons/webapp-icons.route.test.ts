@@ -1,192 +1,127 @@
 import { assertEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
-import { createApp } from "../../app.ts";
-import { openDatabase } from "../../db/database.ts";
-import { migrateDatabase } from "../../db/migrate.ts";
-import { AuthService, SESSION_COOKIE_NAME } from "../auth/service.ts";
-import { WebAppIconService } from "./service.ts";
-import { SystemSettingsStore } from "../system/settings-store.ts";
-import type { Envelope } from "@shared/contracts.ts";
-import type { AppDeps } from "../../serve/env.ts";
 import sharp from "sharp";
+import { SystemSettingsStore } from "../system/settings-store.ts";
+import { withTempDir, withTestApp } from "../../testing/helpers.ts";
+import { WebAppIconService } from "./service.ts";
 
-const ORIGIN = "http://localhost:8000";
+function makeIconForm(bytes: Uint8Array, name = "test.png"): FormData {
+    const form = new FormData();
+    form.append(
+        "icon",
+        new File([bytes as BlobPart], name, { type: "image/png" }),
+    );
+    return form;
+}
 
 Deno.test("WebAppIcons routes: upload, fetch, and serve", async () => {
-    const tempDir = await Deno.makeTempDir({
-        prefix: "searcher-icon-route-test-",
-    });
-    const store = openDatabase(":memory:");
-    try {
-        await migrateDatabase(store);
-        const auth = new AuthService({
-            store,
-            origin: ORIGIN,
-        });
-        const service = new WebAppIconService(tempDir);
+    await withTempDir("searcher-icon-route-test-", (tempDir) =>
+        withTestApp(
+            async ({ request, ok, registerUser }) => {
+                const { token } = await registerUser("icontester", {
+                    displayName: "Icon Tester",
+                    password: "Password123!",
+                });
 
-        const deps: AppDeps = {
-            store,
-            auth,
-            origin: ORIGIN,
-            now: () => Date.now(),
-            settings: new SystemSettingsStore(":memory:"),
-        };
+                assertEquals(
+                    (await request("/api/webapp-icons/non-existent")).status,
+                    STATUS_CODE.NotFound,
+                );
 
-        const app = createApp({ ...deps, icons: service });
+                const imageBytes = new Uint8Array(
+                    await sharp({
+                        create: {
+                            width: 180,
+                            height: 180,
+                            channels: 4,
+                            background: "#dc1e28",
+                        },
+                    }).png().toBuffer(),
+                );
 
-        // 1. Register a test user
-        const regRes = await app.request(`${ORIGIN}/api/auth/register`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Origin: ORIGIN },
-            body: JSON.stringify({
-                username: "icontester",
-                displayName: "Icon Tester",
-                password: "Password123!",
-            }),
-        });
-        assertEquals(regRes.status, STATUS_CODE.OK);
-        const setCookie = regRes.headers.get("set-cookie") ?? "";
-        const cookieMatch = setCookie.match(
-            new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`),
-        );
-        const cookieHeader = `${SESSION_COOKIE_NAME}=${
-            cookieMatch ? cookieMatch[1] : ""
-        }`;
+                // Unauthenticated upload -> 401
+                assertEquals(
+                    (await request("/api/webapp-icons/upload", {
+                        method: "POST",
+                        body: makeIconForm(imageBytes),
+                    })).status,
+                    STATUS_CODE.Unauthorized,
+                );
 
-        // 2. Test GET 404
-        const res404 = await app.request(
-            `${ORIGIN}/api/webapp-icons/non-existent`,
-        );
-        assertEquals(res404.status, STATUS_CODE.NotFound);
+                // Authenticated upload -> 200
+                const uploaded = await ok<{ id: string; url: string }>(
+                    "/api/webapp-icons/upload",
+                    { method: "POST", token, body: makeIconForm(imageBytes) },
+                );
+                assertEquals(typeof uploaded.id, "string");
+                assertEquals(typeof uploaded.url, "string");
 
-        // 3. Test POST upload without auth -> 401
-        const imageBytes = await sharp({
-            create: {
-                width: 180,
-                height: 180,
-                channels: 4,
-                background: "#dc1e28",
+                // GET uploaded icon -> 200 WebP 160px with public Cache-Control
+                const getRes = await request(uploaded.url);
+                assertEquals(getRes.status, STATUS_CODE.OK);
+                assertEquals(getRes.headers.get("content-type"), "image/webp");
+                assertEquals(
+                    getRes.headers.get("cache-control")?.includes("public"),
+                    true,
+                );
+                const meta = await sharp(
+                    new Uint8Array(await getRes.arrayBuffer()),
+                ).metadata();
+                assertEquals(meta.format, "webp");
+                assertEquals(meta.width, 160);
+
+                // Exact 2 MiB boundary succeeds; 2 MiB + 1 fails 413
+                const boundaryBytes = new Uint8Array(2 * 1024 * 1024);
+                boundaryBytes.set(imageBytes);
+                assertEquals(
+                    (await request("/api/webapp-icons/upload", {
+                        method: "POST",
+                        token,
+                        body: makeIconForm(boundaryBytes, "boundary.png"),
+                    })).status,
+                    STATUS_CODE.OK,
+                );
+                assertEquals(
+                    (await request("/api/webapp-icons/upload", {
+                        method: "POST",
+                        token,
+                        body: makeIconForm(
+                            new Uint8Array(2 * 1024 * 1024 + 1),
+                            "large.png",
+                        ),
+                    })).status,
+                    STATUS_CODE.ContentTooLarge,
+                );
+
+                // Cross-origin 403, wrong content-type 415, oversized JSON login 413
+                assertEquals(
+                    (await request("/api/webapp-icons/upload", {
+                        method: "POST",
+                        token,
+                        origin: "https://untrusted.example",
+                        body: makeIconForm(imageBytes),
+                    })).status,
+                    STATUS_CODE.Forbidden,
+                );
+                assertEquals(
+                    (await request("/api/webapp-icons/upload", {
+                        method: "POST",
+                        token,
+                        body: {},
+                    })).status,
+                    STATUS_CODE.UnsupportedMediaType,
+                );
+                assertEquals(
+                    (await request("/api/auth/login", {
+                        method: "POST",
+                        body: { password: "a".repeat(64 * 1024) },
+                    })).status,
+                    STATUS_CODE.ContentTooLarge,
+                );
             },
-        }).png().toBuffer();
-        const form1 = new FormData();
-        form1.append(
-            "icon",
-            new File([new Uint8Array(imageBytes)], "test.png", {
-                type: "image/png",
-            }),
-        );
-        const unauthRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
             {
-                method: "POST",
-                headers: { Origin: ORIGIN },
-                body: form1,
+                icons: new WebAppIconService(tempDir),
+                settings: new SystemSettingsStore(":memory:"),
             },
-        );
-        assertEquals(unauthRes.status, STATUS_CODE.Unauthorized);
-
-        // 4. With auth -> 200
-        const form2 = new FormData();
-        form2.append(
-            "icon",
-            new File([new Uint8Array(imageBytes)], "test.png", {
-                type: "image/png",
-            }),
-        );
-        const uploadRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
-            {
-                method: "POST",
-                headers: { Cookie: cookieHeader, Origin: ORIGIN },
-                body: form2,
-            },
-        );
-        assertEquals(uploadRes.status, STATUS_CODE.OK);
-        const json = await uploadRes.json() as Envelope<
-            { id: string; url: string }
-        >;
-        assertEquals(json.status, true);
-        assertEquals(typeof json.data?.id, "string");
-        assertEquals(typeof json.data?.url, "string");
-
-        // 5. GET uploaded icon -> 200 with Cache-Control and Content-Type
-        const getRes = await app.request(`${ORIGIN}${json.data!.url}`);
-        assertEquals(getRes.status, STATUS_CODE.OK);
-        assertEquals(getRes.headers.get("content-type"), "image/webp");
-        assertEquals(
-            getRes.headers.get("cache-control")?.includes("public"),
-            true,
-        );
-        const resBytes = new Uint8Array(await getRes.arrayBuffer());
-        const meta = await sharp(resBytes).metadata();
-        assertEquals(meta.format, "webp");
-        assertEquals(meta.width, 160);
-        const boundaryBytes = new Uint8Array(2 * 1024 * 1024);
-        boundaryBytes.set(imageBytes);
-        const boundary = new FormData();
-        boundary.append(
-            "icon",
-            new File([boundaryBytes], "boundary.png", { type: "image/png" }),
-        );
-        const boundaryRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
-            {
-                method: "POST",
-                headers: { Cookie: cookieHeader, Origin: ORIGIN },
-                body: boundary,
-            },
-        );
-        assertEquals(boundaryRes.status, STATUS_CODE.OK);
-        const oversized = new FormData();
-        oversized.append(
-            "icon",
-            new File([new Uint8Array(2 * 1024 * 1024 + 1)], "large.png", {
-                type: "image/png",
-            }),
-        );
-        const oversizedRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
-            {
-                method: "POST",
-                headers: { Cookie: cookieHeader, Origin: ORIGIN },
-                body: oversized,
-            },
-        );
-        assertEquals(oversizedRes.status, STATUS_CODE.ContentTooLarge);
-        const crossOriginRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
-            {
-                method: "POST",
-                headers: {
-                    Cookie: cookieHeader,
-                    Origin: "https://untrusted.example",
-                },
-                body: form2,
-            },
-        );
-        assertEquals(crossOriginRes.status, STATUS_CODE.Forbidden);
-        const wrongTypeRes = await app.request(
-            `${ORIGIN}/api/webapp-icons/upload`,
-            {
-                method: "POST",
-                headers: {
-                    Cookie: cookieHeader,
-                    Origin: ORIGIN,
-                    "Content-Type": "application/json",
-                },
-                body: "{}",
-            },
-        );
-        assertEquals(wrongTypeRes.status, STATUS_CODE.UnsupportedMediaType);
-        const largeJsonRes = await app.request(`${ORIGIN}/api/auth/login`, {
-            method: "POST",
-            headers: { Origin: ORIGIN, "Content-Type": "application/json" },
-            body: JSON.stringify({ password: "a".repeat(64 * 1024) }),
-        });
-        assertEquals(largeJsonRes.status, STATUS_CODE.ContentTooLarge);
-    } finally {
-        store.close();
-        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
-    }
+        ));
 });

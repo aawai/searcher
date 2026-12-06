@@ -1,9 +1,25 @@
 import { assertEquals } from "@std/assert";
 import sharp from "sharp";
 import { buildLogoPrompt, generateLogoCandidates } from "./images.ts";
+import {
+    geminiImageResponse,
+    openaiImageResponse,
+    PNG_1X1_BYTES,
+} from "./test-helpers.ts";
 import { LOGO_STYLES } from "./types.ts";
 
-Deno.test("logo prompt renders reference and text templates without raw JSON wrappers", () => {
+function makeSolidPng(size: number): Promise<Uint8Array> {
+    return sharp({
+        create: {
+            width: size,
+            height: size,
+            channels: 4,
+            background: { r: 25, g: 110, b: 230, alpha: 1 },
+        },
+    }).png().toBuffer().then((buf) => new Uint8Array(buf));
+}
+
+Deno.test("logo prompt renders reference/text templates and omits blank metadata", () => {
     for (const style of LOGO_STYLES) {
         const refPrompt = buildLogoPrompt({
             siteName: "Notion",
@@ -35,9 +51,7 @@ Deno.test("logo prompt renders reference and text templates without raw JSON wra
         assertEquals(textPrompt.includes("()"), false);
         assertEquals(textPrompt.includes("Product concept:"), false);
     }
-});
 
-Deno.test("logo prompt omits absent and whitespace-only optional metadata", () => {
     for (const metadata of [{}, { siteDomain: " ", description: "\n\t" }]) {
         const prompt = buildLogoPrompt({
             siteName: " Searcher ",
@@ -52,19 +66,10 @@ Deno.test("logo prompt omits absent and whitespace-only optional metadata", () =
 });
 
 Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and sends inlineData when reference provided", async () => {
-    const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPuIAAAAASUVORK5CYII=";
-    const refBytes = await sharp({
-        create: {
-            width: 8,
-            height: 8,
-            channels: 4,
-            background: { r: 20, g: 100, b: 220, alpha: 1 },
-        },
-    }).png().toBuffer();
-
+    const refBytes = await makeSolidPng(8);
     let callCount = 0;
     let capturedParts: Array<Record<string, unknown>> = [];
+
     const fetchFn: typeof fetch = (input, init) => {
         callCount++;
         const headers = new Headers(init?.headers);
@@ -80,20 +85,10 @@ Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and
                 }),
             );
         }
-        const body = JSON.parse(String(init?.body));
-        capturedParts = body.contents[0].parts;
-        return Promise.resolve(
-            Response.json({
-                candidates: [{
-                    content: {
-                        parts: [{
-                            inlineData: { mimeType: "image/png", data: png },
-                        }],
-                    },
-                }],
-            }),
-        );
+        capturedParts = JSON.parse(String(init?.body)).contents[0].parts;
+        return Promise.resolve(geminiImageResponse());
     };
+
     const result = await generateLogoCandidates({
         baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
         apiKey: "fixture-key",
@@ -101,10 +96,7 @@ Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and
         siteName: "Searcher",
         style: "brand_soft3d",
         imageProtocol: "gemini",
-        referenceImage: {
-            bytes: new Uint8Array(refBytes),
-            mimeType: "image/png",
-        },
+        referenceImage: { bytes: refBytes, mimeType: "image/png" },
         fetchFn,
     });
     assertEquals(callCount, 1);
@@ -121,22 +113,7 @@ Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and
 });
 
 Deno.test("large 1024x1024 PNG candidate is compressed to <=256px WebP", async () => {
-    const largePng = await sharp({
-        create: {
-            width: 1024,
-            height: 1024,
-            channels: 4,
-            background: { r: 25, g: 110, b: 230, alpha: 1 },
-        },
-    }).png().toBuffer();
-
-    const fetchFn: typeof fetch = () =>
-        Promise.resolve(
-            Response.json({
-                data: [{ b64_json: new Uint8Array(largePng).toBase64() }],
-            }),
-        );
-
+    const largePng = await makeSolidPng(1024);
     const result = await generateLogoCandidates({
         baseUrl: "https://api.example.com/v1",
         apiKey: "sk-test",
@@ -144,36 +121,21 @@ Deno.test("large 1024x1024 PNG candidate is compressed to <=256px WebP", async (
         siteName: "Searcher",
         style: "brand_soft3d",
         imageProtocol: "openai",
-        fetchFn,
+        fetchFn: () =>
+            Promise.resolve(openaiImageResponse(1, largePng.toBase64())),
     });
 
     const dataUrl = result.images[0].dataUrl;
     assertEquals(dataUrl.startsWith("data:image/webp;base64,"), true);
-    const outBytes = Uint8Array.fromBase64(dataUrl.split(",")[1]);
-    const meta = await sharp(outBytes).metadata();
-    assertEquals(meta.format, "webp");
-    assertEquals(meta.width, 256);
-    assertEquals(meta.height, 256);
+    const meta = await sharp(Uint8Array.fromBase64(dataUrl.split(",")[1]))
+        .metadata();
+    assertEquals([meta.format, meta.width, meta.height], ["webp", 256, 256]);
 });
 
 Deno.test("OpenAI protocol uses /images/edits with FormData when reference provided, and customPrompt passes verbatim", async () => {
-    const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPuIAAAAASUVORK5CYII=";
     let calledUrl = "";
     let sawImageField = false;
     let sentPrompt = "";
-    const fetchFn: typeof fetch = async (input, init) => {
-        calledUrl = String(input);
-        const form = init?.body as FormData;
-        sawImageField = form.get("image") instanceof Blob;
-        sentPrompt = String(form.get("prompt"));
-        return await Promise.resolve(
-            Response.json({
-                data: [{ b64_json: png }],
-            }),
-        );
-    };
-
     const result = await generateLogoCandidates({
         baseUrl: "https://api.example.com/v1",
         apiKey: "sk-test",
@@ -183,11 +145,14 @@ Deno.test("OpenAI protocol uses /images/edits with FormData when reference provi
         customPrompt: "EXACT CUSTOM PROMPT ONLY",
         count: 3,
         imageProtocol: "openai",
-        referenceImage: {
-            bytes: Uint8Array.fromBase64(png),
-            mimeType: "image/png",
+        referenceImage: { bytes: PNG_1X1_BYTES, mimeType: "image/png" },
+        fetchFn: (input, init) => {
+            calledUrl = String(input);
+            const form = init?.body as FormData;
+            sawImageField = form.get("image") instanceof Blob;
+            sentPrompt = String(form.get("prompt"));
+            return Promise.resolve(openaiImageResponse(1));
         },
-        fetchFn,
     });
 
     assertEquals(calledUrl, "https://api.example.com/v1/images/edits");

@@ -6,23 +6,21 @@ import {
     WEBPAGE_FETCH_MAX_CHARS,
 } from "./webpage-fetch.ts";
 
-Deno.test("webpage-fetch: validateWebpageUrl rejects non-http(s), credentials, and invalid URLs", async () => {
-    const invalidUrls = [
+function fetchWith(
+    url: string,
+    fetchFn: typeof fetch,
+    timeoutMs?: number,
+) {
+    return fetchWebpage(url, { allowDnsLookup: false, fetchFn, timeoutMs });
+}
+
+Deno.test("webpage-fetch: validateWebpageUrl rejects invalid schemes, credentials, and SSRF targets", async () => {
+    const blockedUrls = [
         "not-a-url",
         "file:///etc/passwd",
         "ftp://example.com/file.txt",
         "javascript:alert(1)",
         "https://user:pass@example.com/secret",
-    ];
-    for (const url of invalidUrls) {
-        await assertRejects(
-            () => validateWebpageUrl(url, { allowDnsLookup: false }),
-        );
-    }
-});
-
-Deno.test("webpage-fetch: validateWebpageUrl blocks loopback, private, link-local, metadata, and IPv6-mapped SSRF targets", async () => {
-    const blockedUrls = [
         "http://127.0.0.1/admin",
         "http://localhost:34567/api/auth/me",
         "http://sub.localhost/test",
@@ -78,12 +76,18 @@ Deno.test("webpage-fetch: extractReadableTextFromHtml strips script/style/svg/co
 
     const extracted = extractReadableTextFromHtml(html);
     assertEquals(extracted.title, "Searcher & AI — Docs");
-    assertEquals(extracted.text.includes("secret script"), false);
-    assertEquals(extracted.text.includes("color: red"), false);
-    assertEquals(extracted.text.includes("hidden comment"), false);
-    assertEquals(extracted.text.includes("svg noise"), false);
-    assertEquals(extracted.text.includes("enable js"), false);
-    assertEquals(extracted.text.includes("window.__DATA__"), false);
+    for (
+        const noise of [
+            "secret script",
+            "color: red",
+            "hidden comment",
+            "svg noise",
+            "enable js",
+            "window.__DATA__",
+        ]
+    ) {
+        assertEquals(extracted.text.includes(noise), false);
+    }
     assertEquals(
         extracted.text,
         "Welcome <User>\n\nFirst paragraph with spaces.\n\nSecond paragraph.",
@@ -100,13 +104,8 @@ Deno.test("webpage-fetch: validates redirects per hop and blocks SSRF redirect t
                 },
             }),
         );
-
     await assertRejects(
-        () =>
-            fetchWebpage("https://example.com/start", {
-                allowDnsLookup: false,
-                fetchFn: ssrfRedirectFetch,
-            }),
+        () => fetchWith("https://example.com/start", ssrfRedirectFetch),
         Error,
         "禁止访问私有或保留 IP 范围",
     );
@@ -114,8 +113,7 @@ Deno.test("webpage-fetch: validates redirects per hop and blocks SSRF redirect t
     let calls = 0;
     const safeRedirectFetch: typeof fetch = (input) => {
         calls++;
-        const url = String(input);
-        if (url === "https://example.com/old") {
+        if (String(input) === "https://example.com/old") {
             return Promise.resolve(
                 new Response(null, {
                     status: 301,
@@ -126,18 +124,12 @@ Deno.test("webpage-fetch: validates redirects per hop and blocks SSRF redirect t
         return Promise.resolve(
             new Response(
                 "<html><head><title>New Page</title></head><body><p>Hello world</p></body></html>",
-                {
-                    status: 200,
-                    headers: { "content-type": "text/html; charset=utf-8" },
-                },
+                { headers: { "content-type": "text/html; charset=utf-8" } },
             ),
         );
     };
 
-    const page = await fetchWebpage("https://example.com/old", {
-        allowDnsLookup: false,
-        fetchFn: safeRedirectFetch,
-    });
+    const page = await fetchWith("https://example.com/old", safeRedirectFetch);
     assertEquals(calls, 2);
     assertEquals(page.url, "https://example.com/new");
     assertEquals(page.title, "New Page");
@@ -149,20 +141,14 @@ Deno.test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text 
     const oversizeHeaderFetch: typeof fetch = () =>
         Promise.resolve(
             new Response("ok", {
-                status: 200,
                 headers: {
                     "content-type": "text/html",
                     "content-length": String(1024 * 1024 + 1),
                 },
             }),
         );
-
     await assertRejects(
-        () =>
-            fetchWebpage("https://example.com/huge-header", {
-                allowDnsLookup: false,
-                fetchFn: oversizeHeaderFetch,
-            }),
+        () => fetchWith("https://example.com/huge-header", oversizeHeaderFetch),
         Error,
         "1 MiB",
     );
@@ -172,45 +158,33 @@ Deno.test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text 
         let sent = 0;
         const stream = new ReadableStream<Uint8Array>({
             pull(controller) {
-                if (sent >= 20) {
-                    controller.close();
-                    return;
+                if (sent >= 20) controller.close();
+                else {
+                    sent++;
+                    controller.enqueue(chunk);
                 }
-                sent++;
-                controller.enqueue(chunk);
             },
         });
         return Promise.resolve(
-            new Response(stream, {
-                status: 200,
-                headers: { "content-type": "text/plain" },
-            }),
+            new Response(stream, { headers: { "content-type": "text/plain" } }),
         );
     };
-
     await assertRejects(
-        () =>
-            fetchWebpage("https://example.com/huge-stream", {
-                allowDnsLookup: false,
-                fetchFn: oversizeStreamFetch,
-            }),
+        () => fetchWith("https://example.com/huge-stream", oversizeStreamFetch),
         Error,
         "1 MiB",
     );
 
-    const longBody = `<p>${"a".repeat(8_500)}</p>`;
     const longFetch: typeof fetch = () =>
         Promise.resolve(
-            new Response(longBody, {
-                status: 200,
+            new Response(`<p>${"a".repeat(8_500)}</p>`, {
                 headers: { "content-type": "text/html" },
             }),
         );
-
-    const truncatedPage = await fetchWebpage("https://example.com/long", {
-        allowDnsLookup: false,
-        fetchFn: longFetch,
-    });
+    const truncatedPage = await fetchWith(
+        "https://example.com/long",
+        longFetch,
+    );
     assertEquals(truncatedPage.charCount, 8_500);
     assertEquals(truncatedPage.content.length, WEBPAGE_FETCH_MAX_CHARS);
     assertEquals(truncatedPage.truncated, true);
@@ -223,14 +197,8 @@ Deno.test("webpage-fetch: aborts on timeout and rejects binary content types", a
                 reject(new DOMException("Aborted", "AbortError"));
             });
         });
-
     await assertRejects(
-        () =>
-            fetchWebpage("https://example.com/slow", {
-                allowDnsLookup: false,
-                timeoutMs: 30,
-                fetchFn: slowFetch,
-            }),
+        () => fetchWith("https://example.com/slow", slowFetch, 30),
         Error,
         "超时",
     );
@@ -238,17 +206,11 @@ Deno.test("webpage-fetch: aborts on timeout and rejects binary content types", a
     const pdfFetch: typeof fetch = () =>
         Promise.resolve(
             new Response("%PDF-1.7", {
-                status: 200,
                 headers: { "content-type": "application/pdf" },
             }),
         );
-
     await assertRejects(
-        () =>
-            fetchWebpage("https://example.com/doc.pdf", {
-                allowDnsLookup: false,
-                fetchFn: pdfFetch,
-            }),
+        () => fetchWith("https://example.com/doc.pdf", pdfFetch),
         Error,
         "不支持读取",
     );

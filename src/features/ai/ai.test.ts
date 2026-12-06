@@ -1,7 +1,4 @@
-import { assertEquals, assertRejects } from "@std/assert";
-import { DatabaseSync } from "node:sqlite";
-import { DatabaseStore } from "../../db/database.ts";
-import { AiService, AiServiceError } from "./service.ts";
+import { assertEquals, assertExists, assertRejects } from "@std/assert";
 import { and, eq } from "drizzle-orm";
 import {
     aiBlobs,
@@ -10,222 +7,57 @@ import {
     aiModels,
     aiProviders,
 } from "../../db/ai-schema.ts";
+import { createTestClock, jsonResponse } from "../../testing/helpers.ts";
 import { decryptApiKey, encryptApiKey, maskApiKey } from "./crypto.ts";
+import { AiService, AiServiceError } from "./service.ts";
+import {
+    type ChatStreamMeta,
+    collectChatStream,
+    createOpenAIMockFetch,
+    createTestProvider,
+    parseUrl,
+    SSE_DONE,
+    sseContent,
+    sseResponse,
+    TEST_KEY,
+    withAiService,
+    withAiTestStore,
+    withDeadline,
+} from "./test-helpers.ts";
 
-function createInMemoryStore(): DatabaseStore {
-    const native = new DatabaseSync(":memory:");
-    const store = new DatabaseStore(native);
-
-    // 建表语句 (基于 ai-schema.ts 和 users 表)
-    store.migrate([
-        `CREATE TABLE users (
-            id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE,
-            email TEXT UNIQUE,
-            display_name TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'user',
-            disabled INTEGER NOT NULL DEFAULT 0,
-            must_change_password INTEGER NOT NULL DEFAULT 0,
-            auth_version INTEGER NOT NULL DEFAULT 1,
-            soft_deleted_at INTEGER,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        );`,
-        `CREATE TABLE audit_logs (
-            id TEXT PRIMARY KEY, actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-            action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT,
-            metadata_json TEXT, created_at INTEGER NOT NULL
-        );`,
-        `CREATE TABLE ai_providers (
-            id TEXT PRIMARY KEY,
-            owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-            scope TEXT NOT NULL CHECK(scope in ('system', 'user')),
-            name TEXT NOT NULL,
-            base_url TEXT NOT NULL,
-            encrypted_api_key TEXT NOT NULL,
-            discovery_mode TEXT NOT NULL DEFAULT 'auto',
-            enabled INTEGER NOT NULL DEFAULT 1,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        );`,
-        `CREATE TABLE ai_models (
-            id TEXT PRIMARY KEY,
-            provider_id TEXT NOT NULL REFERENCES ai_providers(id) ON DELETE CASCADE,
-            model_id TEXT NOT NULL,
-            display_name TEXT NOT NULL,
-            enabled INTEGER NOT NULL DEFAULT 1,
-            visible_to_users INTEGER NOT NULL DEFAULT 1,
-            is_default INTEGER NOT NULL DEFAULT 0,
-            supports_text INTEGER NOT NULL DEFAULT 1,
-            supports_vision INTEGER NOT NULL DEFAULT 0,
-            supports_tools INTEGER NOT NULL DEFAULT 0,
-            supports_streaming INTEGER NOT NULL DEFAULT 1,
-            metadata_json TEXT,
-            updated_at INTEGER NOT NULL
-        );`,
-        `CREATE UNIQUE INDEX ai_models_provider_model_idx ON ai_models(provider_id, model_id);`,
-        `CREATE TABLE ai_conversations (
-            id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            title TEXT NOT NULL,
-            history_enabled INTEGER NOT NULL DEFAULT 1,
-            temporary_delete_pending INTEGER NOT NULL DEFAULT 0,
-            active_leaf_message_id TEXT,
-            system_instruction TEXT,
-            deleted_at INTEGER,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        );`,
-        `CREATE TABLE ai_temporary_leases (
-            id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL,
-            claimed INTEGER NOT NULL DEFAULT 0, released INTEGER NOT NULL DEFAULT 0
-        );`,
-        `CREATE TABLE ai_messages (
-            id TEXT PRIMARY KEY,
-            conversation_id TEXT NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
-            parent_message_id TEXT,
-            role TEXT NOT NULL CHECK(role in ('system', 'user', 'assistant')),
-            content TEXT NOT NULL,
-            provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
-            model_id TEXT,
-            status TEXT NOT NULL CHECK(status in ('streaming', 'complete', 'interrupted', 'failed')) DEFAULT 'complete',
-            variant_group_id TEXT,
-            input_tokens INTEGER,
-            output_tokens INTEGER,
-            parts_json TEXT,
-            created_at INTEGER NOT NULL
-        );`,
-        `CREATE TABLE ai_blobs (
-            id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            conversation_id TEXT REFERENCES ai_conversations(id) ON DELETE CASCADE,
-            mime_type TEXT NOT NULL,
-            data TEXT NOT NULL,
-            size INTEGER NOT NULL,
-            created_at INTEGER NOT NULL
-        );`,
-    ]);
-
-    // 预填测试用户
-    native.exec(`
-        INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
-        VALUES ('user-1', 'testuser', 'Test User', 'hash', 'user', 1000, 1000),
-               ('admin-1', 'adminuser', 'Admin User', 'hash', 'admin', 1000, 1000);
-    `);
-
-    return store;
+function messageText(content: unknown): string {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.map((part: { text?: string }) => part.text ?? "").join("");
 }
 
-function parseUrl(input: RequestInfo | URL): string {
-    if (typeof input === "string") return input;
-    if (input instanceof URL) return input.toString();
-    return input.url;
-}
-
-function sseResponse(chunks: string[], signal?: AbortSignal): Response {
-    const encoder = new TextEncoder();
-    let index = 0;
-    let abortListener: (() => void) | undefined;
-
-    const stream = new ReadableStream({
-        start(controller) {
-            if (signal) {
-                abortListener = () => {
-                    try {
-                        controller.error(
-                            new DOMException(
-                                "The operation was aborted",
-                                "AbortError",
-                            ),
-                        );
-                    } catch {
-                        // ignore if stream is already closed
-                    }
-                };
-                if (signal.aborted) {
-                    abortListener();
-                } else {
-                    signal.addEventListener("abort", abortListener, {
-                        once: true,
-                    });
-                }
-            }
-        },
-        pull(controller) {
-            if (signal?.aborted) {
-                try {
-                    controller.error(
-                        new DOMException(
-                            "The operation was aborted",
-                            "AbortError",
-                        ),
-                    );
-                } catch {
-                    // ignore
-                }
-                return;
-            }
-            if (index < chunks.length) {
-                controller.enqueue(encoder.encode(chunks[index++]));
-            } else {
-                controller.close();
-            }
-        },
-        cancel() {
-            if (abortListener && signal) {
-                signal.removeEventListener("abort", abortListener);
-            }
-        },
-    });
-
-    return new Response(stream, {
-        status: 200,
-        headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+function echoMockFetch(
+    modelId: string,
+    onMessages?: (msgs: Array<{ role: string; content: string }>) => void,
+): typeof fetch {
+    return createOpenAIMockFetch({
+        models: [modelId],
+        onChat: ({ body }) => {
+            const rawMsgs = body.messages as Array<
+                { role: string; content: unknown }
+            >;
+            onMessages?.(
+                rawMsgs.map((m) => ({
+                    role: m.role,
+                    content: messageText(m.content),
+                })),
+            );
+            const last = rawMsgs[rawMsgs.length - 1]?.content;
+            return sseResponse([sseContent(`Echo: ${last}`), SSE_DONE]);
         },
     });
 }
-
-function makeChunk(content: string): string {
-    return `data: ${
-        JSON.stringify({
-            id: "chatcmpl-test",
-            object: "chat.completion.chunk",
-            created: 1700000000,
-            choices: [{
-                index: 0,
-                delta: { content },
-                finish_reason: null,
-            }],
-        })
-    }\n\n`;
-}
-
-function makeDoneChunk(): string {
-    return "data: [DONE]\n\n";
-}
-
-function jsonResponse(data: unknown, status = 200): Response {
-    return new Response(JSON.stringify(data), {
-        status,
-        headers: {
-            "Content-Type": "application/json",
-        },
-    });
-}
-
-const TEST_KEY = "12345678901234567890123456789012"; // 32 chars master key
 
 Deno.test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () => {
     const rawKey = "sk-test-secret-1234567890";
     const cipher = await encryptApiKey(rawKey, TEST_KEY);
     assertEquals(typeof cipher, "string");
-    const decrypted = await decryptApiKey(cipher, TEST_KEY);
-    assertEquals(decrypted, rawKey);
+    assertEquals(await decryptApiKey(cipher, TEST_KEY), rawKey);
 
     const masked = maskApiKey(rawKey);
     assertEquals(masked.startsWith("sk-"), true);
@@ -234,919 +66,510 @@ Deno.test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () =
 });
 
 Deno.test("AI Service: Provider creation requires /models discovery & sets default model", async () => {
-    const store = createInMemoryStore();
-    try {
-        const mockFetch: typeof fetch = (input) => {
-            const urlStr = String(input);
-            if (urlStr.endsWith("/models")) {
-                return Promise.resolve(
-                    new Response(
-                        JSON.stringify({
-                            data: [{ id: "mock-model-1" }, {
-                                id: "mock-model-2",
-                            }],
-                        }),
-                        {
-                            status: 200,
-                            headers: { "Content-Type": "application/json" },
-                        },
-                    ),
-                );
-            }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+    await withAiService(
+        {
+            mock: { models: ["mock-model-1", "mock-model-2"] },
+            withProvider: false,
+        },
+        async ({ service }) => {
+            await assertRejects(
+                () =>
+                    createTestProvider(service, "user-1", {
+                        name: "Sys Provider",
+                        apiKey: "sk-sys",
+                        scope: "system",
+                        isAdmin: false,
+                    }),
+                Error,
+                "只有管理员可以创建系统级 AI 服务商",
+            );
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
+            const sysProvider = await createTestProvider(service, "admin-1", {
+                name: "Sys Provider",
+                apiKey: "sk-sys-1234567890",
+                scope: "system",
+            });
+            assertEquals(sysProvider.scope, "system");
+            assertEquals(sysProvider.apiKeyMasked.includes("sk-"), true);
 
-        // 1. 普通用户不能创建 system provider
-        await assertRejects(
-            () =>
-                service.createProvider("user-1", {
-                    name: "Sys Provider",
-                    baseUrl: "https://api.example.com/v1",
-                    apiKey: "sk-sys",
-                    scope: "system",
-                }, false),
-            Error,
-            "只有管理员可以创建系统级 AI 服务商",
-        );
-
-        // 2. 管理员创建 system provider
-        const sysProvider = await service.createProvider("admin-1", {
-            name: "Sys Provider",
-            baseUrl: "https://api.example.com/v1",
-            apiKey: "sk-sys-1234567890",
-            scope: "system",
-        }, true);
-
-        assertEquals(sysProvider.scope, "system");
-        assertEquals(sysProvider.apiKeyMasked.includes("sk-"), true);
-
-        // 3. 模型列表应已自动发现并落库
-        const models = await service.listModels(
-            "user-1",
-            sysProvider.id,
-            false,
-        );
-        assertEquals(models.length, 2);
-        assertEquals(models[0].modelId, "mock-model-1");
-        assertEquals(models[0].isDefault, true);
-        assertEquals(models[1].modelId, "mock-model-2");
-        assertEquals(models[1].isDefault, false);
-    } finally {
-        await store.close();
-    }
+            const models = await service.listModels(
+                "user-1",
+                sysProvider.id,
+                false,
+            );
+            assertEquals(
+                models.map((m) => [m.modelId, m.isDefault]),
+                [["mock-model-1", true], ["mock-model-2", false]],
+            );
+        },
+    );
 });
 
-// Upstream user history may use content-part arrays; compare the text they carry.
-function messageText(content: unknown): string {
-    if (typeof content === "string") return content;
-    if (!Array.isArray(content)) return "";
-    return content.map((part: { text?: string }) => part.text ?? "").join("");
-}
-
 Deno.test("AI Service: Streaming chat sends prior conversation history upstream", async () => {
-    const store = createInMemoryStore();
-    try {
-        const upstreamMessages: Array<
-            Array<{ role: string; content: string }>
-        > = [];
-        const mockFetch: typeof fetch = (input, init) => {
-            const urlStr = String(input);
-            if (urlStr.endsWith("/models")) {
-                return Promise.resolve(
-                    Response.json({ data: [{ id: "model-stream" }] }),
-                );
-            }
-            if (urlStr.endsWith("/chat/completions")) {
-                const parsed = JSON.parse(init?.body as string);
-                upstreamMessages.push(
-                    parsed.messages.map((
-                        m: { role: string; content: unknown },
-                    ) => ({
-                        role: m.role,
-                        content: messageText(m.content),
-                    })),
-                );
-                const lastUserMsg = parsed.messages[parsed.messages.length - 1]
-                    ?.content;
-                const sse = `data: ${
-                    JSON.stringify({
-                        choices: [{
-                            delta: { content: `Echo: ${lastUserMsg}` },
-                        }],
-                    })
-                }\n\n` + "data: [DONE]\n\n";
-                return Promise.resolve(
-                    new Response(sse, {
-                        status: 200,
-                        headers: { "Content-Type": "text/event-stream" },
-                    }),
-                );
-            }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+    const upstreamMessages: Array<Array<{ role: string; content: string }>> =
+        [];
+    await withAiService(
+        {
+            fetchFn: echoMockFetch(
+                "model-stream",
+                (msgs) => upstreamMessages.push(msgs),
+            ),
+        },
+        async ({ service, providerId }) => {
+            const turn1 = await collectChatStream(service.streamChat("user-1", {
+                providerId,
+                modelId: "model-stream",
+                message: "Hello world!",
+            }));
+            const convId = turn1.meta!.conversationId;
+            assertEquals(turn1.tokens, "Echo: Hello world!");
+            assertEquals(upstreamMessages[0], [
+                { role: "user", content: "Hello world!" },
+            ]);
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
+            const conv1 = await service.getConversation("user-1", convId);
+            assertEquals(conv1.conversation.title, "Hello world!");
+            assertEquals(conv1.messages.length, 2);
+            assertEquals(
+                [conv1.messages[1].content, conv1.messages[1].status],
+                ["Echo: Hello world!", "complete"],
+            );
 
-        const provider = await service.createProvider("user-1", {
-            name: "User Provider",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-user-test-12345",
-            scope: "user",
-        }, false);
+            const turn2 = await collectChatStream(service.streamChat("user-1", {
+                conversationId: convId,
+                providerId,
+                modelId: "model-stream",
+                message: "Second message",
+            }));
+            assertEquals(turn2.tokens, "Echo: Second message");
+            assertEquals(upstreamMessages[1], [
+                { role: "user", content: "Hello world!" },
+                { role: "assistant", content: "Echo: Hello world!" },
+                { role: "user", content: "Second message" },
+            ]);
 
-        let convId = "";
-        let receivedTokens = "";
-        const stream1 = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "model-stream",
-            message: "Hello world!",
-        });
-        for await (const chunk of stream1) {
-            if (chunk.event === "meta") {
-                const meta = chunk.data as { conversationId: string };
-                convId = meta.conversationId;
-            } else if (chunk.event === "token") {
-                receivedTokens += chunk.data as string;
-            }
-        }
-        assertEquals(receivedTokens, "Echo: Hello world!");
-        assertEquals(upstreamMessages[0], [
-            { role: "user", content: "Hello world!" },
-        ]);
-
-        const convDetails1 = await service.getConversation("user-1", convId);
-        assertEquals(convDetails1.conversation.title, "Hello world!");
-        assertEquals(convDetails1.messages.length, 2);
-        assertEquals(convDetails1.messages[1].content, "Echo: Hello world!");
-        assertEquals(convDetails1.messages[1].status, "complete");
-
-        const stream2 = service.streamChat("user-1", {
-            conversationId: convId,
-            providerId: provider.id,
-            modelId: "model-stream",
-            message: "Second message",
-        });
-        let receivedTokens2 = "";
-        for await (const chunk of stream2) {
-            if (chunk.event === "token") {
-                receivedTokens2 += chunk.data as string;
-            }
-        }
-        assertEquals(receivedTokens2, "Echo: Second message");
-        assertEquals(upstreamMessages[1], [
-            { role: "user", content: "Hello world!" },
-            { role: "assistant", content: "Echo: Hello world!" },
-            { role: "user", content: "Second message" },
-        ]);
-
-        const convDetails2 = await service.getConversation("user-1", convId);
-        assertEquals(convDetails2.messages.length, 4);
-        assertEquals(convDetails2.messages[2].content, "Second message");
-        assertEquals(convDetails2.messages[3].content, "Echo: Second message");
-    } finally {
-        await store.close();
-    }
+            const conv2 = await service.getConversation("user-1", convId);
+            assertEquals(conv2.messages.length, 4);
+            assertEquals(
+                [conv2.messages[2].content, conv2.messages[3].content],
+                ["Second message", "Echo: Second message"],
+            );
+        },
+    );
 });
 
 Deno.test("AI Provider update and refresh leave database available during model discovery", async () => {
-    const store = createInMemoryStore();
-    try {
-        let discovered = [{ id: "first" }];
-        let blockDiscovery = false;
-        let discoveryStarted = Promise.withResolvers<void>();
-        let releaseDiscovery = Promise.withResolvers<void>();
-        const fetchFn: typeof fetch = async () => {
-            if (blockDiscovery) {
-                discoveryStarted.resolve();
-                await releaseDiscovery.promise;
-            }
-            return Response.json({ data: discovered });
-        };
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "First",
-            baseUrl: "https://ai.example.com/v1",
-            apiKey: "key-first",
-        });
-        discovered = [{ id: "first" }, { id: "second" }];
-
-        blockDiscovery = true;
-        const updating = service.updateProvider("user-1", provider.id, {
-            name: "Updated",
-            apiKey: "key-next",
-        });
-        try {
-            await withDeadline(
-                discoveryStarted.promise,
-                "discovery never started",
-            );
-            const during = await withDeadline(
-                service.listProviders("user-1"),
-                "database blocked during provider update discovery",
-            );
-            assertEquals(during[0].name, "First");
-        } finally {
-            releaseDiscovery.resolve();
+    let discovered = [{ id: "first" }];
+    let blockDiscovery = false;
+    let discoveryStarted = Promise.withResolvers<void>();
+    let releaseDiscovery = Promise.withResolvers<void>();
+    const fetchFn: typeof fetch = async () => {
+        if (blockDiscovery) {
+            discoveryStarted.resolve();
+            await releaseDiscovery.promise;
         }
-        assertEquals((await updating).name, "Updated");
+        return Response.json({ data: discovered });
+    };
 
-        discoveryStarted = Promise.withResolvers<void>();
-        releaseDiscovery = Promise.withResolvers<void>();
-        const refreshing = service.refreshProviderModels("user-1", provider.id);
-        try {
-            await withDeadline(
-                discoveryStarted.promise,
-                "refresh discovery never started",
+    await withAiService(
+        { fetchFn, withProvider: false },
+        async ({ service }) => {
+            const provider = await createTestProvider(service, "user-1", {
+                name: "First",
+                apiKey: "key-first",
+            });
+            discovered = [{ id: "first" }, { id: "second" }];
+            blockDiscovery = true;
+
+            const runWhileBlocked = async <T>(
+                action: Promise<T>,
+                label: string,
+                checkDuring: () => Promise<void>,
+            ): Promise<T> => {
+                discoveryStarted = Promise.withResolvers<void>();
+                releaseDiscovery = Promise.withResolvers<void>();
+                try {
+                    await withDeadline(
+                        discoveryStarted.promise,
+                        `${label} discovery never started`,
+                    );
+                    await withDeadline(
+                        checkDuring(),
+                        `database blocked during ${label} discovery`,
+                    );
+                } finally {
+                    releaseDiscovery.resolve();
+                }
+                return await action;
+            };
+
+            const updated = await runWhileBlocked(
+                service.updateProvider("user-1", provider.id, {
+                    name: "Updated",
+                    apiKey: "key-next",
+                }),
+                "provider update",
+                async () => {
+                    assertEquals(
+                        (await service.listProviders("user-1"))[0].name,
+                        "First",
+                    );
+                },
             );
-            await withDeadline(
-                service.listProviders("user-1"),
-                "database blocked during provider refresh discovery",
+            assertEquals(updated.name, "Updated");
+
+            const refreshed = await runWhileBlocked(
+                service.refreshProviderModels("user-1", provider.id),
+                "provider refresh",
+                async () => {
+                    await service.listProviders("user-1");
+                },
             );
-        } finally {
-            releaseDiscovery.resolve();
-        }
-        const refreshed = await refreshing;
-        assertEquals(refreshed.map((model) => model.modelId).sort(), [
-            "first",
-            "second",
-        ]);
-    } finally {
-        await store.close();
-    }
+            assertEquals(
+                refreshed.map((m) => m.modelId).sort(),
+                ["first", "second"],
+            );
+        },
+    );
 });
 
-// Hang guard only: fails fast if the DB is blocked; success never depends on elapsed time.
-function withDeadline<T>(promise: Promise<T>, label: string): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(label)), 1500);
-    });
-    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
-}
-
 Deno.test("AI Service: History disabled (spec 7.4) maintains current context but excluded from history list", async () => {
-    const store = createInMemoryStore();
-    try {
-        const mockFetch: typeof fetch = (input, init) => {
-            const urlStr = String(input);
-            if (urlStr.endsWith("/models")) {
-                return Promise.resolve(
-                    Response.json({ data: [{ id: "model-history-off" }] }),
-                );
-            }
-            if (urlStr.endsWith("/chat/completions")) {
-                const bodyStr = init?.body as string;
-                const parsed = JSON.parse(bodyStr);
-                const messages = parsed.messages;
-                const lastUserMsg = messages[messages.length - 1]?.content;
-                const chunks = [
-                    `data: ${
-                        JSON.stringify({
-                            choices: [{
-                                delta: { content: `Echo: ${lastUserMsg}` },
-                            }],
-                        })
-                    }\n\n`,
-                    "data: [DONE]\n\n",
-                ];
-                let index = 0;
-                const stream = new ReadableStream({
-                    pull(controller) {
-                        if (index < chunks.length) {
-                            controller.enqueue(
-                                new TextEncoder().encode(chunks[index++]),
-                            );
-                        } else {
-                            controller.close();
-                        }
-                    },
-                });
-                return Promise.resolve(
-                    new Response(stream, {
-                        status: 200,
-                        headers: { "Content-Type": "text/event-stream" },
-                    }),
-                );
-            }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+    await withAiService(
+        { fetchFn: echoMockFetch("model-history-off") },
+        async ({ service, providerId }) => {
+            const turn1 = await collectChatStream(service.streamChat("user-1", {
+                providerId,
+                modelId: "model-history-off",
+                message: "Secret conversation 1",
+                historyEnabled: false,
+            }));
+            const convId = turn1.meta!.conversationId;
+            const conv1 = await service.getConversation("user-1", convId);
+            assertEquals(conv1.conversation.historyEnabled, false);
+            assertEquals(conv1.messages.length, 2);
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "User Provider",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-user-test-12345",
-            scope: "user",
-        }, false);
-
-        // Turn 1 with historyEnabled: false
-        const stream1 = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "model-history-off",
-            message: "Secret conversation 1",
-            historyEnabled: false,
-        });
-
-        let convId = "";
-        for await (const chunk of stream1) {
-            if (chunk.event === "meta") {
-                convId =
-                    (chunk.data as { conversationId: string }).conversationId;
-            }
-        }
-
-        // 1. Current conversation context can be fetched and continues to work
-        const conv1 = await service.getConversation("user-1", convId);
-        assertEquals(conv1.conversation.historyEnabled, false);
-        assertEquals(conv1.messages.length, 2);
-
-        // Turn 2 in the same conversation
-        const stream2 = service.streamChat("user-1", {
-            conversationId: convId,
-            providerId: provider.id,
-            modelId: "model-history-off",
-            message: "Secret conversation 2",
-        });
-        for await (const _ of stream2) {
-            // drain
-        }
-        const conv2 = await service.getConversation("user-1", convId);
-        assertEquals(conv2.messages.length, 4);
-
-        // 2. Long-term history list excludes historyEnabled: false
-        const list = await service.listConversations("user-1");
-        assertEquals(list.some((item) => item.id === convId), false);
-    } finally {
-        await store.close();
-    }
+            await collectChatStream(service.streamChat("user-1", {
+                conversationId: convId,
+                providerId,
+                modelId: "model-history-off",
+                message: "Secret conversation 2",
+            }));
+            assertEquals(
+                (await service.getConversation("user-1", convId)).messages
+                    .length,
+                4,
+            );
+            assertEquals(
+                (await service.listConversations("user-1")).some((item) =>
+                    item.id === convId
+                ),
+                false,
+            );
+        },
+    );
 });
 
 Deno.test("AI Service: Partial token Abort persists interrupted content", async () => {
-    const store = createInMemoryStore();
-    try {
-        const mockFetch: typeof fetch = (input, init) => {
-            const url = parseUrl(input);
-            const signal = init?.signal ??
-                (input instanceof Request ? input.signal : undefined);
-            if (url.endsWith("/models")) {
-                return Promise.resolve(
-                    jsonResponse({
-                        object: "list",
-                        data: [{ id: "model-abort", object: "model" }],
-                    }),
-                );
-            }
-            if (url.endsWith("/chat/completions")) {
-                const chunks = [
-                    makeChunk("First partial token; "),
-                    makeChunk("second partial token; "),
-                    makeChunk("third partial token that should be discarded"),
-                    makeDoneChunk(),
-                ];
-                return Promise.resolve(sseResponse(chunks, signal));
-            }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+    await withAiService(
+        {
+            mock: {
+                models: ["model-abort"],
+                chatChunks: [
+                    sseContent("First partial token; "),
+                    sseContent("second partial token; "),
+                    sseContent("third partial token that should be discarded"),
+                    SSE_DONE,
+                ],
+            },
+        },
+        async ({ service, providerId }) => {
+            const abortController = new AbortController();
+            const stream = service.streamChat("user-1", {
+                providerId,
+                modelId: "model-abort",
+                message: "Start streaming",
+            }, abortController.signal);
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
-
-        const provider = await service.createProvider("user-1", {
-            name: "Abort Provider",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-abort-key-12345",
-            scope: "user",
-        }, false);
-
-        const abortController = new AbortController();
-        const stream = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "model-abort",
-            message: "Start streaming",
-        }, abortController.signal);
-
-        let convId = "";
-        let assistantMsgId = "";
-        let receivedTokens = "";
-
-        for await (const chunk of stream) {
-            if (chunk.event === "meta") {
-                const meta = chunk.data as {
-                    conversationId: string;
-                    messageId: string;
-                };
-                convId = meta.conversationId;
-                assistantMsgId = meta.messageId;
-            } else if (chunk.event === "token") {
-                receivedTokens += chunk.data as string;
-                if (receivedTokens.includes("second partial token;")) {
-                    abortController.abort();
+            let convId = "";
+            let assistantMsgId = "";
+            let receivedTokens = "";
+            for await (const chunk of stream) {
+                if (chunk.event === "meta") {
+                    const meta = chunk.data as ChatStreamMeta;
+                    convId = meta.conversationId;
+                    assistantMsgId = meta.messageId;
+                } else if (chunk.event === "token") {
+                    receivedTokens += chunk.data as string;
+                    if (receivedTokens.includes("second partial token;")) {
+                        abortController.abort();
+                    }
                 }
             }
-        }
 
-        // Verify tokens received before abort
-        assertEquals(
-            receivedTokens,
-            "First partial token; second partial token; ",
-        );
-
-        // Public API verification
-        const conv = await service.getConversation("user-1", convId);
-        assertEquals(conv.messages.length, 2);
-        const [userMsg, assistantMsg] = conv.messages;
-
-        assertEquals(userMsg.role, "user");
-        assertEquals(userMsg.content, "Start streaming");
-        assertEquals(userMsg.status, "complete");
-
-        assertEquals(assistantMsg.id, assistantMsgId);
-        assertEquals(assistantMsg.role, "assistant");
-        assertEquals(assistantMsg.status, "interrupted");
-        assertEquals(
-            assistantMsg.content,
-            "First partial token; second partial token; ",
-        );
-    } finally {
-        await store.close();
-    }
+            const expectedPartial =
+                "First partial token; second partial token; ";
+            assertEquals(receivedTokens, expectedPartial);
+            const conv = await service.getConversation("user-1", convId);
+            assertEquals(conv.messages.length, 2);
+            const [userMsg, assistantMsg] = conv.messages;
+            assertEquals(
+                [userMsg.role, userMsg.content, userMsg.status],
+                ["user", "Start streaming", "complete"],
+            );
+            assertEquals(
+                [
+                    assistantMsg.id,
+                    assistantMsg.role,
+                    assistantMsg.status,
+                    assistantMsg.content,
+                ],
+                [assistantMsgId, "assistant", "interrupted", expectedPartial],
+            );
+        },
+    );
 });
 
 Deno.test("AI Service: 4xx and 5xx responses preserve failed status and error", async () => {
-    const store = createInMemoryStore();
-    try {
-        let returnStatus = 500;
-        let errorMessage = "Internal server error: capacity limit";
-
-        const mockFetch: typeof fetch = (input) => {
-            const url = parseUrl(input);
-            if (url.endsWith("/models")) {
-                return Promise.resolve(
-                    jsonResponse({
-                        object: "list",
-                        data: [{ id: "model-err", object: "model" }],
-                    }),
-                );
-            }
-            if (url.endsWith("/chat/completions")) {
-                return Promise.resolve(
+    let returnStatus = 500;
+    let errorMessage = "";
+    await withAiService(
+        {
+            mock: {
+                models: ["model-err"],
+                onChat: () =>
                     jsonResponse(
                         { error: { message: errorMessage, type: "api_error" } },
                         returnStatus,
                     ),
+            },
+        },
+        async ({ service, providerId }) => {
+            for (
+                const [status, msg] of [
+                    [500, "Internal server error: capacity limit"],
+                    [429, "Rate limit exceeded: too many requests"],
+                ] as const
+            ) {
+                returnStatus = status;
+                errorMessage = msg;
+                const { meta, error } = await collectChatStream(
+                    service.streamChat("user-1", {
+                        providerId,
+                        modelId: "model-err",
+                        message: `Test ${status} error`,
+                    }),
+                );
+                assertExists(meta);
+                assertEquals(typeof error, "string");
+                assertEquals((error as string).includes(String(status)), true);
+
+                const conv = await service.getConversation(
+                    "user-1",
+                    meta.conversationId,
+                );
+                assertEquals(conv.messages.length, 2);
+                assertEquals(conv.messages[0].status, "complete");
+                assertEquals(
+                    [
+                        conv.messages[1].id,
+                        conv.messages[1].status,
+                        conv.messages[1].content,
+                    ],
+                    [meta.messageId, "failed", ""],
                 );
             }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
-
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
-
-        const provider = await service.createProvider("user-1", {
-            name: "Error Provider",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-error-key-12345",
-            scope: "user",
-        }, false);
-
-        // --- 1. Test 5xx error (500) ---
-        returnStatus = 500;
-        errorMessage = "Internal server error: capacity limit";
-
-        const stream500 = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "model-err",
-            message: "Test 500 error",
-        });
-
-        let convId500 = "";
-        let assistantMsgId500 = "";
-        let errorData500: unknown = null;
-
-        for await (const chunk of stream500) {
-            if (chunk.event === "meta") {
-                const meta = chunk.data as {
-                    conversationId: string;
-                    messageId: string;
-                };
-                convId500 = meta.conversationId;
-                assistantMsgId500 = meta.messageId;
-            } else if (chunk.event === "error") {
-                errorData500 = chunk.data;
-            }
-        }
-
-        // Verify error event was yielded and contains error details
-        assertEquals(typeof errorData500, "string");
-        assertEquals((errorData500 as string).includes("500"), true);
-
-        // Verify conversation messages in database via service API
-        const convDetails500 = await service.getConversation(
-            "user-1",
-            convId500,
-        );
-        assertEquals(convDetails500.messages.length, 2);
-        const [userMsg500, assistantMsg500] = convDetails500.messages;
-        assertEquals(userMsg500.status, "complete");
-        assertEquals(assistantMsg500.id, assistantMsgId500);
-        assertEquals(assistantMsg500.status, "failed");
-        assertEquals(assistantMsg500.content, "");
-
-        // --- 2. Test 4xx error (429 Rate Limit) ---
-        returnStatus = 429;
-        errorMessage = "Rate limit exceeded: too many requests";
-
-        const stream429 = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "model-err",
-            message: "Test 429 error",
-        });
-
-        let convId429 = "";
-        let assistantMsgId429 = "";
-        let errorData429: unknown = null;
-
-        for await (const chunk of stream429) {
-            if (chunk.event === "meta") {
-                const meta = chunk.data as {
-                    conversationId: string;
-                    messageId: string;
-                };
-                convId429 = meta.conversationId;
-                assistantMsgId429 = meta.messageId;
-            } else if (chunk.event === "error") {
-                errorData429 = chunk.data;
-            }
-        }
-
-        // Verify error event was yielded and contains 429 details
-        assertEquals(typeof errorData429, "string");
-        assertEquals((errorData429 as string).includes("429"), true);
-
-        // Verify assistant message status is "failed"
-        const convDetails429 = await service.getConversation(
-            "user-1",
-            convId429,
-        );
-        assertEquals(convDetails429.messages.length, 2);
-        const assistantMsg429 = convDetails429.messages[1];
-        assertEquals(assistantMsg429.id, assistantMsgId429);
-        assertEquals(assistantMsg429.status, "failed");
-    } finally {
-        await store.close();
-    }
+        },
+    );
 });
 
 Deno.test("AI Service: No silent provider failover when selected provider fails", async () => {
-    const store = createInMemoryStore();
-    try {
-        let providerACalls = 0;
-        let providerBCalls = 0;
-
-        const mockFetch: typeof fetch = (input) => {
-            const url = parseUrl(input);
-            if (url.includes("provider-a.example")) {
-                if (url.endsWith("/models")) {
-                    return Promise.resolve(
-                        jsonResponse({
-                            object: "list",
-                            data: [{ id: "model-a", object: "model" }],
-                        }),
-                    );
-                }
-                if (url.endsWith("/chat/completions")) {
-                    providerACalls++;
-                    return Promise.resolve(
-                        jsonResponse(
-                            {
-                                error: {
-                                    message: "Provider A backend crash",
-                                    type: "server_error",
-                                },
-                            },
-                            500,
-                        ),
-                    );
-                }
-            }
-
-            if (url.includes("provider-b.example")) {
-                if (url.endsWith("/models")) {
-                    return Promise.resolve(
-                        jsonResponse({
-                            object: "list",
-                            data: [{ id: "model-b", object: "model" }],
-                        }),
-                    );
-                }
-                if (url.endsWith("/chat/completions")) {
-                    providerBCalls++;
-                    const chunks = [
-                        makeChunk("Provider B response"),
-                        makeDoneChunk(),
-                    ];
-                    return Promise.resolve(sseResponse(chunks));
-                }
-            }
-
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
-
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
-
-        // Provider A (User Provider)
-        const providerA = await service.createProvider("user-1", {
-            name: "Provider A",
-            baseUrl: "https://provider-a.example/v1",
-            apiKey: "sk-key-a-12345",
-            scope: "user",
-        }, false);
-
-        // Provider B (System Provider with default model)
-        await service.createProvider("admin-1", {
-            name: "Provider B Backup",
-            baseUrl: "https://provider-b.example/v1",
-            apiKey: "sk-key-b-12345",
-            scope: "system",
-        }, true);
-
-        // Chat explicitly requesting Provider A
-        const stream = service.streamChat("user-1", {
-            providerId: providerA.id,
-            modelId: "model-a",
-            message: "Failover check message",
-        });
-
-        let convId = "";
-        let assistantMsgId = "";
-        let receivedError: unknown = null;
-
-        for await (const chunk of stream) {
-            if (chunk.event === "meta") {
-                const meta = chunk.data as {
-                    conversationId: string;
-                    messageId: string;
-                };
-                convId = meta.conversationId;
-                assistantMsgId = meta.messageId;
-            } else if (chunk.event === "error") {
-                receivedError = chunk.data;
-            }
-        }
-
-        // Provider A was invoked exactly once
-        assertEquals(providerACalls, 1);
-        // Provider B must NEVER be called (no silent failover to backup provider)
-        assertEquals(providerBCalls, 0);
-
-        // Error must be propagated to caller
-        assertEquals(typeof receivedError, "string");
-        assertEquals((receivedError as string).includes("500"), true);
-
-        // The assistant message must belong to Provider A and have status "failed"
-        const conv = await service.getConversation("user-1", convId);
-        assertEquals(conv.messages.length, 2);
-        const assistantMsg = conv.messages[1];
-        assertEquals(assistantMsg.id, assistantMsgId);
-        assertEquals(assistantMsg.providerId, providerA.id);
-        assertEquals(assistantMsg.modelId, "model-a");
-        assertEquals(assistantMsg.status, "failed");
-    } finally {
-        await store.close();
-    }
-});
-
-Deno.test("AI Service: Target unavailable rejects without silent failover", async () => {
-    const store = createInMemoryStore();
-    try {
-        let systemChatCalls = 0;
-
-        const mockFetch: typeof fetch = (input) => {
-            const url = parseUrl(input);
+    let providerACalls = 0;
+    let providerBCalls = 0;
+    const mockFetch: typeof fetch = (input) => {
+        const url = parseUrl(input);
+        if (url.includes("provider-a.example")) {
             if (url.endsWith("/models")) {
                 return Promise.resolve(
-                    jsonResponse({
-                        object: "list",
-                        data: [
-                            { id: "sys-default", object: "model" },
-                            { id: "model-active", object: "model" },
-                            { id: "model-inactive", object: "model" },
-                        ],
-                    }),
+                    jsonResponse({ data: [{ id: "model-a" }] }),
                 );
             }
             if (url.endsWith("/chat/completions")) {
-                systemChatCalls++;
+                providerACalls++;
+                return Promise.resolve(jsonResponse({
+                    error: {
+                        message: "Provider A backend crash",
+                        type: "server_error",
+                    },
+                }, 500));
+            }
+        }
+        if (url.includes("provider-b.example")) {
+            if (url.endsWith("/models")) {
                 return Promise.resolve(
-                    sseResponse([makeChunk("Sys response"), makeDoneChunk()]),
+                    jsonResponse({ data: [{ id: "model-b" }] }),
                 );
             }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+            if (url.endsWith("/chat/completions")) {
+                providerBCalls++;
+                return Promise.resolve(
+                    sseResponse([sseContent("Provider B response"), SSE_DONE]),
+                );
+            }
+        }
+        return Promise.resolve(new Response("Not Found", { status: 404 }));
+    };
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
+    await withAiService(
+        { fetchFn: mockFetch, withProvider: false },
+        async ({ service }) => {
+            const providerA = await createTestProvider(service, "user-1", {
+                name: "Provider A",
+                baseUrl: "https://provider-a.example/v1",
+            });
+            await createTestProvider(service, "admin-1", {
+                name: "Provider B Backup",
+                baseUrl: "https://provider-b.example/v1",
+                scope: "system",
+            });
 
-        // Active System Provider with default model
-        await service.createProvider("admin-1", {
-            name: "System Fallback Provider",
-            baseUrl: "https://sys.example.com/v1",
-            apiKey: "sk-sys-12345",
-            scope: "system",
-        }, true);
+            const { meta, error } = await collectChatStream(
+                service.streamChat("user-1", {
+                    providerId: providerA.id,
+                    modelId: "model-a",
+                    message: "Failover check message",
+                }),
+            );
+            assertExists(meta);
+            assertEquals([providerACalls, providerBCalls], [1, 0]);
+            assertEquals(typeof error, "string");
+            assertEquals((error as string).includes("500"), true);
 
-        // User Provider with multiple models
-        const userProvider = await service.createProvider("user-1", {
-            name: "User Provider",
-            baseUrl: "https://user.example.com/v1",
-            apiKey: "sk-user-12345",
-            scope: "user",
-        }, false);
+            const conv = await service.getConversation(
+                "user-1",
+                meta.conversationId,
+            );
+            assertEquals(conv.messages.length, 2);
+            const asst = conv.messages[1];
+            assertEquals(
+                [asst.id, asst.providerId, asst.modelId, asst.status],
+                [meta.messageId, providerA.id, "model-a", "failed"],
+            );
+        },
+    );
+});
 
-        // --- 1. Target provider does not exist ---
+Deno.test("AI Service: Target unavailable rejects without silent failover", async () => {
+    let systemChatCalls = 0;
+    await withAiService(
+        {
+            mock: {
+                models: ["sys-default", "model-active", "model-inactive"],
+                onChat: () => {
+                    systemChatCalls++;
+                    return sseResponse([sseContent("Sys response"), SSE_DONE]);
+                },
+            },
+            withProvider: false,
+        },
+        async ({ store, service }) => {
+            await createTestProvider(service, "admin-1", {
+                name: "System Fallback Provider",
+                baseUrl: "https://sys.example.com/v1",
+                scope: "system",
+            });
+            const userProvider = await createTestProvider(service, "user-1", {
+                name: "User Provider",
+                baseUrl: "https://user.example.com/v1",
+            });
+            const otherUserProvider = await createTestProvider(
+                service,
+                "admin-1",
+                {
+                    name: "Admin Private Provider",
+                    baseUrl: "https://admin.example.com/v1",
+                    scope: "user",
+                    isAdmin: true,
+                },
+            );
 
-        assertEquals(
-            (await assertRejects(async () => {
-                const stream = service.streamChat("user-1", {
-                    providerId: "non-existent-provider-id",
-                    modelId: "sys-default",
-                    message: "Should not execute",
-                });
-                for await (const _ of stream) {
-                    // drain
-                }
-            }, AiServiceError)).statusCode,
-            404,
-        );
+            const assertChat404 = async (
+                providerId: string,
+                modelId: string,
+            ) => {
+                assertEquals(
+                    (await assertRejects(
+                        () =>
+                            collectChatStream(service.streamChat("user-1", {
+                                providerId,
+                                modelId,
+                                message: "Should not execute",
+                            })),
+                        AiServiceError,
+                    )).statusCode,
+                    404,
+                );
+            };
 
-        // --- 2. Target provider is disabled ---
-        await store.run(async (db) => {
-            await db
-                .update(aiProviders)
-                .set({ enabled: false })
-                .where(eq(aiProviders.id, userProvider.id))
-                .run();
-        });
+            await assertChat404("non-existent-provider-id", "sys-default");
 
-        assertEquals(
-            (await assertRejects(async () => {
-                const stream = service.streamChat("user-1", {
-                    providerId: userProvider.id,
-                    modelId: "model-active",
-                    message: "Should not execute",
-                });
-                for await (const _ of stream) {
-                    // drain
-                }
-            }, AiServiceError)).statusCode,
-            404,
-        );
+            await store.run((db) =>
+                db.update(aiProviders).set({ enabled: false }).where(
+                    eq(aiProviders.id, userProvider.id),
+                ).run()
+            );
+            await assertChat404(userProvider.id, "model-active");
+            await store.run((db) =>
+                db.update(aiProviders).set({ enabled: true }).where(
+                    eq(aiProviders.id, userProvider.id),
+                ).run()
+            );
 
-        // Re-enable user provider for subsequent model tests
-        await store.run(async (db) => {
-            await db
-                .update(aiProviders)
-                .set({ enabled: true })
-                .where(eq(aiProviders.id, userProvider.id))
-                .run();
-        });
+            const inactiveWhere = and(
+                eq(aiModels.providerId, userProvider.id),
+                eq(aiModels.modelId, "model-inactive"),
+            );
+            await store.run((db) =>
+                db.update(aiModels).set({ enabled: false }).where(inactiveWhere)
+                    .run()
+            );
+            await assertChat404(userProvider.id, "model-inactive");
 
-        // --- 3. Target model is disabled ---
-        await store.run(async (db) => {
-            await db
-                .update(aiModels)
-                .set({ enabled: false })
-                .where(
-                    and(
-                        eq(aiModels.providerId, userProvider.id),
-                        eq(aiModels.modelId, "model-inactive"),
-                    ),
-                )
-                .run();
-        });
+            await store.run((db) =>
+                db.update(aiModels).set({
+                    enabled: true,
+                    visibleToUsers: false,
+                }).where(inactiveWhere).run()
+            );
+            await assertChat404(userProvider.id, "model-inactive");
 
-        assertEquals(
-            (await assertRejects(async () => {
-                const stream = service.streamChat("user-1", {
-                    providerId: userProvider.id,
-                    modelId: "model-inactive",
-                    message: "Should not execute",
-                });
-                for await (const _ of stream) {
-                    // drain
-                }
-            }, AiServiceError)).statusCode,
-            404,
-        );
+            await assertChat404(otherUserProvider.id, "sys-default");
 
-        // --- 4. Target model is not visible to users ---
-        await store.run(async (db) => {
-            await db
-                .update(aiModels)
-                .set({ enabled: true, visibleToUsers: false })
-                .where(
-                    and(
-                        eq(aiModels.providerId, userProvider.id),
-                        eq(aiModels.modelId, "model-inactive"),
-                    ),
-                )
-                .run();
-        });
-
-        assertEquals(
-            (await assertRejects(async () => {
-                const stream = service.streamChat("user-1", {
-                    providerId: userProvider.id,
-                    modelId: "model-inactive",
-                    message: "Should not execute",
-                });
-                for await (const _ of stream) {
-                    // drain
-                }
-            }, AiServiceError)).statusCode,
-            404,
-        );
-
-        // --- 5. Target provider belongs to another user ---
-        const otherUserProvider = await service.createProvider("admin-1", {
-            name: "Admin Private Provider",
-            baseUrl: "https://admin.example.com/v1",
-            apiKey: "sk-admin-private-12345",
-            scope: "user",
-        }, true);
-
-        assertEquals(
-            (await assertRejects(async () => {
-                const stream = service.streamChat("user-1", {
-                    providerId: otherUserProvider.id,
-                    modelId: "sys-default",
-                    message: "Should not execute",
-                });
-                for await (const _ of stream) {
-                    // drain
-                }
-            }, AiServiceError)).statusCode,
-            404,
-        );
-
-        // --- 6. Verify System provider chat completions was NEVER called ---
-        assertEquals(systemChatCalls, 0);
-
-        // --- 7. Verify no orphan conversations or messages created during rejected calls ---
-        await store.run(async (db) => {
-            const conversations = await db.select().from(aiConversations).all();
-            assertEquals(conversations.length, 0);
-            const messages = await db.select().from(aiMessages).all();
-            assertEquals(messages.length, 0);
-        });
-    } finally {
-        await store.close();
-    }
+            assertEquals(systemChatCalls, 0);
+            await store.run(async (db) => {
+                assertEquals(
+                    (await db.select().from(aiConversations).all()).length,
+                    0,
+                );
+                assertEquals(
+                    (await db.select().from(aiMessages).all()).length,
+                    0,
+                );
+            });
+        },
+    );
 });
 
 Deno.test("temporary leases isolate holders, survive service restart and cascade attachments", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
+    await withAiTestStore(async (store) => {
+        const clock = createTestClock(1_000_000);
         await store.run(async (db) => {
             await db.insert(aiConversations).values({
                 id: "temporary",
                 userId: "user-1",
                 title: "temporary",
                 historyEnabled: false,
-                createdAt: now,
-                updatedAt: now,
+                createdAt: clock.now(),
+                updatedAt: clock.now(),
             }).run();
             await db.insert(aiBlobs).values({
                 id: "attachment",
@@ -1155,10 +578,11 @@ Deno.test("temporary leases isolate holders, survive service restart and cascade
                 mimeType: "image/png",
                 data: "data",
                 size: 4,
-                createdAt: now,
+                createdAt: clock.now(),
             }).run();
         });
-        const service = new AiService({ store, now: () => now });
+
+        const service = new AiService({ store, now: clock.now });
         const first = await service.acquireTemporaryLease(
             "user-1",
             "temporary",
@@ -1180,14 +604,15 @@ Deno.test("temporary leases isolate holders, survive service restart and cascade
                 ),
             AiServiceError,
         );
-        now += 25 * 60_000;
+
+        clock.advance(25 * 60_000);
         assertEquals(
             (await service.renewTemporaryLease(
                 "user-1",
                 "temporary",
                 second.id,
             )).expiresAt,
-            now + 30 * 60_000,
+            clock.now() + 30 * 60_000,
         );
         await service.purgeTemporaryConversation(
             "user-1",
@@ -1195,8 +620,9 @@ Deno.test("temporary leases isolate holders, survive service restart and cascade
             first.id,
         );
         await service.purgeTemporaryConversation("user-1", "temporary");
-        const restarted = new AiService({ store, now: () => now });
-        now += 10 * 60_000;
+
+        const restarted = new AiService({ store, now: clock.now });
+        clock.advance(10 * 60_000);
         assertEquals(await restarted.purgeExpiredTemporaryConversations(), 0);
         await restarted.getConversation("user-1", "temporary");
         await restarted.purgeTemporaryConversation(
@@ -1212,17 +638,14 @@ Deno.test("temporary leases isolate holders, survive service restart and cascade
             () => restarted.getConversation("user-1", "temporary"),
             AiServiceError,
         );
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("temporary cleanup respects old data, updates, and list has no cleanup side effect", async () => {
-    const store = createInMemoryStore();
-    let now = 4_000_000;
-    try {
-        await store.run(async (db) => {
-            await db.insert(aiConversations).values([
+    await withAiTestStore(async (store) => {
+        const clock = createTestClock(4_000_000);
+        await store.run((db) =>
+            db.insert(aiConversations).values([
                 {
                     id: "old",
                     userId: "user-1",
@@ -1237,175 +660,122 @@ Deno.test("temporary cleanup respects old data, updates, and list has no cleanup
                     title: "recent",
                     historyEnabled: false,
                     createdAt: 1,
-                    updatedAt: now,
+                    updatedAt: clock.now(),
                 },
-            ]).run();
-        });
-        const service = new AiService({ store, now: () => now });
+            ]).run()
+        );
+        const service = new AiService({ store, now: clock.now });
         await service.listConversations("admin-1");
         await service.getConversation("user-1", "old");
         assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
         await service.getConversation("user-1", "recent");
-        now += 30 * 60_000;
+        clock.advance(30 * 60_000);
         assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
-    } finally {
-        await store.close();
-    }
+    });
 });
 
 Deno.test("legacy temporary conversation remains available after continued activity without lease renewal", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
-        const fetchFn: typeof fetch = (input) =>
-            Promise.resolve(
-                parseUrl(input).endsWith("/models")
-                    ? jsonResponse({
-                        object: "list",
-                        data: [{ id: "legacy-model", object: "model" }],
-                    })
-                    : sseResponse([makeChunk("answer"), makeDoneChunk()]),
+    const clock = createTestClock(1_000_000);
+    await withAiService(
+        {
+            now: clock.now,
+            mock: { models: ["legacy-model"], chatText: "answer" },
+        },
+        async ({ service, providerId }) => {
+            const { meta } = await collectChatStream(
+                service.streamChat("user-1", {
+                    providerId,
+                    modelId: "legacy-model",
+                    message: "first",
+                    historyEnabled: false,
+                }),
             );
-        const service = new AiService({
-            store,
-            now: () => now,
-            encryptionKey: TEST_KEY,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "Legacy",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-legacy-test",
-            scope: "user",
-        });
-        let conversationId = "";
-        for await (
-            const event of service.streamChat("user-1", {
-                providerId: provider.id,
-                modelId: "legacy-model",
-                message: "first",
-                historyEnabled: false,
-            })
-        ) {
-            if (
-                event.event === "meta" && event.data &&
-                typeof event.data === "object" &&
-                "conversationId" in event.data &&
-                typeof event.data.conversationId === "string"
-            ) {
-                conversationId = event.data.conversationId;
-            }
-        }
-        now += 25 * 60_000;
-        for await (
-            const _event of service.streamChat("user-1", {
-                conversationId,
-                providerId: provider.id,
+            const convId = meta!.conversationId;
+
+            clock.advance(25 * 60_000);
+            await collectChatStream(service.streamChat("user-1", {
+                conversationId: convId,
+                providerId,
                 modelId: "legacy-model",
                 message: "continue without lease renewal",
-            })
-        ) { /* drain the real stream to persist activity */ }
-        now += 10 * 60_000;
-        assertEquals(await service.purgeExpiredTemporaryConversations(), 0);
-        assertEquals(
-            (await service.getConversation("user-1", conversationId)).messages
-                .length,
-            4,
-        );
-        now += 21 * 60_000;
-        assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
-        await assertRejects(
-            () => service.getConversation("user-1", conversationId),
-            AiServiceError,
-        );
-    } finally {
-        await store.close();
-    }
+            }));
+
+            clock.advance(10 * 60_000);
+            assertEquals(await service.purgeExpiredTemporaryConversations(), 0);
+            assertEquals(
+                (await service.getConversation("user-1", convId)).messages
+                    .length,
+                4,
+            );
+
+            clock.advance(21 * 60_000);
+            assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
+            await assertRejects(
+                () => service.getConversation("user-1", convId),
+                AiServiceError,
+            );
+        },
+    );
 });
 
 Deno.test("temporary release and expiry wait for every stream, including return at meta", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
-        const fetchFn: typeof fetch = (input) => {
-            if (parseUrl(input).endsWith("/models")) {
-                return Promise.resolve(jsonResponse({
-                    object: "list",
-                    data: [{ id: "lease-model", object: "model" }],
-                }));
-            }
-            return Promise.resolve(
-                sseResponse([makeChunk("ok"), makeDoneChunk()]),
+    const clock = createTestClock(1_000_000);
+    await withAiService(
+        { now: clock.now, mock: { models: ["lease-model"], chatText: "ok" } },
+        async ({ service, providerId }) => {
+            const first = service.streamChat("user-1", {
+                providerId,
+                modelId: "lease-model",
+                message: "one",
+                historyEnabled: false,
+            });
+            const meta = (await first.next()).value!.data as ChatStreamMeta;
+            const leaseId = meta.temporaryLease!.id;
+            await service.renewTemporaryLease(
+                "user-1",
+                meta.conversationId,
+                leaseId,
             );
-        };
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            now: () => now,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "Lease",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-lease-test",
-            scope: "user",
-        });
-        const first = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "one",
-            historyEnabled: false,
-        });
-        const firstMeta = (await first.next()).value!;
-        const meta = firstMeta.data as {
-            conversationId: string;
-            temporaryLease: { id: string };
-        };
-        await service.renewTemporaryLease(
-            "user-1",
-            meta.conversationId,
-            meta.temporaryLease.id,
-        );
-        const second = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "two",
-            conversationId: meta.conversationId,
-        });
-        await second.next();
-        now += 31 * 60_000;
-        assertEquals(await service.purgeExpiredTemporaryConversations(), 0);
-        await service.getConversation("user-1", meta.conversationId);
-        await service.purgeTemporaryConversation(
-            "user-1",
-            meta.conversationId,
-            meta.temporaryLease.id,
-        );
-        await first.return(undefined);
-        await service.getConversation("user-1", meta.conversationId);
-        await second.return(undefined);
-        await assertRejects(
-            () => service.getConversation("user-1", meta.conversationId),
-            AiServiceError,
-        );
-    } finally {
-        await store.close();
-    }
+
+            const second = service.streamChat("user-1", {
+                providerId,
+                modelId: "lease-model",
+                message: "two",
+                conversationId: meta.conversationId,
+            });
+            await second.next();
+
+            clock.advance(31 * 60_000);
+            assertEquals(await service.purgeExpiredTemporaryConversations(), 0);
+            await service.getConversation("user-1", meta.conversationId);
+            await service.purgeTemporaryConversation(
+                "user-1",
+                meta.conversationId,
+                leaseId,
+            );
+            await first.return(undefined);
+            await service.getConversation("user-1", meta.conversationId);
+            await second.return(undefined);
+            await assertRejects(
+                () => service.getConversation("user-1", meta.conversationId),
+                AiServiceError,
+            );
+        },
+    );
 });
 
 Deno.test("switching history mode invalidates old leases without deleting the conversation", async () => {
-    const store = createInMemoryStore();
-    try {
-        await store.run(async (db) => {
-            await db.insert(aiConversations).values({
+    await withAiTestStore(async (store) => {
+        await store.run((db) =>
+            db.insert(aiConversations).values({
                 id: "switch",
                 userId: "user-1",
                 title: "switch",
                 historyEnabled: false,
                 createdAt: 1,
                 updatedAt: 1,
-            }).run();
-        });
+            }).run()
+        );
         const service = new AiService({ store });
         const lease = await service.acquireTemporaryLease("user-1", "switch");
         await service.updateConversation("user-1", "switch", {
@@ -1425,513 +795,403 @@ Deno.test("switching history mode invalidates old leases without deleting the co
             () => service.getConversation("user-1", "switch"),
             AiServiceError,
         );
-    } finally {
-        await store.close();
-    }
+    });
 });
 
-Deno.test("failure before meta leaves an unclaimed lease that expires after restart", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
-        const fetchFn: typeof fetch = () =>
-            Promise.resolve(jsonResponse({
-                object: "list",
-                data: [{ id: "lease-model", object: "model" }],
-            }));
-        const service = new AiService({
-            store,
-            now: () => now,
-            encryptionKey: TEST_KEY,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "Lease",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-lease-test",
-            scope: "user",
-        });
-        await store.nativeTransaction((db) => {
-            db.exec(
-                "CREATE TRIGGER reject_ai_message BEFORE INSERT ON ai_messages BEGIN SELECT RAISE(FAIL, 'failure'); END",
-            );
-        });
-        const stream = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "one",
-            historyEnabled: false,
-        });
-        await assertRejects(() => stream.next());
-        const rows = await store.run((db) =>
-            db.select().from(aiConversations).all()
+Deno.test("failure or abort before meta leaves an unclaimed lease that expires after restart", async () => {
+    for (const mode of ["db-failure", "abort"] as const) {
+        const clock = createTestClock(1_000_000);
+        await withAiService(
+            { now: clock.now, mock: { models: ["lease-model"] } },
+            async ({ store, service, providerId }) => {
+                if (mode === "db-failure") {
+                    await store.nativeTransaction((db) =>
+                        db.exec(
+                            "CREATE TRIGGER reject_ai_message BEFORE INSERT ON ai_messages BEGIN SELECT RAISE(FAIL, 'failure'); END",
+                        )
+                    );
+                    const stream = service.streamChat("user-1", {
+                        providerId,
+                        modelId: "lease-model",
+                        message: "one",
+                        historyEnabled: false,
+                    });
+                    await assertRejects(() => stream.next());
+                } else {
+                    const abort = new AbortController();
+                    const stream = service.streamChat("user-1", {
+                        providerId,
+                        modelId: "lease-model",
+                        message: "one",
+                        historyEnabled: false,
+                    }, abort.signal);
+                    const pending = stream.next();
+                    abort.abort();
+                    await pending;
+                    await stream.return(undefined);
+                }
+
+                assertEquals(
+                    (await store.run((db) =>
+                        db.select().from(aiConversations).all()
+                    )).length,
+                    1,
+                );
+                clock.advance(30 * 60_000);
+                assertEquals(
+                    await new AiService({ store, now: clock.now })
+                        .purgeExpiredTemporaryConversations(),
+                    1,
+                );
+            },
         );
-        assertEquals(rows.length, 1);
-        now += 30 * 60_000;
-        assertEquals(
-            await new AiService({ store, now: () => now })
-                .purgeExpiredTemporaryConversations(),
-            1,
-        );
-    } finally {
-        await store.close();
     }
 });
 
 Deno.test("temporary cleanup retries after a database failure", async () => {
-    const store = createInMemoryStore();
-    const originalSetInterval = globalThis.setInterval;
-    const originalClearInterval = globalThis.clearInterval;
-    let tick: (() => void) | undefined;
-    try {
-        await store.run(async (db) => {
-            await db.insert(aiConversations).values({
-                id: "expired",
-                userId: "user-1",
-                title: "expired",
-                historyEnabled: false,
-                createdAt: 1,
-                updatedAt: 1,
-            }).run();
-        });
-        await store.nativeTransaction((db) => {
-            db.exec(
-                "CREATE TRIGGER reject_cleanup BEFORE DELETE ON ai_conversations BEGIN SELECT RAISE(FAIL, 'cleanup failed'); END",
+    await withAiTestStore(async (store) => {
+        const origSet = globalThis.setInterval;
+        const origClear = globalThis.clearInterval;
+        let tick: (() => void) | undefined;
+        try {
+            await store.run((db) =>
+                db.insert(aiConversations).values({
+                    id: "expired",
+                    userId: "user-1",
+                    title: "expired",
+                    historyEnabled: false,
+                    createdAt: 1,
+                    updatedAt: 1,
+                }).run()
             );
-        });
-        globalThis.setInterval = ((callback: () => void) => {
-            tick = callback;
-            return 1;
-        }) as typeof setInterval;
-        globalThis.clearInterval = (() => {}) as typeof clearInterval;
-        const service = new AiService({ store, now: () => 4_000_000 });
-        service.startTemporaryCleanup();
-        if (!tick) throw new Error("cleanup timer was not registered");
-        tick();
-        await service.getConversation("user-1", "expired");
-        await store.nativeTransaction((db) =>
-            db.exec("DROP TRIGGER reject_cleanup")
-        );
-        tick();
-        await service.stopTemporaryCleanup();
-        const error = await assertRejects(
-            () => service.getConversation("user-1", "expired"),
-            AiServiceError,
-        );
-        assertEquals(error.statusCode, 404);
-    } finally {
-        globalThis.setInterval = originalSetInterval;
-        globalThis.clearInterval = originalClearInterval;
-        await store.close();
-    }
-});
+            await store.nativeTransaction((db) =>
+                db.exec(
+                    "CREATE TRIGGER reject_cleanup BEFORE DELETE ON ai_conversations BEGIN SELECT RAISE(FAIL, 'cleanup failed'); END",
+                )
+            );
+            globalThis.setInterval = ((cb: () => void) => {
+                tick = cb;
+                return 1;
+            }) as typeof setInterval;
+            globalThis.clearInterval = (() => {}) as typeof clearInterval;
 
-Deno.test("abort before meta delivery leaves a recoverable unclaimed lease", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
-        const fetchFn: typeof fetch = () =>
-            Promise.resolve(jsonResponse({
-                object: "list",
-                data: [{ id: "lease-model", object: "model" }],
-            }));
-        const service = new AiService({
-            store,
-            now: () => now,
-            encryptionKey: TEST_KEY,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "Lease",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-lease-test",
-            scope: "user",
-        });
-        const abort = new AbortController();
-        const stream = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "one",
-            historyEnabled: false,
-        }, abort.signal);
-        const pending = stream.next();
-        abort.abort();
-        await pending;
-        await stream.return(undefined);
-        assertEquals(
-            (await store.run((db) => db.select().from(aiConversations).all()))
-                .length,
-            1,
-        );
-        now += 30 * 60_000;
-        assertEquals(
-            await new AiService({ store, now: () => now })
-                .purgeExpiredTemporaryConversations(),
-            1,
-        );
-    } finally {
-        await store.close();
-    }
+            const service = new AiService({ store, now: () => 4_000_000 });
+            service.startTemporaryCleanup();
+            assertExists(tick);
+            tick();
+            await service.getConversation("user-1", "expired");
+            await store.nativeTransaction((db) =>
+                db.exec("DROP TRIGGER reject_cleanup")
+            );
+            tick();
+            await service.stopTemporaryCleanup();
+            assertEquals(
+                (await assertRejects(
+                    () => service.getConversation("user-1", "expired"),
+                    AiServiceError,
+                )).statusCode,
+                404,
+            );
+        } finally {
+            globalThis.setInterval = origSet;
+            globalThis.clearInterval = origClear;
+        }
+    });
 });
 
 Deno.test("pending releases survive restart, while a new holder or history conversion cancels them", async () => {
-    const store = createInMemoryStore();
-    let now = 1_000_000;
-    try {
-        const fetchFn: typeof fetch = (input) =>
-            parseUrl(input).endsWith("/models")
-                ? Promise.resolve(
-                    jsonResponse({
-                        object: "list",
-                        data: [{ id: "lease-model", object: "model" }],
-                    }),
-                )
-                : Promise.resolve(
-                    sseResponse([makeChunk("ok"), makeDoneChunk()]),
-                );
-        const service = new AiService({
-            store,
-            now: () => now,
-            encryptionKey: TEST_KEY,
-            fetchFn,
-        });
-        const provider = await service.createProvider("user-1", {
-            name: "Lease",
-            baseUrl: "https://api.ai.com/v1",
-            apiKey: "sk-lease-test",
-            scope: "user",
-        });
-        const start = () =>
-            service.streamChat("user-1", {
-                providerId: provider.id,
-                modelId: "lease-model",
-                message: "one",
-                historyEnabled: false,
-            });
-        const first = start();
-        const firstMeta = (await first.next()).value!.data as {
-            conversationId: string;
-            temporaryLease: { id: string };
-        };
-        await service.renewTemporaryLease(
-            "user-1",
-            firstMeta.conversationId,
-            firstMeta.temporaryLease.id,
-        );
-        await service.purgeTemporaryConversation(
-            "user-1",
-            firstMeta.conversationId,
-            firstMeta.temporaryLease.id,
-        );
-        const restarted = new AiService({ store, now: () => now });
-        assertEquals(await restarted.purgeExpiredTemporaryConversations(), 1);
-        await first.return(undefined);
+    const clock = createTestClock(1_000_000);
+    await withAiService(
+        { now: clock.now, mock: { models: ["lease-model"], chatText: "ok" } },
+        async ({ store, service, providerId }) => {
+            const start = (conversationId?: string) =>
+                service.streamChat("user-1", {
+                    providerId,
+                    modelId: "lease-model",
+                    message: "one",
+                    ...(conversationId
+                        ? { conversationId }
+                        : { historyEnabled: false }),
+                });
+            const restarted = new AiService({ store, now: clock.now });
 
-        await store.run(async (db) => {
-            await db.insert(aiConversations).values({
-                id: "legacy-pending",
-                userId: "user-1",
-                title: "legacy",
-                historyEnabled: false,
-                createdAt: now,
-                updatedAt: now,
-            }).run();
-        });
-        const legacy = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "legacy",
-            conversationId: "legacy-pending",
-        });
-        await legacy.next();
-        await service.purgeTemporaryConversation("user-1", "legacy-pending");
-        assertEquals(await restarted.purgeExpiredTemporaryConversations(), 1);
-        await legacy.return(undefined);
+            // 1. Leased pending release survives restart
+            const first = start();
+            const firstMeta = (await first.next()).value!
+                .data as ChatStreamMeta;
+            await service.renewTemporaryLease(
+                "user-1",
+                firstMeta.conversationId,
+                firstMeta.temporaryLease!.id,
+            );
+            await service.purgeTemporaryConversation(
+                "user-1",
+                firstMeta.conversationId,
+                firstMeta.temporaryLease!.id,
+            );
+            assertEquals(
+                await restarted.purgeExpiredTemporaryConversations(),
+                1,
+            );
+            await first.return(undefined);
 
-        const protectedStream = start();
-        const protectedMeta = (await protectedStream.next()).value!.data as {
-            conversationId: string;
-            temporaryLease: { id: string };
-        };
-        await service.purgeTemporaryConversation(
-            "user-1",
-            protectedMeta.conversationId,
-        );
-        const holder = await restarted.acquireTemporaryLease(
-            "user-1",
-            protectedMeta.conversationId,
-        );
-        await protectedStream.return(undefined);
-        assertEquals(await restarted.purgeExpiredTemporaryConversations(), 0);
-        now += 30 * 60_000;
-        await restarted.updateConversation(
-            "user-1",
-            protectedMeta.conversationId,
-            { title: "still active" },
-        );
-        assertEquals(await restarted.purgeExpiredTemporaryConversations(), 0);
-        await restarted.getConversation("user-1", protectedMeta.conversationId);
+            // 2. Legacy pending release survives restart
+            await store.run((db) =>
+                db.insert(aiConversations).values({
+                    id: "legacy-pending",
+                    userId: "user-1",
+                    title: "legacy",
+                    historyEnabled: false,
+                    createdAt: clock.now(),
+                    updatedAt: clock.now(),
+                }).run()
+            );
+            const legacy = start("legacy-pending");
+            await legacy.next();
+            await service.purgeTemporaryConversation(
+                "user-1",
+                "legacy-pending",
+            );
+            assertEquals(
+                await restarted.purgeExpiredTemporaryConversations(),
+                1,
+            );
+            await legacy.return(undefined);
 
-        const historyStream = service.streamChat("user-1", {
-            providerId: provider.id,
-            modelId: "lease-model",
-            message: "history",
-            conversationId: protectedMeta.conversationId,
-        });
-        await historyStream.next();
-        await service.purgeTemporaryConversation(
-            "user-1",
-            protectedMeta.conversationId,
-            holder.id,
-        );
-        await service.updateConversation(
-            "user-1",
-            protectedMeta.conversationId,
-            { historyEnabled: true },
-        );
-        await historyStream.return(undefined);
-        assertEquals(await restarted.purgeExpiredTemporaryConversations(), 0);
-        assertEquals(
-            (await restarted.getConversation(
+            // 3. New holder cancels pending release
+            const protectedStream = start();
+            const protectedMeta = (await protectedStream.next()).value!
+                .data as ChatStreamMeta;
+            await service.purgeTemporaryConversation(
                 "user-1",
                 protectedMeta.conversationId,
-            )).conversation.historyEnabled,
-            true,
-        );
-    } finally {
-        await store.close();
-    }
+            );
+            const holder = await restarted.acquireTemporaryLease(
+                "user-1",
+                protectedMeta.conversationId,
+            );
+            await protectedStream.return(undefined);
+            assertEquals(
+                await restarted.purgeExpiredTemporaryConversations(),
+                0,
+            );
+            clock.advance(30 * 60_000);
+            await restarted.updateConversation(
+                "user-1",
+                protectedMeta.conversationId,
+                { title: "still active" },
+            );
+            assertEquals(
+                await restarted.purgeExpiredTemporaryConversations(),
+                0,
+            );
+            await restarted.getConversation(
+                "user-1",
+                protectedMeta.conversationId,
+            );
+
+            // 4. History conversion cancels pending release
+            const historyStream = start(protectedMeta.conversationId);
+            await historyStream.next();
+            await service.purgeTemporaryConversation(
+                "user-1",
+                protectedMeta.conversationId,
+                holder.id,
+            );
+            await service.updateConversation(
+                "user-1",
+                protectedMeta.conversationId,
+                { historyEnabled: true },
+            );
+            await historyStream.return(undefined);
+            assertEquals(
+                await restarted.purgeExpiredTemporaryConversations(),
+                0,
+            );
+            assertEquals(
+                (await restarted.getConversation(
+                    "user-1",
+                    protectedMeta.conversationId,
+                )).conversation.historyEnabled,
+                true,
+            );
+        },
+    );
 });
 
 Deno.test("AI Service: personal owner retains disabled models, visibility stays synced, and default invariants hold", async () => {
-    const store = createInMemoryStore();
-    try {
-        const mockFetch: typeof fetch = (input) => {
-            const url = parseUrl(input);
-            if (url.endsWith("/models")) {
-                return Promise.resolve(
-                    jsonResponse({
-                        data: [
-                            { id: "m1" },
-                            { id: "m2" },
-                        ],
-                    }),
-                );
-            }
-            if (url.endsWith("/chat/completions")) {
-                return Promise.resolve(
-                    sseResponse([makeChunk("ok"), makeDoneChunk()]),
-                );
-            }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
+    await withAiService(
+        { mock: { models: ["m1", "m2"], chatText: "ok" }, withProvider: false },
+        async ({ service }) => {
+            const userProvider = await createTestProvider(service, "user-1", {
+                name: "My Personal AI",
+                baseUrl: "https://personal.example.com/v1",
+            });
+            const [m1, m2] = await service.listModels(
+                "user-1",
+                userProvider.id,
+                false,
+            );
+            assertEquals([m1.isDefault, m1.providerEnabled], [true, true]);
 
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
+            const disabledM1 = await service.updateModel("user-1", m1.id, {
+                enabled: false,
+            }, false);
+            assertEquals(
+                [
+                    disabledM1.enabled,
+                    disabledM1.visibleToUsers,
+                    disabledM1.isDefault,
+                ],
+                [false, false, false],
+            );
 
-        // 1. Personal provider created by normal user
-        const userProvider = await service.createProvider("user-1", {
-            name: "My Personal AI",
-            baseUrl: "https://personal.example.com/v1",
-            apiKey: "sk-personal-key-1234",
-            scope: "user",
-        }, false);
+            const afterDisable = await service.listModels(
+                "user-1",
+                userProvider.id,
+                false,
+            );
+            assertEquals(afterDisable.length, 2);
+            assertEquals(
+                afterDisable.find((m) => m.id === m1.id)?.enabled,
+                false,
+            );
+            assertEquals(
+                (await assertRejects(
+                    () =>
+                        service.updateModel("user-1", m1.id, {
+                            isDefault: true,
+                        }, false),
+                    AiServiceError,
+                )).statusCode,
+                400,
+            );
 
-        const initialUserModels = await service.listModels(
-            "user-1",
-            userProvider.id,
-            false,
-        );
-        assertEquals(initialUserModels.length, 2);
-        const [m1, m2] = initialUserModels;
-        assertEquals(m1.isDefault, true);
-        assertEquals(m1.providerEnabled, true);
+            const reEnabledM1 = await service.updateModel("user-1", m1.id, {
+                enabled: true,
+            }, false);
+            assertEquals(
+                [reEnabledM1.enabled, reEnabledM1.visibleToUsers],
+                [true, true],
+            );
+            assertEquals(
+                (await service.resolveTargetModel(
+                    "user-1",
+                    userProvider.id,
+                    "m1",
+                )).model.id,
+                m1.id,
+            );
 
-        // Disabling default personal model must NOT make it vanish for owner,
-        // and must automatically clear isDefault & sync visibleToUsers = false.
-        const disabledM1 = await service.updateModel("user-1", m1.id, {
-            enabled: false,
-        }, false);
-        assertEquals(disabledM1.enabled, false);
-        assertEquals(disabledM1.visibleToUsers, false);
-        assertEquals(disabledM1.isDefault, false);
+            const sysProvider = await createTestProvider(service, "admin-1", {
+                name: "Shared System AI",
+                baseUrl: "https://system.example.com/v1",
+                scope: "system",
+            });
+            const [sysM1, sysM2] = await service.listModels(
+                "admin-1",
+                sysProvider.id,
+                true,
+            );
+            assertEquals(sysM1.isDefault, true);
 
-        const afterDisableList = await service.listModels(
-            "user-1",
-            userProvider.id,
-            false,
-        );
-        assertEquals(afterDisableList.length, 2);
-        assertEquals(
-            afterDisableList.find((m) => m.id === m1.id)?.enabled,
-            false,
-        );
+            const hiddenSysM1 = await service.updateModel("admin-1", sysM1.id, {
+                visibleToUsers: false,
+            }, true);
+            assertEquals(
+                [
+                    hiddenSysM1.enabled,
+                    hiddenSysM1.visibleToUsers,
+                    hiddenSysM1.isDefault,
+                ],
+                [true, false, false],
+            );
+            assertEquals(
+                (await assertRejects(
+                    () =>
+                        service.updateModel("admin-1", sysM1.id, {
+                            isDefault: true,
+                        }, true),
+                    AiServiceError,
+                )).statusCode,
+                400,
+            );
+            assertEquals(
+                (await service.listModels("user-1", sysProvider.id, false))
+                    .map((m) => m.id),
+                [sysM2.id],
+            );
 
-        // Cannot set disabled model as default
-        const setDefaultErr = await assertRejects(
-            () =>
-                service.updateModel("user-1", m1.id, {
-                    isDefault: true,
-                }, false),
-            AiServiceError,
-        );
-        assertEquals(setDefaultErr.statusCode, 400);
-
-        // Re-enabling personal model restores visibleToUsers = true so chat works
-        const reEnabledM1 = await service.updateModel("user-1", m1.id, {
-            enabled: true,
-        }, false);
-        assertEquals(reEnabledM1.enabled, true);
-        assertEquals(reEnabledM1.visibleToUsers, true);
-
-        const resolved = await service.resolveTargetModel(
-            "user-1",
-            userProvider.id,
-            "m1",
-        );
-        assertEquals(resolved.model.id, m1.id);
-
-        // 2. System provider created by admin
-        const sysProvider = await service.createProvider("admin-1", {
-            name: "Shared System AI",
-            baseUrl: "https://system.example.com/v1",
-            apiKey: "sk-system-key-1234",
-            scope: "system",
-        }, true);
-
-        const adminSysModels = await service.listModels(
-            "admin-1",
-            sysProvider.id,
-            true,
-        );
-        const [sysM1, sysM2] = adminSysModels;
-        assertEquals(sysM1.isDefault, true);
-
-        // Hiding default system model from users clears isDefault and hides from regular user
-        const hiddenSysM1 = await service.updateModel("admin-1", sysM1.id, {
-            visibleToUsers: false,
-        }, true);
-        assertEquals(hiddenSysM1.enabled, true);
-        assertEquals(hiddenSysM1.visibleToUsers, false);
-        assertEquals(hiddenSysM1.isDefault, false);
-
-        // Cannot set hidden system model as default
-        const hiddenDefaultErr = await assertRejects(
-            () =>
-                service.updateModel("admin-1", sysM1.id, {
-                    isDefault: true,
-                }, true),
-            AiServiceError,
-        );
-        assertEquals(hiddenDefaultErr.statusCode, 400);
-
-        // Regular user only sees enabled + visible models of enabled system provider
-        const userVisibleSysModels = await service.listModels(
-            "user-1",
-            sysProvider.id,
-            false,
-        );
-        assertEquals(userVisibleSysModels.map((m) => m.id), [sysM2.id]);
-
-        // Disabling system provider hides its models from regular user listModels,
-        // while admin still sees them with providerEnabled = false
-        await service.updateProvider("admin-1", sysProvider.id, {
-            enabled: false,
-        }, true);
-        assertEquals(
-            await service.listModels("user-1", sysProvider.id, false),
-            [],
-        );
-        const adminDisabledSysModels = await service.listModels(
-            "admin-1",
-            sysProvider.id,
-            true,
-        );
-        assertEquals(adminDisabledSysModels.length, 2);
-        assertEquals(adminDisabledSysModels[0].providerEnabled, false);
-        assertEquals(m2.enabled, true);
-    } finally {
-        await store.close();
-    }
+            await service.updateProvider("admin-1", sysProvider.id, {
+                enabled: false,
+            }, true);
+            assertEquals(
+                await service.listModels("user-1", sysProvider.id, false),
+                [],
+            );
+            const adminDisabled = await service.listModels(
+                "admin-1",
+                sysProvider.id,
+                true,
+            );
+            assertEquals(adminDisabled.length, 2);
+            assertEquals(adminDisabled[0].providerEnabled, false);
+            assertEquals(m2.enabled, true);
+        },
+    );
 });
 
 Deno.test("AI Service: updateProvider toggles enabled and blocks enabling imported provider with empty API key", async () => {
-    const store = createInMemoryStore();
-    try {
-        const mockFetch: typeof fetch = (input) => {
-            if (parseUrl(input).endsWith("/models")) {
-                return Promise.resolve(
-                    jsonResponse({ data: [{ id: "imported-model" }] }),
+    await withAiService(
+        { mock: { models: ["imported-model"] }, withProvider: false },
+        async ({ store, service }) => {
+            const importedId = "imported-provider-1";
+            await store.run(async (db) => {
+                await db.insert(aiProviders).values({
+                    id: importedId,
+                    ownerUserId: null,
+                    scope: "system",
+                    name: "Imported Provider",
+                    baseUrl: "https://imported.example.com/v1",
+                    encryptedApiKey: await encryptApiKey("", TEST_KEY),
+                    discoveryMode: "auto",
+                    enabled: false,
+                    createdAt: 1000,
+                    updatedAt: 1000,
+                }).run();
+            });
+
+            assertEquals(
+                (await assertRejects(
+                    () =>
+                        service.updateProvider(
+                            "admin-1",
+                            importedId,
+                            { enabled: true },
+                            true,
+                        ),
+                    AiServiceError,
+                )).statusCode,
+                400,
+            );
+
+            for (
+                const [patch, expected] of [
+                    [{ apiKey: "sk-real-imported-key", enabled: true }, true],
+                    [{ enabled: false }, false],
+                    [{ enabled: true }, true],
+                ] as const
+            ) {
+                assertEquals(
+                    (await service.updateProvider(
+                        "admin-1",
+                        importedId,
+                        patch,
+                        true,
+                    )).enabled,
+                    expected,
                 );
             }
-            return Promise.resolve(new Response("Not Found", { status: 404 }));
-        };
-        const service = new AiService({
-            store,
-            encryptionKey: TEST_KEY,
-            fetchFn: mockFetch,
-        });
-
-        // Simulate a disabled system provider imported via JSON backup with empty API key
-        const emptyCipher = await encryptApiKey("", TEST_KEY);
-        const importedId = "imported-provider-1";
-        await store.run(async (db) => {
-            await db.insert(aiProviders).values({
-                id: importedId,
-                ownerUserId: null,
-                scope: "system",
-                name: "Imported Provider",
-                baseUrl: "https://imported.example.com/v1",
-                encryptedApiKey: emptyCipher,
-                discoveryMode: "auto",
-                enabled: false,
-                createdAt: 1000,
-                updatedAt: 1000,
-            }).run();
-        });
-
-        // Enabling without configuring an API key must fail with 400
-        const err = await assertRejects(
-            () =>
-                service.updateProvider(
-                    "admin-1",
-                    importedId,
-                    { enabled: true },
-                    true,
-                ),
-            AiServiceError,
-        );
-        assertEquals(err.statusCode, 400);
-
-        // Configuring API key + enabled: true succeeds and discovers models
-        const enabledProvider = await service.updateProvider(
-            "admin-1",
-            importedId,
-            { apiKey: "sk-real-imported-key", enabled: true },
-            true,
-        );
-        assertEquals(enabledProvider.enabled, true);
-
-        // Disabling and re-enabling now succeeds without re-entering key
-        const disabledAgain = await service.updateProvider(
-            "admin-1",
-            importedId,
-            { enabled: false },
-            true,
-        );
-        assertEquals(disabledAgain.enabled, false);
-
-        const enabledAgain = await service.updateProvider(
-            "admin-1",
-            importedId,
-            { enabled: true },
-            true,
-        );
-        assertEquals(enabledAgain.enabled, true);
-    } finally {
-        await store.close();
-    }
+        },
+    );
 });

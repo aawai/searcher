@@ -1,4 +1,5 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { jsonResponse } from "../../testing/helpers.ts";
 import {
     normalizeBaseUrl,
     OpenAIClientError,
@@ -6,32 +7,43 @@ import {
 } from "./client.ts";
 import { discoverProviderModels } from "./provider-adapter.ts";
 
-const request = {
+const BASE_URL = "https://compatible.example/custom/v1";
+const REQUEST = {
     model: "custom-model",
     messages: [{ role: "user" as const, content: "hello" }],
 };
 
-Deno.test("AI Client: provider SSE errors terminate with an error event", async () => {
-    const fetchFn: typeof fetch = () =>
+function sseBodyFetch(body: BodyInit): typeof fetch {
+    return () =>
         Promise.resolve(
-            new Response(
-                'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' +
-                    'data: {"error":{"message":"provider overloaded","type":"server_error"}}\n\n',
-                { headers: { "Content-Type": "text/event-stream" } },
-            ),
+            new Response(body, {
+                headers: { "Content-Type": "text/event-stream" },
+            }),
         );
-    const events = await Array.fromAsync(streamOpenAIChat(
-        "https://compatible.example/custom/v1",
-        "test-key",
-        request,
-        fetchFn,
-    ));
-    assertEquals(events[0], { type: "token", token: "partial" });
-    assertEquals(events[1]?.type, "error");
-    assertEquals(events.some((event) => event.type === "done"), false);
+}
+
+function collectClientEvents(fetchFn: typeof fetch, baseUrl = BASE_URL) {
+    return Array.fromAsync(
+        streamOpenAIChat(baseUrl, "test-key", REQUEST, fetchFn),
+    );
+}
+
+Deno.test("AI Client: SSE errors and malformed chunks terminate with error after partial output", async () => {
+    for (
+        const payload of [
+            'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' +
+            'data: {"error":{"message":"provider overloaded","type":"server_error"}}\n\n',
+            'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' +
+            "data: {not json}\n\n",
+        ]
+    ) {
+        const events = await collectClientEvents(sseBodyFetch(payload));
+        assertEquals(events[0], { type: "token", token: "partial" });
+        assertEquals(events.map((event) => event.type), ["token", "error"]);
+    }
 });
 
-Deno.test("AI Client: fragmented UTF-8 and CRLF SSE preserve text and ignore non-text chunks", async () => {
+Deno.test("AI Client: fragmented UTF-8, CRLF, and unexpected JSON chunks are handled safely", async () => {
     const bytes = new TextEncoder().encode(
         ": heartbeat\r\n\r\n" +
             'data: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n' +
@@ -40,69 +52,24 @@ Deno.test("AI Client: fragmented UTF-8 and CRLF SSE preserve text and ignore non
             "data: [DONE]\r\n\r\n",
     );
     let offset = 0;
-    const fetchFn: typeof fetch = () =>
-        Promise.resolve(
-            new Response(
-                new ReadableStream<Uint8Array>({
-                    pull(controller) {
-                        if (offset === bytes.length) {
-                            controller.close();
-                            return;
-                        }
-                        controller.enqueue(bytes.subarray(offset, ++offset));
-                    },
-                }),
-                { headers: { "Content-Type": "text/event-stream" } },
-            ),
-        );
-    assertEquals(
-        await Array.fromAsync(streamOpenAIChat(
-            "https://compatible.example/custom/v1",
-            "test-key",
-            request,
-            fetchFn,
-        )),
-        [{ type: "token", token: "你好🌏" }, { type: "done" }],
-    );
-});
+    const fragmented = new ReadableStream<Uint8Array>({
+        pull(controller) {
+            if (offset === bytes.length) controller.close();
+            else controller.enqueue(bytes.subarray(offset, ++offset));
+        },
+    });
+    assertEquals(await collectClientEvents(sseBodyFetch(fragmented)), [
+        { type: "token", token: "你好🌏" },
+        { type: "done" },
+    ]);
 
-Deno.test("AI Client: malformed SSE returns an error after partial output without throwing", async () => {
-    const fetchFn: typeof fetch = () =>
-        Promise.resolve(
-            new Response(
-                'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' +
-                    "data: {not json}\n\n",
-                { headers: { "Content-Type": "text/event-stream" } },
-            ),
-        );
-    const events = await Array.fromAsync(streamOpenAIChat(
-        "https://compatible.example/v1",
-        "test-key",
-        request,
-        fetchFn,
-    ));
-    assertEquals(events[0], { type: "token", token: "partial" });
-    assertEquals(events.map((event) => event.type), ["token", "error"]);
-});
-
-Deno.test("AI Client: unexpected JSON chunks cannot escape the stream boundary", async () => {
-    const fetchFn: typeof fetch = () =>
-        Promise.resolve(
-            new Response(
-                'data: null\n\ndata: {"choices":[null]}\n\ndata: {"choices":[{"delta":{"content":42}}]}\n\n' +
-                    'data: {"choices":[{"delta":{"content":"valid"}}]}\n\ndata: [DONE]\n\n',
-                { headers: { "Content-Type": "text/event-stream" } },
-            ),
-        );
-    assertEquals(
-        await Array.fromAsync(streamOpenAIChat(
-            "https://compatible.example/v1",
-            "test-key",
-            request,
-            fetchFn,
-        )),
-        [{ type: "token", token: "valid" }, { type: "done" }],
-    );
+    const noisySse =
+        'data: null\n\ndata: {"choices":[null]}\n\ndata: {"choices":[{"delta":{"content":42}}]}\n\n' +
+        'data: {"choices":[{"delta":{"content":"valid"}}]}\n\ndata: [DONE]\n\n';
+    assertEquals(await collectClientEvents(sseBodyFetch(noisySse)), [
+        { type: "token", token: "valid" },
+        { type: "done" },
+    ]);
 });
 
 Deno.test("AI Client: models and chat never retry provider HTTP failures", async () => {
@@ -111,29 +78,22 @@ Deno.test("AI Client: models and chat never retry provider HTTP failures", async
         const fetchFn: typeof fetch = (input) => {
             urls.push(String(input));
             return Promise.resolve(
-                new Response(
-                    JSON.stringify({
-                        error: { message: "provider unavailable: test-key" },
-                    }),
-                    { status, headers: { "Content-Type": "application/json" } },
+                jsonResponse(
+                    { error: { message: "provider unavailable: test-key" } },
+                    status,
                 ),
             );
         };
-        const error = await assertRejects(() =>
-            discoverProviderModels(
-                "https://compatible.example/custom/v1/",
-                "test-key",
-                { fetchFn },
-            ), Error);
+        const error = await assertRejects(
+            () =>
+                discoverProviderModels(`${BASE_URL}/`, "test-key", { fetchFn }),
+            Error,
+        );
         assertEquals(error.message.includes(`HTTP ${status}`), true);
-        assertEquals(urls, ["https://compatible.example/custom/v1/models"]);
+        assertEquals(urls, [`${BASE_URL}/models`]);
+
         urls.length = 0;
-        const events = await Array.fromAsync(streamOpenAIChat(
-            "https://compatible.example/custom/v1/",
-            "test-key",
-            request,
-            fetchFn,
-        ));
+        const events = await collectClientEvents(fetchFn, `${BASE_URL}/`);
         assertEquals(events.map((event) => event.type), ["error"]);
         const failure = events[0];
         if (failure.type !== "error" || !failure.error) {
@@ -143,9 +103,7 @@ Deno.test("AI Client: models and chat never retry provider HTTP failures", async
         assertEquals(failure.error.includes("test-key"), false);
         if (status === 401) assertEquals(failure.error.includes("认证"), true);
         if (status === 429) assertEquals(failure.error.includes("稍后"), true);
-        assertEquals(urls, [
-            "https://compatible.example/custom/v1/chat/completions",
-        ]);
+        assertEquals(urls, [`${BASE_URL}/chat/completions`]);
     }
 });
 
@@ -157,12 +115,15 @@ Deno.test("AI Client: invalid models responses remain Searcher errors", async ()
                     headers: { "Content-Type": "application/json" },
                 }),
             );
-        await assertRejects(() =>
-            discoverProviderModels(
-                "https://compatible.example/v1",
-                "test-key",
-                { fetchFn },
-            ), Error);
+        await assertRejects(
+            () =>
+                discoverProviderModels(
+                    "https://compatible.example/v1",
+                    "test-key",
+                    { fetchFn },
+                ),
+            Error,
+        );
     }
 });
 

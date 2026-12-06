@@ -9,32 +9,34 @@ import {
 } from "./bookmarks-html.ts";
 
 Deno.test("decodeHtmlEntities: decodes named, decimal, and hex entities in single pass", () => {
-    assertEquals(
-        decodeHtmlEntities("A &amp; B &lt;tag&gt; &quot;hi&quot; &#39;ok&#39;"),
-        `A & B <tag> "hi" 'ok'`,
-    );
-    assertEquals(
-        decodeHtmlEntities("&amp;lt;script&amp;gt;"),
-        "&lt;script&gt;",
-    );
-    assertEquals(decodeHtmlEntities("&#x1F680; Launch"), "🚀 Launch");
+    const cases: Array<[string, string]> = [
+        [
+            "A &amp; B &lt;tag&gt; &quot;hi&quot; &#39;ok&#39;",
+            `A & B <tag> "hi" 'ok'`,
+        ],
+        ["&amp;lt;script&amp;gt;", "&lt;script&gt;"],
+        ["&#x1F680; Launch", "🚀 Launch"],
+    ];
+    for (const [input, expected] of cases) {
+        assertEquals(decodeHtmlEntities(input), expected);
+    }
 });
 
 Deno.test("validateAndNormalizeBookmarkUrl: accepts http/https and normalizes ports and root slash", () => {
-    assertEquals(
-        validateAndNormalizeBookmarkUrl("https://example.com:443"),
-        "https://example.com/",
-    );
-    assertEquals(
-        validateAndNormalizeBookmarkUrl(
+    const cases: Array<[string, string]> = [
+        ["https://example.com:443", "https://example.com/"],
+        [
             "http://example.com:80/docs?a=1&amp;b=2",
-        ),
-        "http://example.com/docs?a=1&b=2",
-    );
-    assertEquals(
-        validateAndNormalizeBookmarkUrl("https://sub.example.org:8443/path"),
-        "https://sub.example.org:8443/path",
-    );
+            "http://example.com/docs?a=1&b=2",
+        ],
+        [
+            "https://sub.example.org:8443/path",
+            "https://sub.example.org:8443/path",
+        ],
+    ];
+    for (const [input, expected] of cases) {
+        assertEquals(validateAndNormalizeBookmarkUrl(input), expected);
+    }
 });
 
 Deno.test("validateAndNormalizeBookmarkUrl: rejects dangerous protocols, credentials, metadata hosts, and oversized URLs", () => {
@@ -138,10 +140,11 @@ Deno.test("parseBookmarksHtml: strips XSS scripts, HTML tags in titles, and skip
 });
 
 Deno.test("parseBookmarksHtml: truncates overly long titles and folder names to 80 chars", () => {
-    const longFolder = "F".repeat(120);
-    const longTitle = "T".repeat(120);
-    const html =
-        `<DL><p><DT><H3>${longFolder}</H3><DL><p><DT><A HREF="https://example.com">${longTitle}</A></DL><p></DL><p>`;
+    const html = `<DL><p><DT><H3>${
+        "F".repeat(120)
+    }</H3><DL><p><DT><A HREF="https://example.com">${
+        "T".repeat(120)
+    }</A></DL><p></DL><p>`;
     const result = parseBookmarksHtml(html);
     assertEquals(result.items.length, 1);
     assertEquals(result.items[0].name.length, MAX_BOOKMARK_NAME_LENGTH);
@@ -166,7 +169,6 @@ Deno.test("exportBookmarksHtml: escapes HTML special chars and round-trips clean
         ],
     );
 
-    // Ensure no raw unescaped HTML tags from user content
     assertEquals(html.includes("<Home>"), false);
     assertEquals(html.includes("&lt;Home&gt;"), true);
 
@@ -178,10 +180,6 @@ Deno.test("exportBookmarksHtml: escapes HTML special chars and round-trips clean
             url: "https://github.com/?a=1&b=2",
             folder: `Dev & "Tools" <1>`,
         },
-        {
-            name: "Root App",
-            url: "https://example.com/",
-            folder: null,
-        },
+        { name: "Root App", url: "https://example.com/", folder: null },
     ]);
 });
