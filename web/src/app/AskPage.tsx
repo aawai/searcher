@@ -68,6 +68,16 @@ import {
 } from "../features/ask/leave-loss.ts";
 import { useWindowManager } from "../features/windowing/window-context.tsx";
 
+const NO_TOOLS: ToolsConfig = {
+    documents: false,
+    apps: false,
+    webSearch: false,
+};
+
+function conversationPath(id: string): string {
+    return `/api/ai/conversations/${encodeURIComponent(id)}`;
+}
+
 /** The conversation an AI address names: null for `/ask`, undefined for other pages. */
 function aiTarget(pathname: string): string | null | undefined {
     if (pathname === routes.ask) return null;
@@ -190,11 +200,7 @@ function AskWorkspaceContent(
     const [userDefaults, setUserDefaults] = useState<AiGenerationDefaultsDto>(
         {},
     );
-    const [toolsConfig, setToolsConfig] = useState<ToolsConfig>({
-        documents: false,
-        apps: false,
-        webSearch: false,
-    });
+    const [toolsConfig, setToolsConfig] = useState<ToolsConfig>(NO_TOOLS);
     const [draftKey, setDraftKey] = useState(0);
 
     // Pending new conversation state (before first message sent)
@@ -395,47 +401,25 @@ function AskWorkspaceContent(
     // if the available model list changes.
     useEffect(() => {
         if (!modelsLoaded) return;
-        if (!modelInitializedRef.current) {
-            modelInitializedRef.current = true;
-            const def = pickDefaultModelId(models);
-            setSelectedModelId(def);
-            const activeModel = models.find((item) => item.id === def);
-            if (activeModel) {
-                if (!userEditedConfigRef.current) {
-                    setGenerationConfig(
-                        resolveModelSwitchGenerationConfig({
-                            targetModel: activeModel,
-                            userDefaults,
-                        }),
-                    );
-                }
-                if (!activeModel.supportsTools) {
-                    setToolsConfig({
-                        documents: false,
-                        apps: false,
-                        webSearch: false,
-                    });
-                }
-            }
-            return;
+        const needsInit = !modelInitializedRef.current;
+        const needsFallback = (selectedModelId &&
+            !models.some((model) => model.id === selectedModelId)) ||
+            (!selectedModelId && models.length > 0);
+        if (!needsInit && !needsFallback) return;
+        modelInitializedRef.current = true;
+        const def = pickDefaultModelId(models);
+        setSelectedModelId(def);
+        const activeModel = models.find((item) => item.id === def);
+        if (!activeModel) return;
+        if (!userEditedConfigRef.current) {
+            setGenerationConfig(
+                resolveModelSwitchGenerationConfig({
+                    targetModel: activeModel,
+                    userDefaults,
+                }),
+            );
         }
-        if (
-            (selectedModelId &&
-                !models.some((model) => model.id === selectedModelId)) ||
-            (!selectedModelId && models.length > 0)
-        ) {
-            const def = pickDefaultModelId(models);
-            setSelectedModelId(def);
-            const activeModel = models.find((item) => item.id === def);
-            if (activeModel && !userEditedConfigRef.current) {
-                setGenerationConfig(
-                    resolveModelSwitchGenerationConfig({
-                        targetModel: activeModel,
-                        userDefaults,
-                    }),
-                );
-            }
-        }
+        if (needsInit && !activeModel.supportsTools) setToolsConfig(NO_TOOLS);
     }, [modelsLoaded, models, userDefaults, selectedModelId]);
 
     // Apply saved generation defaults once preferences finish loading.
@@ -457,13 +441,7 @@ function AskWorkspaceContent(
                 ? previous
                 : nextConfig
         );
-        if (!activeModel.supportsTools) {
-            setToolsConfig({
-                documents: false,
-                apps: false,
-                webSearch: false,
-            });
-        }
+        if (!activeModel.supportsTools) setToolsConfig(NO_TOOLS);
     }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults]);
 
     // The URL names the conversation: /ask/:id opens it (deep link, sidebar,
@@ -499,22 +477,15 @@ function AskWorkspaceContent(
     function handleSelectModel(newModelId: string) {
         setSelectedModelId(newModelId);
         const newModel = models.find((m) => m.id === newModelId);
-        if (newModel) {
-            setGenerationConfig(
-                resolveModelSwitchGenerationConfig({
-                    targetModel: newModel,
-                    currentConfig: generationConfig,
-                    userDefaults,
-                }),
-            );
-            if (!newModel.supportsTools) {
-                setToolsConfig({
-                    documents: false,
-                    apps: false,
-                    webSearch: false,
-                });
-            }
-        }
+        if (!newModel) return;
+        setGenerationConfig(
+            resolveModelSwitchGenerationConfig({
+                targetModel: newModel,
+                currentConfig: generationConfig,
+                userDefaults,
+            }),
+        );
+        if (!newModel.supportsTools) setToolsConfig(NO_TOOLS);
     }
 
     async function saveGenerationDefault(config: GenerationConfig | null) {
@@ -566,9 +537,7 @@ function AskWorkspaceContent(
         switchDraft(id);
 
         try {
-            const data = await api<ConversationFullData>(
-                "/api/ai/conversations/" + encodeURIComponent(id),
-            );
+            const data = await api<ConversationFullData>(conversationPath(id));
             if (epoch !== generationEpochRef.current) return;
             if (!data.conversation.historyEnabled) void leaseOwner.acquire(id);
             setConversation(data);
@@ -598,7 +567,6 @@ function AskWorkspaceContent(
         }
     }
 
-    // Start a new conversation
     function startNewConversation() {
         generationEpochRef.current += 1;
         resetStream();
@@ -611,32 +579,49 @@ function AskWorkspaceContent(
         setError(null);
     }
 
-    // Rename conversation
-    async function renameConversation(id: string, nextTitle: string) {
+    async function patchConversation(
+        id: string,
+        patch: Record<string, unknown>,
+        options?: { syncHistory?: boolean; checkEpoch?: boolean },
+    ): Promise<AiConversationDto | null> {
+        const epoch = generationEpochRef.current;
         try {
             const result = await api<AiConversationDto>(
-                "/api/ai/conversations/" + encodeURIComponent(id),
-                json("PATCH", { title: nextTitle }),
+                conversationPath(id),
+                json("PATCH", patch),
             );
-            setHistory((items) =>
-                items.map((item) => (item.id === id ? result : item))
-            );
+            if (options?.checkEpoch && epoch !== generationEpochRef.current) {
+                return null;
+            }
+            if (options?.syncHistory) {
+                setHistory((items) =>
+                    items.map((item) => (item.id === id ? result : item))
+                );
+            }
             setConversation((curr) =>
                 curr?.conversation.id === id
                     ? { ...curr, conversation: result }
                     : curr
             );
+            return result;
         } catch (e) {
-            setError(errorMessage(e));
+            if (!options?.checkEpoch || epoch === generationEpochRef.current) {
+                setError(errorMessage(e));
+            }
+            return null;
         }
+    }
+
+    async function renameConversation(id: string, nextTitle: string) {
+        await patchConversation(id, { title: nextTitle }, {
+            syncHistory: true,
+        });
     }
 
     // Delete conversation with 5s undo
     async function deleteConversation(id: string, title: string) {
         try {
-            await api("/api/ai/conversations/" + encodeURIComponent(id), {
-                method: "DELETE",
-            });
+            await api(conversationPath(id), { method: "DELETE" });
             setHistory((items) => items.filter((item) => item.id !== id));
             delete draftsRef.current[id];
             if (conversation?.conversation.id === id) {
@@ -656,21 +641,15 @@ function AskWorkspaceContent(
         }
     }
 
-    // Undo delete conversation
     async function undoDelete() {
         if (!undoConversation) return;
         const { id } = undoConversation;
         clearTimeout(undoConversation.timer);
         setUndoConversation(null);
         try {
-            await api(
-                "/api/ai/conversations/" + encodeURIComponent(id) + "/restore",
-                json("POST", {}),
-            );
+            await api(`${conversationPath(id)}/restore`, json("POST", {}));
             const [restoredConv, items] = await Promise.all([
-                api<ConversationFullData>(
-                    "/api/ai/conversations/" + encodeURIComponent(id),
-                ),
+                api<ConversationFullData>(conversationPath(id)),
                 api<AiConversationDto[]>("/api/ai/conversations"),
             ]);
             setHistory(items);
@@ -680,76 +659,36 @@ function AskWorkspaceContent(
         }
     }
 
-    // Toggle temporary history mode for current or pending new conversation
     async function toggleHistoryMode(historyEnabled: boolean) {
         if (!conversation) {
             setNewConvHistoryEnabled(historyEnabled);
             return;
         }
-        const epoch = generationEpochRef.current;
-        try {
-            const result = await api<AiConversationDto>(
-                "/api/ai/conversations/" +
-                    encodeURIComponent(conversation.conversation.id),
-                json("PATCH", { historyEnabled }),
-            );
-            if (epoch !== generationEpochRef.current) return;
-            if (historyEnabled) leaseOwner.forget();
-            else void leaseOwner.acquire(result.id);
-            setConversation((current) =>
-                current?.conversation.id === result.id
-                    ? { ...current, conversation: result }
-                    : current
-            );
-            setHistory((items) =>
-                items.map((it) => (it.id === result.id ? result : it))
-            );
-        } catch (e) {
-            if (epoch === generationEpochRef.current) setError(errorMessage(e));
-        }
+        const result = await patchConversation(
+            conversation.conversation.id,
+            { historyEnabled },
+            { syncHistory: true, checkEpoch: true },
+        );
+        if (!result) return;
+        if (historyEnabled) leaseOwner.forget();
+        else void leaseOwner.acquire(result.id);
     }
 
-    // Save per-conversation system instruction
     async function saveSystemInstruction(instruction: string | null) {
         if (!conversation) {
             setNewConvSystemInstruction(instruction);
             return;
         }
-        try {
-            const result = await api<AiConversationDto>(
-                "/api/ai/conversations/" +
-                    encodeURIComponent(conversation.conversation.id),
-                json("PATCH", { systemInstruction: instruction }),
-            );
-            setConversation({ ...conversation, conversation: result });
-        } catch (e) {
-            setError(errorMessage(e));
-        }
+        await patchConversation(conversation.conversation.id, {
+            systemInstruction: instruction,
+        });
     }
 
-    // Switch active leaf message in tree
     async function selectLeafMessage(leafId: string) {
         if (!conversation) return;
-        try {
-            const updated = await api<AiConversationDto>(
-                "/api/ai/conversations/" +
-                    encodeURIComponent(conversation.conversation.id),
-                json("PATCH", { activeLeafMessageId: leafId }),
-            );
-            setConversation((curr) =>
-                curr
-                    ? {
-                        ...curr,
-                        conversation: {
-                            ...curr.conversation,
-                            activeLeafMessageId: updated.activeLeafMessageId,
-                        },
-                    }
-                    : null
-            );
-        } catch (e) {
-            setError(errorMessage(e));
-        }
+        await patchConversation(conversation.conversation.id, {
+            activeLeafMessageId: leafId,
+        });
     }
 
     if (!user) {
@@ -843,45 +782,42 @@ function AskWorkspaceContent(
                                 userEditedConfigRef.current = true;
                                 setGenerationConfig(cfg);
                             }}
-                            onSaveDefaultGenerationConfig={(config) =>
-                                saveGenerationDefault(config)}
+                            onSaveDefaultGenerationConfig={saveGenerationDefault}
                             onResetDefaultGenerationConfig={() =>
                                 saveGenerationDefault(null)}
-                            isDefaultGenerationConfig={!!models.find((m) =>
-                                m.id === selectedModelId &&
-                                userDefaults.models?.[m.modelId]
+                            isDefaultGenerationConfig={Boolean(
+                                models.find((m) => m.id === selectedModelId &&
+                                    userDefaults.models?.[m.modelId]
+                                ),
                             )}
                             toolsConfig={toolsConfig}
                             onChangeToolsConfig={setToolsConfig}
                             capabilities={capabilities}
-                            onSend={async (text, atts) => {
-                                return await sendChatRequest(text, atts, {
+                            onSend={(text, atts) =>
+                                sendChatRequest(text, atts, {
                                     parentMessageId: conversation?.conversation
                                         .activeLeafMessageId ??
                                         undefined,
-                                });
-                            }}
+                                })}
                             onStop={stopStream}
                             onRegenerate={async (msgId) => {
                                 const targetMsg = conversation?.messages.find((
                                     m,
                                 ) => m.id === msgId);
-                                if (!targetMsg) return;
-                                const prior = conversation?.messages.find(
-                                    (m) => m.id === targetMsg.parentMessageId,
-                                );
-                                if (prior) {
-                                    await sendChatRequest(
-                                        prior.content,
-                                        undefined,
-                                        {
-                                            regenerateMessageId: msgId,
-                                            parentMessageId:
-                                                prior.parentMessageId ??
-                                                    undefined,
-                                        },
+                                const prior = targetMsg &&
+                                    conversation?.messages.find((m) =>
+                                        m.id === targetMsg.parentMessageId
                                     );
-                                }
+                                if (!prior) return;
+                                await sendChatRequest(
+                                    prior.content,
+                                    undefined,
+                                    {
+                                        regenerateMessageId: msgId,
+                                        parentMessageId:
+                                            prior.parentMessageId ?? undefined,
+                                    },
+                                );
                             }}
                             onEditAndResend={async (msgId, newContent) => {
                                 const targetMsg = conversation?.messages.find((
@@ -912,8 +848,7 @@ function AskWorkspaceContent(
                                     )
                                     : Promise.resolve()}
                             onAttachmentCountChange={reportAttachments}
-                            onToggleHistory={(enabled) =>
-                                toggleHistoryMode(enabled)}
+                            onToggleHistory={toggleHistoryMode}
                             onSaveSystemInstruction={saveSystemInstruction}
                             onSelectLeafMessage={selectLeafMessage}
                             isNewConversationTemporary={!newConvHistoryEnabled}

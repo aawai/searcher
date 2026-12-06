@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ellipsis, Plus } from "lucide-react";
 import {
     closestCenter,
+    type CollisionDetection,
     DndContext,
     type DragEndEvent,
     DragOverlay,
@@ -36,6 +37,11 @@ import {
     FolderTile,
     type LibraryTileActions,
 } from "./LibraryTiles.tsx";
+
+const LAUNCHER_COLLISION_DETECTION: CollisionDetection = (args) => {
+    const targets = pointerWithin(args);
+    return targets.length ? targets : closestCenter(args);
+};
 
 /**
  * Observe the real container, not the window: columns follow the grid's parent
@@ -81,12 +87,27 @@ export function useGridColumns(): {
     return { gridRef, grid, columns };
 }
 
-function useTileSortable(
-    tile: LauncherTile,
-    managing: boolean,
-    activeDragId: string | null,
-    onMoveByKey: (id: string, direction: -1 | 1) => void,
-) {
+function SortableTile({
+    tile,
+    placement,
+    groups,
+    managing,
+    actions,
+    activeDragId,
+    onMoveByKey,
+    index,
+    count,
+}: {
+    tile: LauncherTile;
+    placement?: HomeLibraryVisibleItem;
+    groups: LauncherGroup[];
+    managing: boolean;
+    actions: LibraryTileActions;
+    activeDragId: string | null;
+    index: number;
+    count: number;
+    onMoveByKey?: (id: string, direction: -1 | 1) => void;
+}) {
     const {
         attributes,
         listeners,
@@ -104,18 +125,10 @@ function useTileSortable(
         ? {
             ...listeners,
             onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
-                if (
-                    !isDragging &&
-                    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
-                        .includes(event.key)
-                ) {
+                const step = ARROW_STEPS[event.key];
+                if (!isDragging && step) {
                     event.preventDefault();
-                    onMoveByKey(
-                        tile.id,
-                        event.key === "ArrowLeft" || event.key === "ArrowUp"
-                            ? -1
-                            : 1,
-                    );
+                    onMoveByKey?.(tile.id, step);
                     return;
                 }
                 listeners?.onKeyDown?.(event);
@@ -127,48 +140,48 @@ function useTileSortable(
     }${isOver ? " is-over" : ""}${
         isFolderDropTarget ? " is-folder-drop-target" : ""
     }`;
-    return {
-        attributes,
-        dragListeners,
-        setNodeRef,
-        transform,
-        transition,
-        isDragging,
-        isFolderDropTarget,
-        className,
+    const motionStyle = {
+        transform: isDragging ? undefined : CSS.Transform.toString(transform),
+        transition: isDragging ? undefined : transition,
     };
-}
-
-function SortableTile({
-    placement,
-    groups,
-    managing,
-    actions,
-    activeDragId,
-    onMoveByKey,
-    index,
-    count,
-}: {
-    placement: HomeLibraryVisibleItem;
-    groups: LauncherGroup[];
-    managing: boolean;
-    actions: LibraryTileActions;
-    activeDragId: string | null;
-    index: number;
-    count: number;
-    onMoveByKey: (id: string, direction: -1 | 1) => void;
-}) {
-    const { tile } = placement;
-    const {
-        attributes,
-        dragListeners,
-        setNodeRef,
-        transform,
-        transition,
-        isDragging,
-        isFolderDropTarget,
-        className,
-    } = useTileSortable(tile, managing, activeDragId, onMoveByKey);
+    const tileRender = placement
+        ? undefined
+        : <div ref={setNodeRef} data-tile-id={tile.id} style={motionStyle} />;
+    const tileClassName = placement ? undefined : className;
+    const content = tile.type === "app"
+        ? (
+            <AppTile
+                app={tile.app}
+                groups={groups}
+                managing={managing}
+                actions={actions}
+                reorder={onMoveByKey
+                    ? {
+                        canMoveUp: index > 0,
+                        canMoveDown: index < count - 1,
+                        move: (direction) => onMoveByKey(tile.id, direction),
+                    }
+                    : undefined}
+                dragAttributes={managing ? attributes : undefined}
+                dragListeners={dragListeners}
+                isDragging={isDragging}
+                tileRender={tileRender}
+                tileClassName={tileClassName}
+            />
+        )
+        : (
+            <FolderTile
+                tile={tile}
+                managing={managing}
+                actions={actions}
+                dragAttributes={managing ? attributes : undefined}
+                dragListeners={dragListeners}
+                isFolderDropTarget={isFolderDropTarget}
+                tileRender={tileRender}
+                tileClassName={tileClassName}
+            />
+        );
+    if (!placement) return content;
     return (
         <div
             ref={setNodeRef}
@@ -178,40 +191,10 @@ function SortableTile({
             style={{
                 gridColumn: `${placement.col + 1} / span ${placement.colSpan}`,
                 gridRow: `${placement.row + 1} / span ${placement.rowSpan}`,
-                transform: isDragging
-                    ? undefined
-                    : CSS.Transform.toString(transform),
-                transition: isDragging ? undefined : transition,
+                ...motionStyle,
             }}
         >
-            {tile.type === "app"
-                ? (
-                    <AppTile
-                        app={tile.app}
-                        groups={groups}
-                        managing={managing}
-                        actions={actions}
-                        reorder={{
-                            canMoveUp: index > 0,
-                            canMoveDown: index < count - 1,
-                            move: (direction) =>
-                                onMoveByKey(tile.id, direction),
-                        }}
-                        dragAttributes={managing ? attributes : undefined}
-                        dragListeners={dragListeners}
-                        isDragging={isDragging}
-                    />
-                )
-                : (
-                    <FolderTile
-                        tile={tile}
-                        managing={managing}
-                        actions={actions}
-                        dragAttributes={managing ? attributes : undefined}
-                        dragListeners={dragListeners}
-                        isFolderDropTarget={isFolderDropTarget}
-                    />
-                )}
+            {content}
         </div>
     );
 }
@@ -243,7 +226,7 @@ export function planCells(
     return cells.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
-const ARROW_STEPS: Record<string, number> = {
+const ARROW_STEPS: Record<string, -1 | 1> = {
     ArrowLeft: -1,
     ArrowUp: -1,
     ArrowRight: 1,
@@ -259,10 +242,132 @@ function focusAdjacent(event: React.KeyboardEvent<HTMLElement>) {
             ".webapp-icon, .launcher-folder-background",
         ),
     ];
-    const next = targets[targets.indexOf(event.target as HTMLElement) + step];
-    if (!next || !targets.includes(event.target as HTMLElement)) return;
+    const index = targets.indexOf(event.target as HTMLElement);
+    const next = index >= 0 ? targets[index + step] : undefined;
+    if (!next) return;
     event.preventDefault();
     next.focus();
+}
+
+/** A drop in the gaps reorders; only a tile dropped onto the target's centre folds. */
+function droppedOnCenter(
+    event: DragEndEvent,
+    target: { left: number; top: number; right: number; bottom: number },
+): boolean {
+    const translated = event.active.rect.current.translated;
+    if (!translated) return false;
+    const x = translated.left + translated.width / 2;
+    const y = translated.top + translated.height / 2;
+    return x >= target.left && x <= target.right &&
+        y >= target.top && y <= target.bottom;
+}
+
+function LauncherDndShell({
+    tiles,
+    managing,
+    actions,
+    overlayVariant,
+    onReorder,
+    onDropOnFolder,
+    onDropOnApp,
+    children,
+}: {
+    tiles: LauncherTile[];
+    managing: boolean;
+    actions: LibraryTileActions;
+    overlayVariant: "home" | "popup";
+    onReorder?: (activeId: string, overId: string) => void;
+    onDropOnFolder?: (app: LauncherApp, folderId: string) => void;
+    onDropOnApp?: (app: LauncherApp, target: LauncherApp) => void;
+    children: (activeId: string | null) => ReactNode;
+}) {
+    const [activeId, setActiveId] = useState<string | null>(null);
+    const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+        useSensor(KeyboardSensor, {
+            coordinateGetter: sortableKeyboardCoordinates,
+        }),
+    );
+    const active = tiles.find((tile) => tile.id === activeId);
+
+    function handleDragEnd(event: DragEndEvent) {
+        setActiveId(null);
+        const { active: from, over } = event;
+        if (!over || from.id === over.id) return;
+        const fromTile = tiles.find((tile) => tile.id === from.id);
+        const overTile = tiles.find((tile) => tile.id === over.id);
+        if (
+            fromTile?.type === "app" && overTile?.type === "folder" &&
+            onDropOnFolder
+        ) {
+            onDropOnFolder(fromTile.app, overTile.group.id);
+            return;
+        }
+        if (
+            fromTile?.type === "app" && overTile?.type === "app" &&
+            onDropOnApp && droppedOnCenter(event, over.rect)
+        ) {
+            onDropOnApp(fromTile.app, overTile.app);
+            return;
+        }
+        onReorder?.(String(from.id), String(over.id));
+    }
+
+    return (
+        <DndContext
+            accessibility={keyboardDragAccessibility}
+            sensors={sensors}
+            collisionDetection={LAUNCHER_COLLISION_DETECTION}
+            onDragStart={(event) => setActiveId(String(event.active.id))}
+            onDragCancel={() => setActiveId(null)}
+            onDragEnd={handleDragEnd}
+        >
+            <SortableContext
+                items={tiles.map((tile) => tile.id)}
+                strategy={() => null}
+            >
+                {children(activeId)}
+            </SortableContext>
+            {createPortal(
+                <DragOverlay
+                    className={`launcher-drag-overlay launcher-drag-overlay--${overlayVariant}`}
+                >
+                    {active && managing
+                        ? (
+                            <div
+                                className={`launcher-overlay launcher-overlay--${overlayVariant}${
+                                    active.type === "folder" &&
+                                        active.group.folderSize === "large"
+                                        ? " launcher-overlay--large"
+                                        : ""
+                                }`}
+                                data-labels={actions.showAppLabels
+                                    ? undefined
+                                    : "hidden"}
+                            >
+                                {active.type === "app"
+                                    ? (
+                                        <WebAppIcon
+                                            app={active.app}
+                                            onOpen={actions.onOpen}
+                                            showLabel={actions.showAppLabels}
+                                        />
+                                    )
+                                    : (
+                                        <FolderTile
+                                            tile={active}
+                                            managing={false}
+                                            actions={actions}
+                                        />
+                                    )}
+                            </div>
+                        )
+                        : null}
+                </DragOverlay>,
+                document.body,
+            )}
+        </DndContext>
+    );
 }
 
 export interface WebAppLauncherProps {
@@ -302,74 +407,28 @@ export function WebAppLauncher({
         () => planCells(plan, managing, Boolean(onAdd)),
         [plan, managing, onAdd],
     );
+    const visibleTiles = useMemo(
+        () => plan.visible.map((item) => item.tile),
+        [plan.visible],
+    );
     const usedColumns = Math.max(
         1,
         ...cells.map((cell) =>
             cell.col + (cell.kind === "tile" ? cell.item.colSpan : 1)
         ),
     );
-    const columnLayout = { gridColumn: usedColumns };
-    const [activeId, setActiveId] = useState<string | null>(null);
-    const sensors = useSensors(
-        useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-        useSensor(KeyboardSensor, {
-            coordinateGetter: sortableKeyboardCoordinates,
-        }),
-    );
-    const active = plan.visible.find((item) => item.tile.id === activeId)
-        ?.tile;
-
-    /** A drop in the gaps reorders; only a tile dropped onto the target's centre folds. */
-    function droppedOnCenter(
-        event: DragEndEvent,
-        target: { left: number; top: number; right: number; bottom: number },
-    ): boolean {
-        const translated = event.active.rect.current.translated;
-        if (!translated) return false;
-        const x = translated.left + translated.width / 2;
-        const y = translated.top + translated.height / 2;
-        return x >= target.left && x <= target.right &&
-            y >= target.top && y <= target.bottom;
-    }
-
-    function dragEnd(event: DragEndEvent) {
-        setActiveId(null);
-        const { active: from, over } = event;
-        if (!over || from.id === over.id) return;
-        const fromTile = plan.visible.find((item) => item.tile.id === from.id)
-            ?.tile;
-        const overTile = plan.visible.find((item) => item.tile.id === over.id)
-            ?.tile;
-        if (fromTile?.type === "app" && overTile?.type === "folder") {
-            onDropOnFolder(fromTile.app, overTile.group.id);
-            return;
-        }
-        if (
-            fromTile?.type === "app" && overTile?.type === "app" &&
-            onDropOnApp && droppedOnCenter(event, over.rect)
-        ) {
-            onDropOnApp(fromTile.app, overTile.app);
-            return;
-        }
-        onReorder(String(from.id), String(over.id));
-    }
 
     return (
-        <DndContext
-            accessibility={keyboardDragAccessibility}
-            sensors={sensors}
-            collisionDetection={(args) => {
-                const targets = pointerWithin(args);
-                return targets.length ? targets : closestCenter(args);
-            }}
-            onDragStart={(event) => setActiveId(String(event.active.id))}
-            onDragCancel={() => setActiveId(null)}
-            onDragEnd={dragEnd}
+        <LauncherDndShell
+            tiles={visibleTiles}
+            managing={managing}
+            actions={actions}
+            overlayVariant={variant}
+            onReorder={onReorder}
+            onDropOnFolder={onDropOnFolder}
+            onDropOnApp={onDropOnApp}
         >
-            <SortableContext
-                items={plan.visible.map((item) => item.tile.id)}
-                strategy={() => null}
-            >
+            {(activeId) => (
                 <div
                     ref={gridRef}
                     role="group"
@@ -385,6 +444,7 @@ export function WebAppLauncher({
                             return (
                                 <SortableTile
                                     key={cell.item.tile.id}
+                                    tile={cell.item.tile}
                                     placement={cell.item}
                                     groups={groups}
                                     managing={managing}
@@ -398,16 +458,14 @@ export function WebAppLauncher({
                                 />
                             );
                         }
-                        const placement = cell;
-                        const style = {
-                            gridColumn: `${placement.col + 1}`,
-                            gridRow: `${placement.row + 1}`,
-                        };
                         return (
                             <div
                                 key={cell.kind}
                                 className="launcher-tile"
-                                style={style}
+                                style={{
+                                    gridColumn: `${cell.col + 1}`,
+                                    gridRow: `${cell.row + 1}`,
+                                }}
                             >
                                 {cell.kind === "more"
                                     ? (
@@ -446,131 +504,12 @@ export function WebAppLauncher({
                     <div
                         aria-hidden="true"
                         className="launcher-grid-boundary"
-                        style={{ gridColumn: columnLayout.gridColumn }}
+                        style={{ gridColumn: usedColumns }}
                     />
                 </div>
-            </SortableContext>
-            {createPortal(
-                <DragOverlay
-                    className={`launcher-drag-overlay launcher-drag-overlay--${variant}`}
-                >
-                    {active && managing
-                        ? (
-                            <div
-                                className={`launcher-overlay launcher-overlay--${variant}${
-                                    active.type === "folder" &&
-                                        active.group.folderSize === "large"
-                                        ? " launcher-overlay--large"
-                                        : ""
-                                }`}
-                                data-labels={actions.showAppLabels
-                                    ? undefined
-                                    : "hidden"}
-                            >
-                                {active.type === "app"
-                                    ? (
-                                        <WebAppIcon
-                                            app={active.app}
-                                            onOpen={actions.onOpen}
-                                            showLabel={actions.showAppLabels}
-                                        />
-                                    )
-                                    : (
-                                        <FolderTile
-                                            tile={active}
-                                            managing={false}
-                                            actions={actions}
-                                        />
-                                    )}
-                            </div>
-                        )
-                        : null}
-                </DragOverlay>,
-                document.body,
             )}
-        </DndContext>
+        </LauncherDndShell>
     );
-}
-
-function SortableLibraryTile({
-    tile,
-    groups,
-    managing,
-    actions,
-    activeDragId,
-    onMoveByKey,
-    index,
-    count,
-}: {
-    tile: LauncherTile;
-    groups: LauncherGroup[];
-    managing: boolean;
-    actions: LibraryTileActions;
-    activeDragId: string | null;
-    onMoveByKey?: (id: string, direction: -1 | 1) => void;
-    index: number;
-    count: number;
-}) {
-    const {
-        attributes,
-        dragListeners,
-        setNodeRef,
-        transform,
-        transition,
-        isDragging,
-        isFolderDropTarget,
-        className,
-    } = useTileSortable(
-        tile,
-        managing,
-        activeDragId,
-        (id, direction) => onMoveByKey?.(id, direction),
-    );
-    const tileRender = (
-        <div
-            ref={setNodeRef}
-            data-tile-id={tile.id}
-            style={{
-                transform: isDragging
-                    ? undefined
-                    : CSS.Transform.toString(transform),
-                transition: isDragging ? undefined : transition,
-            }}
-        />
-    );
-    return tile.type === "app"
-        ? (
-            <AppTile
-                app={tile.app}
-                groups={groups}
-                managing={managing}
-                actions={actions}
-                reorder={onMoveByKey
-                    ? {
-                        canMoveUp: index > 0,
-                        canMoveDown: index < count - 1,
-                        move: (direction) => onMoveByKey(tile.id, direction),
-                    }
-                    : undefined}
-                dragAttributes={managing ? attributes : undefined}
-                dragListeners={dragListeners}
-                isDragging={isDragging}
-                tileRender={tileRender}
-                tileClassName={className}
-            />
-        )
-        : (
-            <FolderTile
-                tile={tile}
-                managing={managing}
-                actions={actions}
-                dragAttributes={managing ? attributes : undefined}
-                dragListeners={dragListeners}
-                isFolderDropTarget={isFolderDropTarget}
-                tileRender={tileRender}
-                tileClassName={className}
-            />
-        );
 }
 
 export interface LibraryLauncherGridProps {
@@ -596,47 +535,16 @@ export function LibraryLauncherGrid({
     onDropOnFolder,
     onMoveByKey,
 }: LibraryLauncherGridProps) {
-    const [activeId, setActiveId] = useState<string | null>(null);
-    const sensors = useSensors(
-        useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-        useSensor(KeyboardSensor, {
-            coordinateGetter: sortableKeyboardCoordinates,
-        }),
-    );
-    const active = tiles.find((tile) => tile.id === activeId);
-
-    function dragEnd(event: DragEndEvent) {
-        setActiveId(null);
-        const { active: from, over } = event;
-        if (!over || from.id === over.id) return;
-        const fromTile = tiles.find((tile) => tile.id === from.id);
-        const overTile = tiles.find((tile) => tile.id === over.id);
-        if (
-            fromTile?.type === "app" && overTile?.type === "folder" &&
-            onDropOnFolder
-        ) {
-            onDropOnFolder(fromTile.app, overTile.group.id);
-            return;
-        }
-        onReorder?.(String(from.id), String(over.id));
-    }
-
     return (
-        <DndContext
-            accessibility={keyboardDragAccessibility}
-            sensors={sensors}
-            collisionDetection={(args) => {
-                const targets = pointerWithin(args);
-                return targets.length ? targets : closestCenter(args);
-            }}
-            onDragStart={(event) => setActiveId(String(event.active.id))}
-            onDragCancel={() => setActiveId(null)}
-            onDragEnd={dragEnd}
+        <LauncherDndShell
+            tiles={tiles}
+            managing={managing}
+            actions={actions}
+            overlayVariant="popup"
+            onReorder={onReorder}
+            onDropOnFolder={onDropOnFolder}
         >
-            <SortableContext
-                items={tiles.map((tile) => tile.id)}
-                strategy={() => null}
-            >
+            {(activeId) => (
                 <div
                     className="launcher-grid launcher-grid--library"
                     data-library-apps-grid
@@ -645,7 +553,7 @@ export function LibraryLauncherGrid({
                     onKeyDown={managing ? undefined : focusAdjacent}
                 >
                     {tiles.map((tile, index) => (
-                        <SortableLibraryTile
+                        <SortableTile
                             key={tile.id}
                             tile={tile}
                             groups={groups}
@@ -667,43 +575,7 @@ export function LibraryLauncherGrid({
                         />
                     )}
                 </div>
-            </SortableContext>
-            {createPortal(
-                <DragOverlay className="launcher-drag-overlay launcher-drag-overlay--popup">
-                    {active && managing
-                        ? (
-                            <div
-                                className={`launcher-overlay launcher-overlay--popup${
-                                    active.type === "folder" &&
-                                        active.group.folderSize === "large"
-                                        ? " launcher-overlay--large"
-                                        : ""
-                                }`}
-                                data-labels={actions.showAppLabels
-                                    ? undefined
-                                    : "hidden"}
-                            >
-                                {active.type === "app"
-                                    ? (
-                                        <WebAppIcon
-                                            app={active.app}
-                                            onOpen={actions.onOpen}
-                                            showLabel={actions.showAppLabels}
-                                        />
-                                    )
-                                    : (
-                                        <FolderTile
-                                            tile={active}
-                                            managing={false}
-                                            actions={actions}
-                                        />
-                                    )}
-                            </div>
-                        )
-                        : null}
-                </DragOverlay>,
-                document.body,
             )}
-        </DndContext>
+        </LauncherDndShell>
     );
 }

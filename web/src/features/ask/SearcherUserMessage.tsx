@@ -16,6 +16,57 @@ import {
 import { Button } from "../../components/ui/button.tsx";
 import type { AiMessageDto } from "./types.ts";
 
+export function AskBranchPager({
+    label,
+    previousLabel,
+    nextLabel,
+}: {
+    label: string;
+    previousLabel: string;
+    nextLabel: string;
+}) {
+    return (
+        <BranchPickerPrimitive.Root
+            className="ask-branch-pager"
+            aria-label={label}
+            hideWhenSingleBranch
+        >
+            <BranchPickerPrimitive.Previous asChild>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    className="ask-branch-pager__btn"
+                    aria-label={previousLabel}
+                >
+                    <ChevronLeft
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                </Button>
+            </BranchPickerPrimitive.Previous>
+            <span className="ask-branch-pager__indicator">
+                <BranchPickerPrimitive.Number /> /{" "}
+                <BranchPickerPrimitive.Count />
+            </span>
+            <BranchPickerPrimitive.Next asChild>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    className="ask-branch-pager__btn"
+                    aria-label={nextLabel}
+                >
+                    <ChevronRight
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                </Button>
+            </BranchPickerPrimitive.Next>
+        </BranchPickerPrimitive.Root>
+    );
+}
+
 export function SearcherUserMessage() {
     const rawMessage = useAuiState(
         (s) =>
@@ -24,6 +75,7 @@ export function SearcherUserMessage() {
 
     const editing = useAuiState((s) => s.message.composer.isEditing);
     const copied = useAuiState((s) => s.message.isCopied);
+    const CopyIcon = copied ? Check : Copy;
 
     // Extract attachments from parts if available
     const attachmentParts = (rawMessage?.parts ?? []).filter(
@@ -108,44 +160,11 @@ export function SearcherUserMessage() {
 
             {/* User message action bar & branch navigation using Assistant-UI primitives */}
             <div className="ask-user-footer">
-                <BranchPickerPrimitive.Root
-                    className="ask-branch-pager"
-                    aria-label="提问版本切换"
-                    hideWhenSingleBranch
-                >
-                    <BranchPickerPrimitive.Previous asChild>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="ask-branch-pager__btn"
-                            aria-label="上一个提问版本"
-                        >
-                            <ChevronLeft
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        </Button>
-                    </BranchPickerPrimitive.Previous>
-                    <span className="ask-branch-pager__indicator">
-                        <BranchPickerPrimitive.Number /> /{" "}
-                        <BranchPickerPrimitive.Count />
-                    </span>
-                    <BranchPickerPrimitive.Next asChild>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="ask-branch-pager__btn"
-                            aria-label="下一个提问版本"
-                        >
-                            <ChevronRight
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        </Button>
-                    </BranchPickerPrimitive.Next>
-                </BranchPickerPrimitive.Root>
+                <AskBranchPager
+                    label="提问版本切换"
+                    previousLabel="上一个提问版本"
+                    nextLabel="下一个提问版本"
+                />
 
                 <ActionBarPrimitive.Root className="ask-user-actions">
                     <ActionBarPrimitive.Copy asChild>
@@ -155,21 +174,11 @@ export function SearcherUserMessage() {
                             className="ask-action-icon-btn"
                             aria-label={copied ? "已复制" : "复制"}
                         >
-                            {copied
-                                ? (
-                                    <Check
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )
-                                : (
-                                    <Copy
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )}
+                            <CopyIcon
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
                         </Button>
                     </ActionBarPrimitive.Copy>
 

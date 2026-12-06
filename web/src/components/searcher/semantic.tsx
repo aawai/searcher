@@ -649,6 +649,17 @@ export function Pagination(
 ) {
     const paged = pageCount > 1;
     const safePageCount = Math.max(1, pageCount);
+    const renderStepButton: ComponentProps<
+        typeof UiSdkPaginationPrevious
+    >["render"] = (stepProps, state) => (
+        <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            {...stepProps}
+            disabled={busy || state.disabled}
+        />
+    );
     return (
         <UiSdkPagination
             className={cn("pagination", className)}
@@ -665,32 +676,12 @@ export function Pagination(
             {paged && (
                 <UiSdkPaginationList className="action-group pagination-list">
                     <UiSdkPaginationItem>
-                        <UiSdkPaginationPrevious
-                            render={(stepProps, state) => (
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    {...stepProps}
-                                    disabled={busy || state.disabled}
-                                />
-                            )}
-                        >
+                        <UiSdkPaginationPrevious render={renderStepButton}>
                             上一页
                         </UiSdkPaginationPrevious>
                     </UiSdkPaginationItem>
                     <UiSdkPaginationItem>
-                        <UiSdkPaginationNext
-                            render={(stepProps, state) => (
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    {...stepProps}
-                                    disabled={busy || state.disabled}
-                                />
-                            )}
-                        >
+                        <UiSdkPaginationNext render={renderStepButton}>
                             下一页
                         </UiSdkPaginationNext>
                     </UiSdkPaginationItem>
@@ -836,22 +827,16 @@ export function SecretInput({
                     />
                 }
             >
-                {(state) =>
-                    state.visible
-                        ? (
-                            <EyeOff
-                                size="1em"
-                                className="icon-md"
-                                aria-hidden="true"
-                            />
-                        )
-                        : (
-                            <Eye
-                                size="1em"
-                                className="icon-md"
-                                aria-hidden="true"
-                            />
-                        )}
+                {(state) => {
+                    const Icon = state.visible ? EyeOff : Eye;
+                    return (
+                        <Icon
+                            size="1em"
+                            className="icon-md"
+                            aria-hidden="true"
+                        />
+                    );
+                }}
             </PasswordInputToggle>
         </PasswordInput>
     );

@@ -58,6 +58,13 @@ interface SearcherAssistantRuntimeProps {
     onBranchChange?: (targetHeadId: string) => void;
 }
 
+function extractAppendText(content: AppendMessage["content"]): string {
+    return typeof content === "string" ? content : content
+        .filter((c): c is { type: "text"; text: string } => c.type === "text")
+        .map((c) => c.text)
+        .join("\n");
+}
+
 export function SearcherAssistantRuntimeProvider({
     children,
     isRunning,
@@ -105,41 +112,33 @@ export function SearcherAssistantRuntimeProvider({
             attachments: attachmentAdapter,
         },
         onNew: async (msg: AppendMessage) => {
-            const text = typeof msg.content === "string"
-                ? msg.content
-                : msg.content
-                    .filter((c) => c.type === "text")
-                    .map((c) => (c as { text: string }).text)
-                    .join("\n");
-
+            const text = extractAppendText(msg.content);
             const attachments: AttachmentInput[] = (msg.attachments ?? []).map(
                 (att) => {
                     let data = "";
                     let mimeType = att.contentType ??
                         "application/octet-stream";
-                    if (att.content && Array.isArray(att.content)) {
-                        for (const part of att.content) {
-                            if (part.type === "image" && "image" in part) {
-                                data = (part as { image: string }).image;
-                                const match =
-                                    /^data:(image\/[a-zA-Z0-9.+-]+);base64,/
-                                        .exec(data);
-                                if (match) {
-                                    mimeType = match[1];
-                                } else if (att.contentType) {
-                                    mimeType = att.contentType;
-                                } else {
-                                    mimeType = "image/png";
-                                }
-                            } else if (part.type === "file" && "data" in part) {
-                                data = (part as { data: string }).data;
-                                if (
-                                    "mimeType" in part &&
-                                    (part as { mimeType: string }).mimeType
-                                ) {
-                                    mimeType =
-                                        (part as { mimeType: string }).mimeType;
-                                }
+                    for (
+                        const part of Array.isArray(att.content)
+                            ? att.content
+                            : []
+                    ) {
+                        if (part.type === "image" && "image" in part) {
+                            data = (part as { image: string }).image;
+                            const match =
+                                /^data:(image\/[a-zA-Z0-9.+-]+);base64,/.exec(
+                                    data,
+                                );
+                            mimeType = match?.[1] ?? att.contentType ??
+                                "image/png";
+                        } else if (part.type === "file" && "data" in part) {
+                            data = (part as { data: string }).data;
+                            if (
+                                "mimeType" in part &&
+                                (part as { mimeType: string }).mimeType
+                            ) {
+                                mimeType =
+                                    (part as { mimeType: string }).mimeType;
                             }
                         }
                     }
@@ -170,16 +169,9 @@ export function SearcherAssistantRuntimeProvider({
         },
         onEdit: async (msg: AppendMessage) => {
             if (!onEditMessage) return;
-            const text = typeof msg.content === "string"
-                ? msg.content
-                : msg.content
-                    .filter((c) => c.type === "text")
-                    .map((c) => (c as { text: string }).text)
-                    .join("\n");
-            // sourceId identifies the message being edited
             const editMessageId = msg.sourceId ||
                 (msg as { parentId?: string }).parentId || "";
-            await onEditMessage(editMessageId, text);
+            await onEditMessage(editMessageId, extractAppendText(msg.content));
         },
         onReload: async (parentId: string | null) => {
             if (!onReloadMessage || !parentId) return;
@@ -187,8 +179,7 @@ export function SearcherAssistantRuntimeProvider({
             const targetAssistant = messages.find(
                 (m) => m.role === "assistant" && m.parentMessageId === parentId,
             );
-            const targetId = targetAssistant?.id ?? parentId;
-            await onReloadMessage(targetId);
+            await onReloadMessage(targetAssistant?.id ?? parentId);
         },
         onCancel: async () => {
             if (onCancel) await onCancel();

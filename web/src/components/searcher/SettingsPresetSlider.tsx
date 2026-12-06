@@ -40,42 +40,39 @@ export function SettingsPresetSlider<T extends string = string>({
 
     const activeIndex = draftIndex ?? currentIndex;
 
-    const handleValueChange = useCallback(
+    const resolveStageIndex = useCallback(
         (next: number | readonly number[]) => {
             const nextIdx = typeof next === "number" ? next : next[0];
-            if (typeof nextIdx !== "number" || isNaN(nextIdx)) return;
-            const clamped = Math.max(
+            if (typeof nextIdx !== "number" || Number.isNaN(nextIdx)) {
+                return null;
+            }
+            return Math.max(
                 0,
                 Math.min(stages.length - 1, Math.round(nextIdx)),
             );
+        },
+        [stages.length],
+    );
+
+    const handleValueChange = useCallback(
+        (next: number | readonly number[]) => {
+            const clamped = resolveStageIndex(next);
+            if (clamped === null) return;
             setDraftIndex(clamped);
             const stage = stages[clamped];
-            if (stage) {
-                onChange?.(stage.id);
-            }
+            if (stage) onChange?.(stage.id);
         },
-        [stages, onChange],
+        [resolveStageIndex, stages, onChange],
     );
 
     const handleValueCommitted = useCallback(
         (next: number | readonly number[]) => {
             setDraftIndex(null);
-            const nextIdx = typeof next === "number" ? next : next[0];
-            if (typeof nextIdx !== "number" || isNaN(nextIdx)) return;
-            const clamped = Math.max(
-                0,
-                Math.min(stages.length - 1, Math.round(nextIdx)),
-            );
-            const stage = stages[clamped];
-            if (stage) {
-                if (onCommit) {
-                    onCommit(stage.id);
-                } else if (onChange) {
-                    onChange(stage.id);
-                }
-            }
+            const clamped = resolveStageIndex(next);
+            const stage = clamped !== null ? stages[clamped] : undefined;
+            if (stage) (onCommit ?? onChange)?.(stage.id);
         },
-        [stages, onChange, onCommit],
+        [resolveStageIndex, stages, onChange, onCommit],
     );
 
     const handleMarkClick = useCallback(
@@ -83,9 +80,7 @@ export function SettingsPresetSlider<T extends string = string>({
             if (disabled) return;
             setDraftIndex(null);
             onChange?.(stageId);
-            if (onCommit) {
-                onCommit(stageId);
-            }
+            onCommit?.(stageId);
         },
         [disabled, onChange, onCommit],
     );

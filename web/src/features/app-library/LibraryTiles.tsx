@@ -1,9 +1,18 @@
-import { useRef } from "react";
 import {
+    type ComponentType,
+    lazy,
+    type ReactNode,
+    Suspense,
+    useRef,
+} from "react";
+import {
+    Check,
     Folder,
     FolderInput,
     FolderOpen,
+    FolderPlus,
     GripVertical,
+    LayoutGrid,
     Maximize2,
     Minimize2,
     Pencil,
@@ -11,6 +20,7 @@ import {
     PinOff,
     Trash2,
 } from "lucide-react";
+import { Button } from "../../components/ui/button.tsx";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -32,6 +42,18 @@ import {
     WebAppGlyph,
     WebAppIcon,
 } from "../../components/searcher/WebAppIcon.tsx";
+import type { LibraryActions } from "./library-actions.ts";
+
+const LazyFolderNameDialog = lazy(() =>
+    import("./FolderNameDialog.tsx").then((m) => ({
+        default: m.FolderNameDialog,
+    }))
+);
+const LazyFolderDeleteDialog = lazy(() =>
+    import("./FolderNameDialog.tsx").then((m) => ({
+        default: m.FolderDeleteDialog,
+    }))
+);
 
 /** What tiles can do; shared by the home grid and every popup. */
 export interface LibraryTileActions extends AppMenuActions {
@@ -43,6 +65,168 @@ export interface LibraryTileActions extends AppMenuActions {
         group: LauncherGroup,
         size: "small" | "large",
     ) => void;
+}
+
+type SimpleMenuItem = ComponentType<{
+    disabled?: boolean;
+    variant?: "default" | "destructive";
+    onClick?: () => void;
+    children?: ReactNode;
+}>;
+
+export function buildLibraryTileActions(params: {
+    actions: LibraryActions;
+    homeSurface: "home" | "library";
+    showAppLabels: boolean;
+    onOpen: (app: LauncherApp) => void;
+    onEditApp: (app: LauncherApp, expandIcon?: boolean) => void;
+    onDelete: (app: LauncherApp) => void;
+    onToggleManaging: () => void;
+    onOpenFolder: (group: LauncherGroup) => void;
+    onRenameFolder: (group: LauncherGroup) => void;
+    onDeleteFolder: (group: LauncherGroup) => void;
+}): LibraryTileActions {
+    const { actions } = params;
+    return {
+        onOpen: params.onOpen,
+        onEdit: (app) => params.onEditApp(app),
+        onChangeIcon: (app) => params.onEditApp(app, true),
+        onMove: (app, groupId) => void actions.moveApp(app, groupId),
+        onDelete: params.onDelete,
+        onToggleManaging: params.onToggleManaging,
+        onSetHomeFixed: (app, isHomeFixed) =>
+            void actions.setAppHomeFixed(app, isHomeFixed),
+        onSetGroupHomeFixed: (group, isHomeFixed) =>
+            void actions.setGroupHomeFixed(group, isHomeFixed),
+        homeSurface: params.homeSurface,
+        showAppLabels: params.showAppLabels,
+        onOpenFolder: params.onOpenFolder,
+        onRenameFolder: params.onRenameFolder,
+        onDeleteFolder: params.onDeleteFolder,
+        onFolderSizeChange: (group, size) =>
+            void actions.changeGroupSize(group, size),
+    };
+}
+
+export function LibraryBlankMenuItems({
+    managing,
+    onCreateFolder,
+    onToggleManaging,
+    Item = ContextMenuItem,
+}: {
+    managing: boolean;
+    onCreateFolder: () => void;
+    onToggleManaging: () => void;
+    Item?: SimpleMenuItem;
+}) {
+    const ManageIcon = managing ? Check : LayoutGrid;
+    return (
+        <>
+            <Item disabled={managing} onClick={onCreateFolder}>
+                <FolderPlus size="1em" className="icon-sm" aria-hidden="true" />
+                <span>新建文件夹</span>
+            </Item>
+            <Item onClick={onToggleManaging}>
+                <ManageIcon size="1em" className="icon-sm" aria-hidden="true" />
+                <span>{managing ? "完成整理" : "整理布局"}</span>
+            </Item>
+        </>
+    );
+}
+
+export function LibraryManagingBar({
+    classPrefix,
+    iconBusy,
+    onBackfillIcons,
+    onDone,
+}: {
+    classPrefix: "home" | "library-apps";
+    iconBusy: boolean;
+    onBackfillIcons: () => void;
+    onDone: () => void;
+}) {
+    return (
+        <div
+            className={`${classPrefix}-managing-bar`}
+            role="status"
+            aria-live="polite"
+        >
+            <span className={`${classPrefix}-managing-text`}>整理中</span>
+            <Button
+                size="sm"
+                variant="ghost"
+                disabled={iconBusy}
+                onClick={onBackfillIcons}
+            >
+                补全图标
+            </Button>
+            <Button size="sm" variant="default" onClick={onDone}>
+                完成
+            </Button>
+        </div>
+    );
+}
+
+export function FolderDialogs({
+    creating,
+    onCreatingChange,
+    renaming,
+    onCloseRename,
+    deleting,
+    onCloseDelete,
+    onCreate,
+    onRename,
+    onDelete,
+}: {
+    creating: boolean;
+    onCreatingChange: (open: boolean) => void;
+    renaming: LauncherGroup | null;
+    onCloseRename: () => void;
+    deleting: LauncherGroup | null;
+    onCloseDelete: () => void;
+    onCreate: (name: string) => Promise<void>;
+    onRename: (group: LauncherGroup, name: string) => Promise<void>;
+    onDelete: (group: LauncherGroup) => Promise<void>;
+}) {
+    return (
+        <>
+            {creating && (
+                <Suspense fallback={null}>
+                    <LazyFolderNameDialog
+                        open={creating}
+                        onOpenChange={onCreatingChange}
+                        mode="create"
+                        onSubmit={onCreate}
+                    />
+                </Suspense>
+            )}
+            {renaming && (
+                <Suspense fallback={null}>
+                    <LazyFolderNameDialog
+                        open
+                        onOpenChange={(open) => {
+                            if (!open) onCloseRename();
+                        }}
+                        mode="rename"
+                        initialName={renaming.name}
+                        onSubmit={(name) => onRename(renaming, name)}
+                    />
+                </Suspense>
+            )}
+            {deleting && (
+                <Suspense fallback={null}>
+                    <LazyFolderDeleteDialog
+                        group={deleting}
+                        open
+                        onOpenChange={(open) => {
+                            if (!open) onCloseDelete();
+                        }}
+                        onConfirm={onDelete}
+                    />
+                </Suspense>
+            )}
+        </>
+    );
 }
 
 export function AppTile({
@@ -109,6 +293,50 @@ function MiniGlyph({ app }: { app: LauncherApp }) {
     return <WebAppGlyph app={app} className="launcher-folder-mini-glyph" />;
 }
 
+export function FolderManageMenuItems({
+    group,
+    onRename,
+    onSizeChange,
+    onDelete,
+    Item = ContextMenuItem,
+    sizeFirst = false,
+    deleteSeparator = false,
+}: {
+    group: LauncherGroup;
+    onRename: (group: LauncherGroup) => void;
+    onSizeChange: (group: LauncherGroup, size: "small" | "large") => void;
+    onDelete: (group: LauncherGroup) => void;
+    Item?: SimpleMenuItem;
+    sizeFirst?: boolean;
+    deleteSeparator?: boolean;
+}) {
+    const large = group.folderSize === "large";
+    const SizeIcon = large ? Minimize2 : Maximize2;
+    const sizeItem = (
+        <Item onClick={() => onSizeChange(group, large ? "small" : "large")}>
+            <SizeIcon size="1em" className="icon-sm" aria-hidden="true" />
+            <span>切换为{large ? "小" : "大"}文件夹</span>
+        </Item>
+    );
+    const renameItem = (
+        <Item onClick={() => onRename(group)}>
+            <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+            <span>重命名</span>
+        </Item>
+    );
+    return (
+        <>
+            {sizeFirst ? sizeItem : renameItem}
+            {sizeFirst ? renameItem : sizeItem}
+            {deleteSeparator && <ContextMenuSeparator />}
+            <Item variant="destructive" onClick={() => onDelete(group)}>
+                <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
+                <span>删除文件夹</span>
+            </Item>
+        </>
+    );
+}
+
 export function FolderTile({
     tile,
     managing,
@@ -138,6 +366,7 @@ export function FolderTile({
     });
     const shape = tile.apps.length === 0 ? "empty" : "";
     const openFolder = () => actions.onOpenFolder(tile.group);
+    const PinIcon = tile.group.isHomeFixed ? PinOff : Pin;
     return (
         <ContextMenu>
             <ContextMenuTrigger
@@ -284,21 +513,11 @@ export function FolderTile({
                                     !tile.group.isHomeFixed,
                                 )}
                         >
-                            {tile.group.isHomeFixed
-                                ? (
-                                    <PinOff
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )
-                                : (
-                                    <Pin
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )}
+                            <PinIcon
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
                             <span>
                                 {tile.group.isHomeFixed
                                     ? "取消固定"
@@ -306,44 +525,14 @@ export function FolderTile({
                             </span>
                         </ContextMenuItem>
                     )}
-                <ContextMenuItem
-                    onClick={() =>
-                        actions.onFolderSizeChange(
-                            tile.group,
-                            large ? "small" : "large",
-                        )}
-                >
-                    {large
-                        ? (
-                            <Minimize2
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )
-                        : (
-                            <Maximize2
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                        )}
-                    <span>切换为{large ? "小" : "大"}文件夹</span>
-                </ContextMenuItem>
-                <ContextMenuItem
-                    onClick={() => actions.onRenameFolder(tile.group)}
-                >
-                    <Pencil size="1em" className="icon-sm" aria-hidden="true" />
-                    <span>重命名</span>
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                    variant="destructive"
-                    onClick={() => actions.onDeleteFolder(tile.group)}
-                >
-                    <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
-                    <span>删除文件夹</span>
-                </ContextMenuItem>
+                <FolderManageMenuItems
+                    group={tile.group}
+                    onRename={actions.onRenameFolder}
+                    onSizeChange={actions.onFolderSizeChange}
+                    onDelete={actions.onDeleteFolder}
+                    sizeFirst
+                    deleteSeparator
+                />
             </ContextMenuContent>
         </ContextMenu>
     );

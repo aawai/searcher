@@ -33,6 +33,31 @@ export interface FolderNameDialogProps {
     onSubmit: (name: string) => Promise<void>;
 }
 
+function useDialogSubmission(open: boolean) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    useEffect(() => {
+        if (open) {
+            setError("");
+            setBusy(false);
+        }
+    }, [open]);
+    const run = async (task: () => Promise<void>, close: () => void) => {
+        if (busy) return;
+        setBusy(true);
+        setError("");
+        try {
+            await task();
+            close();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return { busy, error, run };
+}
+
 export function FolderNameDialog({
     open,
     onOpenChange,
@@ -41,43 +66,28 @@ export function FolderNameDialog({
     onSubmit,
 }: FolderNameDialogProps) {
     const [name, setName] = useState(initialName);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [error, setError] = useState("");
+    const { busy: isSubmitting, error, run } = useDialogSubmission(open);
 
     useEffect(() => {
-        if (open) {
-            setName(initialName);
-            setError("");
-            setIsSubmitting(false);
-        }
+        if (open) setName(initialName);
     }, [open, initialName]);
 
-    const handleSubmit = async (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        const trimmed = name.trim();
-        if (!trimmed || isSubmitting) return;
-
-        setIsSubmitting(true);
-        setError("");
-        try {
-            await onSubmit(trimmed);
-            onOpenChange(false);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
     const trimmed = name.trim();
-    const title = mode === "create" ? "新建文件夹" : "重命名文件夹";
+    const isCreate = mode === "create";
+    const handleSubmit = (e: React.SyntheticEvent) => {
+        e.preventDefault();
+        if (!trimmed) return;
+        void run(() => onSubmit(trimmed), () => onOpenChange(false));
+    };
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogPortal>
                 <DialogBackdrop />
                 <DialogPopup className="launcher-folder-dialog">
-                    <DialogTitle>{title}</DialogTitle>
+                    <DialogTitle>
+                        {isCreate ? "新建文件夹" : "重命名文件夹"}
+                    </DialogTitle>
                     <form
                         onSubmit={handleSubmit}
                         className="launcher-folder-dialog-form"
@@ -116,10 +126,8 @@ export function FolderNameDialog({
                                 disabled={!trimmed || isSubmitting}
                             >
                                 {isSubmitting
-                                    ? (mode === "create"
-                                        ? "创建中…"
-                                        : "保存中…")
-                                    : (mode === "create" ? "创建" : "保存")}
+                                    ? (isCreate ? "创建中…" : "保存中…")
+                                    : (isCreate ? "创建" : "保存")}
                             </Button>
                         </DialogFooter>
                     </form>
@@ -142,29 +150,7 @@ export function FolderDeleteDialog({
     onOpenChange,
     onConfirm,
 }: FolderDeleteDialogProps) {
-    const [isDeleting, setIsDeleting] = useState(false);
-    const [error, setError] = useState("");
-
-    useEffect(() => {
-        if (open) {
-            setError("");
-            setIsDeleting(false);
-        }
-    }, [open]);
-
-    const handleConfirm = async () => {
-        if (!group || isDeleting) return;
-        setIsDeleting(true);
-        setError("");
-        try {
-            await onConfirm(group);
-            onOpenChange(false);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
-        } finally {
-            setIsDeleting(false);
-        }
-    };
+    const { busy: isDeleting, error, run } = useDialogSubmission(open);
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -177,14 +163,7 @@ export function FolderDeleteDialog({
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 
-                {error && (
-                    <p
-                        role="alert"
-                        className="error m-0"
-                    >
-                        {error}
-                    </p>
-                )}
+                {error && <p role="alert" className="error m-0">{error}</p>}
 
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={isDeleting}>
@@ -196,7 +175,12 @@ export function FolderDeleteDialog({
                         data-agent-confirm="删除该应用文件夹"
                         onClick={(e) => {
                             e.preventDefault();
-                            void handleConfirm();
+                            if (group) {
+                                void run(
+                                    () => onConfirm(group),
+                                    () => onOpenChange(false),
+                                );
+                            }
                         }}
                     >
                         {isDeleting ? "删除中…" : "确认删除"}

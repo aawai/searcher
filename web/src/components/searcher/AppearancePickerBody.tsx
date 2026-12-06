@@ -259,22 +259,22 @@ export default function AppearancePickerBody({
                             className="appearance-picker-wallpapers"
                             value={activeSlotWallpaper}
                             onValueChange={(next) => {
-                                if (isCustomDarkSlot) {
-                                    if (next === "") {
-                                        if (darkWallpaper !== "") {
-                                            onDarkWallpaperChange({
-                                                darkWallpaper: "",
-                                            });
-                                        }
-                                        return;
+                                if (next === activeSlotWallpaper) return;
+                                if (next === "") {
+                                    if (isCustomDarkSlot) {
+                                        onDarkWallpaperChange({
+                                            darkWallpaper: "",
+                                        });
+                                    } else {
+                                        onWallpaperChange({ wallpaper: "" });
                                     }
-                                    const record = quickWallpapers.find(
-                                        (item) => item.url === next,
-                                    );
-                                    if (
-                                        !record ||
-                                        record.url === darkWallpaper
-                                    ) return;
+                                    return;
+                                }
+                                const record = quickWallpapers.find(
+                                    (item) => item.url === next,
+                                );
+                                if (!record) return;
+                                if (isCustomDarkSlot) {
                                     onDarkWallpaperChange(
                                         buildDarkWallpaperSelectionPatch(
                                             record,
@@ -282,29 +282,15 @@ export default function AppearancePickerBody({
                                             [wallpaper],
                                         ),
                                     );
-                                    return;
+                                } else {
+                                    onWallpaperChange(
+                                        buildWallpaperSelectionPatch(
+                                            record,
+                                            wallpaperPresentations,
+                                            [darkWallpaper],
+                                        ),
+                                    );
                                 }
-                                if (next === "") {
-                                    if (wallpaper !== "") {
-                                        onWallpaperChange({
-                                            wallpaper: "",
-                                        });
-                                    }
-                                    return;
-                                }
-                                const record = quickWallpapers.find(
-                                    (item) => item.url === next,
-                                );
-                                if (!record || record.url === wallpaper) {
-                                    return;
-                                }
-                                onWallpaperChange(
-                                    buildWallpaperSelectionPatch(
-                                        record,
-                                        wallpaperPresentations,
-                                        [darkWallpaper],
-                                    ),
-                                );
                             }}
                             aria-label="快捷壁纸"
                         >

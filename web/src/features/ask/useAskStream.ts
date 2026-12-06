@@ -93,6 +93,10 @@ export function parseSseBlock(block: string): SseParseResult {
     }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object";
+}
+
 /**
  * Applies a parsed SSE event to the stream accumulator.
  */
@@ -101,92 +105,90 @@ export function applySseEvent(
     event: string,
     data: unknown,
 ): void {
-    if (
-        event === "meta" && data && typeof data === "object" &&
-        "conversationId" in data &&
-        typeof (data as Record<string, unknown>).conversationId === "string" &&
-        "userMessageId" in data &&
-        typeof (data as Record<string, unknown>).userMessageId === "string" &&
-        "assistantMessageId" in data &&
-        typeof (data as Record<string, unknown>).assistantMessageId === "string"
-    ) {
-        const d = data as {
-            conversationId: string;
-            userMessageId: string;
-            assistantMessageId: string;
-            title?: unknown;
-            temporaryLease?: unknown;
-        };
-        acc.meta = {
-            type: "meta",
-            conversationId: d.conversationId,
-            userMessageId: d.userMessageId,
-            assistantMessageId: d.assistantMessageId,
-            title: typeof d.title === "string" ? d.title : undefined,
-            ...(d.temporaryLease &&
-                    typeof d.temporaryLease === "object" &&
-                    "id" in d.temporaryLease &&
-                    typeof d.temporaryLease.id === "string" &&
-                    "expiresAt" in d.temporaryLease &&
-                    typeof d.temporaryLease.expiresAt === "number"
+    switch (event) {
+        case "meta": {
+            if (
+                !isRecord(data) ||
+                typeof data.conversationId !== "string" ||
+                typeof data.userMessageId !== "string" ||
+                typeof data.assistantMessageId !== "string"
+            ) return;
+            const lease = isRecord(data.temporaryLease) &&
+                    typeof data.temporaryLease.id === "string" &&
+                    typeof data.temporaryLease.expiresAt === "number"
                 ? {
                     temporaryLease: {
-                        id: d.temporaryLease.id,
-                        expiresAt: d.temporaryLease.expiresAt,
+                        id: data.temporaryLease.id,
+                        expiresAt: data.temporaryLease.expiresAt,
                     },
                 }
-                : {}),
-        };
-    } else if (event === "token" && typeof data === "string") {
-        acc.liveText += data;
-    } else if (event === "done") {
-        acc.receivedDone = true;
-    } else if (event === "tool-call" && data && typeof data === "object") {
-        const call = data as {
-            callId: string;
-            toolName: "documents" | "apps" | "webSearch";
-            args: Record<string, unknown>;
-        };
-        acc.liveParts.push({
-            type: "tool-call",
-            callId: call.callId,
-            toolName: call.toolName,
-            args: call.args,
-        });
-    } else if (event === "tool-result" && data && typeof data === "object") {
-        const res = data as {
-            callId: string;
-            toolName: "documents" | "apps" | "webSearch";
-            result: unknown;
-            error?: string;
-        };
-        acc.liveParts.push({
-            type: "tool-result",
-            callId: res.callId,
-            toolName: res.toolName,
-            result: res.result,
-            error: res.error,
-        });
-    } else if (event === "sources" && data && typeof data === "object") {
-        const src = data as { sources: SourceCitation[] };
-        acc.liveParts.push({
-            type: "sources",
-            sources: src.sources,
-        });
-    } else if (event === "error") {
-        acc.streamFailed = true;
-        let msg = "模型返回错误。";
-        if (typeof data === "string") {
-            msg = data;
-        } else if (data && typeof data === "object") {
-            const obj = data as Record<string, unknown>;
-            if (typeof obj.message === "string") {
-                msg = obj.message;
-            } else if (typeof obj.error === "string") {
-                msg = obj.error;
-            }
+                : {};
+            acc.meta = {
+                type: "meta",
+                conversationId: data.conversationId,
+                userMessageId: data.userMessageId,
+                assistantMessageId: data.assistantMessageId,
+                title: typeof data.title === "string" ? data.title : undefined,
+                ...lease,
+            };
+            return;
         }
-        acc.errorMessage = msg;
+        case "token":
+            if (typeof data === "string") acc.liveText += data;
+            return;
+        case "done":
+            acc.receivedDone = true;
+            return;
+        case "tool-call":
+            if (isRecord(data)) {
+                const call = data as {
+                    callId: string;
+                    toolName: "documents" | "apps" | "webSearch";
+                    args: Record<string, unknown>;
+                };
+                acc.liveParts.push({
+                    type: "tool-call",
+                    callId: call.callId,
+                    toolName: call.toolName,
+                    args: call.args,
+                });
+            }
+            return;
+        case "tool-result":
+            if (isRecord(data)) {
+                const res = data as {
+                    callId: string;
+                    toolName: "documents" | "apps" | "webSearch";
+                    result: unknown;
+                    error?: string;
+                };
+                acc.liveParts.push({
+                    type: "tool-result",
+                    callId: res.callId,
+                    toolName: res.toolName,
+                    result: res.result,
+                    error: res.error,
+                });
+            }
+            return;
+        case "sources":
+            if (isRecord(data)) {
+                acc.liveParts.push({
+                    type: "sources",
+                    sources: (data as { sources: SourceCitation[] }).sources,
+                });
+            }
+            return;
+        case "error":
+            acc.streamFailed = true;
+            acc.errorMessage = typeof data === "string"
+                ? data
+                : isRecord(data) && typeof data.message === "string"
+                ? data.message
+                : isRecord(data) && typeof data.error === "string"
+                ? data.error
+                : "模型返回错误。";
+            return;
     }
 }
 
@@ -380,54 +382,12 @@ export function shouldApplyCanonicalConversation(params: {
  * optimistic snapshot updates, abort handling, and Searcher backend reconciliation.
  */
 export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
-    const {
-        user,
-        models,
-        selectedModelId,
-        conversation,
-        setConversation,
-        setHistory,
-        setError,
-        setInput,
-        newConvHistoryEnabled,
-        newConvSystemInstruction,
-        toolsConfig,
-        generationConfig,
-        generationEpochRef,
-    } = options;
-
     const [isStreaming, setIsStreaming] = useState(false);
     const internalEpochRef = useRef(0);
-    const epochRef = generationEpochRef ?? internalEpochRef;
+    const epochRef = options.generationEpochRef ?? internalEpochRef;
     const abortRef = useRef<AbortController | null>(null);
-
-    // Keep latest options in refs to ensure callbacks use current values
-    const userRef = useRef(user);
-    userRef.current = user;
-    const modelsRef = useRef(models);
-    modelsRef.current = models;
-    const selectedModelIdRef = useRef(selectedModelId);
-    selectedModelIdRef.current = selectedModelId;
-    const conversationRef = useRef(conversation);
-    conversationRef.current = conversation;
-    const setConversationRef = useRef(setConversation);
-    setConversationRef.current = setConversation;
-    const setHistoryRef = useRef(setHistory);
-    setHistoryRef.current = setHistory;
-    const setErrorRef = useRef(setError);
-    setErrorRef.current = setError;
-    const setInputRef = useRef(setInput);
-    setInputRef.current = setInput;
-    const newConvHistoryEnabledRef = useRef(newConvHistoryEnabled);
-    newConvHistoryEnabledRef.current = newConvHistoryEnabled;
-    const newConvSystemInstructionRef = useRef(newConvSystemInstruction);
-    newConvSystemInstructionRef.current = newConvSystemInstruction;
-    const toolsConfigRef = useRef(toolsConfig);
-    toolsConfigRef.current = toolsConfig;
-    const generationConfigRef = useRef(generationConfig);
-    generationConfigRef.current = generationConfig;
-    const onTemporaryLeaseRef = useRef(options.onTemporaryLease);
-    onTemporaryLeaseRef.current = options.onTemporaryLease;
+    const latestRef = useRef(options);
+    latestRef.current = options;
 
     const stop = useCallback(() => {
         abortRef.current?.abort();
@@ -438,11 +398,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
         setIsStreaming(false);
     }, []);
 
-    useEffect(() => {
-        return () => {
-            abortRef.current?.abort();
-        };
-    }, []);
+    useEffect(() => () => abortRef.current?.abort(), []);
 
     const sendChatRequest = useCallback(
         async (
@@ -452,40 +408,37 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
         ): Promise<boolean> => {
             const text = messageText.trim();
             const atts = attachmentsInput ?? [];
-            const currentUser = userRef.current;
-            const currentSelectedModelId = selectedModelIdRef.current;
-            const currentModels = modelsRef.current;
+            const opts = latestRef.current;
 
             if (
                 (!text && atts.length === 0 &&
                     !sendOptions?.regenerateMessageId) ||
-                abortRef.current !== null || !currentUser
+                abortRef.current !== null || !opts.user
             ) {
                 return false;
             }
 
-            if (!currentSelectedModelId) {
-                setErrorRef.current("请先选择一个可用的 AI 模型后再发送。");
+            if (!opts.selectedModelId) {
+                opts.setError("请先选择一个可用的 AI 模型后再发送。");
                 return false;
             }
 
-            const model = currentModels.find((m) =>
-                m.id === currentSelectedModelId
+            const model = opts.models.find((m) =>
+                m.id === opts.selectedModelId
             );
             if (!model) {
-                setErrorRef.current("当前选择的模型不可用，请重新选择。");
+                opts.setError("当前选择的模型不可用，请重新选择。");
                 return false;
             }
+            const currentUser = opts.user;
             const currentEpoch = ++epochRef.current;
             const controller = new AbortController();
             abortRef.current = controller;
             setIsStreaming(true);
-            setErrorRef.current(null);
+            opts.setError(null);
 
             const submittedText = text;
-            if (!sendOptions?.regenerateMessageId) {
-                setInputRef.current?.("");
-            }
+            if (!sendOptions?.regenerateMessageId) opts.setInput?.("");
 
             const acc: StreamAccumulator = {
                 meta: null,
@@ -495,23 +448,23 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 streamFailed: false,
             };
 
-            const currentConversation = conversationRef.current;
+            const currentConversation = opts.conversation;
             const effectiveHistoryEnabled =
                 currentConversation?.conversation.historyEnabled ??
-                    newConvHistoryEnabledRef.current;
+                    opts.newConvHistoryEnabled;
             const effectiveSystemInstruction =
                 currentConversation?.conversation.systemInstruction ??
-                    newConvSystemInstructionRef.current;
+                    opts.newConvSystemInstruction;
             const now = Date.now();
 
             function publishStream() {
                 if (!acc.meta || currentEpoch !== epochRef.current) return;
                 const meta = acc.meta;
-                setConversationRef.current((previous) =>
+                latestRef.current.setConversation((previous) =>
                     createOptimisticStreamSnapshot({
                         previous,
                         meta,
-                        userId: currentUser!.id,
+                        userId: currentUser.id,
                         submittedText,
                         attachments: atts,
                         liveText: acc.liveText,
@@ -534,15 +487,14 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 if (!parseResult) return;
                 if (!parseResult.ok) {
                     acc.streamFailed = true;
-                    const errorMsg = "返回数据异常，生成未完成。";
-                    acc.errorMessage = errorMsg;
-                    setErrorRef.current(errorMsg);
+                    acc.errorMessage = "返回数据异常，生成未完成。";
+                    latestRef.current.setError(acc.errorMessage);
                     publishStream();
                     return;
                 }
                 applySseEvent(acc, parseResult.event, parseResult.data);
                 if (parseResult.event === "meta" && acc.meta?.temporaryLease) {
-                    onTemporaryLeaseRef.current?.(
+                    latestRef.current.onTemporaryLease?.(
                         acc.meta.conversationId,
                         acc.meta.temporaryLease,
                         currentEpoch === epochRef.current &&
@@ -550,14 +502,14 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     );
                 }
                 if (acc.errorMessage) {
-                    setErrorRef.current(acc.errorMessage);
+                    latestRef.current.setError(acc.errorMessage);
                 }
                 publishStream();
             };
 
             try {
-                const currentTools = toolsConfigRef.current;
-                const currentGenConfig = generationConfigRef.current;
+                const { toolsConfig: currentTools, generationConfig: gen } =
+                    latestRef.current;
 
                 const response = await fetch("/api/ai/chat/stream", {
                     method: "POST",
@@ -576,10 +528,10 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             undefined,
                         attachments: atts.length > 0 ? atts : undefined,
                         tools: model.supportsTools ? currentTools : undefined,
-                        reasoningEffort: currentGenConfig.reasoningEffort,
-                        temperature: currentGenConfig.temperature,
-                        topP: currentGenConfig.topP,
-                        maxTokens: currentGenConfig.maxTokens,
+                        reasoningEffort: gen.reasoningEffort,
+                        temperature: gen.temperature,
+                        topP: gen.topP,
+                        maxTokens: gen.maxTokens,
                     }),
                     signal: controller.signal,
                 });
@@ -595,7 +547,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         response.status === 401
                             ? "登录已过期，请重新登录。"
                             : payload?.message ??
-                                "请求失败（HTTP " + response.status + "）",
+                                `请求失败（HTTP ${response.status}）`,
                     );
                 }
 
@@ -632,7 +584,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         ? e.message
                         : errorMessage(e);
                     acc.errorMessage = failureReason;
-                    setErrorRef.current(failureReason);
+                    latestRef.current.setError(failureReason);
                     publishStream();
                 }
             } finally {
@@ -643,7 +595,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     acc.streamFailed && currentEpoch === epochRef.current &&
                     !sendOptions?.regenerateMessageId
                 ) {
-                    setInputRef.current?.(submittedText);
+                    latestRef.current.setInput?.(submittedText);
                 }
 
                 // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
@@ -652,8 +604,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     try {
                         const [currentConv, items] = await Promise.all([
                             api<ConversationFullData>(
-                                "/api/ai/conversations/" +
-                                    encodeURIComponent(convId),
+                                `/api/ai/conversations/${
+                                    encodeURIComponent(convId)
+                                }`,
                             ),
                             api<AiConversationDto[]>("/api/ai/conversations"),
                         ]);
@@ -665,40 +618,38 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                                     isAborted: controller.signal.aborted,
                                     isFailed: acc.streamFailed,
                                     canonicalMessages: currentConv.messages,
-                                    assistantMessageId: acc.meta
-                                        ?.assistantMessageId,
+                                    assistantMessageId:
+                                        acc.meta.assistantMessageId,
                                 })
                             ) {
-                                const assistantMessageId = acc.meta
-                                    ?.assistantMessageId;
-                                const failureReason = acc.streamFailed &&
+                                const assistantMessageId =
+                                    acc.meta.assistantMessageId;
+                                const currentFailure = acc.streamFailed &&
                                         acc.errorMessage && assistantMessageId
                                     ? {
                                         assistantMessageId,
                                         reason: acc.errorMessage,
                                     }
                                     : undefined;
-                                setConversationRef.current(
+                                latestRef.current.setConversation(
                                     mergeCanonicalConversation({
                                         canonical: currentConv,
                                         previous: currentConversation,
-                                        currentFailure: failureReason,
+                                        currentFailure,
                                     }),
                                 );
                             }
-                            setHistoryRef.current(items);
+                            latestRef.current.setHistory(items);
                         }
                     } catch (e) {
                         if (currentEpoch === epochRef.current) {
-                            setErrorRef.current(errorMessage(e));
+                            latestRef.current.setError(errorMessage(e));
                         }
                     }
                 }
 
                 if (abortRef.current === controller) abortRef.current = null;
-                if (currentEpoch === epochRef.current) {
-                    setIsStreaming(false);
-                }
+                if (currentEpoch === epochRef.current) setIsStreaming(false);
             }
 
             return currentEpoch !== epochRef.current || !acc.streamFailed;

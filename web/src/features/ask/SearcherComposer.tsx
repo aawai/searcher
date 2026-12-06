@@ -57,7 +57,7 @@ import {
     type MentionedNoteItem,
     NoteMentionPicker,
 } from "./NoteMentionPicker.tsx";
-interface SearcherComposerProps {
+export interface SearcherComposerProps {
     models: AiModelDto[];
     modelOptions: ModelOption[];
     selectedModelId: string | null;
@@ -73,6 +73,27 @@ interface SearcherComposerProps {
     onResetDefaultGenerationConfig?: () => Promise<void> | void;
     isDefaultGenerationConfig?: boolean;
 }
+
+const TOOL_OPTIONS: readonly {
+    key: keyof ToolsConfig;
+    id: string;
+    label: string;
+    capability?: "documents" | "webSearch";
+}[] = [
+    {
+        key: "documents",
+        id: "tool-documents",
+        label: "搜索笔记",
+        capability: "documents",
+    },
+    { key: "apps", id: "tool-apps", label: "搜索应用" },
+    {
+        key: "webSearch",
+        id: "tool-web",
+        label: "联网搜索",
+        capability: "webSearch",
+    },
+];
 
 function ComposerAttachmentChip() {
     const image = useAuiState((s) =>
@@ -195,9 +216,7 @@ export function SearcherComposer({
             aui.composer.send();
         } catch (err: unknown) {
             setMentionError(
-                err instanceof Error
-                    ? err.message
-                    : "读取引用笔记失败，请重试",
+                err instanceof Error ? err.message : "读取引用笔记失败，请重试",
             );
         } finally {
             setIsResolvingMentions(false);
@@ -250,25 +269,39 @@ export function SearcherComposer({
         }
     };
 
-    const activeTools: Array<{
-        key: "documents" | "apps" | "webSearch";
-        label: string;
-    }> = [];
-    if (
-        supportsTools && toolsConfig.documents &&
-        capabilities?.tools.documents !== false
-    ) {
-        activeTools.push({ key: "documents", label: "搜索笔记" });
-    }
-    if (supportsTools && toolsConfig.apps) {
-        activeTools.push({ key: "apps", label: "搜索应用" });
-    }
-    if (
-        supportsTools && toolsConfig.webSearch &&
-        capabilities?.tools.webSearch !== false
-    ) {
-        activeTools.push({ key: "webSearch", label: "联网搜索" });
-    }
+    const activeTools = supportsTools
+        ? TOOL_OPTIONS.filter((opt) =>
+            toolsConfig[opt.key] &&
+            (!opt.capability || capabilities?.tools[opt.capability] !== false)
+        )
+        : [];
+    const sendTooltip = isResolvingMentions
+        ? "正在读取引用笔记…"
+        : "发送（Enter）";
+    const sendTrigger = (
+        <TooltipTrigger
+            render={
+                <Button
+                    type={mentionedNotes.length > 0 ? "button" : undefined}
+                    variant="default"
+                    size="icon"
+                    disabled={mentionedNotes.length > 0
+                        ? isResolvingMentions || isComposerEmpty
+                        : undefined}
+                    className="ask-composer__send-btn"
+                    data-empty={isComposerEmpty ? "true" : undefined}
+                    aria-label={mentionedNotes.length > 0
+                        ? sendTooltip
+                        : "发送（Enter）"}
+                    onClick={mentionedNotes.length > 0
+                        ? () => void handleSendWithMentions()
+                        : undefined}
+                />
+            }
+        >
+            <ArrowUp size="1em" className="icon-md" aria-hidden="true" />
+        </TooltipTrigger>
+    );
     return (
         <div className="ask-composer-container">
             <ComposerPrimitive.Root
@@ -508,89 +541,65 @@ export function SearcherComposer({
                                         </p>
                                     )}
                                     <div className="ask-composer__tool-options">
-                                        <div className="ask-composer__tool-option">
-                                            <div className="ask-composer__tool-label">
-                                                <label htmlFor="tool-documents">
-                                                    搜索笔记
-                                                </label>
-                                                {capabilities?.tools
-                                                            .documents ===
-                                                        false && (
-                                                    <span className="ask-composer__tool-note">
-                                                        未配置
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <Switch
-                                                id="tool-documents"
-                                                aria-label="搜索笔记"
-                                                size="sm"
-                                                disabled={!supportsTools ||
-                                                    capabilities?.tools
-                                                            .documents ===
-                                                        false}
-                                                checked={Boolean(
-                                                    toolsConfig.documents,
-                                                )}
-                                                onCheckedChange={(checked) =>
-                                                    onChangeToolsConfig({
-                                                        ...toolsConfig,
-                                                        documents: checked,
-                                                    })}
-                                            />
-                                        </div>
-
-                                        <div className="ask-composer__tool-option">
-                                            <label htmlFor="tool-apps">
-                                                搜索应用
-                                            </label>
-                                            <Switch
-                                                id="tool-apps"
-                                                aria-label="搜索应用"
-                                                size="sm"
-                                                disabled={!supportsTools}
-                                                checked={Boolean(
-                                                    toolsConfig.apps,
-                                                )}
-                                                onCheckedChange={(checked) =>
-                                                    onChangeToolsConfig({
-                                                        ...toolsConfig,
-                                                        apps: checked,
-                                                    })}
-                                            />
-                                        </div>
-
-                                        <div className="ask-composer__tool-option">
-                                            <div className="ask-composer__tool-label">
-                                                <label htmlFor="tool-web">
-                                                    联网搜索
-                                                </label>
-                                                {capabilities?.tools
-                                                            .webSearch ===
-                                                        false && (
-                                                    <span className="ask-composer__tool-note">
-                                                        未配置
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <Switch
-                                                id="tool-web"
-                                                aria-label="联网搜索"
-                                                size="sm"
-                                                disabled={!supportsTools ||
-                                                    capabilities?.tools
-                                                            .webSearch ===
-                                                        false}
-                                                checked={Boolean(
-                                                    toolsConfig.webSearch,
-                                                )}
-                                                onCheckedChange={(checked) =>
-                                                    onChangeToolsConfig({
-                                                        ...toolsConfig,
-                                                        webSearch: checked,
-                                                    })}
-                                            />
-                                        </div>
+                                        {TOOL_OPTIONS.map((opt) => {
+                                            const unconfigured =
+                                                opt.capability !== undefined &&
+                                                capabilities?.tools[
+                                                        opt.capability
+                                                    ] === false;
+                                            return (
+                                                <div
+                                                    key={opt.key}
+                                                    className="ask-composer__tool-option"
+                                                >
+                                                    {opt.capability
+                                                        ? (
+                                                            <div className="ask-composer__tool-label">
+                                                                <label
+                                                                    htmlFor={opt
+                                                                        .id}
+                                                                >
+                                                                    {opt.label}
+                                                                </label>
+                                                                {unconfigured &&
+                                                                    (
+                                                                        <span className="ask-composer__tool-note">
+                                                                            未配置
+                                                                        </span>
+                                                                    )}
+                                                            </div>
+                                                        )
+                                                        : (
+                                                            <label
+                                                                htmlFor={opt.id}
+                                                            >
+                                                                {opt.label}
+                                                            </label>
+                                                        )}
+                                                    <Switch
+                                                        id={opt.id}
+                                                        aria-label={opt.label}
+                                                        size="sm"
+                                                        disabled={!supportsTools ||
+                                                            unconfigured}
+                                                        checked={Boolean(
+                                                            toolsConfig[
+                                                                opt.key
+                                                            ],
+                                                        )}
+                                                        onCheckedChange={(
+                                                            checked,
+                                                        ) => onChangeToolsConfig(
+                                                            {
+                                                                ...toolsConfig,
+                                                                [opt.key]:
+                                                                    checked,
+                                                            },
+                                                        )}
+                                                    />
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 </section>
 
@@ -705,62 +714,13 @@ export function SearcherComposer({
                         <ThreadPrimitive.If running={false}>
                             <Tooltip>
                                 {mentionedNotes.length > 0
-                                    ? (
-                                        <TooltipTrigger
-                                            render={
-                                                <Button
-                                                    type="button"
-                                                    variant="default"
-                                                    size="icon"
-                                                    disabled={isResolvingMentions ||
-                                                        isComposerEmpty}
-                                                    className="ask-composer__send-btn"
-                                                    data-empty={isComposerEmpty
-                                                        ? "true"
-                                                        : undefined}
-                                                    aria-label={isResolvingMentions
-                                                        ? "正在读取引用笔记…"
-                                                        : "发送（Enter）"}
-                                                    onClick={() =>
-                                                        void handleSendWithMentions()}
-                                                />
-                                            }
-                                        >
-                                            <ArrowUp
-                                                size="1em"
-                                                className="icon-md"
-                                                aria-hidden="true"
-                                            />
-                                        </TooltipTrigger>
-                                    )
+                                    ? sendTrigger
                                     : (
                                         <ComposerPrimitive.Send asChild>
-                                            <TooltipTrigger
-                                                render={
-                                                    <Button
-                                                        variant="default"
-                                                        size="icon"
-                                                        className="ask-composer__send-btn"
-                                                        data-empty={isComposerEmpty
-                                                            ? "true"
-                                                            : undefined}
-                                                        aria-label="发送（Enter）"
-                                                    />
-                                                }
-                                            >
-                                                <ArrowUp
-                                                    size="1em"
-                                                    className="icon-md"
-                                                    aria-hidden="true"
-                                                />
-                                            </TooltipTrigger>
+                                            {sendTrigger}
                                         </ComposerPrimitive.Send>
                                     )}
-                                <TooltipContent>
-                                    {isResolvingMentions
-                                        ? "正在读取引用笔记…"
-                                        : "发送（Enter）"}
-                                </TooltipContent>
+                                <TooltipContent>{sendTooltip}</TooltipContent>
                             </Tooltip>
                         </ThreadPrimitive.If>
 

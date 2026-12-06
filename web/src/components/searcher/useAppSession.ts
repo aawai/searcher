@@ -41,6 +41,29 @@ interface IconOperation {
     controller: AbortController;
 }
 
+type IconTab = "auto" | "upload" | "url" | "ai";
+type IconSource = "website" | "upload" | "url" | "ai" | "default";
+
+function parseHttpUrl(input: string): URL | null {
+    const raw = input.trim();
+    if (!raw) return null;
+    try {
+        const parsed = new URL(
+            /^https?:\/\//i.test(raw) ? raw : `https://${raw}`,
+        );
+        return parsed.protocol === "http:" || parsed.protocol === "https:"
+            ? parsed
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+function normalizeUrl(input: string): string | null {
+    const parsed = parseHttpUrl(input);
+    return parsed?.hostname.includes(".") ? parsed.href : null;
+}
+
 export function useAppSession(options: AppSessionOptions) {
     const { sessionKey, groups, appearance, existingApps, expandIcon = false } =
         options;
@@ -90,6 +113,7 @@ export function useAppSession(options: AppSessionOptions) {
         for (const controller of controllers) controller.abort();
         controllers.clear();
     }, [controllers]);
+
     // Form fields
     const [iconExpanded, setIconExpanded] = useState(false);
     const [iconError, setIconError] = useState("");
@@ -103,15 +127,9 @@ export function useAppSession(options: AppSessionOptions) {
     >("global");
 
     // Icon fields
-    const [iconTab, setIconTabState] = useState<
-        "auto" | "upload" | "url" | "ai"
-    >(
-        "auto",
-    );
+    const [iconTab, setIconTabState] = useState<IconTab>("auto");
     const [appIconAssetId, setAppIconAssetId] = useState<string | null>(null);
-    const [appIconSource, setAppIconSource] = useState<
-        "website" | "upload" | "url" | "ai" | "default"
-    >("website");
+    const [appIconSource, setAppIconSource] = useState<IconSource>("website");
     const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
     const [iconImageUrl, setIconImageUrlState] = useState("");
     const [imageLoadError, setImageLoadError] = useState(false);
@@ -127,20 +145,10 @@ export function useAppSession(options: AppSessionOptions) {
     const [isFetchingUrlIcon, setIsFetchingUrlIcon] = useState(false);
 
     const [confirmDialog, setConfirmDialog] = useState<
-        | {
-            type: "duplicate";
-            parsedHref: string;
-        }
-        | {
-            type: "icon_update";
-            parsedHref: string;
-        }
-        | null
+        { type: "duplicate" | "icon_update"; parsedHref: string } | null
     >(null);
     const lastConfirmTypeRef = useRef<"duplicate" | "icon_update">("duplicate");
-    if (confirmDialog) {
-        lastConfirmTypeRef.current = confirmDialog.type;
-    }
+    if (confirmDialog) lastConfirmTypeRef.current = confirmDialog.type;
     const activeConfirmType = confirmDialog?.type ?? lastConfirmTypeRef.current;
     const submitTriggerRef = useRef<HTMLElement | null>(null);
     const lastFetchedUrlRef = useRef("");
@@ -159,7 +167,18 @@ export function useAppSession(options: AppSessionOptions) {
     const imagePending = useRef<IconOperation | null>(null);
     const savePending = useRef<number | null>(null);
 
-    function setIconTab(tab: typeof iconTab) {
+    function applyIconAsset(
+        assetId: string | null,
+        source: IconSource,
+        previewUrl: string | null,
+    ) {
+        setAppIconAssetId(assetId);
+        setAppIconSource(source);
+        setIconPreviewUrl(previewUrl);
+        setImageLoadError(false);
+    }
+
+    function setIconTab(tab: IconTab) {
         if (tab !== iconTab) {
             iconRevision.current++;
             uploadPending.current?.controller.abort();
@@ -185,30 +204,9 @@ export function useAppSession(options: AppSessionOptions) {
         setIconImageUrlState(value);
     }
 
-    // Normalize URL helper
-    function normalizeUrl(input: string): string | null {
-        const raw = input.trim();
-        if (!raw) return null;
-        const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-        try {
-            const parsed = new URL(candidate);
-            if (!["http:", "https:"].includes(parsed.protocol)) return null;
-            if (!parsed.hostname || !parsed.hostname.includes(".")) return null;
-            return parsed.href;
-        } catch {
-            return null;
-        }
-    }
-
     const siteDomain = useMemo(() => {
-        const normalized = normalizeUrl(appUrl);
-        if (!normalized) return undefined;
-        try {
-            const parsed = new URL(normalized);
-            return parsed.hostname || undefined;
-        } catch {
-            return undefined;
-        }
+        const parsed = parseHttpUrl(appUrl);
+        return parsed?.hostname.includes(".") ? parsed.hostname : undefined;
     }, [appUrl]);
 
     // Only a domain session transition initializes the draft.
@@ -230,57 +228,41 @@ export function useAppSession(options: AppSessionOptions) {
         setIsFetchingUrlIcon(false);
         setConfirmDialog(null);
         setImageLoadError(false);
+        setIconImageUrlState("");
+        setUrlFetchStatus("idle");
+        setUrlFetchMessage("");
 
-        if (editingApp) {
-            setAppUrl(editingApp.url);
-            setAppName(editingApp.name);
-            setAppGroupId(editingApp.groupId || "");
-            setAppHomeFixed(Boolean(editingApp.isHomeFixed));
-            setAppOpenMode(editingApp.openMode ?? "global");
-            setAppIconAssetId(editingApp.iconAssetId || null);
-            setAppIconSource(editingApp.iconSource || "website");
-            setIconPreviewUrl(
-                editingApp.iconUrl ||
+        const initialSource = editingApp?.iconSource || "website";
+        setAppUrl(editingApp?.url ?? "");
+        setAppName(editingApp?.name ?? "");
+        setAppGroupId(editingApp ? editingApp.groupId || "" : defaultGroupId);
+        setAppHomeFixed(
+            editingApp
+                ? Boolean(editingApp.isHomeFixed)
+                : options.defaultHomeFixed,
+        );
+        setAppOpenMode(editingApp?.openMode ?? "global");
+        setAppIconAssetId(editingApp?.iconAssetId || null);
+        setAppIconSource(initialSource);
+        setIconPreviewUrl(
+            editingApp
+                ? (editingApp.iconUrl ||
                     (editingApp.iconAssetId
                         ? `/api/webapp-icons/${editingApp.iconAssetId}`
-                        : null),
-            );
-            setIconImageUrlState("");
-            lastFetchedUrlRef.current = editingApp.url;
-            setUrlFetchStatus("idle");
-            setUrlFetchMessage("");
-            setIconTabState(
-                editingApp.iconSource === "upload"
-                    ? "upload"
-                    : editingApp.iconSource === "url"
-                    ? "url"
-                    : editingApp.iconSource === "ai"
-                    ? "ai"
-                    : "auto",
-            );
-        } else {
-            setAppUrl("");
-            setAppName("");
-            setAppGroupId(defaultGroupId);
-            setAppHomeFixed(options.defaultHomeFixed);
-            setAppOpenMode("global");
-            setAppIconAssetId(null);
-            setAppIconSource("website");
-            setIconPreviewUrl(null);
-            setIconImageUrlState("");
-            lastFetchedUrlRef.current = "";
-            setUrlFetchStatus("idle");
-            setUrlFetchMessage("");
-            setIconTabState("auto");
-        }
+                        : null))
+                : null,
+        );
+        lastFetchedUrlRef.current = editingApp?.url ?? "";
+        setIconTabState(
+            initialSource === "upload" || initialSource === "url" ||
+                initialSource === "ai"
+                ? initialSource
+                : "auto",
+        );
     }
 
-    // Cleanup timer on unmount
-    useEffect(() => {
-        return () => {
-            clearTimeout(debounceTimerRef.current);
-        };
-    }, [sessionKey]);
+    useEffect(() => () => clearTimeout(debounceTimerRef.current), [sessionKey]);
+
     const isDirty = useMemo(() => {
         if (editingApp) {
             return (
@@ -316,6 +298,11 @@ export function useAppSession(options: AppSessionOptions) {
         options.defaultHomeFixed,
     ]);
 
+    function clearDebounce() {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = undefined;
+    }
+
     // Perform URL detection
     async function doDetectUrl(targetUrl: string) {
         const operationKey = entry.current.revision;
@@ -335,6 +322,10 @@ export function useAppSession(options: AppSessionOptions) {
         setUrlFetchStatus("loading");
         setUrlFetchMessage("正在获取网站信息…");
         lastFetchedUrlRef.current = targetUrl;
+        const isStillMatching = () =>
+            isCurrent(operationKey) &&
+            urlRevision.current === requestRevision &&
+            normalizeUrl(latestFields.current.appUrl) === targetUrl;
         try {
             const found = await request<
                 { id: string; url: string; siteName: string | null }
@@ -343,19 +334,12 @@ export function useAppSession(options: AppSessionOptions) {
                 json("POST", { url: targetUrl }),
                 pending.controller,
             );
-            if (
-                !isCurrent(operationKey) ||
-                urlRevision.current !== requestRevision ||
-                normalizeUrl(latestFields.current.appUrl) !== targetUrl
-            ) return;
+            if (!isStillMatching()) return;
             if (
                 latestFields.current.iconTab === "auto" &&
                 iconRevision.current === iconVersion
             ) {
-                setAppIconAssetId(found.id);
-                setAppIconSource("website");
-                setIconPreviewUrl(found.url);
-                setImageLoadError(false);
+                applyIconAsset(found.id, "website", found.url);
             }
             if (!latestFields.current.appName.trim() && found.siteName) {
                 setAppName(found.siteName);
@@ -367,11 +351,7 @@ export function useAppSession(options: AppSessionOptions) {
                     : "已获取网站图标，名称可手动填写",
             );
         } catch (cause) {
-            if (
-                !isCurrent(operationKey) ||
-                urlRevision.current !== requestRevision ||
-                normalizeUrl(latestFields.current.appUrl) !== targetUrl
-            ) return;
+            if (!isStillMatching()) return;
             console.error("Application metadata detection failed", cause);
             setUrlFetchStatus("error");
             setUrlFetchMessage(
@@ -384,7 +364,6 @@ export function useAppSession(options: AppSessionOptions) {
         }
     }
 
-    // Handle URL input changes with debounce
     function handleUrlChange(val: string) {
         setAppUrl(val);
         setFormError("");
@@ -401,9 +380,7 @@ export function useAppSession(options: AppSessionOptions) {
         urlRevision.current++;
         setUrlFetchStatus("idle");
         setUrlFetchMessage("");
-
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = undefined;
+        clearDebounce();
 
         if (normalized && normalized !== lastFetchedUrlRef.current) {
             const scheduledRevision = entry.current.revision;
@@ -413,7 +390,6 @@ export function useAppSession(options: AppSessionOptions) {
         }
     }
 
-    // Handle blur on URL input
     function handleUrlBlur() {
         const normalized = normalizeUrl(appUrl);
         if (
@@ -421,141 +397,129 @@ export function useAppSession(options: AppSessionOptions) {
             normalized !== lastFetchedUrlRef.current &&
             urlFetchStatus !== "loading"
         ) {
-            clearTimeout(debounceTimerRef.current);
-            debounceTimerRef.current = undefined;
+            clearDebounce();
             void doDetectUrl(normalized);
         }
     }
 
-    // Manual retry fetch
     function handleRetryFetch() {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = undefined;
+        clearDebounce();
         const normalized = normalizeUrl(appUrl);
-        if (normalized) {
-            void doDetectUrl(normalized);
-        } else {
-            setUrlValidationError("请先输入有效的网址");
-        }
+        if (normalized) void doDetectUrl(normalized);
+        else setUrlValidationError("请先输入有效的网址");
     }
 
-    // Handle image file upload
-    async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
-        if (uploadPending.current) return;
-        const file = e.target.files?.[0];
-        if (!file) return;
-        if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
-            setIconError(
-                `图标文件不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`,
-            );
-            e.target.value = "";
-            return;
-        }
+    async function runIconOperation(params: {
+        slot: { current: IconOperation | null };
+        setBusy: (busy: boolean) => void;
+        source: "upload" | "url";
+        errorPrefix: string;
+        fetchAsset: (
+            controller: AbortController,
+        ) => Promise<{ id: string; url: string }>;
+        onFinally?: () => void;
+    }) {
+        if (params.slot.current) return;
         const operation: IconOperation = {
             revision: entry.current.revision,
             version: ++iconRevision.current,
             controller: new AbortController(),
         };
-        uploadPending.current = operation;
-        setIsUploadingIcon(true);
+        params.slot.current = operation;
+        params.setBusy(true);
         setIconError("");
-        const fd = new FormData();
-        fd.append("icon", file);
         try {
-            const asset = await request<{ id: string; url: string }>(
-                "/api/webapp-icons/upload",
-                {
-                    method: "POST",
-                    body: fd,
-                },
-                operation.controller,
-            );
+            const asset = await params.fetchAsset(operation.controller);
             if (!isCurrentIcon(operation)) return;
-            setAppIconAssetId(asset.id);
-            setAppIconSource("upload");
-            setIconPreviewUrl(asset.url);
-            setImageLoadError(false);
+            applyIconAsset(asset.id, params.source, asset.url);
         } catch (err) {
             if (!isCurrentIcon(operation)) return;
-            setIconError("上传图标失败：" + errorMessage(err));
+            setIconError(`${params.errorPrefix}${errorMessage(err)}`);
         } finally {
-            if (uploadPending.current === operation) {
-                uploadPending.current = null;
+            if (params.slot.current === operation) {
+                params.slot.current = null;
                 if (isCurrent(operation.revision)) {
-                    setIsUploadingIcon(false);
-                    e.target.value = "";
+                    params.setBusy(false);
+                    params.onFinally?.();
                 }
             }
         }
     }
 
-    // Handle network image URL
-    async function handleUseImageUrl() {
-        if (imagePending.current) return;
-        const raw = iconImageUrl.trim();
-        if (!raw) return;
-        const operation: IconOperation = {
-            revision: entry.current.revision,
-            version: ++iconRevision.current,
-            controller: new AbortController(),
-        };
-        imagePending.current = operation;
-        setIsFetchingUrlIcon(true);
-        setIconError("");
-        try {
-            const res = await request<{ id: string; url: string }>(
-                "/api/webapp-icons/url",
-                json("POST", { imageUrl: raw }),
-                operation.controller,
-            );
-            if (!isCurrentIcon(operation)) return;
-            setAppIconAssetId(res.id);
-            setAppIconSource("url");
-            setIconPreviewUrl(res.url);
-            setImageLoadError(false);
-        } catch (err) {
-            if (!isCurrentIcon(operation)) return;
-            setIconError(`获取图片失败：${errorMessage(err)}`);
-        } finally {
-            if (imagePending.current === operation) {
-                imagePending.current = null;
-                if (isCurrent(operation.revision)) setIsFetchingUrlIcon(false);
-            }
+    async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
+        if (uploadPending.current) return;
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
+            setIconError(`图标文件不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`);
+            e.target.value = "";
+            return;
         }
+        const fd = new FormData();
+        fd.append("icon", file);
+        await runIconOperation({
+            slot: uploadPending,
+            setBusy: setIsUploadingIcon,
+            source: "upload",
+            errorPrefix: "上传图标失败：",
+            fetchAsset: (controller) =>
+                request<{ id: string; url: string }>(
+                    "/api/webapp-icons/upload",
+                    { method: "POST", body: fd },
+                    controller,
+                ),
+            onFinally: () => {
+                e.target.value = "";
+            },
+        });
     }
 
-    // Form save
+    async function handleUseImageUrl() {
+        const raw = iconImageUrl.trim();
+        if (!raw) return;
+        await runIconOperation({
+            slot: imagePending,
+            setBusy: setIsFetchingUrlIcon,
+            source: "url",
+            errorPrefix: "获取图片失败：",
+            fetchAsset: (controller) =>
+                request<{ id: string; url: string }>(
+                    "/api/webapp-icons/url",
+                    json("POST", { imageUrl: raw }),
+                    controller,
+                ),
+        });
+    }
+
     async function executeSave(opts?: {
         overrideIconAssetId?: string | null;
-        overrideIconSource?: "website" | "upload" | "url" | "ai" | "default";
+        overrideIconSource?: IconSource;
         overrideIconPreviewUrl?: string | null;
     }) {
         const operationKey = entry.current.revision;
         // Persist the current draft immediately; missing icons are filled after
         // creation by the workspace queue, not by awaiting remote metadata here.
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = undefined;
+        clearDebounce();
         urlRevision.current++;
         urlPending.current?.controller.abort();
         urlPending.current = null;
-        let normalizedUrl = appUrl.trim();
-        if (!/^https?:\/\//i.test(normalizedUrl)) {
-            normalizedUrl = "https://" + normalizedUrl;
-        }
-        const parsed = new URL(normalizedUrl);
-        if (!["http:", "https:"].includes(parsed.protocol)) {
-            throw new Error("只支持 HTTP 或 HTTPS 地址");
-        }
+        const parsed = parseHttpUrl(appUrl);
+        if (!parsed) throw new Error("只支持 HTTP 或 HTTPS 地址");
 
         const name = appName.trim() || parsed.hostname;
-        const groupId = appGroupId ? appGroupId : null;
-
-        const nextIconAssetId = opts && "overrideIconAssetId" in opts
-            ? opts.overrideIconAssetId
-            : appIconAssetId;
-        const nextIconSource = opts && "overrideIconSource" in opts
-            ? opts.overrideIconSource!
-            : appIconSource;
+        const groupId = appGroupId || null;
+        const payload = {
+            name,
+            url: parsed.href,
+            groupId,
+            iconAssetId: opts && "overrideIconAssetId" in opts
+                ? opts.overrideIconAssetId
+                : appIconAssetId,
+            iconSource: opts && "overrideIconSource" in opts
+                ? opts.overrideIconSource!
+                : appIconSource,
+            openMode: appOpenMode,
+        };
         const nextIconPreviewUrl = opts && "overrideIconPreviewUrl" in opts
             ? opts.overrideIconPreviewUrl
             : iconPreviewUrl;
@@ -563,14 +527,7 @@ export function useAppSession(options: AppSessionOptions) {
         if (editingApp) {
             const updated = await request<ExtendedWebApp>(
                 `/api/webapps/${editingApp.id}`,
-                json("PATCH", {
-                    name,
-                    url: parsed.href,
-                    groupId,
-                    iconAssetId: nextIconAssetId,
-                    iconSource: nextIconSource,
-                    openMode: appOpenMode,
-                }),
+                json("PATCH", payload),
             );
             if (!isCurrent(operationKey)) return;
             latest.current.onSaved(
@@ -585,57 +542,34 @@ export function useAppSession(options: AppSessionOptions) {
             const created = await request<ExtendedWebApp>(
                 "/api/webapps",
                 json("POST", {
-                    name,
-                    url: parsed.href,
-                    groupId,
-                    iconAssetId: nextIconAssetId,
-                    iconSource: nextIconSource,
-                    openMode: appOpenMode,
+                    ...payload,
                     isHomeFixed: appHomeFixed,
-                    sortOrder: nextAppSortOrder(
-                        existingApps,
-                        groups,
-                        groupId || null,
-                    ),
+                    sortOrder: nextAppSortOrder(existingApps, groups, groupId),
                 }),
             );
             if (!isCurrent(operationKey)) return;
             latest.current.onSaved(
-                {
-                    ...created,
-                    iconUrl: nextIconPreviewUrl || created.iconUrl,
-                },
+                { ...created, iconUrl: nextIconPreviewUrl || created.iconUrl },
                 false,
             );
         }
     }
 
-    function handleCancelConfirm() {
-        if (savePending.current !== null) return;
-        setConfirmDialog(null);
-        requestAnimationFrame(() => {
-            submitTriggerRef.current?.focus();
-        });
-    }
-
-    async function handleConfirmDuplicate() {
+    async function runSave(
+        task: (operationKey: number) => Promise<void>,
+        clearConfirm = false,
+    ) {
         const operationKey = entry.current.revision;
-        if (
-            !confirmDialog || confirmDialog.type !== "duplicate" ||
-            savePending.current !== null
-        ) {
-            return;
-        }
         savePending.current = operationKey;
         setIsSubmitting(true);
         setFormError("");
         try {
-            await executeSave();
-            if (isCurrent(operationKey)) setConfirmDialog(null);
+            await task(operationKey);
+            if (clearConfirm && isCurrent(operationKey)) setConfirmDialog(null);
         } catch (err) {
             if (!isCurrent(operationKey)) return;
             setFormError(`保存失败：${errorMessage(err)}`);
-            setConfirmDialog(null);
+            if (clearConfirm) setConfirmDialog(null);
         } finally {
             if (isCurrent(operationKey)) {
                 savePending.current = null;
@@ -644,21 +578,29 @@ export function useAppSession(options: AppSessionOptions) {
         }
     }
 
-    async function handleConfirmIconUpdate() {
-        const operationKey = entry.current.revision;
+    function handleCancelConfirm() {
+        if (savePending.current !== null) return;
+        setConfirmDialog(null);
+        requestAnimationFrame(() => submitTriggerRef.current?.focus());
+    }
+
+    async function handleConfirmDuplicate() {
         if (
-            !confirmDialog || confirmDialog.type !== "icon_update" ||
+            confirmDialog?.type !== "duplicate" || savePending.current !== null
+        ) return;
+        await runSave(() => executeSave(), true);
+    }
+
+    async function handleConfirmIconUpdate() {
+        if (
+            confirmDialog?.type !== "icon_update" ||
             savePending.current !== null
-        ) {
-            return;
-        }
-        savePending.current = operationKey;
-        setIsSubmitting(true);
-        setFormError("");
-        try {
+        ) return;
+        const targetHref = confirmDialog.parsedHref;
+        await runSave(async (operationKey) => {
             const found = await request<{ id: string; url: string }>(
                 "/api/webapp-icons/fetch",
-                json("POST", { url: confirmDialog.parsedHref }),
+                json("POST", { url: targetHref }),
             );
             if (!isCurrent(operationKey)) return;
             await executeSave({
@@ -666,17 +608,7 @@ export function useAppSession(options: AppSessionOptions) {
                 overrideIconSource: "website",
                 overrideIconPreviewUrl: found.url,
             });
-            if (isCurrent(operationKey)) setConfirmDialog(null);
-        } catch (err) {
-            if (!isCurrent(operationKey)) return;
-            setFormError(`保存失败：${errorMessage(err)}`);
-            setConfirmDialog(null);
-        } finally {
-            if (isCurrent(operationKey)) {
-                savePending.current = null;
-                setIsSubmitting(false);
-            }
-        }
+        }, true);
     }
 
     async function handleSubmit(e: FormEvent) {
@@ -685,21 +617,22 @@ export function useAppSession(options: AppSessionOptions) {
         if (savePending.current !== null) return;
         setFormError("");
 
-        let normalizedUrl = appUrl.trim();
-        if (!/^https?:\/\//i.test(normalizedUrl)) {
-            normalizedUrl = "https://" + normalizedUrl;
-        }
+        const raw = appUrl.trim();
         let parsed: URL;
         try {
-            parsed = new URL(normalizedUrl);
+            parsed = new URL(
+                /^https?:\/\//i.test(raw) ? raw : `https://${raw}`,
+            );
         } catch {
-            if (!isCurrent(operationKey)) return;
-            setUrlValidationError("请输入有效的网址");
+            if (isCurrent(operationKey)) {
+                setUrlValidationError("请输入有效的网址");
+            }
             return;
         }
-        if (!["http:", "https:"].includes(parsed.protocol)) {
-            if (!isCurrent(operationKey)) return;
-            setUrlValidationError("只支持 HTTP 或 HTTPS 网址");
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            if (isCurrent(operationKey)) {
+                setUrlValidationError("只支持 HTTP 或 HTTPS 网址");
+            }
             return;
         }
 
@@ -707,52 +640,29 @@ export function useAppSession(options: AppSessionOptions) {
             null;
 
         if (
-            !editingApp &&
-            existingApps.some((app) => app.url === parsed.href)
+            !editingApp && existingApps.some((app) => app.url === parsed.href)
         ) {
-            setConfirmDialog({
-                type: "duplicate",
-                parsedHref: parsed.href,
-            });
+            setConfirmDialog({ type: "duplicate", parsedHref: parsed.href });
             return;
         }
-
         if (
             editingApp &&
             editingApp.url !== parsed.href &&
             editingApp.iconAssetId === appIconAssetId
         ) {
-            setConfirmDialog({
-                type: "icon_update",
-                parsedHref: parsed.href,
-            });
+            setConfirmDialog({ type: "icon_update", parsedHref: parsed.href });
             return;
         }
 
-        savePending.current = operationKey;
-        setIsSubmitting(true);
-        try {
-            await executeSave();
-        } catch (err) {
-            if (!isCurrent(operationKey)) return;
-            setFormError(`保存失败：${errorMessage(err)}`);
-        } finally {
-            if (isCurrent(operationKey)) {
-                savePending.current = null;
-                setIsSubmitting(false);
-            }
-        }
+        await runSave(() => executeSave());
     }
 
-    // Calculated preview values
     const displayDomain = useMemo(() => {
+        const raw = appUrl.trim();
+        if (!raw) return "";
         try {
-            const raw = appUrl.trim();
-            if (!raw) return "";
-            const candidate = /^https?:\/\//i.test(raw)
-                ? raw
-                : `https://${raw}`;
-            return new URL(candidate).hostname;
+            return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+                .hostname;
         } catch {
             return "";
         }
@@ -777,12 +687,7 @@ export function useAppSession(options: AppSessionOptions) {
         currentIconAssetId: appIconAssetId,
         currentIconPreviewUrl: iconPreviewUrl,
         currentIconSource: appIconSource,
-        onSelect: (asset) => {
-            setAppIconAssetId(asset.id);
-            setAppIconSource("ai");
-            setIconPreviewUrl(asset.url);
-            setImageLoadError(false);
-        },
+        onSelect: (asset) => applyIconAsset(asset.id, "ai", asset.url),
         onError: setIconError,
         onClose: () => latest.current.onClose(),
     });

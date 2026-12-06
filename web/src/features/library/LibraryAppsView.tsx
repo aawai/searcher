@@ -1,41 +1,19 @@
-import {
-    lazy,
-    Suspense,
-    useContext,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
-import {
-    ArrowLeft,
-    Check,
-    FolderPlus,
-    LayoutGrid,
-    Maximize2,
-    Minimize2,
-    MoreHorizontal,
-    Pencil,
-    Trash2,
-} from "lucide-react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import { arrayMove } from "@dnd-kit/sortable";
 import type {
     ExtendedWebApp,
     WebAppGroup,
 } from "../app-library/library-types.ts";
 import type { AppLibraryController } from "../app-library/useAppLibraryActions.ts";
-import type { LibraryTileActions } from "../app-library/LibraryTiles.tsx";
+import {
+    buildLibraryTileActions,
+    FolderDialogs,
+    FolderManageMenuItems,
+    LibraryBlankMenuItems,
+    LibraryManagingBar,
+} from "../app-library/LibraryTiles.tsx";
 import { LibraryLauncherGrid } from "../app-library/WebAppLauncher.tsx";
-const LazyFolderNameDialog = lazy(() =>
-    import("../app-library/FolderNameDialog.tsx").then((m) => ({
-        default: m.FolderNameDialog,
-    }))
-);
-const LazyFolderDeleteDialog = lazy(() =>
-    import("../app-library/FolderNameDialog.tsx").then((m) => ({
-        default: m.FolderDeleteDialog,
-    }))
-);
 import {
     type LauncherGroup,
     launcherTiles,
@@ -50,7 +28,6 @@ import { Button } from "../../components/ui/button.tsx";
 import {
     ContextMenu,
     ContextMenuContent,
-    ContextMenuItem,
     ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
 import {
@@ -208,40 +185,58 @@ export function LibraryAppsView({
         target.focus({ preventScroll: true });
     }, [folderId, hasActiveFolder]);
 
-    function moveRoot(id: string, direction: -1 | 1) {
-        const from = rootIds.indexOf(id);
-        const to = from + direction;
-        if (from >= 0 && to >= 0 && to < rootTiles.length) {
-            void library.actions.reorderRoot(arrayMove(rootTiles, from, to));
+    function reorderItems<T>(
+        items: T[],
+        ids: string[],
+        activeId: string,
+        overId: string,
+        commit: (next: T[]) => Promise<void>,
+    ) {
+        const from = ids.indexOf(activeId);
+        const to = ids.indexOf(overId);
+        if (from >= 0 && to >= 0 && from !== to) {
+            void commit(arrayMove(items, from, to));
         }
     }
-    function moveFolder(ids: string[], id: string, direction: -1 | 1) {
+    function moveByKey<T>(
+        items: T[],
+        ids: string[],
+        id: string,
+        direction: -1 | 1,
+        commit: (next: T[]) => Promise<void>,
+    ) {
         const from = ids.indexOf(id);
         const to = from + direction;
-        if (from >= 0 && to >= 0 && to < ids.length) {
-            void library.actions.reorderFolder(arrayMove(ids, from, to));
+        if (from >= 0 && to >= 0 && to < items.length) {
+            void commit(arrayMove(items, from, to));
         }
     }
 
-    const actions: LibraryTileActions = {
+    const actions = buildLibraryTileActions({
+        actions: library.actions,
+        homeSurface: "library",
         showAppLabels,
         onOpen: onOpenApp,
-        onEdit: (app) => onEditApp(app),
-        onChangeIcon: (app) => onEditApp(app, true),
+        onEditApp,
         onDelete: onDeleteApp,
         onToggleManaging: toggleManaging,
-        onMove: (app, groupId) => void library.actions.moveApp(app, groupId),
-        onSetHomeFixed: (app, isHomeFixed) =>
-            void library.actions.setAppHomeFixed(app, isHomeFixed),
-        onSetGroupHomeFixed: (group, isHomeFixed) =>
-            void library.actions.setGroupHomeFixed(group, isHomeFixed),
-        homeSurface: "library",
         onOpenFolder: openFolder,
         onRenameFolder: setRenaming,
         onDeleteFolder: setDeleting,
-        onFolderSizeChange: (group, size) =>
-            void library.actions.changeGroupSize(group, size),
-    };
+    });
+    const activeGroup = activeFolder?.group ?? null;
+    const renderEmptyApps = (groupId?: string) => (
+        <EmptyState
+            illustration="empty-apps"
+            illustrationSize="md"
+            density="compact"
+            action={
+                <Button variant="default" onClick={() => onAddApp(groupId)}>
+                    添加应用
+                </Button>
+            }
+        />
+    );
     const errors = [
         { text: library.actionError, dismiss: library.dismissActionError },
         { text: library.layoutError, dismiss: library.dismissLayoutError },
@@ -310,93 +305,24 @@ export function LibraryAppsView({
                         }
                     />
                     <DropdownMenuContent aria-label="更多应用操作">
-                        <DropdownMenuItem
-                            disabled={managing}
-                            onClick={() => setCreating(true)}
-                        >
-                            <FolderPlus
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
+                        <LibraryBlankMenuItems
+                            managing={managing}
+                            onCreateFolder={() => setCreating(true)}
+                            onToggleManaging={toggleManaging}
+                            Item={DropdownMenuItem}
+                        />
+                        {activeGroup && (
+                            <FolderManageMenuItems
+                                group={activeGroup}
+                                onRename={setRenaming}
+                                onSizeChange={(group, size) =>
+                                    void library.actions.changeGroupSize(
+                                        group,
+                                        size,
+                                    )}
+                                onDelete={setDeleting}
+                                Item={DropdownMenuItem}
                             />
-                            <span>新建文件夹</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={toggleManaging}>
-                            {managing
-                                ? (
-                                    <Check
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )
-                                : (
-                                    <LayoutGrid
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                            <span>{managing ? "完成整理" : "整理布局"}</span>
-                        </DropdownMenuItem>
-                        {activeFolder && (
-                            <>
-                                <DropdownMenuItem
-                                    onClick={() =>
-                                        setRenaming(activeFolder.group)}
-                                >
-                                    <Pencil
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>重命名</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onClick={() =>
-                                        void library.actions.changeGroupSize(
-                                            activeFolder.group,
-                                            activeFolder.group.folderSize ===
-                                                    "large"
-                                                ? "small"
-                                                : "large",
-                                        )}
-                                >
-                                    {activeFolder.group.folderSize === "large"
-                                        ? (
-                                            <Minimize2
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                        )
-                                        : (
-                                            <Maximize2
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                        )}
-                                    <span>
-                                        切换为{activeFolder.group.folderSize ===
-                                                "large"
-                                            ? "小"
-                                            : "大"}文件夹
-                                    </span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    variant="destructive"
-                                    onClick={() =>
-                                        setDeleting(activeFolder.group)}
-                                >
-                                    <Trash2
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>删除文件夹</span>
-                                </DropdownMenuItem>
-                            </>
                         )}
                     </DropdownMenuContent>
                 </DropdownMenu>
@@ -435,30 +361,12 @@ export function LibraryAppsView({
                                 : "全部应用"}
                         </h2>
                         {managing && (
-                            <div
-                                className="library-apps-managing-bar"
-                                role="status"
-                                aria-live="polite"
-                            >
-                                <span className="library-apps-managing-text">
-                                    整理中
-                                </span>
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={library.iconBusy}
-                                    onClick={library.backfillIcons}
-                                >
-                                    补全图标
-                                </Button>
-                                <Button
-                                    size="sm"
-                                    variant="default"
-                                    onClick={() => setManaging(false)}
-                                >
-                                    完成
-                                </Button>
-                            </div>
+                            <LibraryManagingBar
+                                classPrefix="library-apps"
+                                iconBusy={library.iconBusy}
+                                onBackfillIcons={library.backfillIcons}
+                                onDone={() => setManaging(false)}
+                            />
                         )}
                     </div>
                     {managing && library.iconProgress && (
@@ -592,43 +500,25 @@ export function LibraryAppsView({
                                     pointerActive={pointerActive}
                                     onAdd={() =>
                                         onAddApp(activeFolder.group.id)}
-                                    onReorder={(activeId, overId) => {
-                                        const from = folderAppIds.indexOf(
+                                    onReorder={(activeId, overId) =>
+                                        reorderItems(
+                                            folderAppIds,
+                                            folderAppIds,
                                             activeId,
-                                        );
-                                        const to = folderAppIds.indexOf(overId);
-                                        if (
-                                            from >= 0 && to >= 0 && from !== to
-                                        ) {
-                                            void library.actions.reorderFolder(
-                                                arrayMove(
-                                                    folderAppIds,
-                                                    from,
-                                                    to,
-                                                ),
-                                            );
-                                        }
-                                    }}
+                                            overId,
+                                            library.actions.reorderFolder,
+                                        )}
                                     onMoveByKey={(id, direction) =>
-                                        moveFolder(folderAppIds, id, direction)}
+                                        moveByKey(
+                                            folderAppIds,
+                                            folderAppIds,
+                                            id,
+                                            direction,
+                                            library.actions.reorderFolder,
+                                        )}
                                 />
                             )
-                            : (
-                                <EmptyState
-                                    illustration="empty-apps"
-                                    illustrationSize="md"
-                                    density="compact"
-                                    action={
-                                        <Button
-                                            variant="default"
-                                            onClick={() =>
-                                                onAddApp(activeFolder.group.id)}
-                                        >
-                                            添加应用
-                                        </Button>
-                                    }
-                                />
-                            )
+                            : renderEmptyApps(activeFolder.group.id)
                         : rootTiles.length
                         ? (
                             <LibraryLauncherGrid
@@ -640,106 +530,45 @@ export function LibraryAppsView({
                                 onAdd={() => onAddApp()}
                                 onDropOnFolder={(app, groupId) =>
                                     void library.actions.moveApp(app, groupId)}
-                                onReorder={(activeId, overId) => {
-                                    const from = rootIds.indexOf(activeId);
-                                    const to = rootIds.indexOf(overId);
-                                    if (from >= 0 && to >= 0 && from !== to) {
-                                        void library.actions.reorderRoot(
-                                            arrayMove(rootTiles, from, to),
-                                        );
-                                    }
-                                }}
-                                onMoveByKey={moveRoot}
+                                onReorder={(activeId, overId) =>
+                                    reorderItems(
+                                        rootTiles,
+                                        rootIds,
+                                        activeId,
+                                        overId,
+                                        library.actions.reorderRoot,
+                                    )}
+                                onMoveByKey={(id, direction) =>
+                                    moveByKey(
+                                        rootTiles,
+                                        rootIds,
+                                        id,
+                                        direction,
+                                        library.actions.reorderRoot,
+                                    )}
                             />
                         )
-                        : (
-                            <EmptyState
-                                illustration="empty-apps"
-                                illustrationSize="md"
-                                density="compact"
-                                action={
-                                    <Button
-                                        variant="default"
-                                        onClick={() => onAddApp()}
-                                    >
-                                        添加应用
-                                    </Button>
-                                }
-                            />
-                        )}
+                        : renderEmptyApps()}
                 </ContextMenuTrigger>
                 <ContextMenuContent aria-label="应用库空白区域操作">
-                    <ContextMenuItem
-                        disabled={managing}
-                        onClick={() => setCreating(true)}
-                    >
-                        <FolderPlus
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                        <span>新建文件夹</span>
-                    </ContextMenuItem>
-                    <ContextMenuItem onClick={toggleManaging}>
-                        {managing
-                            ? (
-                                <Check
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )
-                            : (
-                                <LayoutGrid
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            )}
-                        <span>{managing ? "完成整理" : "整理布局"}</span>
-                    </ContextMenuItem>
+                    <LibraryBlankMenuItems
+                        managing={managing}
+                        onCreateFolder={() => setCreating(true)}
+                        onToggleManaging={toggleManaging}
+                    />
                 </ContextMenuContent>
             </ContextMenu>
-            {creating && (
-                <Suspense fallback={null}>
-                    <LazyFolderNameDialog
-                        open={creating}
-                        onOpenChange={setCreating}
-                        mode="create"
-                        onSubmit={library.actions.createGroup}
-                    />
-                </Suspense>
-            )}
-            {renaming && (
-                <Suspense fallback={null}>
-                    <LazyFolderNameDialog
-                        open={Boolean(renaming)}
-                        onOpenChange={(open) => {
-                            if (!open) setRenaming(null);
-                        }}
-                        mode="rename"
-                        initialName={renaming.name}
-                        onSubmit={async (name) => {
-                            await library.actions.renameGroup(
-                                renaming,
-                                name,
-                            );
-                        }}
-                    />
-                </Suspense>
-            )}
-            {deleting && (
-                <Suspense fallback={null}>
-                    <LazyFolderDeleteDialog
-                        group={deleting}
-                        open={Boolean(deleting)}
-                        onOpenChange={(open) => {
-                            if (!open) setDeleting(null);
-                        }}
-                        onConfirm={library.actions.deleteGroup}
-                    />
-                </Suspense>
-            )}
+            <FolderDialogs
+                creating={creating}
+                onCreatingChange={setCreating}
+                renaming={renaming}
+                onCloseRename={() => setRenaming(null)}
+                deleting={deleting}
+                onCloseDelete={() => setDeleting(null)}
+                onCreate={library.actions.createGroup}
+                onRename={library.actions.renameGroup}
+                onDelete={library.actions.deleteGroup}
+            />
         </div>
     );
 }

@@ -36,11 +36,39 @@ export interface ConflictDialogProps {
 
 type ConflictChoice = "server" | "local" | "new";
 
-const DESTRUCTIVE_CONFIRM: Record<"server" | "local" | "merge", string> = {
+type ConfirmKind = "server" | "local" | "merge";
+
+const DESTRUCTIVE_CONFIRM: Record<ConfirmKind, string> = {
     server: "将丢弃你的本地修改，改用云端版本。此操作无法撤销。",
     local: "将用你的本地修改覆盖云端版本，其他设备或窗口的更新会被替换。",
     merge: "将用合并后的内容覆盖云端版本，此操作无法撤销。",
 };
+
+function ConflictSnapshot({
+    version,
+    title,
+    body,
+}: {
+    version?: number | string;
+    title?: string | null;
+    body?: string;
+}) {
+    return (
+        <>
+            {version !== undefined && (
+                <span className="conflict-label">版本 #{version}</span>
+            )}
+            <div className="conflict-field">
+                <span className="conflict-label">标题</span>
+                <p className="conflict-value">{title || "无标题笔记"}</p>
+            </div>
+            <div className="conflict-field">
+                <span className="conflict-label">正文</span>
+                <pre className="conflict-preview">{body || "（正文为空）"}</pre>
+            </div>
+        </>
+    );
+}
 
 export function ConflictDialog({
     open,
@@ -55,11 +83,7 @@ export function ConflictDialog({
     const [submittingChoice, setSubmittingChoice] = useState<
         ConflictChoice | null
     >(null);
-    const [confirming, setConfirming] = useState<
-        "server" | "local" | "merge" | null
-    >(
-        null,
-    );
+    const [confirming, setConfirming] = useState<ConfirmKind | null>(null);
     const [error, setError] = useState("");
 
     const handleChoice = async (choice: ConflictChoice | "merge") => {
@@ -82,6 +106,7 @@ export function ConflictDialog({
     };
 
     const busy = submittingChoice !== null;
+    const isServerConfirm = confirming === "server";
 
     return (
         <Dialog
@@ -105,36 +130,18 @@ export function ConflictDialog({
                         </TabsList>
 
                         <TabsContent value="local" className="conflict-panel">
-                            <div className="conflict-field">
-                                <span className="conflict-label">标题</span>
-                                <p className="conflict-value">
-                                    {localTitle || "无标题笔记"}
-                                </p>
-                            </div>
-                            <div className="conflict-field">
-                                <span className="conflict-label">正文</span>
-                                <pre className="conflict-preview">
-                                    {localBody || "（正文为空）"}
-                                </pre>
-                            </div>
+                            <ConflictSnapshot
+                                title={localTitle}
+                                body={localBody}
+                            />
                         </TabsContent>
 
                         <TabsContent value="server" className="conflict-panel">
-                            <span className="conflict-label">
-                                版本 #{serverVersion?.version ?? "?"}
-                            </span>
-                            <div className="conflict-field">
-                                <span className="conflict-label">标题</span>
-                                <p className="conflict-value">
-                                    {serverVersion?.title || "无标题笔记"}
-                                </p>
-                            </div>
-                            <div className="conflict-field">
-                                <span className="conflict-label">正文</span>
-                                <pre className="conflict-preview">
-                                    {serverVersion?.body || "（正文为空）"}
-                                </pre>
-                            </div>
+                            <ConflictSnapshot
+                                version={serverVersion?.version ?? "?"}
+                                title={serverVersion?.title}
+                                body={serverVersion?.body}
+                            />
                         </TabsContent>
                     </Tabs>
                     {mergeContent && (
@@ -200,64 +207,42 @@ export function ConflictDialog({
                 </DialogFooter>
             </DialogContent>
             <AlertDialog
-                open={confirming === "server"}
+                open={confirming !== null}
                 onOpenChange={(next) => {
                     if (!next && !busy) setConfirming(null);
                 }}
             >
                 <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            用云端版本？
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {DESTRUCTIVE_CONFIRM.server}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>返回</AlertDialogCancel>
-                        <AlertDialogAction
-                            type="button"
-                            disabled={busy}
-                            data-agent-confirm="使用云端版本并覆盖当前本地修改"
-                            onClick={() => void handleChoice("server")}
-                        >
-                            确认用云端版本
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-            <AlertDialog
-                open={confirming === "local" || confirming === "merge"}
-                onOpenChange={(next) => {
-                    if (!next && !busy) setConfirming(null);
-                }}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            覆盖云端版本？
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {confirming === "merge"
-                                ? DESTRUCTIVE_CONFIRM.merge
-                                : DESTRUCTIVE_CONFIRM.local}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>返回</AlertDialogCancel>
-                        <AlertDialogAction
-                            type="button"
-                            disabled={busy}
-                            data-agent-confirm="覆盖云端版本"
-                            onClick={() =>
-                                void handleChoice(
-                                    confirming === "merge" ? "merge" : "local",
-                                )}
-                        >
-                            确认覆盖云端
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
+                    {confirming && (
+                        <>
+                            <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                    {isServerConfirm
+                                        ? "用云端版本？"
+                                        : "覆盖云端版本？"}
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    {DESTRUCTIVE_CONFIRM[confirming]}
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>返回</AlertDialogCancel>
+                                <AlertDialogAction
+                                    type="button"
+                                    disabled={busy}
+                                    data-agent-confirm={isServerConfirm
+                                        ? "使用云端版本并覆盖当前本地修改"
+                                        : "覆盖云端版本"}
+                                    onClick={() =>
+                                        void handleChoice(confirming)}
+                                >
+                                    {isServerConfirm
+                                        ? "确认用云端版本"
+                                        : "确认覆盖云端"}
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </>
+                    )}
                 </AlertDialogContent>
             </AlertDialog>
         </Dialog>

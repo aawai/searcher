@@ -83,50 +83,26 @@ export function processFileToAttachment(
     type: "image" | "text",
 ): Promise<AttachmentItem> {
     const id = "att-" + createRandomId();
-    const mimeType = file.type ||
-        (type === "image" ? "image/png" : "text/plain");
-
-    if (type === "image") {
-        const { promise, resolve, reject } = Promise.withResolvers<
-            AttachmentItem
-        >();
-        const reader = new FileReader();
-        reader.onload = () => {
-            const data = reader.result as string;
-            resolve({
-                id,
-                name: file.name,
-                type: "image",
-                mimeType,
-                data,
-                size: file.size,
-                file,
-                status: "ready",
-            });
-        };
-        reader.onerror = () => reject(new Error("读取图片失败"));
-        reader.readAsDataURL(file);
-        return promise;
-    }
-
+    const isImage = type === "image";
+    const mimeType = file.type || (isImage ? "image/png" : "text/plain");
     const { promise, resolve, reject } = Promise.withResolvers<
         AttachmentItem
     >();
     const reader = new FileReader();
-    reader.onload = () => {
-        const data = reader.result as string;
+    reader.onload = () =>
         resolve({
             id,
             name: file.name,
-            type: "text",
+            type,
             mimeType,
-            data,
+            data: reader.result as string,
             size: file.size,
             file,
             status: "ready",
         });
-    };
-    reader.onerror = () => reject(new Error("读取文件失败"));
-    reader.readAsText(file);
+    reader.onerror = () =>
+        reject(new Error(isImage ? "读取图片失败" : "读取文件失败"));
+    if (isImage) reader.readAsDataURL(file);
+    else reader.readAsText(file);
     return promise;
 }

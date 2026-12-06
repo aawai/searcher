@@ -36,6 +36,7 @@ function CodeBlock({
         return <code className="ask-inline-code">{children}</code>;
     }
 
+    const CopyIcon = copied ? Check : Copy;
     return (
         <div className="ask-codeblock">
             <div className="ask-codeblock__header">
@@ -47,27 +48,12 @@ function CodeBlock({
                     className="ask-codeblock__copy-btn"
                     aria-label={copied ? "已复制代码" : "复制代码"}
                 >
-                    {copied
-                        ? (
-                            <>
-                                <Check
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>已复制</span>
-                            </>
-                        )
-                        : (
-                            <>
-                                <Copy
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>复制</span>
-                            </>
-                        )}
+                    <CopyIcon
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>{copied ? "已复制" : "复制"}</span>
                 </Button>
             </div>
             {copyError && (

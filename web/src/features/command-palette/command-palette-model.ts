@@ -112,62 +112,40 @@ type Token =
 
 function tokenizeArithmetic(input: string): Token[] | null {
     const tokens: Token[] = [];
-    let index = 0;
-
-    while (index < input.length) {
-        const ch = input[index];
+    for (let i = 0; i < input.length;) {
+        const ch = input[i];
         if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-            index++;
-            continue;
-        }
-        if (ch === "+" || ch === "-" || ch === "*" || ch === "/") {
+            i++;
+        } else if (ch === "+" || ch === "-" || ch === "*" || ch === "/") {
             tokens.push({ type: "op", op: ch });
-            index++;
-            continue;
-        }
-        if (ch === "(") {
-            tokens.push({ type: "lparen" });
-            index++;
-            continue;
-        }
-        if (ch === ")") {
-            tokens.push({ type: "rparen" });
-            index++;
-            continue;
-        }
-        if ((ch >= "0" && ch <= "9") || ch === ".") {
-            let dotCount = 0;
-            let digitCount = 0;
-            const start = index;
-            while (index < input.length) {
-                const c = input[index];
-                if (c >= "0" && c <= "9") {
-                    digitCount++;
-                    index++;
-                } else if (c === ".") {
-                    dotCount++;
-                    if (dotCount > 1) return null;
-                    index++;
-                } else {
-                    break;
-                }
+            i++;
+        } else if (ch === "(" || ch === ")") {
+            tokens.push({ type: ch === "(" ? "lparen" : "rparen" });
+            i++;
+        } else if ((ch >= "0" && ch <= "9") || ch === ".") {
+            let dots = 0;
+            let digits = 0;
+            const start = i;
+            while (i < input.length) {
+                const c = input[i];
+                if (c >= "0" && c <= "9") digits++;
+                else if (c === ".") {
+                    if (++dots > 1) return null;
+                } else break;
+                i++;
             }
-            if (digitCount === 0) return null;
-            const value = Number(input.slice(start, index));
+            const value = digits > 0 ? Number(input.slice(start, i)) : NaN;
             if (!Number.isFinite(value)) return null;
             tokens.push({ type: "number", value });
-            continue;
+        } else {
+            return null;
         }
-        return null;
     }
-
     return tokens;
 }
 
-function formatNumber(value: number): string {
-    const cleaned = Number(value.toPrecision(12));
-    const normalized = Object.is(cleaned, -0) ? 0 : cleaned;
-    return String(normalized);
+function normalizeZero(value: number): number {
+    return Object.is(value, -0) ? 0 : value;
 }
 
 /**
@@ -269,11 +247,11 @@ export function evaluateArithmetic(raw: string): CalculatorResult | null {
     }
     if (!Number.isFinite(value)) return null;
 
-    const normalized = Object.is(value, -0) ? 0 : value;
+    const normalized = normalizeZero(value);
     return {
         expression,
         value: normalized,
-        formatted: formatNumber(normalized),
+        formatted: String(normalizeZero(Number(normalized.toPrecision(12)))),
     };
 }
 
@@ -353,93 +331,43 @@ export function buildCommandPaletteGroups(
 ): CommandPaletteGroup[] {
     const trimmed = input.query.trim();
     const groups: CommandPaletteGroup[] = [];
+    const push = (
+        id: CommandPaletteGroupId,
+        label: string,
+        items: readonly CommandPaletteItem[],
+    ) => {
+        if (items.length > 0) groups.push({ id, label, items });
+    };
 
     if (!trimmed) {
-        const windowItems = filterWindows(input);
-        if (windowItems.length > 0) {
-            groups.push({
-                id: "window",
-                label: "工作区窗口",
-                items: windowItems,
-            });
-        }
-        const conversationItems = filterConversations(input);
-        if (conversationItems.length > 0) {
-            groups.push({
-                id: "conversation",
-                label: "最近 AI 对话",
-                items: conversationItems,
-            });
-        }
-        const commandItems = filterCommands(input);
-        if (commandItems.length > 0) {
-            groups.push({
-                id: "command",
-                label: "快捷命令",
-                items: commandItems,
-            });
-        }
+        push("window", "工作区窗口", filterWindows(input));
+        push("conversation", "最近 AI 对话", filterConversations(input));
+        push("command", "快捷命令", filterCommands(input));
         return groups;
     }
 
     const calcResult = evaluateArithmetic(trimmed);
     if (calcResult) {
-        groups.push({
-            id: "calculator",
-            label: "计算结果",
-            items: [{ kind: "calculator", result: calcResult }],
-        });
+        push("calculator", "计算结果", [{
+            kind: "calculator",
+            result: calcResult,
+        }]);
     }
-
-    if (input.signedIn && input.documents.length > 0) {
-        groups.push({
-            id: "document",
-            label: "笔记",
-            items: input.documents.map((document) => ({
-                kind: "document" as const,
-                document,
-            })),
-        });
+    if (input.signedIn) {
+        push(
+            "document",
+            "笔记",
+            input.documents.map((document) => ({ kind: "document", document })),
+        );
+        push(
+            "app",
+            "应用",
+            input.apps.map((app) => ({ kind: "app", app })),
+        );
     }
-
-    if (input.signedIn && input.apps.length > 0) {
-        groups.push({
-            id: "app",
-            label: "应用",
-            items: input.apps.map((app) => ({
-                kind: "app" as const,
-                app,
-            })),
-        });
-    }
-
-    const conversationItems = filterConversations(input);
-    if (conversationItems.length > 0) {
-        groups.push({
-            id: "conversation",
-            label: "最近 AI 对话",
-            items: conversationItems,
-        });
-    }
-
-    const windowItems = filterWindows(input);
-    if (windowItems.length > 0) {
-        groups.push({
-            id: "window",
-            label: "工作区窗口",
-            items: windowItems,
-        });
-    }
-
-    const commandItems = filterCommands(input);
-    if (commandItems.length > 0) {
-        groups.push({
-            id: "command",
-            label: "快捷命令",
-            items: commandItems,
-        });
-    }
-
+    push("conversation", "最近 AI 对话", filterConversations(input));
+    push("window", "工作区窗口", filterWindows(input));
+    push("command", "快捷命令", filterCommands(input));
     return groups;
 }
 
@@ -463,13 +391,7 @@ export function paletteItemId(item: CommandPaletteItem): string {
 export function flattenPaletteGroups(
     groups: readonly CommandPaletteGroup[],
 ): CommandPaletteItem[] {
-    const result: CommandPaletteItem[] = [];
-    for (const group of groups) {
-        for (const item of group.items) {
-            result.push(item);
-        }
-    }
-    return result;
+    return groups.flatMap((group) => group.items);
 }
 
 export function movePaletteSelection(
@@ -478,20 +400,13 @@ export function movePaletteSelection(
     direction: "next" | "prev",
 ): string | null {
     if (items.length === 0) return null;
-    if (currentId === null) {
-        return paletteItemId(
-            direction === "next" ? items[0] : items[items.length - 1],
-        );
-    }
-    const index = items.findIndex((item) => paletteItemId(item) === currentId);
-    if (index === -1) {
-        return paletteItemId(
-            direction === "next" ? items[0] : items[items.length - 1],
-        );
-    }
-    const nextIndex = direction === "next"
-        ? (index + 1) % items.length
-        : (index - 1 + items.length) % items.length;
+    const index = currentId === null
+        ? -1
+        : items.findIndex((item) => paletteItemId(item) === currentId);
+    const nextIndex = index === -1
+        ? (direction === "next" ? 0 : items.length - 1)
+        : (index + (direction === "next" ? 1 : -1) + items.length) %
+            items.length;
     return paletteItemId(items[nextIndex]);
 }
 
@@ -500,11 +415,8 @@ export function resolvePaletteSelection(
     currentId: string | null,
 ): string | null {
     if (items.length === 0) return null;
-    if (
-        currentId !== null &&
-        items.some((item) => paletteItemId(item) === currentId)
-    ) {
-        return currentId;
-    }
-    return paletteItemId(items[0]);
+    return currentId !== null &&
+            items.some((item) => paletteItemId(item) === currentId)
+        ? currentId
+        : paletteItemId(items[0]);
 }

@@ -4,42 +4,40 @@ import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Illustration } from "../../components/illustrations/Illustration.tsx";
-import type {
-    AiMessageDto,
-    AiModelDto,
-} from "../../../../src/features/ai/types.ts";
-import type {
-    AiCapabilitiesDto,
-    GenerationConfig,
-    ToolsConfig,
-} from "./types.ts";
+import type { AiMessageDto } from "../../../../src/features/ai/types.ts";
 import { SearcherUserMessage } from "./SearcherUserMessage.tsx";
 import { SearcherAssistantMessage } from "./SearcherAssistantMessage.tsx";
-import { SearcherComposer } from "./SearcherComposer.tsx";
-import type { ModelOption } from "../../components/searcher/ModelSelector.tsx";
+import {
+    SearcherComposer,
+    type SearcherComposerProps,
+} from "./SearcherComposer.tsx";
 import { routes } from "../../app/routes.ts";
 import { shouldUseVisualViewportHeight } from "./ask-ui-helpers.ts";
 
-interface SearcherThreadProps {
+export interface SearcherThreadProps extends SearcherComposerProps {
     isStreaming: boolean;
     isAwaitingMeta?: boolean;
     streamingTextLength: number;
     terminalMessageStatus: AiMessageDto["status"] | null;
-    models: AiModelDto[];
     modelsLoaded?: boolean;
-    modelOptions: ModelOption[];
-    selectedModelId: string | null;
-    onSelectModel: (id: string) => void;
-    generationConfig: GenerationConfig;
-    onChangeGenerationConfig: (cfg: GenerationConfig) => void;
-    toolsConfig: ToolsConfig;
-    onChangeToolsConfig: (cfg: ToolsConfig) => void;
-    capabilities: AiCapabilitiesDto | null;
-    onSaveDefaultGenerationConfig?: (
-        config: GenerationConfig,
-    ) => Promise<void> | void;
-    onResetDefaultGenerationConfig?: () => Promise<void> | void;
-    isDefaultGenerationConfig?: boolean;
+}
+
+function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
+    return (
+        <div
+            className={`ask-thinking-indicator${
+                empty ? " ask-thinking-indicator--empty" : ""
+            }`}
+            aria-hidden={empty ? "true" : undefined}
+        >
+            <span className="ask-thinking-indicator__dots">
+                <span />
+                <span />
+                <span />
+            </span>
+            <span>正在连接模型…</span>
+        </div>
+    );
 }
 
 export function SearcherThread({
@@ -47,19 +45,8 @@ export function SearcherThread({
     isAwaitingMeta = false,
     streamingTextLength,
     terminalMessageStatus,
-    models,
     modelsLoaded = true,
-    modelOptions,
-    selectedModelId,
-    onSelectModel,
-    generationConfig,
-    onChangeGenerationConfig,
-    toolsConfig,
-    onChangeToolsConfig,
-    capabilities,
-    onSaveDefaultGenerationConfig,
-    onResetDefaultGenerationConfig,
-    isDefaultGenerationConfig,
+    ...composerProps
 }: SearcherThreadProps) {
     const { Link, inWindow } = usePageHost();
     const threadRef = useRef<HTMLDivElement>(null);
@@ -130,6 +117,10 @@ export function SearcherThread({
                 : "回答生成已结束。",
         );
     }, [isStreaming, terminalMessageStatus]);
+
+    const { selectedModelId } = composerProps;
+    const composer = <SearcherComposer {...composerProps} />;
+
     return (
         <ThreadPrimitive.Root ref={threadRef} className="ask-thread">
             <div
@@ -171,32 +162,9 @@ export function SearcherThread({
                         {selectedModelId && (
                             <div className="ask-empty-composer-wrap">
                                 {isAwaitingMeta && (
-                                    <div
-                                        className="ask-thinking-indicator ask-thinking-indicator--empty"
-                                        aria-hidden="true"
-                                    >
-                                        <span className="ask-thinking-indicator__dots">
-                                            <span />
-                                            <span />
-                                            <span />
-                                        </span>
-                                        <span>正在连接模型…</span>
-                                    </div>
+                                    <ConnectingIndicator empty />
                                 )}
-                                <SearcherComposer
-                                    models={models}
-                                    modelOptions={modelOptions}
-                                    selectedModelId={selectedModelId}
-                                    onSelectModel={onSelectModel}
-                                    generationConfig={generationConfig}
-                                    onChangeGenerationConfig={onChangeGenerationConfig}
-                                    toolsConfig={toolsConfig}
-                                    onChangeToolsConfig={onChangeToolsConfig}
-                                    capabilities={capabilities}
-                                    onSaveDefaultGenerationConfig={onSaveDefaultGenerationConfig}
-                                    onResetDefaultGenerationConfig={onResetDefaultGenerationConfig}
-                                    isDefaultGenerationConfig={isDefaultGenerationConfig}
-                                />
+                                {composer}
                             </div>
                         )}
                     </div>
@@ -218,20 +186,11 @@ export function SearcherThread({
                                 className="ask-assistant-msg-container"
                                 aria-hidden="true"
                             >
-                                <div className="ask-thinking-indicator">
-                                    <span className="ask-thinking-indicator__dots">
-                                        <span />
-                                        <span />
-                                        <span />
-                                    </span>
-                                    <span>正在连接模型…</span>
-                                </div>
+                                <ConnectingIndicator />
                             </div>
                         )}
                     </div>
                 </ThreadPrimitive.Viewport>
-
-                {/* Populated state docked composer & scroll to bottom */}
 
                 <div className="ask-thread__dock">
                     <ThreadPrimitive.ScrollToBottom asChild>
@@ -245,22 +204,7 @@ export function SearcherThread({
                         </Button>
                     </ThreadPrimitive.ScrollToBottom>
                     <div className="ask-thread__dock-gradient" />
-                    <div className="ask-thread__dock-inner">
-                        <SearcherComposer
-                            models={models}
-                            modelOptions={modelOptions}
-                            selectedModelId={selectedModelId}
-                            onSelectModel={onSelectModel}
-                            generationConfig={generationConfig}
-                            onChangeGenerationConfig={onChangeGenerationConfig}
-                            toolsConfig={toolsConfig}
-                            onChangeToolsConfig={onChangeToolsConfig}
-                            capabilities={capabilities}
-                            onSaveDefaultGenerationConfig={onSaveDefaultGenerationConfig}
-                            onResetDefaultGenerationConfig={onResetDefaultGenerationConfig}
-                            isDefaultGenerationConfig={isDefaultGenerationConfig}
-                        />
-                    </div>
+                    <div className="ask-thread__dock-inner">{composer}</div>
                 </div>
             </ThreadPrimitive.If>
         </ThreadPrimitive.Root>
