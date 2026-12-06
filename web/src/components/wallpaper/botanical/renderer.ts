@@ -10,8 +10,11 @@ import {
     applyWorkspaceClearance,
     clamp,
     computeBranchWorldPoints,
+    createBounds,
     easeOutCubic,
+    evalDewOrnamentTipLocal,
     evalGustEnvelope,
+    expandBounds,
     hashString,
     mirrorSceneGeometryToLeft,
     mulberry32,
@@ -20,13 +23,14 @@ import {
     stepBotanicalWindSpring,
     triggerBotanicalGust,
 } from "./physics.ts";
-import { drawRockBase, drawTaperedBranch } from "./strokes.ts";
+import { drawRockBase, drawTaperedBranch, fillRadialWash } from "./strokes.ts";
 import type {
     BotanicalArchetype,
     BotanicalDockInsets,
     BotanicalOrnament,
     BotanicalPointerState,
     BotanicalRenderParams,
+    BotanicalRuntimeState,
     BotanicalScene,
     BotanicalSceneBounds,
     BotanicalSceneGenContext,
@@ -45,6 +49,99 @@ import {
     drawSparrow,
     spawnDrifter,
 } from "./visitors.ts";
+
+interface FlyingVisitorSpec {
+    px: number;
+    py: number;
+    scareSpeed: number;
+    scareDist: number;
+    departVx: number;
+    departVy: number;
+    departDur: number;
+    departFadeDur: number;
+    returnEnd: number;
+    returnShow: number;
+    arcDx: number;
+    arcDy: number;
+    arcLift: number;
+    returnFadeMul: number;
+    returnFlapUntil: number;
+    trackPerchedPos?: boolean;
+    stepDepart: (dAge: number) => void;
+    isDepartFlapping: (dAge: number) => boolean;
+    draw: (
+        x: number,
+        y: number,
+        alpha: number,
+        active: boolean,
+        departing: boolean,
+    ) => void;
+}
+
+function stepFlyingVisitor(
+    runtime: BotanicalRuntimeState,
+    pointer: BotanicalPointerState,
+    pSpeed: number,
+    timeSec: number,
+    scale: number,
+    visFade: number,
+    flyDir: number,
+    reducedMotion: boolean,
+    spec: FlyingVisitorSpec,
+): void {
+    if (runtime.visitorMode === "perched") {
+        if (
+            !reducedMotion &&
+            pSpeed > spec.scareSpeed &&
+            Math.hypot(spec.px - pointer.x, spec.py - pointer.y) <
+                spec.scareDist * scale
+        ) {
+            runtime.visitorMode = "departing";
+            runtime.visitorStateStartSec = timeSec;
+            runtime.visitorX = spec.px;
+            runtime.visitorY = spec.py;
+            runtime.visitorVx = spec.departVx * flyDir;
+            runtime.visitorVy = spec.departVy;
+        } else {
+            if (spec.trackPerchedPos) {
+                runtime.visitorX = spec.px;
+                runtime.visitorY = spec.py;
+            }
+            spec.draw(spec.px, spec.py, visFade, false, false);
+        }
+        return;
+    }
+    if (runtime.visitorMode === "departing") {
+        const dAge = timeSec - runtime.visitorStateStartSec;
+        if (dAge > spec.departDur) {
+            runtime.visitorMode = "returning";
+            runtime.visitorStateStartSec = timeSec;
+        } else {
+            spec.stepDepart(dAge);
+            const alpha = clamp(1 - dAge / spec.departFadeDur, 0, 1) * visFade;
+            spec.draw(
+                runtime.visitorX,
+                runtime.visitorY,
+                alpha,
+                spec.isDepartFlapping(dAge),
+                true,
+            );
+        }
+        return;
+    }
+    const rAge = timeSec - runtime.visitorStateStartSec;
+    if (rAge > spec.returnEnd) {
+        runtime.visitorMode = "perched";
+    } else if (rAge > spec.returnShow) {
+        const retP = clamp((rAge - spec.returnShow) / 1.5, 0, 1);
+        const ease = easeOutCubic(retP);
+        const arcX = spec.px + (1 - ease) * flyDir * spec.arcDx * scale;
+        const arcY = spec.py - (1 - ease) * spec.arcDy * scale -
+            Math.sin(retP * Math.PI) * spec.arcLift * scale;
+        const alpha = clamp(retP * spec.returnFadeMul, 0, 1) * visFade;
+        spec.draw(arcX, arcY, alpha, retP < spec.returnFlapUntil, false);
+    }
+}
 
 export function generateBotanicalScene(
     speciesModule: BotanicalSpeciesModule,
@@ -119,19 +216,10 @@ export function generateBotanicalScene(
             ? { x: w - 180 * S, y: Math.max(48, 52 * S) + topShift }
             : { x: w + 10, y: rand(96, 118) * S + topShift };
         const tr3 = isNarrow
-            ? {
-                x: w - rand(130, 158) * S,
-                y: tr0.y + rand(72, 92) * S,
-            }
+            ? { x: w - rand(130, 158) * S, y: tr0.y + rand(72, 92) * S }
             : isWideMaple
-            ? {
-                x: w - rand(345, 385) * S,
-                y: tr0.y + rand(95, 120) * S,
-            }
-            : {
-                x: w - rand(180, 225) * S,
-                y: tr0.y + rand(112, 142) * S,
-            };
+            ? { x: w - rand(345, 385) * S, y: tr0.y + rand(95, 120) * S }
+            : { x: w - rand(180, 225) * S, y: tr0.y + rand(112, 142) * S };
         const echo = sampleBranch(
             tr0,
             {
@@ -214,42 +302,25 @@ export function generateBotanicalScene(
         ? ornaments.indexOf(visitorAnchor.ornament)
         : -1;
 
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    const accBounds = createBounds();
     for (const b of branches) {
         if (b.ghost) continue;
-        for (const pt of b.points) {
-            if (pt.x < minX) minX = pt.x;
-            if (pt.x > maxX) maxX = pt.x;
-            if (pt.y < minY) minY = pt.y;
-            if (pt.y > maxY) maxY = pt.y;
-        }
+        for (const pt of b.points) expandBounds(accBounds, pt.x, pt.y);
     }
     for (const r of rocks) {
-        for (const pt of r.points) {
-            if (pt.x < minX) minX = pt.x;
-            if (pt.x > maxX) maxX = pt.x;
-            if (pt.y < minY) minY = pt.y;
-            if (pt.y > maxY) maxY = pt.y;
-        }
+        for (const pt of r.points) expandBounds(accBounds, pt.x, pt.y);
     }
-    for (const ff of fireflies) {
-        if (ff.x < minX) minX = ff.x;
-        if (ff.x > maxX) maxX = ff.x;
-        if (ff.y < minY) minY = ff.y;
-        if (ff.y > maxY) maxY = ff.y;
-    }
+    for (const ff of fireflies) expandBounds(accBounds, ff.x, ff.y);
     const pad = 48 * S;
-    const bounds: BotanicalSceneBounds | undefined = Number.isFinite(minX)
-        ? {
-            minX: minX - pad,
-            minY: minY - pad,
-            maxX: maxX + pad,
-            maxY: maxY + pad,
-        }
-        : undefined;
+    const bounds: BotanicalSceneBounds | undefined =
+        Number.isFinite(accBounds.minX)
+            ? {
+                minX: accBounds.minX - pad,
+                minY: accBounds.minY - pad,
+                maxX: accBounds.maxX + pad,
+                maxY: accBounds.maxY + pad,
+            }
+            : undefined;
 
     const builtScene: BotanicalScene = {
         species,
@@ -370,6 +441,38 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         );
     }
 
+    const evalBranch = (b: BranchData) =>
+        computeBranchWorldPoints(
+            b,
+            timeSec,
+            reducedMotion,
+            windCalm,
+            scene.scale,
+            frameSeq,
+            breezeImpulse,
+            runtime,
+        );
+
+    const drawBranchesWhere = (pred: (b: BranchData) => boolean) => {
+        for (const b of scene.branches) {
+            if (!pred(b)) continue;
+            drawTaperedBranch(
+                ctx,
+                b,
+                scene.species,
+                rawProgress,
+                timeSec,
+                reducedMotion,
+                windCalm,
+                scene.scale,
+                frameSeq,
+                palette,
+                breezeImpulse,
+                runtime,
+            );
+        }
+    };
+
     // Precompute pointer twig-bend physics on foreground branches
     const pSpeed = embedded ? 0 : Math.hypot(pointer.vx, pointer.vy);
     if (!reducedMotion && !embedded) {
@@ -379,8 +482,8 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             let vel = b.tipVel ?? 0;
             let push = b.tipPush ?? 0;
             if (pSpeed > 18) {
-                const probeIdx = Math.floor((b.points.length - 1) * 0.72);
-                const probePt = b.points[probeIdx];
+                const probePt =
+                    b.points[Math.floor((b.points.length - 1) * 0.72)];
                 const dist = Math.hypot(
                     probePt.x - pointer.x,
                     probePt.y - pointer.y,
@@ -411,20 +514,15 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
     }
 
     // Precompute ornament world transforms & interactive physics once per frame
-    const activeOrns: Array<{
+    interface ActiveOrnItem {
         o: BotanicalOrnament;
         wx: number;
         wy: number;
         angle: number;
         op: number;
-    }> = [];
-    let dewMatchedItem: {
-        o: BotanicalOrnament;
-        wx: number;
-        wy: number;
-        angle: number;
-        op: number;
-    } | null = null;
+    }
+    const activeOrns: ActiveOrnItem[] = [];
+    let dewMatchedItem: ActiveOrnItem | null = null;
     const dewOrnIdx = scene.dewOrnIndex ?? -1;
 
     for (let oi = 0; oi < scene.ornaments.length; oi++) {
@@ -432,16 +530,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         const op = clamp((rawProgress - o.t0) / (o.t1 - o.t0), 0, 1);
         if (op <= 0.005) continue;
 
-        const wp = computeBranchWorldPoints(
-            o.branch,
-            timeSec,
-            reducedMotion,
-            windCalm,
-            scene.scale,
-            frameSeq,
-            breezeImpulse,
-            runtime,
-        )[o.idx];
+        const wp = evalBranch(o.branch)[o.idx];
 
         if (!reducedMotion && !o.ghost && !embedded) {
             if (pSpeed > 18) {
@@ -485,7 +574,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             : (windEnergy > 0.002
                 ? Math.sin(timeSec * 1.85 + o.phase) * 0.044 * windEnergy
                 : 0) + o.push;
-        const item = {
+        const item: ActiveOrnItem = {
             o,
             wx: wp.x,
             wy: wp.y,
@@ -493,21 +582,10 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             op,
         };
         activeOrns.push(item);
-        if (oi === dewOrnIdx) {
-            dewMatchedItem = item;
-        }
+        if (oi === dewOrnIdx) dewMatchedItem = item;
     }
 
-    const drawOrnamentFast = (
-        item: {
-            o: BotanicalOrnament;
-            wx: number;
-            wy: number;
-            angle: number;
-            op: number;
-        },
-        layerA: number,
-    ) => {
+    const drawOrnamentFast = (item: ActiveOrnItem, layerA: number) => {
         if (
             activeCache &&
             drawCachedOrnament(
@@ -538,51 +616,13 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
     };
 
     // Layer 1: Distant ghost & midground echo branches & ornaments
-    for (const b of scene.branches) {
-        if (b.ghost) {
-            drawTaperedBranch(
-                ctx,
-                b,
-                scene.species,
-                rawProgress,
-                timeSec,
-                reducedMotion,
-                windCalm,
-                scene.scale,
-                frameSeq,
-                palette,
-                breezeImpulse,
-                runtime,
-            );
-        }
-    }
+    drawBranchesWhere((b) => b.ghost);
     for (const item of activeOrns) {
-        if (item.o.ghost) {
-            drawOrnamentFast(item, 0.15);
-        }
+        if (item.o.ghost) drawOrnamentFast(item, 0.15);
     }
-    for (const b of scene.branches) {
-        if (b.midground && !b.ghost) {
-            drawTaperedBranch(
-                ctx,
-                b,
-                scene.species,
-                rawProgress,
-                timeSec,
-                reducedMotion,
-                windCalm,
-                scene.scale,
-                frameSeq,
-                palette,
-                breezeImpulse,
-                runtime,
-            );
-        }
-    }
+    drawBranchesWhere((b) => Boolean(b.midground) && !b.ghost);
     for (const item of activeOrns) {
-        if (item.o.midground && !item.o.ghost) {
-            drawOrnamentFast(item, 0.45);
-        }
+        if (item.o.midground && !item.o.ghost) drawOrnamentFast(item, 0.45);
     }
 
     // Slope rocks & moss base (for fern)
@@ -597,24 +637,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
     }
 
     // Layer 2: Foreground calligraphic branches
-    for (const b of scene.branches) {
-        if (!b.ghost && !b.midground) {
-            drawTaperedBranch(
-                ctx,
-                b,
-                scene.species,
-                rawProgress,
-                timeSec,
-                reducedMotion,
-                windCalm,
-                scene.scale,
-                frameSeq,
-                palette,
-                breezeImpulse,
-                runtime,
-            );
-        }
-    }
+    drawBranchesWhere((b) => !b.ghost && !b.midground);
 
     // Layer 3: Foreground botanical ornaments
     for (const item of activeOrns) {
@@ -626,44 +649,28 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                 !palette.solidSurface &&
                 item.o.tint === "accent"
             ) {
-                const isFernPinna = item.o.kind === "fernPinna";
-                const haloRadius = item.o.kind === "fernPinna"
-                    ? Math.min(Math.max(item.o.len * 0.24, 10), 22)
-                    : ("size" in item.o ? item.o.size : 24) * 1.75;
-                const haloX = item.o.kind === "fernPinna"
-                    ? item.wx + Math.cos(item.angle) * item.o.len * 0.28
+                const orn = item.o;
+                const isFernPinna = orn.kind === "fernPinna";
+                const haloRadius = orn.kind === "fernPinna"
+                    ? Math.min(Math.max(orn.len * 0.24, 10), 22)
+                    : ("size" in orn ? orn.size : 24) * 1.75;
+                const haloX = orn.kind === "fernPinna"
+                    ? item.wx + Math.cos(item.angle) * orn.len * 0.28
                     : item.wx;
-                const haloY = item.o.kind === "fernPinna"
-                    ? item.wy + Math.sin(item.angle) * item.o.len * 0.28
+                const haloY = orn.kind === "fernPinna"
+                    ? item.wy + Math.sin(item.angle) * orn.len * 0.28
                     : item.wy;
                 const peakAlpha = isFernPinna ? 0.08 : 0.24;
-                const glow = ctx.createRadialGradient(
-                    haloX,
-                    haloY,
-                    0,
-                    haloX,
-                    haloY,
-                    haloRadius,
-                );
-                glow.addColorStop(
-                    0,
-                    palette.wash("accent", peakAlpha * item.op),
-                );
-                glow.addColorStop(
-                    0.34,
-                    palette.wash("accent", peakAlpha * 0.42 * item.op),
-                );
-                glow.addColorStop(
-                    0.68,
-                    palette.wash("accent", peakAlpha * 0.10 * item.op),
-                );
-                glow.addColorStop(1, palette.wash("accent", 0));
                 ctx.save();
                 ctx.globalCompositeOperation = "screen";
-                ctx.fillStyle = glow;
                 ctx.beginPath();
                 ctx.arc(haloX, haloY, haloRadius, 0, Math.PI * 2);
-                ctx.fill();
+                fillRadialWash(ctx, haloX, haloY, 0, haloX, haloY, haloRadius, [
+                    [0, palette.wash("accent", peakAlpha * item.op)],
+                    [0.34, palette.wash("accent", peakAlpha * 0.42 * item.op)],
+                    [0.68, palette.wash("accent", peakAlpha * 0.10 * item.op)],
+                    [1, palette.wash("accent", 0)],
+                ]);
                 ctx.restore();
             }
             drawOrnamentFast(item, 1.0);
@@ -681,19 +688,10 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             );
         for (let bi = 0; bi < Math.min(2, fgBranches.length); bi++) {
             const b = fgBranches[bi];
-            const pts = computeBranchWorldPoints(
-                b,
-                timeSec,
-                reducedMotion,
-                windCalm,
-                scene.scale,
-                frameSeq,
-                breezeImpulse,
-                runtime,
-            );
+            const pts = evalBranch(b);
             if (pts.length < 3) continue;
-            const anchorIdx = Math.floor(pts.length * (bi === 0 ? 0.84 : 0.68));
-            const anchor = pts[anchorIdx];
+            const anchor =
+                pts[Math.floor(pts.length * (bi === 0 ? 0.84 : 0.68))];
             const speckCount = bi === 0 ? 3 : 2;
             for (let k = 0; k < speckCount; k++) {
                 const seedAngle = b.phase * 3.1 + k * 1.38 + bi * 1.4;
@@ -705,19 +703,17 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                     : (0.60 + ((k + bi) % 4) * 0.28)) * scene.scale;
                 ctx.beginPath();
                 ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-                if (palette.isDark) {
-                    ctx.fillStyle = k % 3 === 1
+                ctx.fillStyle = palette.isDark
+                    ? (k % 3 === 1
                         ? palette.waterline("accent", 0.38 * speckFade)
                         : palette.goldDust(
                             (0.36 + (k % 3) * 0.16) * speckFade,
-                        );
-                } else {
-                    ctx.fillStyle = k % 3 === 0
+                        ))
+                    : (k % 3 === 0
                         ? palette.goldDust(0.38 * speckFade)
                         : k % 3 === 1
                         ? palette.waterline("accent", 0.36 * speckFade)
-                        : palette.inkGrade("nong", 0.28 * speckFade);
-                }
+                        : palette.inkGrade("nong", 0.28 * speckFade));
                 ctx.fill();
             }
         }
@@ -754,21 +750,19 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
     // Layer 6: Micro-ecology visitors & tasks-cleared reward blooms
     if (!embedded && runtime) {
         if (
-            !scene.visitorAnchor ||
-            scene.visitorAnchor.kind === "dew-or-firefly"
+            (!scene.visitorAnchor ||
+                scene.visitorAnchor.kind === "dew-or-firefly") &&
+            runtime.visitorMode !== "perched"
         ) {
-            if (runtime.visitorMode !== "perched") {
-                runtime.visitorMode = "perched";
-            }
+            runtime.visitorMode = "perched";
         }
         if (
-            !scene.visitorAnchor ||
-            scene.visitorAnchor.kind !== "dew-or-firefly" ||
-            palette.isDark
+            (!scene.visitorAnchor ||
+                scene.visitorAnchor.kind !== "dew-or-firefly" ||
+                palette.isDark) &&
+            runtime.dewState !== "hanging"
         ) {
-            if (runtime.dewState !== "hanging") {
-                runtime.dewState = "hanging";
-            }
+            runtime.dewState = "hanging";
         }
     }
     if (!embedded && runtime && rawProgress > 0.78) {
@@ -777,187 +771,111 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         const flyDir = facingRight ? 1 : -1;
         if (scene.visitorAnchor) {
             const va = scene.visitorAnchor;
-            const anchorPt = computeBranchWorldPoints(
-                va.branch,
-                timeSec,
-                reducedMotion,
-                windCalm,
-                scene.scale,
-                frameSeq,
-                breezeImpulse,
-                runtime,
-            )[va.idx];
+            const anchorPt = evalBranch(va.branch)[va.idx];
 
             if (va.kind === "sparrow") {
-                if (runtime.visitorMode === "perched") {
-                    if (
-                        !reducedMotion &&
-                        pSpeed > 30 &&
-                        Math.hypot(
-                                anchorPt.x - pointer.x,
-                                anchorPt.y - pointer.y,
-                            ) < 96 * scene.scale
-                    ) {
-                        runtime.visitorMode = "departing";
-                        runtime.visitorStateStartSec = timeSec;
-                        runtime.visitorX = anchorPt.x;
-                        runtime.visitorY = anchorPt.y;
-                        runtime.visitorVx = 74 * flyDir;
-                        runtime.visitorVy = -62;
-                    } else {
-                        runtime.visitorX = anchorPt.x;
-                        runtime.visitorY = anchorPt.y;
-                        drawSparrow(
-                            ctx,
-                            anchorPt.x,
-                            anchorPt.y,
-                            scene.scale,
-                            visFade,
-                            palette,
-                            false,
-                            timeSec,
-                            reducedMotion,
-                            facingRight,
-                        );
-                    }
-                } else if (runtime.visitorMode === "departing") {
-                    const dAge = timeSec - runtime.visitorStateStartSec;
-                    if (dAge > 2.4) {
-                        runtime.visitorMode = "returning";
-                        runtime.visitorStateStartSec = timeSec;
-                    } else {
-                        // Accelerating flap into upward parabolic glide arc
-                        const lift = dAge < 0.45 ? -48 * dt : -14 * dt;
-                        runtime.visitorVx += 18 * flyDir * dt;
-                        runtime.visitorVy += lift;
-                        runtime.visitorX += runtime.visitorVx * scene.scale *
-                            dt;
-                        runtime.visitorY += runtime.visitorVy * scene.scale *
-                            dt;
-                        const flyAlpha = clamp(1 - dAge / 2.2, 0, 1) * visFade;
-                        drawSparrow(
-                            ctx,
-                            runtime.visitorX,
-                            runtime.visitorY,
-                            scene.scale,
-                            flyAlpha,
-                            palette,
+                stepFlyingVisitor(
+                    runtime,
+                    pointer,
+                    pSpeed,
+                    timeSec,
+                    scene.scale,
+                    visFade,
+                    flyDir,
+                    reducedMotion,
+                    {
+                        px: anchorPt.x,
+                        py: anchorPt.y,
+                        scareSpeed: 30,
+                        scareDist: 96,
+                        departVx: 74,
+                        departVy: -62,
+                        departDur: 2.4,
+                        departFadeDur: 2.2,
+                        returnEnd: 18,
+                        returnShow: 16.5,
+                        arcDx: 52,
+                        arcDy: 34,
+                        arcLift: 10,
+                        returnFadeMul: 1.6,
+                        returnFlapUntil: 0.62,
+                        trackPerchedPos: true,
+                        stepDepart: (dAge) => {
+                            const lift = dAge < 0.45 ? -48 * dt : -14 * dt;
+                            runtime.visitorVx += 18 * flyDir * dt;
+                            runtime.visitorVy += lift;
+                            runtime.visitorX += runtime.visitorVx *
+                                scene.scale * dt;
+                            runtime.visitorY += runtime.visitorVy *
+                                scene.scale * dt;
+                        },
+                        isDepartFlapping: (dAge) =>
                             dAge < 0.55 || Math.floor(dAge * 5) % 2 === 0,
-                            timeSec,
-                            reducedMotion,
-                            facingRight,
-                        );
-                    }
-                } else {
-                    const rAge = timeSec - runtime.visitorStateStartSec;
-                    if (rAge > 18) {
-                        runtime.visitorMode = "perched";
-                    } else if (rAge > 16.5) {
-                        const retP = clamp((rAge - 16.5) / 1.5, 0, 1);
-                        const ease = easeOutCubic(retP);
-                        const arcX = anchorPt.x +
-                            (1 - ease) * flyDir * 52 * scene.scale;
-                        const arcY = anchorPt.y -
-                            (1 - ease) * 34 * scene.scale -
-                            Math.sin(retP * Math.PI) * 10 * scene.scale;
-                        const retAlpha = clamp(retP * 1.6, 0, 1) * visFade;
-                        drawSparrow(
-                            ctx,
-                            arcX,
-                            arcY,
-                            scene.scale,
-                            retAlpha,
-                            palette,
-                            retP < 0.62,
-                            timeSec,
-                            reducedMotion,
-                            facingRight,
-                        );
-                    }
-                }
+                        draw: (x, y, alpha, flapping) =>
+                            drawSparrow(
+                                ctx,
+                                x,
+                                y,
+                                scene.scale,
+                                alpha,
+                                palette,
+                                flapping,
+                                timeSec,
+                                reducedMotion,
+                                facingRight,
+                            ),
+                    },
+                );
             } else if (va.kind === "ladybug") {
-                const lx = anchorPt.x +
-                    Math.cos(anchorPt.angle + va.angleOffset) * va.leafSize *
-                        0.72;
-                const ly = anchorPt.y +
-                    Math.sin(anchorPt.angle + va.angleOffset) * va.leafSize *
-                        0.72;
-                if (runtime.visitorMode === "perched") {
-                    if (
-                        !reducedMotion &&
-                        pSpeed > 25 &&
-                        Math.hypot(lx - pointer.x, ly - pointer.y) <
-                            88 * scene.scale
-                    ) {
-                        runtime.visitorMode = "departing";
-                        runtime.visitorStateStartSec = timeSec;
-                        runtime.visitorX = lx;
-                        runtime.visitorY = ly;
-                        runtime.visitorVx = 52 * flyDir;
-                        runtime.visitorVy = -46;
-                    } else {
-                        drawLadybug(
-                            ctx,
-                            lx,
-                            ly,
-                            anchorPt.angle + va.angleOffset,
-                            scene.scale,
-                            visFade,
-                            palette,
-                            false,
-                            timeSec,
-                            reducedMotion,
-                        );
-                    }
-                } else if (runtime.visitorMode === "departing") {
-                    const dAge = timeSec - runtime.visitorStateStartSec;
-                    if (dAge > 2.2) {
-                        runtime.visitorMode = "returning";
-                        runtime.visitorStateStartSec = timeSec;
-                    } else {
-                        runtime.visitorVy -= 14 * dt;
-                        runtime.visitorX += (runtime.visitorVx +
-                            Math.sin(dAge * 5) * 28) * scene.scale * dt;
-                        runtime.visitorY += runtime.visitorVy * scene.scale *
-                            dt;
-                        drawLadybug(
-                            ctx,
-                            runtime.visitorX,
-                            runtime.visitorY,
-                            -0.6,
-                            scene.scale,
-                            clamp(1 - dAge / 2.0, 0, 1) * visFade,
-                            palette,
-                            true,
-                            timeSec,
-                            reducedMotion,
-                        );
-                    }
-                } else {
-                    const rAge = timeSec - runtime.visitorStateStartSec;
-                    if (rAge > 16) {
-                        runtime.visitorMode = "perched";
-                    } else if (rAge > 14.5) {
-                        const retP = clamp((rAge - 14.5) / 1.5, 0, 1);
-                        const ease = easeOutCubic(retP);
-                        const arcX = lx +
-                            (1 - ease) * flyDir * 28 * scene.scale;
-                        const arcY = ly - (1 - ease) * 22 * scene.scale -
-                            Math.sin(retP * Math.PI) * 6 * scene.scale;
-                        drawLadybug(
-                            ctx,
-                            arcX,
-                            arcY,
-                            anchorPt.angle + va.angleOffset,
-                            scene.scale,
-                            clamp(retP * 1.5, 0, 1) * visFade,
-                            palette,
-                            retP < 0.7,
-                            timeSec,
-                            reducedMotion,
-                        );
-                    }
-                }
+                const leafAng = anchorPt.angle + va.angleOffset;
+                stepFlyingVisitor(
+                    runtime,
+                    pointer,
+                    pSpeed,
+                    timeSec,
+                    scene.scale,
+                    visFade,
+                    flyDir,
+                    reducedMotion,
+                    {
+                        px: anchorPt.x + Math.cos(leafAng) * va.leafSize * 0.72,
+                        py: anchorPt.y + Math.sin(leafAng) * va.leafSize * 0.72,
+                        scareSpeed: 25,
+                        scareDist: 88,
+                        departVx: 52,
+                        departVy: -46,
+                        departDur: 2.2,
+                        departFadeDur: 2.0,
+                        returnEnd: 16,
+                        returnShow: 14.5,
+                        arcDx: 28,
+                        arcDy: 22,
+                        arcLift: 6,
+                        returnFadeMul: 1.5,
+                        returnFlapUntil: 0.7,
+                        stepDepart: (dAge) => {
+                            runtime.visitorVy -= 14 * dt;
+                            runtime.visitorX += (runtime.visitorVx +
+                                Math.sin(dAge * 5) * 28) * scene.scale * dt;
+                            runtime.visitorY += runtime.visitorVy *
+                                scene.scale * dt;
+                        },
+                        isDepartFlapping: () => true,
+                        draw: (x, y, alpha, flying, departing) =>
+                            drawLadybug(
+                                ctx,
+                                x,
+                                y,
+                                departing ? -0.6 : leafAng,
+                                scene.scale,
+                                alpha,
+                                palette,
+                                flying,
+                                timeSec,
+                                reducedMotion,
+                            ),
+                    },
+                );
             } else if (va.kind === "dew-or-firefly") {
                 let tipX = anchorPt.x + va.tipOffsetX;
                 let tipY = anchorPt.y + va.tipOffsetY;
@@ -965,28 +883,11 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                     const matched = dewMatchedItem ??
                         activeOrns.find((item) => item.o === va.ornament);
                     if (matched) {
-                        let lx: number;
-                        let ly: number;
-                        if (va.ornament.kind === "fernPinna") {
-                            const o = va.ornament;
-                            const t = 0.96;
-                            const foldKick = o.profile
-                                ? Math.sin((t - 0.44) * Math.PI * 1.1) * o.len *
-                                    0.04 * o.side
-                                : 0;
-                            lx = t * o.len;
-                            ly = o.curve * o.len * Math.pow(t, 1.55) +
-                                o.whip * o.len * Math.sin(t * Math.PI) * t +
-                                foldKick;
-                        } else {
-                            const o = va.ornament;
-                            lx = o.stemLen + o.rx * 1.66;
-                            ly = o.profile ? -o.ry * 0.18 : 0;
-                        }
+                        const local = evalDewOrnamentTipLocal(va.ornament);
                         const cosA = Math.cos(matched.angle);
                         const sinA = Math.sin(matched.angle);
-                        tipX = matched.wx + lx * cosA - ly * sinA;
-                        tipY = matched.wy + lx * sinA + ly * cosA;
+                        tipX = matched.wx + local.x * cosA - local.y * sinA;
+                        tipY = matched.wy + local.x * sinA + local.y * cosA;
                     }
                 }
                 if (!palette.isDark) {

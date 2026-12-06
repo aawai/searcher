@@ -79,7 +79,7 @@ const SEASONAL_SPECIES_POOLS: Readonly<
     winter: ["plum", "eucalyptus"],
 };
 
-function hashDateKey(str: string): number {
+export function hashFnv1a(str: string): number {
     let h = 2166136261 >>> 0;
     for (let i = 0; i < str.length; i++) {
         h ^= str.charCodeAt(i);
@@ -95,7 +95,7 @@ export function resolveBotanicalSpecies(
     if (species !== "auto") return species;
     const { season } = resolveSolarTerm(dateKey);
     const pool = SEASONAL_SPECIES_POOLS[season];
-    return pool[hashDateKey(dateKey) % pool.length];
+    return pool[hashFnv1a(dateKey) % pool.length];
 }
 
 export function formatLocalDateKey(date: Date): string {

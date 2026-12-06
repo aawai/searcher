@@ -1,10 +1,22 @@
-import { clamp, easeOutCubic, lerp, sampleBranch } from "../physics.ts";
-import { strokeGongbiOutline, strokeWaterline } from "../strokes.ts";
+import {
+    branchIndex,
+    branchTime,
+    clamp,
+    easeOutCubic,
+    lerp,
+    lerpPoint,
+    sampleBranch,
+} from "../physics.ts";
+import {
+    drawLeafStem,
+    fillRadialWash,
+    strokeGongbiOutline,
+    strokeWaterline,
+} from "../strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
     BotanicalRewardAnchor,
-    BotanicalScene,
     BotanicalSceneGenContext,
     BotanicalSpeciesModule,
     BotanicalVisitorAnchor,
@@ -12,7 +24,6 @@ import type {
     FireflySeed,
     GinkgoOrnament,
     TintRole,
-    WorldSample,
 } from "../types.ts";
 
 function drawGinkgoLeaf(
@@ -36,15 +47,14 @@ function drawGinkgoLeaf(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-
-    // Calligraphic stem
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(stem * 0.5, -stem * 0.14, stem, 0);
-    ctx.strokeStyle = pal.stroke("ink", 0.78 * layerA);
-    ctx.lineWidth = o.ghost ? 0.65 : 1.05;
-    ctx.lineCap = "round";
-    ctx.stroke();
+    drawLeafStem(
+        ctx,
+        stem,
+        pal,
+        0.78 * layerA,
+        o.ghost ? 0.65 : 1.05,
+        -stem * 0.14,
+    );
 
     if (washP <= 0.01) {
         ctx.restore();
@@ -102,7 +112,6 @@ function drawGinkgoLeaf(
         ctx.closePath();
     };
 
-    // Mokuhanga off-register under-wash
     if (!o.ghost) {
         ctx.save();
         ctx.translate(1.1, 0.8);
@@ -113,44 +122,44 @@ function drawGinkgoLeaf(
     }
 
     // 撞水撞色主晕染
-    const rOuter = Math.max(2, s * 1.15);
-    const grad = ctx.createRadialGradient(
+    traceFan();
+    fillRadialWash(
+        ctx,
         s * 0.14,
         0,
         Math.max(1, s * 0.08),
         s * 0.2,
         0,
-        rOuter,
+        Math.max(2, s * 1.15),
+        [
+            [0, pal.wash(o.tint, 1.30 * washP * layerA)],
+            [0.55, pal.fill(o.tint, 1.10 * washP * layerA)],
+            [1, pal.fill(o.tint, 0.36 * washP * layerA)],
+        ],
     );
-    grad.addColorStop(0, pal.wash(o.tint, 1.30 * washP * layerA));
-    grad.addColorStop(0.55, pal.fill(o.tint, 1.10 * washP * layerA));
-    grad.addColorStop(1, pal.fill(o.tint, 0.36 * washP * layerA));
-    traceFan();
-    ctx.fillStyle = grad;
-    ctx.fill();
 
     // 叶柄向扇心撞水伴色晕染（金叶透苍翠 / 墨叶边缘泛微金）
     if (!o.ghost) {
-        const companionTint: TintRole = "sub";
-        const chargeGrad = ctx.createRadialGradient(
+        traceFan();
+        fillRadialWash(
+            ctx,
             o.tint === "ink" ? s * 0.84 : s * 0.12,
             0,
             0.5,
             o.tint === "ink" ? s * 0.74 : s * 0.24,
             0,
             Math.max(2, s * 0.72),
+            [
+                [
+                    0,
+                    pal.wash(
+                        "sub",
+                        (o.tint === "ink" ? 0.44 : 0.65) * washP * layerA,
+                    ),
+                ],
+                [1, pal.fill("sub", 0)],
+            ],
         );
-        chargeGrad.addColorStop(
-            0,
-            pal.wash(
-                companionTint,
-                (o.tint === "ink" ? 0.44 : 0.65) * washP * layerA,
-            ),
-        );
-        chargeGrad.addColorStop(1, pal.fill(companionTint, 0));
-        traceFan();
-        ctx.fillStyle = chargeGrad;
-        ctx.fill();
     }
 
     if (!o.ghost && washP > 0.35) {
@@ -209,6 +218,13 @@ function drawGinkgoLeaf(
     ctx.restore();
 }
 
+function pushGinkgo(
+    ornaments: BotanicalOrnament[],
+    opts: Omit<GinkgoOrnament, "kind" | "push" | "vel">,
+): void {
+    ornaments.push({ kind: "ginkgo", ...opts, push: 0, vel: 0 });
+}
+
 export const ginkgoSpecies: BotanicalSpeciesModule = {
     species: "ginkgo",
 
@@ -218,35 +234,27 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         echoScale: number,
     ): void {
         const { S, rand, ornaments } = gen;
-        const echoLeaves: ReadonlyArray<{
-            u: number;
-            ang: number;
-            sz: number;
-            tint: TintRole;
-            profile: boolean;
-        }> = [
-            { u: 0.42, ang: 0.65, sz: 34, tint: "ink", profile: true },
-            { u: 0.72, ang: -0.58, sz: 38, tint: "sub", profile: false },
-            { u: 0.98, ang: 0.18, sz: 32, tint: "ink", profile: false },
+        const echoLeaves: ReadonlyArray<
+            readonly [number, number, number, TintRole, boolean]
+        > = [
+            [0.42, 0.65, 34, "ink", true],
+            [0.72, -0.58, 38, "sub", false],
+            [0.98, 0.18, 32, "ink", false],
         ];
-        for (const lf of echoLeaves) {
-            const idx = Math.round(lf.u * (echo.points.length - 1));
-            ornaments.push({
-                kind: "ginkgo",
+        for (const [u, angleOffset, sz, tint, profile] of echoLeaves) {
+            pushGinkgo(ornaments, {
                 ghost: true,
                 branch: echo,
-                idx,
-                angleOffset: lf.ang,
-                size: lf.sz * S * echoScale,
+                idx: branchIndex(echo, u),
+                angleOffset,
+                size: sz * S * echoScale,
                 notch: 0.22,
                 stemLen: 12 * S * echoScale,
-                tint: lf.tint,
-                profile: lf.profile,
-                t0: lerp(echo.t0, echo.t1, lf.u) + 0.04,
-                t1: lerp(echo.t0, echo.t1, lf.u) + 0.34,
+                tint,
+                profile,
+                t0: branchTime(echo, u, 0.04),
+                t1: branchTime(echo, u, 0.34),
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         }
     },
@@ -271,14 +279,8 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
             ? { x: rootX - 6 * S, y: rootY - 26 * S }
             : { x: rootX - 10 * S, y: rootY - 70 * S };
         const g3 = isNarrow
-            ? {
-                x: w - rand(105, 138) * S,
-                y: rootY - rand(195, 225) * S,
-            }
-            : {
-                x: w - rand(160, 215) * S,
-                y: h - rand(460, 525) * S,
-            };
+            ? { x: w - rand(105, 138) * S, y: rootY - rand(195, 225) * S }
+            : { x: w - rand(160, 215) * S, y: h - rand(460, 525) * S };
         const ghost = sampleBranch(
             g0,
             {
@@ -305,23 +307,19 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         );
         branches.push(ghost);
         [0.52, 0.78, 1.0].forEach((u, i) => {
-            const idx = Math.round(u * (ghost.points.length - 1));
-            ornaments.push({
-                kind: "ginkgo",
+            pushGinkgo(ornaments, {
                 ghost: true,
                 branch: ghost,
-                idx,
+                idx: branchIndex(ghost, u),
                 angleOffset: i % 2 === 0 ? -0.62 : 0.52,
                 size: rand(35, 43) * S * ginkgoLeafScale,
                 notch: rand(0.18, 0.28),
                 stemLen: rand(12, 18) * S * ginkgoLeafScale,
                 tint: i === 2 ? "sub" : "ink",
                 profile: i === 1,
-                t0: lerp(ghost.t0, ghost.t1, u) + 0.05,
-                t1: lerp(ghost.t0, ghost.t1, u) + 0.34,
+                t0: branchTime(ghost, u, 0.05),
+                t1: branchTime(ghost, u, 0.34),
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         });
 
@@ -335,17 +333,11 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                 : 590) * S;
         const p0 = isNarrow ? { x: rootX + 4 * S, y: rootY } : {
             x: rootX -
-                rand(
-                        archetype === 2 ? 78 : 52,
-                        archetype === 2 ? 120 : 95,
-                    ) * S,
+                rand(archetype === 2 ? 78 : 52, archetype === 2 ? 120 : 95) * S,
             y: rootY,
         };
         const p3 = isNarrow
-            ? {
-                x: w - rand(225, 260) * S,
-                y: rootY - rand(195, 225) * S,
-            }
+            ? { x: w - rand(225, 260) * S, y: rootY - rand(195, 225) * S }
             : {
                 x: w -
                     rand(
@@ -354,19 +346,16 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                         ) * S,
                 y: h - mainLen * rand(0.75, 0.85),
             };
-        const p1 = {
-            x: p0.x - (isNarrow ? rand(24, 48) : rand(42, 84)) * S,
-            y: p0.y - mainLen * 0.34,
-        };
-        const p2 = {
-            x: p3.x + (isNarrow ? rand(48, 78) : rand(84, 136)) * S,
-            y: p3.y + mainLen * 0.26,
-        };
-
         const main = sampleBranch(
             p0,
-            p1,
-            p2,
+            {
+                x: p0.x - (isNarrow ? rand(24, 48) : rand(42, 84)) * S,
+                y: p0.y - mainLen * 0.34,
+            },
+            {
+                x: p3.x + (isNarrow ? rand(48, 78) : rand(84, 136)) * S,
+                y: p3.y + mainLen * 0.26,
+            },
             p3,
             {
                 steps: 40,
@@ -423,7 +412,7 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                     ];
 
         subs.forEach((cfg, si) => {
-            const bi = Math.round(cfg.u * (main.points.length - 1));
+            const bi = branchIndex(main, cfg.u);
             const anc = main.points[bi];
             const ang = anc.angle + cfg.dir * rand(0.42, 0.66);
             const sp0 = { x: anc.x, y: anc.y };
@@ -431,19 +420,11 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                 x: anc.x + Math.cos(ang) * cfg.len,
                 y: anc.y + Math.sin(ang) * cfg.len - cfg.lift * 0.25,
             };
-            const sp1 = {
-                x: lerp(sp0.x, sp3.x, 0.36) + cfg.dir * 13 * S,
-                y: lerp(sp0.y, sp3.y, 0.36) - 18 * S,
-            };
-            const sp2 = {
-                x: lerp(sp0.x, sp3.x, 0.72),
-                y: lerp(sp0.y, sp3.y, 0.72) - 10 * S,
-            };
-            const ts = lerp(main.t0, main.t1, cfg.u);
+            const ts = branchTime(main, cfg.u);
             const sub = sampleBranch(
                 sp0,
-                sp1,
-                sp2,
+                lerpPoint(sp0, sp3, 0.36, cfg.dir * 13 * S, -18 * S),
+                lerpPoint(sp0, sp3, 0.72, 0, -10 * S),
                 sp3,
                 {
                     steps: 24,
@@ -461,73 +442,50 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
             branches.push(sub);
 
             const tSet = subTints[si];
-            const clusters = [
+            const clusters: ReadonlyArray<{
+                u: number;
+                leaves: ReadonlyArray<
+                    readonly [number, number, TintRole, boolean]
+                >;
+            }> = [
                 {
                     u: 0.54,
                     leaves: [
-                        {
-                            ang: cfg.dir * 0.76,
-                            sz: 42,
-                            tint: tSet[0],
-                            profile: false,
-                        },
-                        {
-                            ang: cfg.dir * 0.34,
-                            sz: 34,
-                            tint: tSet[1],
-                            profile: true,
-                        },
+                        [cfg.dir * 0.76, 42, tSet[0], false],
+                        [cfg.dir * 0.34, 34, tSet[1], true],
                         ...(si === 1 || si === 2
-                            ? [{
-                                ang: cfg.dir * 0.12,
-                                sz: 27,
-                                tint: tSet[2],
-                                profile: false,
-                            }]
+                            ? [[cfg.dir * 0.12, 27, tSet[2], false] as const]
                             : []),
                     ],
                 },
                 {
                     u: 0.96,
                     leaves: [
-                        { ang: -0.22, sz: 46, tint: tSet[2], profile: false },
-                        {
-                            ang: 0.42,
-                            sz: 37,
-                            tint: tSet[3],
-                            profile: si % 2 === 0,
-                        },
+                        [-0.22, 46, tSet[2], false],
+                        [0.42, 37, tSet[3], si % 2 === 0],
                         ...(si === 0 || si === 1
-                            ? [{
-                                ang: 0.08,
-                                sz: 30,
-                                tint: tSet[0],
-                                profile: true,
-                            }]
+                            ? [[0.08, 30, tSet[0], true] as const]
                             : []),
                     ],
                 },
             ];
             for (const cl of clusters) {
-                const lIdx = Math.round(cl.u * (sub.points.length - 1));
-                const lt = lerp(sub.t0, sub.t1, cl.u) + 0.03;
-                cl.leaves.forEach((lf, li) => {
-                    ornaments.push({
-                        kind: "ginkgo",
+                const lIdx = branchIndex(sub, cl.u);
+                const lt = branchTime(sub, cl.u, 0.03);
+                cl.leaves.forEach(([aOff, sz, tint, profile], li) => {
+                    pushGinkgo(ornaments, {
                         ghost: false,
                         branch: sub,
                         idx: lIdx,
-                        angleOffset: lf.ang + rand(-0.08, 0.08),
-                        size: lf.sz * rand(0.92, 1.08) * S * ginkgoLeafScale,
+                        angleOffset: aOff + rand(-0.08, 0.08),
+                        size: sz * rand(0.92, 1.08) * S * ginkgoLeafScale,
                         notch: rand(0.18, 0.28),
                         stemLen: rand(12, 19) * S * ginkgoLeafScale,
-                        tint: lf.tint,
-                        profile: lf.profile,
+                        tint,
+                        profile,
                         t0: lt + li * 0.05,
                         t1: lt + 0.36 + li * 0.05,
                         phase: rand(0, 6.28),
-                        push: 0,
-                        vel: 0,
                     });
                 });
             }
@@ -535,20 +493,19 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
 
         // 银杏短枝簇生（主干中段加厚画眼，桌面端向上抽一枝探空瘦梢）
         if (!isNarrow) {
-            const spurIdx = Math.round(0.62 * (main.points.length - 1));
-            const spurT = lerp(main.t0, main.t1, 0.62) + 0.05;
+            const spurIdx = branchIndex(main, 0.62);
+            const spurT = branchTime(main, 0.62, 0.05);
             const spurLeafTints: readonly TintRole[] = isLateAutumnGinkgo
                 ? ["accent", "sub", "accent"]
                 : isEarlyAutumnGinkgo
                 ? ["sub", "accent", "ink"]
                 : ["ink", "sub", "ink"];
-            [-0.72, -0.34, 0.36].forEach((ang, li) => {
-                ornaments.push({
-                    kind: "ginkgo",
+            [-0.72, -0.34, 0.36].forEach((angleOffset, li) => {
+                pushGinkgo(ornaments, {
                     ghost: false,
                     branch: main,
                     idx: spurIdx,
-                    angleOffset: ang,
+                    angleOffset,
                     size: (32 + li * 4) * S,
                     notch: 0.22,
                     stemLen: (13 + li * 2) * S,
@@ -557,34 +514,27 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                     t0: spurT + li * 0.04,
                     t1: spurT + 0.34 + li * 0.04,
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
 
-            const skyIdx = Math.round(0.76 * (main.points.length - 1));
+            const skyIdx = branchIndex(main, 0.76);
             const skyAnc = main.points[skyIdx];
             const skyEnd = {
                 x: skyAnc.x - 95 * S,
                 y: Math.max(54, skyAnc.y - 165 * S),
             };
+            const skyT0 = branchTime(main, 0.76);
             const skyTwig = sampleBranch(
                 { x: skyAnc.x, y: skyAnc.y },
-                {
-                    x: lerp(skyAnc.x, skyEnd.x, 0.42) + 12 * S,
-                    y: lerp(skyAnc.y, skyEnd.y, 0.42) - 18 * S,
-                },
-                {
-                    x: lerp(skyAnc.x, skyEnd.x, 0.78) - 8 * S,
-                    y: lerp(skyAnc.y, skyEnd.y, 0.78),
-                },
+                lerpPoint(skyAnc, skyEnd, 0.42, 12 * S, -18 * S),
+                lerpPoint(skyAnc, skyEnd, 0.78, -8 * S, 0),
                 skyEnd,
                 {
                     steps: 18,
                     widthStart: 1.25 * S,
                     widthEnd: 0.32 * S,
-                    t0: lerp(main.t0, main.t1, 0.76),
-                    t1: lerp(main.t0, main.t1, 0.76) + 0.22,
+                    t0: skyT0,
+                    t1: skyT0 + 0.22,
                     flexSpan: 0.65,
                     phase: 3.1,
                     wobble: 0.9 * S,
@@ -593,78 +543,50 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                 rng,
             );
             branches.push(skyTwig);
-            [
-                {
-                    u: 0.90,
-                    ang: -0.38,
-                    sz: 34,
-                    tint: "sub" as TintRole,
-                    p: true,
-                },
-                {
-                    u: 1.0,
-                    ang: 0.14,
-                    sz: 40,
-                    tint: isLateAutumnGinkgo
-                        ? "accent" as TintRole
-                        : "sub" as TintRole,
-                    p: false,
-                },
-            ].forEach((sl, li) => {
-                ornaments.push({
-                    kind: "ginkgo",
+            const skyLeaves: ReadonlyArray<
+                readonly [number, number, number, TintRole, boolean]
+            > = [
+                [0.90, -0.38, 34, "sub", true],
+                [1.0, 0.14, 40, isLateAutumnGinkgo ? "accent" : "sub", false],
+            ];
+            skyLeaves.forEach(([u, angleOffset, sz, tint, profile], li) => {
+                pushGinkgo(ornaments, {
                     ghost: false,
                     branch: skyTwig,
-                    idx: Math.round(sl.u * (skyTwig.points.length - 1)),
-                    angleOffset: sl.ang,
-                    size: sl.sz * S,
+                    idx: branchIndex(skyTwig, u),
+                    angleOffset,
+                    size: sz * S,
                     notch: 0.22,
                     stemLen: 14 * S,
-                    tint: sl.tint,
-                    profile: sl.p,
+                    tint,
+                    profile,
                     t0: skyTwig.t1 - 0.02 + li * 0.04,
                     t1: skyTwig.t1 + 0.28 + li * 0.04,
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
         }
 
-        const topLeaves: ReadonlyArray<{
-            u: number;
-            ang: number;
-            sz: number;
-            tint: TintRole;
-            profile: boolean;
-        }> = [
-            {
-                u: 0.93,
-                ang: -0.50,
-                sz: 40,
-                tint: isLateAutumnGinkgo ? "sub" : "ink",
-                profile: true,
-            },
-            { u: 1.00, ang: 0.08, sz: 45, tint: "accent", profile: false },
+        const topLeaves: ReadonlyArray<
+            readonly [number, number, number, TintRole, boolean]
+        > = [
+            [0.93, -0.50, 40, isLateAutumnGinkgo ? "sub" : "ink", true],
+            [1.00, 0.08, 45, "accent", false],
         ];
-        topLeaves.forEach((ls, li) => {
-            const lIdx = Math.round(ls.u * (main.points.length - 1));
-            ornaments.push({
-                kind: "ginkgo",
+        topLeaves.forEach(([u, angleOffset, sz, tint, profile], li) => {
+            pushGinkgo(ornaments, {
                 ghost: false,
                 branch: main,
-                idx: lIdx,
-                angleOffset: ls.ang,
-                size: ls.sz * S * ginkgoLeafScale,
+                idx: branchIndex(main, u),
+                angleOffset,
+                size: sz * S * ginkgoLeafScale,
                 notch: rand(0.18, 0.28),
                 stemLen: rand(13, 19) * S * ginkgoLeafScale,
-                tint: ls.tint,
-                profile: ls.profile,
+                tint,
+                profile,
                 t0: main.t1 - 0.04 + li * 0.06,
                 t1: main.t1 + 0.34 + li * 0.06,
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         });
     },
@@ -678,45 +600,34 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
         const { S, branches, ornaments } = gen;
-        let visitorAnchor: BotanicalVisitorAnchor | null = null;
-        let rewardAnchor: BotanicalRewardAnchor | null = null;
         const leafOrn =
             ornaments.find((o) =>
                 o.kind === "ginkgo" && !o.ghost && !o.profile
             ) ?? ornaments.find((o) => o.kind === "ginkgo" && !o.ghost);
         const perchBranch = leafOrn?.branch ?? fgBranches[0] ?? branches[0];
-        const perchIdx = leafOrn?.idx ??
-            Math.max(1, Math.round((perchBranch.points.length - 1) * 0.72));
-        visitorAnchor = {
-            kind: "ladybug",
-            branch: perchBranch,
-            idx: perchIdx,
-            angleOffset: leafOrn?.angleOffset ?? 0.2,
-            leafSize: leafOrn && leafOrn.kind === "ginkgo"
-                ? leafOrn.size + leafOrn.stemLen
-                : 46 * S,
-            fireflies,
-        };
         const mainBranch = fgBranches[0] ?? branches[0];
-        rewardAnchor = {
-            kind: "ginkgo",
-            branch: mainBranch,
-            idx: Math.max(1, mainBranch.points.length - 1),
-            budIndices: [],
+        return {
+            visitorAnchor: {
+                kind: "ladybug",
+                branch: perchBranch,
+                idx: leafOrn?.idx ??
+                    Math.max(1, branchIndex(perchBranch, 0.72)),
+                angleOffset: leafOrn?.angleOffset ?? 0.2,
+                leafSize: leafOrn && leafOrn.kind === "ginkgo"
+                    ? leafOrn.size + leafOrn.stemLen
+                    : 46 * S,
+                fireflies,
+            },
+            rewardAnchor: {
+                kind: "ginkgo",
+                branch: mainBranch,
+                idx: Math.max(1, mainBranch.points.length - 1),
+                budIndices: [],
+            },
         };
-        return { visitorAnchor, rewardAnchor };
     },
 
-    drawOrnament(
-        ctx: CanvasRenderingContext2D,
-        o: BotanicalOrnament,
-        wx: number,
-        wy: number,
-        angle: number,
-        op: number,
-        pal: BotanicalPalette,
-        layerA: number,
-    ): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
         if (o.kind !== "ginkgo") return;
         drawGinkgoLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
     },
@@ -730,39 +641,31 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         ctx.closePath();
     },
 
-    drawReward(
-        ctx: CanvasRenderingContext2D,
-        scene: BotanicalScene,
-        reward: BotanicalRewardAnchor,
-        tipPt: WorldSample,
-        bloomP: number,
-        pal: BotanicalPalette,
-    ): void {
+    drawReward(ctx, scene, reward, tipPt, bloomP, pal): void {
         const s = scene.scale;
-        for (const angOff of [-0.42, 0.36]) {
-            const shoot: GinkgoOrnament = {
-                kind: "ginkgo",
-                branch: reward.branch,
-                idx: reward.idx,
-                ghost: false,
-                t0: 0,
-                t1: 1,
-                phase: 1.2,
-                angleOffset: angOff,
-                tint: "accent",
-                profile: angOff > 0,
-                push: 0,
-                vel: 0,
-                size: 26 * s * bloomP,
-                notch: 0.22,
-                stemLen: 10 * s,
-            };
+        for (const angleOffset of [-0.42, 0.36]) {
             drawGinkgoLeaf(
                 ctx,
                 tipPt.x,
                 tipPt.y,
-                tipPt.angle + angOff,
-                shoot,
+                tipPt.angle + angleOffset,
+                {
+                    kind: "ginkgo",
+                    branch: reward.branch,
+                    idx: reward.idx,
+                    ghost: false,
+                    t0: 0,
+                    t1: 1,
+                    phase: 1.2,
+                    angleOffset,
+                    tint: "accent",
+                    profile: angleOffset > 0,
+                    push: 0,
+                    vel: 0,
+                    size: 26 * s * bloomP,
+                    notch: 0.22,
+                    stemLen: 10 * s,
+                },
                 bloomP,
                 pal,
                 1.0,

@@ -1,6 +1,7 @@
 import {
     type KeyboardEvent,
     type PointerEvent as ReactPointerEvent,
+    type ReactNode,
     useCallback,
     useEffect,
     useId,
@@ -43,6 +44,10 @@ export interface WallpaperCompositionDialogProps {
     ) => Promise<void> | void;
 }
 
+function clampFocal(v: number): number {
+    return Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
+}
+
 export function WallpaperCompositionDialog({
     open,
     onOpenChange,
@@ -60,13 +65,10 @@ export function WallpaperCompositionDialog({
     const [saving, setSaving] = useState(false);
     const [imageAspect, setImageAspect] = useState<number | null>(null);
     const [wasOpen, setWasOpen] = useState(open);
-    const effectivePresentation = useMemo<WallpaperPresentation>(() => {
-        const base = presentation ?? DEFAULT_WALLPAPER_PRESENTATION;
-        return {
-            ...base,
-            composition: focal,
-        };
-    }, [presentation, focal]);
+    const effectivePresentation = useMemo<WallpaperPresentation>(() => ({
+        ...(presentation ?? DEFAULT_WALLPAPER_PRESENTATION),
+        composition: focal,
+    }), [presentation, focal]);
 
     const isDraggingRef = useRef(false);
 
@@ -112,36 +114,22 @@ export function WallpaperCompositionDialog({
             if (rect.width <= 0 || rect.height <= 0) return;
             const clickX = e.clientX - rect.left;
             const clickY = e.clientY - rect.top;
-
             const containerAspect = rect.width / rect.height;
             const imgAspect = imageAspect ?? (16 / 9);
 
             let normX = clickX / rect.width;
             let normY = clickY / rect.height;
-
             if (containerAspect < imgAspect) {
-                // Container is narrower/taller than the image (e.g. mobile 9:19.5 with widescreen image)
-                // In cover mode: rendered image height = rect.height, rendered width = rect.height * imgAspect
                 const renderedW = rect.height * imgAspect;
-                const overflowW = renderedW - rect.width;
-                const imgX = clickX + focal.focalX * overflowW;
-                normX = imgX / renderedW;
-                normY = clickY / rect.height;
+                normX = (clickX + focal.focalX * (renderedW - rect.width)) /
+                    renderedW;
             } else if (containerAspect > imgAspect) {
-                // Container is wider than the image
                 const renderedH = rect.width / imgAspect;
-                const overflowH = renderedH - rect.height;
-                const imgY = clickY + focal.focalY * overflowH;
-                normX = clickX / rect.width;
-                normY = imgY / renderedH;
+                normY = (clickY + focal.focalY * (renderedH - rect.height)) /
+                    renderedH;
             }
 
-            // Allow full 0..1 normalized range per spec
-            const clampedX =
-                Math.round(Math.max(0, Math.min(1, normX)) * 1000) / 1000;
-            const clampedY =
-                Math.round(Math.max(0, Math.min(1, normY)) * 1000) / 1000;
-            setFocal({ focalX: clampedX, focalY: clampedY });
+            setFocal({ focalX: clampFocal(normX), focalY: clampFocal(normY) });
         },
         [focal.focalX, focal.focalY, imageAspect],
     );
@@ -188,41 +176,21 @@ export function WallpaperCompositionDialog({
 
         e.preventDefault();
         e.stopPropagation();
-
         setFocal((prev: WallpaperComposition) => ({
-            focalX: Math.round(
-                Math.max(0, Math.min(1, prev.focalX + deltaX)) * 1000,
-            ) / 1000,
-            focalY: Math.round(
-                Math.max(0, Math.min(1, prev.focalY + deltaY)) * 1000,
-            ) / 1000,
+            focalX: clampFocal(prev.focalX + deltaX),
+            focalY: clampFocal(prev.focalY + deltaY),
         }));
     };
 
-    const handleReset = () => {
-        setFocal(DEFAULT_WALLPAPER_COMPOSITION);
-    };
-
-    const handleSave = async () => {
+    const runAction = async (
+        action: (composition: WallpaperComposition) => Promise<void> | void,
+    ) => {
         setSaving(true);
         try {
-            await onSaveComposition(focal);
+            await action(focal);
             onOpenChange(false);
         } catch {
             // Keep dialog open on failure so user does not lose adjustments
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleSetCurrent = async () => {
-        if (!onSetAsCurrent) return;
-        setSaving(true);
-        try {
-            await onSetAsCurrent(focal);
-            onOpenChange(false);
-        } catch {
-            // Keep dialog open on failure
         } finally {
             setSaving(false);
         }
@@ -236,6 +204,60 @@ export function WallpaperCompositionDialog({
         element.style.left = focalXPercent;
         element.style.top = focalYPercent;
     }, [focalXPercent, focalYPercent]);
+
+    const renderPreviewCard = (
+        variant: "desktop" | "mobile",
+        icon: ReactNode,
+        label: string,
+        showCoverBand = false,
+    ) => (
+        <div
+            className={`wallpaper-composition-preview-card wallpaper-composition-preview-card--${variant}`}
+        >
+            <div className="wallpaper-composition-preview-card__header">
+                {icon}
+                <span>{label}</span>
+            </div>
+            <div
+                className={`wallpaper-preview-container wallpaper-preview-container--${variant}`}
+                data-testid={`wallpaper-preview-${variant}`}
+                tabIndex={0}
+                role="slider"
+                aria-label={`${label} 壁纸预览与构图焦点调整`}
+                aria-describedby={focalHintId}
+                aria-valuenow={Math.round(focal.focalX * 100)}
+                aria-valuetext={`X: ${focalXPercent}, Y: ${focalYPercent}`}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onKeyDown={handleKeyDown}
+            >
+                <WallpaperSurface
+                    source={source}
+                    presentation={effectivePresentation}
+                    embedded
+                />
+                {showCoverBand && (
+                    <div
+                        className="wallpaper-cover-band"
+                        data-testid="wallpaper-cover-band"
+                        aria-hidden="true"
+                    />
+                )}
+                <div
+                    ref={positionMarker}
+                    className="wallpaper-focal-marker"
+                    data-testid={showCoverBand
+                        ? "wallpaper-focal-marker"
+                        : undefined}
+                >
+                    <div className="wallpaper-focal-marker__ring" />
+                    <div className="wallpaper-focal-marker__dot" />
+                </div>
+            </div>
+        </div>
+    );
+
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent
@@ -258,7 +280,7 @@ export function WallpaperCompositionDialog({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={handleReset}
+                        onClick={() => setFocal(DEFAULT_WALLPAPER_COMPOSITION)}
                         data-testid="wallpaper-focal-reset-btn"
                     >
                         <RotateCcw size="1em" className="icon-sm" />
@@ -275,84 +297,17 @@ export function WallpaperCompositionDialog({
                 </p>
 
                 <div className="wallpaper-composition-previews">
-                    {/* Desktop 16:9 preview */}
-                    <div className="wallpaper-composition-preview-card wallpaper-composition-preview-card--desktop">
-                        <div className="wallpaper-composition-preview-card__header">
-                            <Monitor size="1em" className="icon-md" />
-                            <span>桌面 16:9</span>
-                        </div>
-                        <div
-                            className="wallpaper-preview-container wallpaper-preview-container--desktop"
-                            data-testid="wallpaper-preview-desktop"
-                            tabIndex={0}
-                            role="slider"
-                            aria-label="桌面 16:9 壁纸预览与构图焦点调整"
-                            aria-describedby={focalHintId}
-                            aria-valuenow={Math.round(focal.focalX * 100)}
-                            aria-valuetext={`X: ${focalXPercent}, Y: ${focalYPercent}`}
-                            onPointerDown={handlePointerDown}
-                            onPointerMove={handlePointerMove}
-                            onPointerUp={handlePointerUp}
-                            onKeyDown={handleKeyDown}
-                        >
-                            <WallpaperSurface
-                                source={source}
-                                presentation={effectivePresentation}
-                                embedded
-                            />
-                            {/* Home search box + app plate footprint on a 16:9 viewport. */}
-                            <div
-                                className="wallpaper-cover-band"
-                                data-testid="wallpaper-cover-band"
-                                aria-hidden="true"
-                            />
-                            {/* Focal marker */}
-                            <div
-                                ref={positionMarker}
-                                className="wallpaper-focal-marker"
-                                data-testid="wallpaper-focal-marker"
-                            >
-                                <div className="wallpaper-focal-marker__ring" />
-                                <div className="wallpaper-focal-marker__dot" />
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Mobile 9:19.5 preview */}
-                    <div className="wallpaper-composition-preview-card wallpaper-composition-preview-card--mobile">
-                        <div className="wallpaper-composition-preview-card__header">
-                            <Smartphone size="1em" className="icon-md" />
-                            <span>手机 9:19.5</span>
-                        </div>
-                        <div
-                            className="wallpaper-preview-container wallpaper-preview-container--mobile"
-                            data-testid="wallpaper-preview-mobile"
-                            tabIndex={0}
-                            role="slider"
-                            aria-label="手机 9:19.5 壁纸预览与构图焦点调整"
-                            aria-describedby={focalHintId}
-                            aria-valuenow={Math.round(focal.focalX * 100)}
-                            aria-valuetext={`X: ${focalXPercent}, Y: ${focalYPercent}`}
-                            onPointerDown={handlePointerDown}
-                            onPointerMove={handlePointerMove}
-                            onPointerUp={handlePointerUp}
-                            onKeyDown={handleKeyDown}
-                        >
-                            <WallpaperSurface
-                                source={source}
-                                presentation={effectivePresentation}
-                                embedded
-                            />
-                            {/* Focal marker */}
-                            <div
-                                ref={positionMarker}
-                                className="wallpaper-focal-marker"
-                            >
-                                <div className="wallpaper-focal-marker__ring" />
-                                <div className="wallpaper-focal-marker__dot" />
-                            </div>
-                        </div>
-                    </div>
+                    {renderPreviewCard(
+                        "desktop",
+                        <Monitor size="1em" className="icon-md" />,
+                        "桌面 16:9",
+                        true,
+                    )}
+                    {renderPreviewCard(
+                        "mobile",
+                        <Smartphone size="1em" className="icon-md" />,
+                        "手机 9:19.5",
+                    )}
                 </div>
 
                 <DialogFooter>
@@ -368,7 +323,7 @@ export function WallpaperCompositionDialog({
                         <Button
                             type="button"
                             variant="default"
-                            onClick={handleSetCurrent}
+                            onClick={() => void runAction(onSetAsCurrent)}
                             disabled={saving}
                             data-testid="wallpaper-preview-apply-btn"
                         >
@@ -378,7 +333,7 @@ export function WallpaperCompositionDialog({
                     <Button
                         type="button"
                         variant={isCurrent ? "default" : "outline"}
-                        onClick={handleSave}
+                        onClick={() => void runAction(onSaveComposition)}
                         disabled={saving}
                         data-testid="wallpaper-preview-save-btn"
                     >

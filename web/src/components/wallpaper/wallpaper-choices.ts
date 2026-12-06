@@ -24,32 +24,26 @@ export interface EffectiveWallpaper {
     readonly hasImageOverlay: boolean;
 }
 
+function imageWallpaper(source: string): EffectiveWallpaper {
+    return {
+        source,
+        renderMode: source ? "image" : "canvas",
+        hasImageOverlay: Boolean(source),
+    };
+}
+
 export function resolveEffectiveWallpaper(input: {
     scheme: ColorScheme;
     wallpaper: string;
     darkWallpaper: string;
     darkWallpaperMode: DarkWallpaperMode;
 }): EffectiveWallpaper {
-    if (input.scheme === "light") {
-        return {
-            source: input.wallpaper,
-            renderMode: input.wallpaper ? "image" : "canvas",
-            hasImageOverlay: Boolean(input.wallpaper),
-        };
-    }
+    if (input.scheme === "light") return imageWallpaper(input.wallpaper);
     switch (input.darkWallpaperMode) {
         case "canvas":
-            return {
-                source: "",
-                renderMode: "canvas",
-                hasImageOverlay: false,
-            };
+            return { source: "", renderMode: "canvas", hasImageOverlay: false };
         case "custom":
-            return {
-                source: input.darkWallpaper,
-                renderMode: input.darkWallpaper ? "image" : "canvas",
-                hasImageOverlay: Boolean(input.darkWallpaper),
-            };
+            return imageWallpaper(input.darkWallpaper);
         case "ambient":
             return {
                 source: input.wallpaper,
@@ -58,11 +52,7 @@ export function resolveEffectiveWallpaper(input: {
             };
         case "follow":
         default:
-            return {
-                source: input.wallpaper,
-                renderMode: input.wallpaper ? "image" : "canvas",
-                hasImageOverlay: Boolean(input.wallpaper),
-            };
+            return imageWallpaper(input.wallpaper);
     }
 }
 
@@ -79,14 +69,10 @@ export const BOTANICAL_SCENE_CHOICES: ReadonlyArray<
 
 export const BOTANICAL_SPECIES_LABELS: Readonly<
     Record<BotanicalSpecies, string>
-> = {
-    auto: "每日",
-    ginkgo: "银杏",
-    maple: "红枫",
-    eucalyptus: "尤加利",
-    plum: "寒梅",
-    fern: "蕨类",
-};
+> = Object.fromEntries(BOTANICAL_SCENE_CHOICES) as Record<
+    BotanicalSpecies,
+    string
+>;
 
 export const BOTANICAL_SPECIES_SHORT_NOTES: Readonly<
     Record<BotanicalSpecies, string>
@@ -140,6 +126,27 @@ export function buildWallpaperHistoryItems(
     ];
 }
 
+function updateSelectionPresentations(
+    record: WallpaperHistoryRecord,
+    presentations: WallpaperPresentationMap,
+    protectedSources?: readonly (string | null | undefined)[],
+): WallpaperPresentationMap {
+    const existingPres = wallpaperPresentation(record.url, presentations);
+    const nextPres: WallpaperPresentation = {
+        ...existingPres,
+        composition: {
+            focalX: record.focalX ?? existingPres.composition.focalX ?? 0.5,
+            focalY: record.focalY ?? existingPres.composition.focalY ?? 0.5,
+        },
+    };
+    return touchWallpaperPresentation(
+        { ...presentations },
+        record.url,
+        nextPres,
+        protectedSources,
+    );
+}
+
 /**
  * Computes the appearance patch for selecting a wallpaper from history,
  * preserving its stored or record-level focal composition.
@@ -152,24 +159,13 @@ export function buildWallpaperSelectionPatch(
     wallpaper: string;
     wallpaperPresentations: WallpaperPresentationMap;
 } {
-    const existingPres = wallpaperPresentation(record.url, presentations);
-    const focal = {
-        focalX: record.focalX ?? existingPres.composition.focalX ?? 0.5,
-        focalY: record.focalY ?? existingPres.composition.focalY ?? 0.5,
-    };
-    const nextPres: WallpaperPresentation = {
-        ...existingPres,
-        composition: focal,
-    };
-    const nextRecords = touchWallpaperPresentation(
-        { ...presentations },
-        record.url,
-        nextPres,
-        protectedSources,
-    );
     return {
         wallpaper: record.url,
-        wallpaperPresentations: nextRecords,
+        wallpaperPresentations: updateSelectionPresentations(
+            record,
+            presentations,
+            protectedSources,
+        ),
     };
 }
 
@@ -181,23 +177,12 @@ export function buildDarkWallpaperSelectionPatch(
     darkWallpaper: string;
     wallpaperPresentations: WallpaperPresentationMap;
 } {
-    const existingPres = wallpaperPresentation(record.url, presentations);
-    const focal = {
-        focalX: record.focalX ?? existingPres.composition.focalX ?? 0.5,
-        focalY: record.focalY ?? existingPres.composition.focalY ?? 0.5,
-    };
-    const nextPres: WallpaperPresentation = {
-        ...existingPres,
-        composition: focal,
-    };
-    const nextRecords = touchWallpaperPresentation(
-        { ...presentations },
-        record.url,
-        nextPres,
-        protectedSources,
-    );
     return {
         darkWallpaper: record.url,
-        wallpaperPresentations: nextRecords,
+        wallpaperPresentations: updateSelectionPresentations(
+            record,
+            presentations,
+            protectedSources,
+        ),
     };
 }

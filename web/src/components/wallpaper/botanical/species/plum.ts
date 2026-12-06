@@ -1,10 +1,21 @@
-import { clamp, easeOutCubic, lerp, sampleBranch } from "../physics.ts";
-import { strokeGongbiOutline, strokeWaterline } from "../strokes.ts";
+import {
+    branchIndex,
+    branchTime,
+    clamp,
+    easeOutCubic,
+    lerp,
+    lerpPoint,
+    sampleBranch,
+} from "../physics.ts";
+import {
+    fillRadialWash,
+    strokeGongbiOutline,
+    strokeWaterline,
+} from "../strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
     BotanicalRewardAnchor,
-    BotanicalScene,
     BotanicalSceneGenContext,
     BotanicalSpeciesModule,
     BotanicalVisitorAnchor,
@@ -12,7 +23,6 @@ import type {
     FireflySeed,
     PlumOrnament,
     TintRole,
-    WorldSample,
 } from "../types.ts";
 
 function drawPlumBlossom(
@@ -71,22 +81,20 @@ function drawPlumBlossom(
         );
         ctx.closePath();
 
-        const grad = ctx.createRadialGradient(
+        fillRadialWash(
+            ctx,
             pLen * 0.16,
             0,
             Math.max(0.5, pLen * 0.04),
             pLen * 0.56,
             0,
             Math.max(2, pLen * 0.85),
+            [
+                [0, pal.luminous((pal.isDark ? 0.26 : 0.76) * washP * layerA)],
+                [0.55, pal.wash(o.tint, 1.40 * washP * layerA)],
+                [1, pal.waterline(o.tint, 0.86 * washP * layerA)],
+            ],
         );
-        grad.addColorStop(
-            0,
-            pal.luminous((pal.isDark ? 0.26 : 0.76) * washP * layerA),
-        );
-        grad.addColorStop(0.55, pal.wash(o.tint, 1.40 * washP * layerA));
-        grad.addColorStop(1, pal.waterline(o.tint, 0.86 * washP * layerA));
-        ctx.fillStyle = grad;
-        ctx.fill();
 
         if (!o.ghost && (i === 0 || i === 2)) {
             ctx.fillStyle = pal.wash(
@@ -105,41 +113,48 @@ function drawPlumBlossom(
     }
 
     if (stP > 0.04) {
-        if (pose === "back") {
-            // 背嫣：五出星芒状浓墨梅萼居中托起花蒂
-            ctx.fillStyle = pal.inkGrade("jiao", 0.92 * stP * layerA);
-            for (let k = 0; k < 5; k++) {
-                const ka = (k / 5) * Math.PI * 2 + 0.3;
+        const drawCalyxLobes = (
+            angles: readonly number[],
+            dist: number,
+            rx: number,
+            ry: number,
+            alpha: number,
+        ) => {
+            ctx.fillStyle = pal.inkGrade("jiao", alpha * stP * layerA);
+            for (const ka of angles) {
                 ctx.beginPath();
                 ctx.ellipse(
-                    Math.cos(ka) * r * 0.19,
-                    Math.sin(ka) * r * 0.19,
-                    Math.max(1.2, r * 0.18 * stP),
-                    Math.max(0.75, r * 0.08 * stP),
+                    Math.cos(ka) * dist,
+                    Math.sin(ka) * dist,
+                    rx,
+                    ry,
                     ka,
                     0,
                     Math.PI * 2,
                 );
                 ctx.fill();
             }
+        };
+
+        if (pose === "back") {
+            // 背嫣：五出星芒状浓墨梅萼居中托起花蒂
+            drawCalyxLobes(
+                [0, 1, 2, 3, 4].map((k) => (k / 5) * Math.PI * 2 + 0.3),
+                r * 0.19,
+                Math.max(1.2, r * 0.18 * stP),
+                Math.max(0.75, r * 0.08 * stP),
+                0.92,
+            );
         } else {
             if (pose === "side" || pose === "upward") {
                 // 侧/仰姿态：花托底部的 3 爪浓墨丁香梅萼
-                ctx.fillStyle = pal.inkGrade("jiao", 0.90 * stP * layerA);
-                for (let k = -1; k <= 1; k++) {
-                    const ka = Math.PI * 0.5 + k * 0.42;
-                    ctx.beginPath();
-                    ctx.ellipse(
-                        Math.cos(ka) * r * 0.14,
-                        Math.sin(ka) * r * 0.14,
-                        Math.max(1.0, r * 0.13 * stP),
-                        Math.max(0.6, r * 0.07 * stP),
-                        ka,
-                        0,
-                        Math.PI * 2,
-                    );
-                    ctx.fill();
-                }
+                drawCalyxLobes(
+                    [-1, 0, 1].map((k) => Math.PI * 0.5 + k * 0.42),
+                    r * 0.14,
+                    Math.max(1.0, r * 0.13 * stP),
+                    Math.max(0.6, r * 0.07 * stP),
+                    0.90,
+                );
             }
 
             // 浓墨花心点与 11–15 根纤细攒簇游丝花蕊
@@ -160,12 +175,15 @@ function drawPlumBlossom(
                 const len = r * (0.32 + ((i * 7) % 5) * 0.075) * stP;
                 const ex = Math.cos(a) * len;
                 const ey = Math.sin(a) * len;
-                const cx = Math.cos(a + 0.16) * len * 0.56;
-                const cy = Math.sin(a + 0.16) * len * 0.56;
                 tipsX[i] = ex;
                 tipsY[i] = ey;
                 ctx.moveTo(0, 0);
-                ctx.quadraticCurveTo(cx, cy, ex, ey);
+                ctx.quadraticCurveTo(
+                    Math.cos(a + 0.16) * len * 0.56,
+                    Math.sin(a + 0.16) * len * 0.56,
+                    ex,
+                    ey,
+                );
             }
             ctx.strokeStyle = pal.inkGrade("nong", 0.84 * stP * layerA);
             ctx.lineWidth = Math.max(0.30, 0.38 * (r / 18));
@@ -174,10 +192,8 @@ function drawPlumBlossom(
 
             ctx.beginPath();
             for (let i = 0; i < stamenCount; i++) {
-                const ex = tipsX[i];
-                const ey = tipsY[i];
-                ctx.moveTo(ex + dotR, ey);
-                ctx.arc(ex, ey, dotR, 0, Math.PI * 2);
+                ctx.moveTo(tipsX[i] + dotR, tipsY[i]);
+                ctx.arc(tipsX[i], tipsY[i], dotR, 0, Math.PI * 2);
             }
             ctx.fillStyle = pal.goldDust(0.95 * stP * layerA);
             ctx.fill();
@@ -204,21 +220,22 @@ function drawPlumBud(
     ctx.translate(x, y);
     ctx.rotate(angle);
 
-    const grad = ctx.createRadialGradient(
+    ctx.beginPath();
+    ctx.ellipse(r * 0.85, 0, r * 1.12, r * 0.82, 0, 0, Math.PI * 2);
+    fillRadialWash(
+        ctx,
         r * 0.6,
         0,
         Math.max(0.5, r * 0.12),
         r * 0.85,
         0,
         Math.max(2, r * 1.15),
+        [
+            [0, pal.wash(o.tint, 1.45 * washP * layerA)],
+            [0.65, pal.fill(o.tint, 1.15 * washP * layerA)],
+            [1, pal.fill(o.tint, 0)],
+        ],
     );
-    grad.addColorStop(0, pal.wash(o.tint, 1.45 * washP * layerA));
-    grad.addColorStop(0.65, pal.fill(o.tint, 1.15 * washP * layerA));
-    grad.addColorStop(1, pal.fill(o.tint, 0));
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(r * 0.85, 0, r * 1.12, r * 0.82, 0, 0, Math.PI * 2);
-    ctx.fill();
 
     // Crisp sumi-ink calyx cup
     ctx.beginPath();
@@ -230,6 +247,33 @@ function drawPlumBud(
     ctx.restore();
 }
 
+function resolvePlumKind(
+    base: "plumBlossom" | "plumBud",
+    termIndex: number,
+    earlyGate: boolean,
+    lateGate: boolean,
+): "plumBlossom" | "plumBud" {
+    if (
+        (termIndex >= 21 || termIndex === 0) && base === "plumBlossom" &&
+        earlyGate
+    ) {
+        return "plumBud";
+    }
+    if (termIndex >= 1 && termIndex <= 3 && base === "plumBud" && lateGate) {
+        return "plumBlossom";
+    }
+    return base;
+}
+
+function pushPlum(
+    ornaments: BotanicalOrnament[],
+    opts: Omit<PlumOrnament, "push" | "vel">,
+): void {
+    ornaments.push({ ...opts, push: 0, vel: 0 });
+}
+
+const PLUM_POSES = ["frontal", "side", "upward", "back"] as const;
+
 export const plumSpecies: BotanicalSpeciesModule = {
     species: "plum",
 
@@ -239,52 +283,33 @@ export const plumSpecies: BotanicalSpeciesModule = {
         echoScale: number,
     ): void {
         const { S, rand, ornaments } = gen;
-        const echoPlums: ReadonlyArray<{
-            u: number;
-            kind: "plumBlossom" | "plumBud";
-            sz: number;
-            ang: number;
-            tint: TintRole;
-        }> = [
-            {
-                u: 0.44,
-                kind: "plumBlossom",
-                sz: 16,
-                ang: 0.65,
-                tint: "sub",
-            },
-            {
-                u: 0.74,
-                kind: "plumBlossom",
-                sz: 13,
-                ang: -0.55,
-                tint: "accent",
-            },
-            {
-                u: 0.96,
-                kind: "plumBud",
-                sz: 4.8,
-                ang: 0.15,
-                tint: "accent",
-            },
+        const echoPlums: ReadonlyArray<
+            readonly [
+                number,
+                "plumBlossom" | "plumBud",
+                number,
+                number,
+                TintRole,
+            ]
+        > = [
+            [0.44, "plumBlossom", 16, 0.65, "sub"],
+            [0.74, "plumBlossom", 13, -0.55, "accent"],
+            [0.96, "plumBud", 4.8, 0.15, "accent"],
         ];
-        for (const sp of echoPlums) {
-            const idx = Math.round(sp.u * (echo.points.length - 1));
-            ornaments.push({
-                kind: sp.kind,
+        for (const [u, kind, sz, angleOffset, tint] of echoPlums) {
+            pushPlum(ornaments, {
+                kind,
                 ghost: true,
                 branch: echo,
-                idx,
-                angleOffset: sp.ang,
-                size: sp.sz * S * echoScale,
+                idx: branchIndex(echo, u),
+                angleOffset,
+                size: sz * S * echoScale,
                 rotation: rand(0, 6.28),
-                tint: sp.tint,
+                tint,
                 profile: false,
-                t0: lerp(echo.t0, echo.t1, sp.u) + 0.06,
-                t1: lerp(echo.t0, echo.t1, sp.u) + 0.34,
+                t0: branchTime(echo, u, 0.06),
+                t1: branchTime(echo, u, 0.34),
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         }
     },
@@ -313,29 +338,14 @@ export const plumSpecies: BotanicalSpeciesModule = {
             ? { x: w + 14 * S, y: Math.max(110 * S, h * 0.14) + topShift }
             : { x: rootX - 10 * S, y: rootY - 95 * S };
         const g3 = isNarrow
-            ? {
-                x: w - rand(120, 150) * S,
-                y: rootY - rand(195, 225) * S,
-            }
+            ? { x: w - rand(120, 150) * S, y: rootY - rand(195, 225) * S }
             : isHanging
-            ? {
-                x: w - rand(210, 260) * S,
-                y: h * 0.44,
-            }
-            : {
-                x: w - rand(195, 250) * S,
-                y: h - rand(460, 525) * S,
-            };
+            ? { x: w - rand(210, 260) * S, y: h * 0.44 }
+            : { x: w - rand(195, 250) * S, y: h - rand(460, 525) * S };
         const ghost = sampleBranch(
             g0,
-            {
-                x: lerp(g0.x, g3.x, 0.35) + 22 * S * plumScale,
-                y: lerp(g0.y, g3.y, 0.35) - 28 * S * plumScale,
-            },
-            {
-                x: lerp(g0.x, g3.x, 0.70) - 18 * S * plumScale,
-                y: lerp(g0.y, g3.y, 0.70) + 16 * S * plumScale,
-            },
+            lerpPoint(g0, g3, 0.35, 22 * S * plumScale, -28 * S * plumScale),
+            lerpPoint(g0, g3, 0.70, -18 * S * plumScale, 16 * S * plumScale),
             g3,
             {
                 steps: 26,
@@ -352,23 +362,20 @@ export const plumSpecies: BotanicalSpeciesModule = {
         );
         branches.push(ghost);
         [0.60, 0.84, 0.98].forEach((u, i) => {
-            const idx = Math.round(u * (ghost.points.length - 1));
             const isBud = i === 2;
-            ornaments.push({
+            pushPlum(ornaments, {
                 kind: isBud ? "plumBud" : "plumBlossom",
                 ghost: true,
                 branch: ghost,
-                idx,
+                idx: branchIndex(ghost, u),
                 angleOffset: i % 2 === 0 ? -0.6 : 0.6,
                 size: (isBud ? 4.8 : rand(14, 18)) * S * plumScale,
                 rotation: rand(0, 6.28),
                 tint: "accent",
                 profile: false,
-                t0: lerp(ghost.t0, ghost.t1, u) + 0.08,
-                t1: lerp(ghost.t0, ghost.t1, u) + 0.36,
+                t0: branchTime(ghost, u, 0.08),
+                t1: branchTime(ghost, u, 0.36),
                 phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
             });
         });
 
@@ -377,20 +384,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 x: rootX + 18 * S,
                 y: Math.max(150 * S, h * 0.20) + topShift,
             }
-            : {
-                x: rootX - rand(40, 72) * S,
-                y: rootY - rand(6, 26) * S,
-            };
+            : { x: rootX - rand(40, 72) * S, y: rootY - rand(6, 26) * S };
         const mid1 = isNarrow
-            ? {
-                x: w - rand(110, 132) * S,
-                y: rootY - rand(72, 92) * S,
-            }
+            ? { x: w - rand(110, 132) * S, y: rootY - rand(72, 92) * S }
             : isHanging
-            ? {
-                x: w - rand(165, 200) * S,
-                y: h * 0.31 + topShift,
-            }
+            ? { x: w - rand(165, 200) * S, y: h * 0.31 + topShift }
             : {
                 x: w - rand(195, 232) * S,
                 y: h -
@@ -400,15 +398,9 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         ) * S,
             };
         const mid2 = isNarrow
-            ? {
-                x: w - rand(180, 208) * S,
-                y: rootY - rand(148, 174) * S,
-            }
+            ? { x: w - rand(180, 208) * S, y: rootY - rand(148, 174) * S }
             : isHanging
-            ? {
-                x: w - rand(275, 315) * S,
-                y: h * 0.49,
-            }
+            ? { x: w - rand(275, 315) * S, y: h * 0.49 }
             : {
                 x: w - rand(285, 332) * S,
                 y: h -
@@ -418,15 +410,9 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         ) * S,
             };
         const tip = isNarrow
-            ? {
-                x: w - rand(278, 312) * S,
-                y: rootY - rand(182, 210) * S,
-            }
+            ? { x: w - rand(278, 312) * S, y: rootY - rand(182, 210) * S }
             : isHanging
-            ? {
-                x: w - rand(475, 535) * S,
-                y: h * 0.59,
-            }
+            ? { x: w - rand(475, 535) * S, y: h * 0.59 }
             : {
                 x: w -
                     rand(
@@ -442,14 +428,8 @@ export const plumSpecies: BotanicalSpeciesModule = {
 
         const seg1 = sampleBranch(
             p0,
-            {
-                x: lerp(p0.x, mid1.x, 0.4) + 14 * S,
-                y: lerp(p0.y, mid1.y, 0.4) - 18 * S,
-            },
-            {
-                x: lerp(p0.x, mid1.x, 0.8) - 8 * S,
-                y: lerp(p0.y, mid1.y, 0.8) + 10 * S,
-            },
+            lerpPoint(p0, mid1, 0.4, 14 * S, -18 * S),
+            lerpPoint(p0, mid1, 0.8, -8 * S, 10 * S),
             mid1,
             {
                 steps: 20,
@@ -466,14 +446,8 @@ export const plumSpecies: BotanicalSpeciesModule = {
         );
         const seg2 = sampleBranch(
             mid1,
-            {
-                x: lerp(mid1.x, mid2.x, 0.35) + 18 * S,
-                y: lerp(mid1.y, mid2.y, 0.35) - 24 * S,
-            },
-            {
-                x: lerp(mid1.x, mid2.x, 0.78) - 12 * S,
-                y: lerp(mid1.y, mid2.y, 0.78) + 8 * S,
-            },
+            lerpPoint(mid1, mid2, 0.35, 18 * S, -24 * S),
+            lerpPoint(mid1, mid2, 0.78, -12 * S, 8 * S),
             mid2,
             {
                 steps: 22,
@@ -491,14 +465,8 @@ export const plumSpecies: BotanicalSpeciesModule = {
         );
         const seg3 = sampleBranch(
             mid2,
-            {
-                x: lerp(mid2.x, tip.x, 0.35) - 12 * S,
-                y: lerp(mid2.y, tip.y, 0.35) - 24 * S,
-            },
-            {
-                x: lerp(mid2.x, tip.x, 0.76) + 18 * S,
-                y: lerp(mid2.y, tip.y, 0.76) - 8 * S,
-            },
+            lerpPoint(mid2, tip, 0.35, -12 * S, -24 * S),
+            lerpPoint(mid2, tip, 0.76, 18 * S, -8 * S),
             tip,
             {
                 steps: 22,
@@ -521,17 +489,17 @@ export const plumSpecies: BotanicalSpeciesModule = {
             { parent: seg2, u: 0.96, ang: -0.92, len: 18 * S },
             { parent: seg3, u: 0.36, ang: -2.95, len: 16 * S },
         ].forEach((sp, si) => {
-            const pIdx = Math.round(sp.u * (sp.parent.points.length - 1));
+            const pIdx = branchIndex(sp.parent, sp.u);
             const anc = sp.parent.points[pIdx];
             const tp3 = {
                 x: anc.x + Math.cos(sp.ang) * sp.len,
                 y: anc.y + Math.sin(sp.ang) * sp.len,
             };
-            const ts = lerp(sp.parent.t0, sp.parent.t1, sp.u);
+            const ts = branchTime(sp.parent, sp.u);
             branches.push(sampleBranch(
                 { x: anc.x, y: anc.y },
-                { x: lerp(anc.x, tp3.x, 0.4), y: lerp(anc.y, tp3.y, 0.4) },
-                { x: lerp(anc.x, tp3.x, 0.7), y: lerp(anc.y, tp3.y, 0.7) },
+                lerpPoint(anc, tp3, 0.4),
+                lerpPoint(anc, tp3, 0.7),
                 tp3,
                 {
                     steps: 8,
@@ -568,7 +536,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 { parent: seg3, u: 0.52, ang: -2.74, len: 108 * S },
             ];
         twigs.forEach((tw, ti) => {
-            const pIdx = Math.round(tw.u * (tw.parent.points.length - 1));
+            const pIdx = branchIndex(tw.parent, tw.u);
             const anc = tw.parent.points[pIdx];
             const ang = tw.ang + rand(-0.12, 0.12);
             const tp0 = { x: anc.x, y: anc.y };
@@ -578,10 +546,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 x: anc.x + Math.cos(ang) * tw.len,
                 y: clampLower ? Math.max(435 * S, rawEndY) : rawEndY,
             };
+            const ySign = isHanging ? -1 : 1;
             const rawCp1Y = lerp(tp0.y, tp3.y, 0.38) -
-                (isHanging ? -1 : 1) * rand(10, 20) * S * plumScale;
+                ySign * rand(10, 20) * S * plumScale;
             const rawCp2Y = lerp(tp0.y, tp3.y, 0.74) -
-                (isHanging ? -1 : 1) * rand(6, 14) * S * plumScale;
+                ySign * rand(6, 14) * S * plumScale;
             const tp1 = {
                 x: lerp(tp0.x, tp3.x, 0.38) + rand(-14, 14) * S * plumScale,
                 y: clampLower ? Math.max(435 * S, rawCp1Y) : rawCp1Y,
@@ -590,7 +559,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 x: lerp(tp0.x, tp3.x, 0.74) + rand(-10, 10) * S * plumScale,
                 y: clampLower ? Math.max(435 * S, rawCp2Y) : rawCp2Y,
             };
-            const ts = lerp(tw.parent.t0, tw.parent.t1, tw.u);
+            const ts = branchTime(tw.parent, tw.u);
             const twig = sampleBranch(
                 tp0,
                 tp1,
@@ -611,214 +580,105 @@ export const plumSpecies: BotanicalSpeciesModule = {
             );
             branches.push(twig);
 
-            const spots: ReadonlyArray<{
-                u: number;
-                kind: "plumBlossom" | "plumBud";
-                sz: number;
-                tint: TintRole;
-                profile: boolean;
-            }> = ti % 2 === 0
+            const spots: ReadonlyArray<
+                readonly [
+                    number,
+                    "plumBlossom" | "plumBud",
+                    number,
+                    TintRole,
+                    boolean,
+                ]
+            > = ti % 2 === 0
                 ? [
-                    {
-                        u: 0.46,
-                        kind: "plumBlossom",
-                        sz: 22,
-                        tint: "accent",
-                        profile: false,
-                    },
-                    {
-                        u: 0.74,
-                        kind: "plumBlossom",
-                        sz: 13.5,
-                        tint: "sub",
-                        profile: true,
-                    },
-                    {
-                        u: 0.96,
-                        kind: "plumBud",
-                        sz: 5.0,
-                        tint: "accent",
-                        profile: false,
-                    },
+                    [0.46, "plumBlossom", 22, "accent", false],
+                    [0.74, "plumBlossom", 13.5, "sub", true],
+                    [0.96, "plumBud", 5.0, "accent", false],
                 ]
                 : [
-                    {
-                        u: 0.38,
-                        kind: "plumBud",
-                        sz: 5.4,
-                        tint: "accent",
-                        profile: false,
-                    },
-                    {
-                        u: 0.66,
-                        kind: "plumBlossom",
-                        sz: 16,
-                        tint: "accent",
-                        profile: false,
-                    },
-                    {
-                        u: 0.86,
-                        kind: "plumBud",
-                        sz: 4.5,
-                        tint: "sub",
-                        profile: false,
-                    },
-                    {
-                        u: 0.97,
-                        kind: "plumBud",
-                        sz: 3.8,
-                        tint: "accent",
-                        profile: false,
-                    },
+                    [0.38, "plumBud", 5.4, "accent", false],
+                    [0.66, "plumBlossom", 16, "accent", false],
+                    [0.86, "plumBud", 4.5, "sub", false],
+                    [0.97, "plumBud", 3.8, "accent", false],
                 ];
 
-            spots.forEach((sp, si) => {
-                const sIdx = Math.round(sp.u * (twig.points.length - 1));
-                const tS = lerp(twig.t0, twig.t1, sp.u) + 0.06;
-                const earlyWinterBud =
-                    (solar.termIndex >= 21 || solar.termIndex === 0) &&
-                    sp.kind === "plumBlossom" && (ti + si) % 3 === 0;
-                const lateWinterBloom = solar.termIndex >= 1 &&
-                    solar.termIndex <= 3 &&
-                    sp.kind === "plumBud" && si === 0;
-                const resolvedKind = earlyWinterBud
-                    ? "plumBud"
-                    : lateWinterBloom
-                    ? "plumBlossom"
-                    : sp.kind;
-                const poses = ["frontal", "side", "upward", "back"] as const;
-                ornaments.push({
+            spots.forEach(([u, baseKind, sz, tint, profile], si) => {
+                const tS = branchTime(twig, u, 0.06);
+                const resolvedKind = resolvePlumKind(
+                    baseKind,
+                    solar.termIndex,
+                    (ti + si) % 3 === 0,
+                    si === 0,
+                );
+                pushPlum(ornaments, {
                     kind: resolvedKind,
                     ghost: false,
                     branch: twig,
-                    idx: sIdx,
+                    idx: branchIndex(twig, u),
                     angleOffset: (si % 2 === 0 ? -1 : 1) * rand(0.42, 0.90),
-                    size: (resolvedKind === "plumBud"
-                        ? 4.8
-                        : Math.max(13, sp.sz)) *
+                    size:
+                        (resolvedKind === "plumBud" ? 4.8 : Math.max(13, sz)) *
                         rand(0.94, 1.06) * S * plumScale,
                     rotation: rand(0, 6.28),
-                    tint: sp.tint,
-                    profile: sp.profile,
-                    pose: poses[(ti + si) % poses.length],
+                    tint,
+                    profile,
+                    pose: PLUM_POSES[(ti + si) % PLUM_POSES.length],
                     t0: tS,
                     t1: tS + 0.34,
                     phase: rand(0, 6.28),
-                    push: 0,
-                    vel: 0,
                 });
             });
         });
 
-        const mainPlums: ReadonlyArray<{
-            branch: BranchData;
-            u: number;
-            kind: "plumBlossom" | "plumBud";
-            sz: number;
-            tint: TintRole;
-            profile: boolean;
-            pose?: PlumOrnament["pose"];
-            midground?: boolean;
-        }> = [
-            // 主景画眼繁簇（密不透风）：在 seg2 折转处排布大小错落、正侧仰背俱全的重叠梅花
-            {
-                branch: seg2,
-                u: 0.46,
-                kind: "plumBlossom",
-                sz: 15,
-                tint: "sub",
-                profile: true,
-                pose: "side",
-                midground: true,
-            },
-            {
-                branch: seg2,
-                u: 0.62,
-                kind: "plumBlossom",
-                sz: 26,
-                tint: "accent",
-                profile: false,
-                pose: "frontal",
-            },
-            {
-                branch: seg2,
-                u: 0.72,
-                kind: "plumBlossom",
-                sz: 20,
-                tint: "accent",
-                profile: false,
-                pose: "upward",
-            },
-            {
-                branch: seg2,
-                u: 0.80,
-                kind: "plumBlossom",
-                sz: 13.5,
-                tint: "sub",
-                profile: true,
-                pose: "back",
-                midground: true,
-            },
-            {
-                branch: seg3,
-                u: 0.40,
-                kind: "plumBud",
-                sz: 5.2,
-                tint: "accent",
-                profile: false,
-            },
-            {
-                branch: seg3,
-                u: 0.80,
-                kind: "plumBlossom",
-                sz: 15,
-                tint: "sub",
-                profile: true,
-                pose: "side",
-            },
-            {
-                branch: seg3,
-                u: 0.98,
-                kind: "plumBud",
-                sz: 4.4,
-                tint: "accent",
-                profile: false,
-            },
+        // 主景画眼繁簇（密不透风）：在 seg2 折转处排布大小错落、正侧仰背俱全的重叠梅花
+        const mainPlums: ReadonlyArray<
+            readonly [
+                BranchData,
+                number,
+                "plumBlossom" | "plumBud",
+                number,
+                TintRole,
+                boolean,
+                PlumOrnament["pose"]?,
+                boolean?,
+            ]
+        > = [
+            [seg2, 0.46, "plumBlossom", 15, "sub", true, "side", true],
+            [seg2, 0.62, "plumBlossom", 26, "accent", false, "frontal"],
+            [seg2, 0.72, "plumBlossom", 20, "accent", false, "upward"],
+            [seg2, 0.80, "plumBlossom", 13.5, "sub", true, "back", true],
+            [seg3, 0.40, "plumBud", 5.2, "accent", false],
+            [seg3, 0.80, "plumBlossom", 15, "sub", true, "side"],
+            [seg3, 0.98, "plumBud", 4.4, "accent", false],
         ];
-        mainPlums.forEach((sp, si) => {
-            const sIdx = Math.round(sp.u * (sp.branch.points.length - 1));
-            const tS = lerp(sp.branch.t0, sp.branch.t1, sp.u) + 0.06;
-            const earlyWinterBud =
-                (solar.termIndex >= 21 || solar.termIndex === 0) &&
-                sp.kind === "plumBlossom" && si % 3 === 0;
-            const lateWinterBloom = solar.termIndex >= 1 &&
-                solar.termIndex <= 3 &&
-                sp.kind === "plumBud" && si === 4;
-            const resolvedKind = earlyWinterBud
-                ? "plumBud"
-                : lateWinterBloom
-                ? "plumBlossom"
-                : sp.kind;
-            ornaments.push({
-                kind: resolvedKind,
-                ghost: false,
-                midground: sp.midground,
-                branch: sp.branch,
-                idx: sIdx,
-                angleOffset: si % 2 === 0 ? -0.55 : 0.65,
-                size: (resolvedKind === "plumBud" ? 4.8 : Math.max(13, sp.sz)) *
-                    S * plumScale,
-                rotation: rand(0, 6.28),
-                tint: sp.tint,
-                profile: sp.profile,
-                pose: sp.pose,
-                t0: tS,
-                t1: tS + 0.34,
-                phase: rand(0, 6.28),
-                push: 0,
-                vel: 0,
-            });
-        });
+        mainPlums.forEach(
+            ([branch, u, baseKind, sz, tint, profile, pose, midground], si) => {
+                const tS = branchTime(branch, u, 0.06);
+                const resolvedKind = resolvePlumKind(
+                    baseKind,
+                    solar.termIndex,
+                    si % 3 === 0,
+                    si === 4,
+                );
+                pushPlum(ornaments, {
+                    kind: resolvedKind,
+                    ghost: false,
+                    midground,
+                    branch,
+                    idx: branchIndex(branch, u),
+                    angleOffset: si % 2 === 0 ? -0.55 : 0.65,
+                    size:
+                        (resolvedKind === "plumBud" ? 4.8 : Math.max(13, sz)) *
+                        S * plumScale,
+                    rotation: rand(0, 6.28),
+                    tint,
+                    profile,
+                    pose,
+                    t0: tS,
+                    t1: tS + 0.34,
+                    phase: rand(0, 6.28),
+                });
+            },
+        );
 
         // 桌面端「疏可跑马」探空铁梢：分别沿搜索框右侧高空与搜索框下方留白横逸，100% 避让搜索框
         if (!isNarrow) {
@@ -860,10 +720,10 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     },
                 ];
             skyPlums.forEach((sp, si) => {
-                const pIdx = Math.round(sp.u * (sp.parent.points.length - 1));
+                const pIdx = branchIndex(sp.parent, sp.u);
                 const anc = sp.parent.points[pIdx];
                 const endPt = { x: sp.endX, y: sp.endY };
-                const ts = lerp(sp.parent.t0, sp.parent.t1, sp.u);
+                const ts = branchTime(sp.parent, sp.u);
                 const cp1X = sp.minRightSide
                     ? Math.max(w - 365 * S, lerp(anc.x, endPt.x, 0.38) + 8 * S)
                     : lerp(anc.x, endPt.x, 0.38) - 18 * S;
@@ -896,11 +756,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 );
                 branches.push(skyTwig);
                 [0.88, 0.99].forEach((bu, bi) => {
-                    ornaments.push({
+                    pushPlum(ornaments, {
                         kind: "plumBud",
                         ghost: false,
                         branch: skyTwig,
-                        idx: Math.round(bu * (skyTwig.points.length - 1)),
+                        idx: branchIndex(skyTwig, bu),
                         angleOffset: bi === 0 ? -0.45 : 0.12,
                         size: (4.6 - bi * 0.6) * S,
                         rotation: rand(0, 6.28),
@@ -909,8 +769,6 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         t0: skyTwig.t1 - 0.02 + bi * 0.04,
                         t1: skyTwig.t1 + 0.26 + bi * 0.04,
                         phase: rand(0, 6.28),
-                        push: 0,
-                        vel: 0,
                     });
                 });
             });
@@ -933,46 +791,30 @@ export const plumSpecies: BotanicalSpeciesModule = {
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
         const { branches, ornaments } = gen;
-        let visitorAnchor: BotanicalVisitorAnchor | null = null;
-        let rewardAnchor: BotanicalRewardAnchor | null = null;
         const perchBranch = fgBranches[1] ?? fgBranches[0] ?? branches[0];
-        const perchIdx = Math.max(
-            2,
-            Math.round((perchBranch.points.length - 1) * 0.42),
-        );
-        visitorAnchor = {
-            kind: "sparrow",
-            branch: perchBranch,
-            idx: perchIdx,
-            fireflies,
-        };
         const budIndices: number[] = [];
         for (let i = 0; i < ornaments.length && budIndices.length < 2; i++) {
             const orn = ornaments[i];
-            if (!orn.ghost && orn.kind === "plumBud") {
-                budIndices.push(i);
-            }
+            if (!orn.ghost && orn.kind === "plumBud") budIndices.push(i);
         }
         const tipBranch = fgBranches[2] ?? fgBranches[0] ?? branches[0];
-        rewardAnchor = {
-            kind: "plum",
-            branch: tipBranch,
-            idx: Math.max(1, tipBranch.points.length - 1),
-            budIndices,
+        return {
+            visitorAnchor: {
+                kind: "sparrow",
+                branch: perchBranch,
+                idx: Math.max(2, branchIndex(perchBranch, 0.42)),
+                fireflies,
+            },
+            rewardAnchor: {
+                kind: "plum",
+                branch: tipBranch,
+                idx: Math.max(1, tipBranch.points.length - 1),
+                budIndices,
+            },
         };
-        return { visitorAnchor, rewardAnchor };
     },
 
-    drawOrnament(
-        ctx: CanvasRenderingContext2D,
-        o: BotanicalOrnament,
-        wx: number,
-        wy: number,
-        angle: number,
-        op: number,
-        pal: BotanicalPalette,
-        layerA: number,
-    ): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
         if (o.kind === "plumBlossom") {
             drawPlumBlossom(ctx, wx, wy, angle, o, op, pal, layerA);
         } else if (o.kind === "plumBud") {
@@ -985,32 +827,23 @@ export const plumSpecies: BotanicalSpeciesModule = {
         ctx.ellipse(0, 0, size * 0.62, size * 0.48, 0, 0, Math.PI * 2);
     },
 
-    drawReward(
-        ctx: CanvasRenderingContext2D,
-        scene: BotanicalScene,
-        reward: BotanicalRewardAnchor,
-        _tipPt: WorldSample,
-        bloomP: number,
-        pal: BotanicalPalette,
-        evalBranch: (branch: BranchData) => WorldSample[],
-    ): void {
+    drawReward(ctx, scene, reward, _tipPt, bloomP, pal, evalBranch): void {
         const s = scene.scale;
         for (const budIdx of reward.budIndices) {
             const bud = scene.ornaments[budIdx];
             if (!bud || bud.kind !== "plumBud") continue;
             const wp = evalBranch(bud.branch)[bud.idx];
-            const blossom: PlumOrnament = {
-                ...bud,
-                kind: "plumBlossom",
-                size: Math.max(bud.size * 2.8, 14 * s) * bloomP,
-                tint: "accent",
-            };
             drawPlumBlossom(
                 ctx,
                 wp.x,
                 wp.y,
                 wp.angle + bud.angleOffset,
-                blossom,
+                {
+                    ...bud,
+                    kind: "plumBlossom",
+                    size: Math.max(bud.size * 2.8, 14 * s) * bloomP,
+                    tint: "accent",
+                },
                 bloomP,
                 pal,
                 1.0,
