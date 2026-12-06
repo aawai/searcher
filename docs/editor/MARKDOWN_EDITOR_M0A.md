@@ -1,5 +1,7 @@
 # #102 M0A Shared Editor Feasibility Spike
 
+> 历史技术验证记录：M0A / M0B 一次性原型代码（原 `web/src/spikes/`、`/design-lab/markdown-editor`、`/design-lab/editable-pagination`、`scripts/m0a-editor-bundle.ts`、`structural.css` 及对应 spike 测试）已在正式 Documents 编辑器上线后移除。当前正式共享编辑器与 Documents 契约见 [Markdown Editor](MARKDOWN_EDITOR.md)，现行门禁为 `deno task check:bundle` 与 `web/e2e/markdown-editor-loading.test.ts`。
+
 ## 状态与技术选择
 
 本报告以 GitHub Issue #102（2026-10-07 读取的版本）为唯一产品/架构
@@ -16,20 +18,14 @@ M1/M2/M3 才交付，本次没有声称实际验收了不存在的 library。当
 shell、manifest 与 module ownership；真实 library 网络复验必须随其交付补齐。
 这个验收时点问题已记录到 #102；PR 合并不等于跳过后续阶段的门槛。
 
-## 可复现证据
+## 历史验证记录与现行验证入口
+
+以下为正式上线后保留的现行加载隔离与 bundle 门禁命令（历史 M0A spike 演示页与 `m0a-editor-bundle` 脚本已随原型移除）：
 
 ```bash
-deno task build
-deno run --allow-read --allow-env scripts/m0a-editor-bundle.ts
-deno run --allow-read --allow-env scripts/check-bundle.ts
-deno test -A web/src/spikes/markdown-editor/runtime.test.ts
-NODE_ENV=test deno test -A web/e2e/markdown-editor-spike.test.ts \
-  web/e2e/markdown-editor-loading.test.ts
+deno task check:bundle
+NODE_ENV=test deno test -A web/e2e/markdown-editor-loading.test.ts
 ```
-
-浏览器访问 `/design-lab/markdown-editor`。只有点击“打开编辑器”才动态加载
-runtime；
-可打开两个独立实例、切换源码、编辑、撤销/重做与卸载重建。不保存到服务器。
 
 - `deno task test`：507 passed，21 fixture steps，0 failed。
 - production React interaction：源码替换不触发 user
@@ -192,20 +188,17 @@ Rollup module ID；没有所监控 runtime package 的多版本打包。
 - source 由 consumer textarea 持有本地值，在返回 rich 时显式 replace，不能每字符
   重建 rich state。API、autosave、draft、conflict、版本与资产 resolver 均由
   consumer 拥有，core 不导入 Notes/Documents/Workspace 业务。
-- `options.plugins` 是 Milkdown extension seam。PageBreak 与 pagination 只位于
-  spike consumer；`spikes/markdown-editor/runtime.ts` 仅组合插件，已删除原型
-  adapter 的重复实现与过渡 alias。共享 fixtures 不包含 Documents PageBreak。
-- `structural.css` 只提供 `.markdown-editor .ProseMirror` 的 whitespace、
-  selection 与 node selection bridge。consumer 独立定义 typography、surface、
-  task presentation；没有 framework 默认产品 theme。
+- `options.plugins` 是 Milkdown extension seam。PageBreak 与 pagination 现由正式
+  Documents consumer 拥有（历史 spike 原型与 `structural.css` 已移除）；共享
+  fixtures 不包含 Documents PageBreak。
 
 最终 production build：initial 779742 raw / 245500 gzip bytes；相对 M0A 前基线
 增加 292 raw / 115 gzip bytes。冷打开异步闭包 516057 raw / 161636 gzip bytes
 （157.85 KiB），新增代码 344980 raw / 109155 gzip bytes。150–200 KiB 的依赖
 依据仍是必需的 CommonMark/GFM、PM view/model/transform/tables/history；
 `prosemirror-commands` 提供成熟格式命令。Shared Markdown chunk 保持 171077 raw /
-52481 gzip bytes，没有增加第二份 parser。完整 module/version breakdown 可运行
-`scripts/m0a-editor-bundle.ts` 重现，所有 bundle gates 通过。
+52481 gzip bytes，没有增加第二份 parser。后续生产 bundle 门禁统一由
+`deno task check:bundle` 校验。
 
 验收：focused 28 tests / 25 steps；全量 526 tests / 25 steps；production
 editor、 网络隔离与既有 bundle-loading 合计 3 tests / 9
@@ -224,7 +217,7 @@ cipher 尾部直接替换为 ff，不能保证内容实际改变；本次未保�
 
 ## #102 M0B Editable Pagination Feasibility Spike
 
-入口 `/design-lab/editable-pagination` 仅在打开编辑器时加载 runtime，消费 #110
+历史原型入口（原 `/design-lab/editable-pagination`，已移除）曾仅在打开编辑器时加载 runtime，消费 #110
 的 shared core 和 M0A semantic PageBreak，不创建第二套 editor core。
 连续/页面模式保持同一 EditorView、EditorState、selection 和 undo history。
 页面采用原生 CSS multicol 的水平纸张带；纸张背景是 editable DOM 外的
@@ -237,14 +230,8 @@ aria-hidden、pointer-inert sibling，不进入 Markdown 或 clipboard。
 floor 掩盖布局失败。PageBreak 使用非零结构尺寸触发列断裂； 末尾仅补空
 paragraph（normalization / no-history），不增加 canonical 字节。
 
-验证命令：
-
-```sh
-deno test -A web/src/spikes/editable-pagination/runtime.test.ts
-deno task build
-NODE_ENV=test deno test -A web/e2e/editable-pagination-spike.test.ts
-deno task check:ui
-```
+历史 M0B 原型验收结果（现行分页由 `web/src/features/documents/` 与
+`deno task test:documents` 保护）：
 
 - focused：6 tests / 3 steps；production：1 test / 5 steps，均通过。
 - 完整回归：532 tests / 28 steps；UI Guard ownership/visual 均为 0；未放宽

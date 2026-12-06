@@ -11,9 +11,6 @@ UI 视觉规则以 [Visual Language](design/VISUAL_LANGUAGE.md) 为准，实页�
   `PageShell`、`PageHeader` 和 Searcher semantic components。
 - `/design-lab`
   用于检查正式组件、交互状态、主题与响应式预览，不替代真实业务页面验收；设置中的入口仅对管理员显示；创意改造不强制先走 `/design-lab`（见 [Visual Language](design/VISUAL_LANGUAGE.md)）。
-- `/design-lab/markdown-editor` 是 M0A
-  编辑技术验证入口，仅本地演示，不保存或替换笔记。验证结论、bundle 口径和 #110
-  输入约束见 [M0A 报告](editor/MARKDOWN_EDITOR_M0A.md)。
 - 页面语义由 `components/searcher/` 拥有：`PageShell` / `PageHeader`
   管理页面骨架与唯一标题；`semantic.tsx` 提供 `Section`、`SettingsGroup`、
   `SettingsCard` / `SettingsRow`、`ActionGroup`、`EmptyState`、`StatusBanner`、

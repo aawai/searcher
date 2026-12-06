@@ -78,11 +78,6 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
     )?.file;
     assert(editorVendorChunk, "Manifest must contain editor-vendor chunk.");
 
-    const runtimeChunk = Object.entries(manifest).find(([k, c]) =>
-        k.endsWith("spikes/markdown-editor/runtime.ts") ||
-        c.src?.endsWith("spikes/markdown-editor/runtime.ts")
-    )?.[1]?.file;
-    assert(runtimeChunk, "Manifest must contain runtime chunk.");
     const report = JSON.parse(
         await Deno.readTextFile("web/dist/bundle-report.json"),
     ) as Record<string, { modules: Array<{ id: string }> }>;
@@ -92,27 +87,20 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
         )
     )?.[0];
     assert(sharedRuntimeChunk, "Bundle must contain shared editor runtime.");
-    assert(!initialFiles.has(sharedRuntimeChunk));
-
-    const spikeHarnessChunk = Object.entries(manifest).find(([k, c]) =>
-        k.includes("MarkdownEditorSpike") ||
-        (c.src && c.src.includes("MarkdownEditorSpike"))
-    )?.[1]?.file;
-    assert(spikeHarnessChunk, "Manifest must contain spike harness chunk.");
 
     const markdownVendorChunk = Object.values(manifest).find((c) =>
         c.name === "markdown-vendor" || c.file.includes("markdown-vendor")
     )?.file;
     assert(markdownVendorChunk, "Manifest must contain markdown-vendor chunk.");
 
-    // Upfront Manifest Invariant 1: editor-vendor and runtime must NOT be in initial static closure
+    // Upfront Manifest Invariant 1: editor-vendor and shared runtime must NOT be in initial static closure
     assert(
         !initialFiles.has(editorVendorChunk),
         `Invariant violation: editor-vendor chunk (${editorVendorChunk}) leaked into initial static closure!`,
     );
     assert(
-        !initialFiles.has(runtimeChunk),
-        `Invariant violation: runtime chunk (${runtimeChunk}) leaked into initial static closure!`,
+        !initialFiles.has(sharedRuntimeChunk),
+        `Invariant violation: shared editor runtime chunk (${sharedRuntimeChunk}) leaked into initial static closure!`,
     );
 
     // Upfront Manifest Invariant 2: markdown-vendor must NOT statically import editor-vendor
@@ -195,8 +183,8 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     `Anonymous Home unexpectedly requested editor-vendor: ${editorVendorChunk}`,
                 );
                 assert(
-                    !requestedJs.includes(runtimeChunk),
-                    `Anonymous Home unexpectedly requested editor runtime: ${runtimeChunk}`,
+                    !requestedJs.includes(sharedRuntimeChunk),
+                    `Anonymous Home unexpectedly requested editor runtime: ${sharedRuntimeChunk}`,
                 );
             } finally {
                 await close();
@@ -247,8 +235,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     `Home unexpectedly requested editor-vendor: ${editorVendorChunk}`,
                 );
                 assert(
-                    !requestedJs.includes(runtimeChunk) &&
-                        !requestedJs.includes(sharedRuntimeChunk),
+                    !requestedJs.includes(sharedRuntimeChunk),
                     "Auth/Home must not request editor runtime",
                 );
                 // 3. Seed a document, then open it from the documents workspace
@@ -270,9 +257,8 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                 ).filter({ hasText: "加载隔离笔记" }).first();
                 await documentItem.waitFor({ state: "visible" });
                 assert(
-                    !requestedJs.includes(runtimeChunk) &&
-                        !requestedJs.includes(sharedRuntimeChunk),
-                    "Documents root must not load either spike or shared editor runtime",
+                    !requestedJs.includes(sharedRuntimeChunk),
+                    "Documents root must not load shared editor runtime",
                 );
 
                 const runtimeRequest = page.waitForRequest((request) =>
@@ -285,10 +271,6 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                 await live.waitFor({ state: "visible" });
                 await runtimeRequest;
                 assert(requestedJs.includes(editorVendorChunk));
-                assert(
-                    !requestedJs.includes(runtimeChunk),
-                    "The production documents editor must not request the spike runtime",
-                );
                 const editorLoads = requestedJs.filter((file) =>
                     file === editorVendorChunk || file === sharedRuntimeChunk
                 );
@@ -308,102 +290,6 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     ),
                     editorLoads,
                     "Switching to Source must not request editor chunks again",
-                );
-            } finally {
-                await close();
-            }
-        },
-    );
-
-    // Scenario 3: Lightweight /design-lab/markdown-editor before clicking "打开编辑器"
-    await t.step(
-        "Scenario 3: /design-lab/markdown-editor route shell loads without editor runtime",
-        async () => {
-            const { page, close } = await createIsolatedPage();
-            try {
-                const requestedJs: string[] = [];
-                page.on("request", (req) => {
-                    const url = req.url();
-                    if (
-                        url.startsWith(origin + "/assets/") &&
-                        url.endsWith(".js")
-                    ) {
-                        requestedJs.push(url.replace(origin + "/", ""));
-                    }
-                });
-
-                const res = await page.goto(
-                    origin + "/design-lab/markdown-editor",
-                );
-                assertEquals(res?.status(), 200);
-                await page.getByRole("button", {
-                    name: "打开编辑器",
-                    exact: true,
-                }).waitFor({ state: "visible" });
-
-                // Harness route shell is loaded
-                assert(
-                    requestedJs.includes(spikeHarnessChunk),
-                    `Expected spike harness chunk (${spikeHarnessChunk}) to be loaded for route.`,
-                );
-
-                // BUT editor-vendor and runtime MUST NOT be requested before clicking
-                assert(
-                    !requestedJs.includes(editorVendorChunk),
-                    `Pre-open spike shell unexpectedly requested editor-vendor: ${editorVendorChunk}`,
-                );
-                assert(
-                    !requestedJs.includes(runtimeChunk),
-                    `Pre-open spike shell unexpectedly requested runtime: ${runtimeChunk}`,
-                );
-            } finally {
-                await close();
-            }
-        },
-    );
-
-    // Scenario 4: Clicking "打开编辑器" dynamically loads runtime and editor-vendor
-    await t.step(
-        "Scenario 4: Clicking '打开编辑器' on demand requests runtime and editor-vendor",
-        async () => {
-            const { page, close } = await createIsolatedPage();
-            try {
-                await page.goto(origin + "/design-lab/markdown-editor");
-                const openBtn = page.getByRole("button", {
-                    name: "打开编辑器",
-                    exact: true,
-                });
-                await openBtn.waitFor({ state: "visible" });
-
-                const clickJsRequests: string[] = [];
-                page.on("request", (req) => {
-                    const url = req.url();
-                    if (
-                        url.startsWith(origin + "/assets/") &&
-                        url.endsWith(".js")
-                    ) {
-                        clickJsRequests.push(url.replace(origin + "/", ""));
-                    }
-                });
-
-                // Click to open editor
-                await openBtn.click();
-
-                // Wait for editor surface to mount and status to show ready
-                const surface = page.locator('[aria-label="实例 A正文"]');
-                await surface.waitFor({ state: "visible" });
-                await page.locator('p[role="status"]').filter({
-                    hasText: "编辑器就绪",
-                }).waitFor({ state: "visible" });
-
-                // Both runtime and editor-vendor MUST be requested upon user action
-                assert(
-                    clickJsRequests.includes(editorVendorChunk),
-                    `Clicking '打开编辑器' failed to load editor-vendor chunk: ${editorVendorChunk}`,
-                );
-                assert(
-                    clickJsRequests.includes(runtimeChunk),
-                    `Clicking '打开编辑器' failed to load runtime chunk: ${runtimeChunk}`,
                 );
             } finally {
                 await close();
