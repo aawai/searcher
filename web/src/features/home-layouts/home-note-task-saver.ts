@@ -141,6 +141,31 @@ export function createHomeNoteTaskSaver(
         deps.conflict(latest);
     }
 
+    function ensureNote(id: string, base: DocumentDto): NoteState {
+        const existing = notes.get(id);
+        if (existing) return existing;
+        const created: NoteState = {
+            id,
+            base,
+            unacked: [],
+            sent: 0,
+            retried: false,
+            cancelTimer: null,
+            inFlight: null,
+            handedOff: false,
+        };
+        notes.set(id, created);
+        return created;
+    }
+
+    function scheduleFlush(note: NoteState) {
+        note.cancelTimer?.();
+        note.cancelTimer = deps.schedule(() => {
+            note.cancelTimer = null;
+            if (notes.get(note.id) === note) flush(note);
+        }, TASK_SAVE_DEBOUNCE_MS);
+    }
+
     return {
         toggle(paper, index, checked) {
             const existing = notes.get(paper.id);
@@ -154,26 +179,10 @@ export function createHomeNoteTaskSaver(
             const body = replayTaskToggles(base.body, next);
             if (body === null) return false;
 
-            const note: NoteState = existing ?? {
-                id: paper.id,
-                base,
-                unacked: [],
-                sent: 0,
-                retried: false,
-                cancelTimer: null,
-                inFlight: null,
-                handedOff: false,
-            };
+            const note = ensureNote(paper.id, base);
             note.unacked = next;
-            notes.set(note.id, note);
             deps.show(note.id, body);
-            if (!note.handedOff) {
-                note.cancelTimer?.();
-                note.cancelTimer = deps.schedule(() => {
-                    note.cancelTimer = null;
-                    if (notes.get(note.id) === note) flush(note);
-                }, TASK_SAVE_DEBOUNCE_MS);
-            }
+            if (!note.handedOff) scheduleFlush(note);
             return true;
         },
         async takePending(id) {
@@ -202,25 +211,11 @@ export function createHomeNoteTaskSaver(
             const combined = [...toggles, ...(existing?.unacked ?? [])];
             const body = replayTaskToggles(base.body, combined);
             if (body === null) return;
-            const note: NoteState = existing ?? {
-                id,
-                base,
-                unacked: [],
-                sent: 0,
-                retried: false,
-                cancelTimer: null,
-                inFlight: null,
-                handedOff: false,
-            };
+            const note = ensureNote(id, base);
             note.handedOff = false;
             note.unacked = combined;
-            notes.set(id, note);
             deps.show(id, body);
-            note.cancelTimer?.();
-            note.cancelTimer = deps.schedule(() => {
-                note.cancelTimer = null;
-                if (notes.get(note.id) === note) flush(note);
-            }, TASK_SAVE_DEBOUNCE_MS);
+            scheduleFlush(note);
         },
     };
 }

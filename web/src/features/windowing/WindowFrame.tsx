@@ -89,6 +89,113 @@ const PRESETS: readonly (readonly [WindowPreset, string, string])[] = [
     ["default", "恢复默认大小", "窗口已恢复默认大小"],
 ];
 
+const ARROW_DELTAS: Record<string, readonly [number, number]> = {
+    ArrowRight: [1, 0],
+    ArrowLeft: [-1, 0],
+    ArrowDown: [0, 1],
+    ArrowUp: [0, -1],
+};
+
+type ResizeItem = readonly [Direction, string, typeof Move];
+const RESIZE_GROUPS:
+    readonly (readonly [string, boolean, readonly ResizeItem[]])[] = [
+        ["移动与调整", true, [
+            ["n", "上边", ArrowUp],
+            ["s", "下边", ArrowDown],
+            ["w", "左边", ArrowLeft],
+            ["e", "右边", ArrowRight],
+        ]],
+        ["调整边角", false, [
+            ["nw", "左上角", ArrowUpLeft],
+            ["ne", "右上角", ArrowUpRight],
+            ["sw", "左下角", ArrowDownLeft],
+            ["se", "右下角", ArrowDownRight],
+        ]],
+    ];
+
+const RESIZE_DIRECTIONS: readonly Direction[] = [
+    "n",
+    "s",
+    "e",
+    "w",
+    "ne",
+    "nw",
+    "se",
+    "sw",
+];
+
+const CHROME_SELECTOR =
+    ".topbar, .dock-container, .dock-ball, .connection-banner";
+
+function rectEqual(a: Rect | undefined, b: Rect | undefined): boolean {
+    if (a === b) return true;
+    return Boolean(
+        a && b && a.x === b.x && a.y === b.y && a.width === b.width &&
+            a.height === b.height,
+    );
+}
+
+function geometryEqual(a: Geometry, b: Geometry): boolean {
+    return rectEqual(a.area, b.area) &&
+        a.wide === b.wide &&
+        a.margin === b.margin &&
+        a.step === b.step &&
+        a.fine === b.fine &&
+        a.minWidth === b.minWidth &&
+        a.minHeight === b.minHeight &&
+        a.defaultWidth === b.defaultWidth &&
+        a.defaultHeight === b.defaultHeight &&
+        a.anchor?.edge === b.anchor?.edge &&
+        rectEqual(a.anchor?.rect, b.anchor?.rect);
+}
+
+function applyFrameDelta(
+    base: Rect,
+    direction: Direction | "move",
+    dx: number,
+    dy: number,
+    geometry: Geometry,
+): Rect {
+    return direction === "move"
+        ? project({ ...base, x: base.x + dx, y: base.y + dy }, geometry.area)
+        : resize(base, direction, dx, dy, geometry);
+}
+
+function FrameActionButton({
+    label,
+    tooltip,
+    icon: Icon,
+    dismiss,
+    onClick,
+}: {
+    label: string;
+    tooltip: string;
+    icon: typeof X;
+    dismiss?: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="window-frame__button touch-target"
+                        data-window-dismiss={dismiss ? "" : undefined}
+                        aria-label={label}
+                        onClick={onClick}
+                    />
+                }
+            >
+                <Icon size="1em" className="icon-md" />
+            </TooltipTrigger>
+            <TooltipContent>{tooltip}</TooltipContent>
+        </Tooltip>
+    );
+}
+
 export interface WindowFrameProps {
     id: WindowId;
     title: string;
@@ -205,15 +312,11 @@ export function WindowFrame(
                     !rect.width || !rect.height ||
                     getComputedStyle(element).visibility === "hidden"
                 ) return;
-                if (edge === "left") {
-                    left = Math.max(left, rect.right + margin);
-                }
+                if (edge === "left") left = Math.max(left, rect.right + margin);
                 if (edge === "right") {
                     right = Math.min(right, rect.left - margin);
                 }
-                if (edge === "top") {
-                    top = Math.max(top, rect.bottom + margin);
-                }
+                if (edge === "top") top = Math.max(top, rect.bottom + margin);
                 if (edge === "bottom") {
                     bottom = Math.min(bottom, rect.top - margin);
                 }
@@ -272,32 +375,12 @@ export function WindowFrame(
                 anchor,
             };
             setGeometry((previous) =>
-                previous && previous.area.x === area.x &&
-                    previous.area.y === area.y &&
-                    previous.area.width === area.width &&
-                    previous.area.height === area.height &&
-                    previous.wide === next.wide &&
-                    previous.margin === next.margin &&
-                    previous.step === next.step &&
-                    previous.fine === next.fine &&
-                    previous.minWidth === minWidth &&
-                    previous.minHeight === minHeight &&
-                    previous.defaultWidth === next.defaultWidth &&
-                    previous.defaultHeight === next.defaultHeight &&
-                    previous.anchor?.edge === anchor?.edge &&
-                    previous.anchor?.rect.x === anchor?.rect.x &&
-                    previous.anchor?.rect.y === anchor?.rect.y &&
-                    previous.anchor?.rect.width === anchor?.rect.width &&
-                    previous.anchor?.rect.height === anchor?.rect.height
-                    ? previous
-                    : next
+                previous && geometryEqual(previous, next) ? previous : next
             );
         };
         measureRef.current = measure;
         measure();
         globalThis.addEventListener("resize", measure);
-        const CHROME_SELECTOR =
-            ".topbar, .dock-container, .dock-ball, .connection-banner";
         const resizeObserver = new ResizeObserver(measure);
         const ballStyleObserver = new MutationObserver(measure);
         const observeDock = () => {
@@ -427,12 +510,16 @@ export function WindowFrame(
         };
     }, [active, open, minimized]);
 
-    useEscapeLayer(Boolean(operation && active && open && !minimized), () => {
-        if (!operation) return;
-        setBounds(operation.saved);
+    const finishOperation = (canceled: boolean) => {
+        if (canceled && operation) setBounds(operation.saved);
         setOperation(null);
-        setAnnouncement("已取消窗口调整");
-    });
+        setAnnouncement(canceled ? "已取消窗口调整" : "已完成窗口调整");
+    };
+
+    useEscapeLayer(
+        Boolean(operation && active && open && !minimized),
+        () => finishOperation(true),
+    );
     useLayoutEffect(() => {
         if (!operation || !geometry || !active || !open || minimized) return;
         const keydown = (event: KeyboardEvent) => {
@@ -447,43 +534,26 @@ export function WindowFrame(
             if (event.key === "Enter") {
                 event.preventDefault();
                 event.stopPropagation();
-                setOperation(null);
-                setAnnouncement("已完成窗口调整");
+                finishOperation(false);
                 return;
             }
             const step = event.shiftKey ? geometry.fine : geometry.step;
-            const dx = event.key === "ArrowRight"
-                ? step
-                : event.key === "ArrowLeft"
-                ? -step
-                : 0;
-            const dy = event.key === "ArrowDown"
-                ? step
-                : event.key === "ArrowUp"
-                ? -step
-                : 0;
-            if (!dx && !dy) return;
+            const delta = ARROW_DELTAS[event.key];
+            if (!delta) return;
+            const [dx, dy] = [delta[0] * step, delta[1] * step];
             event.preventDefault();
             event.stopPropagation();
-            setBounds((previous) => {
-                const current = project(
-                    previous ?? operation.before,
-                    geometry.area,
-                );
-                return operation.kind === "move"
-                    ? project({
-                        ...current,
-                        x: current.x + dx,
-                        y: current.y + dy,
-                    }, geometry.area)
-                    : resize(
-                        current,
-                        operation.direction ?? "se",
-                        dx,
-                        dy,
-                        geometry,
-                    );
-            });
+            setBounds((previous) =>
+                applyFrameDelta(
+                    project(previous ?? operation.before, geometry.area),
+                    operation.kind === "move"
+                        ? "move"
+                        : operation.direction ?? "se",
+                    dx,
+                    dy,
+                    geometry,
+                )
+            );
             setAnnouncement(
                 operation.kind === "move" ? "窗口位置已调整" : "窗口尺寸已调整",
             );
@@ -514,19 +584,13 @@ export function WindowFrame(
             const dy = next.clientY - current.y;
             if (!dx && !dy) return;
             setBounds(
-                current.direction === "move"
-                    ? project({
-                        ...current.before,
-                        x: current.before.x + dx,
-                        y: current.before.y + dy,
-                    }, geometry.area)
-                    : resize(
-                        current.before,
-                        current.direction,
-                        dx,
-                        dy,
-                        geometry,
-                    ),
+                applyFrameDelta(
+                    current.before,
+                    current.direction,
+                    dx,
+                    dy,
+                    geometry,
+                ),
             );
         };
         const move = (event: globalThis.PointerEvent) => {
@@ -552,11 +616,9 @@ export function WindowFrame(
                 flushMove();
             }
             drag.current = null;
-            if (event.pointerType !== "touch" || !operation) return;
-            const canceled = event.type === "pointercancel";
-            if (canceled) setBounds(operation.saved);
-            setOperation(null);
-            setAnnouncement(canceled ? "已取消窗口调整" : "已完成窗口调整");
+            if (event.pointerType === "touch" && operation) {
+                finishOperation(event.type === "pointercancel");
+            }
         };
         globalThis.addEventListener("pointermove", move);
         globalThis.addEventListener("pointerup", end);
@@ -662,6 +724,85 @@ export function WindowFrame(
                 "--window-stack-index": effectiveStackOrder,
             }
             : undefined;
+    const resizeDisabled = !geometry?.wide || maximized;
+    const windowMenu = geometry?.wide && (
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <Tooltip disabled={menuOpen}>
+                <TooltipTrigger
+                    render={
+                        <DropdownMenuTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="window-frame__button touch-target"
+                                    aria-label={`${title}窗口菜单`}
+                                />
+                            }
+                        />
+                    }
+                >
+                    <MoreHorizontal size="1em" className="icon-md" />
+                </TooltipTrigger>
+                <TooltipContent>窗口菜单</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent>
+                <DropdownMenuGroup>
+                    <DropdownMenuLabel>布局预设</DropdownMenuLabel>
+                    {PRESETS.map(([preset, label, msg]) => (
+                        <DropdownMenuItem
+                            key={preset}
+                            onClick={() => applyPreset(preset, msg)}
+                        >
+                            <LayoutTemplate
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>{label}</span>
+                        </DropdownMenuItem>
+                    ))}
+                </DropdownMenuGroup>
+                {RESIZE_GROUPS.map(([groupLabel, includeMove, items]) => (
+                    <Fragment key={groupLabel}>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                            <DropdownMenuLabel>{groupLabel}</DropdownMenuLabel>
+                            {includeMove && (
+                                <DropdownMenuItem
+                                    disabled={resizeDisabled}
+                                    onClick={() => beginOperation("move")}
+                                >
+                                    <Move
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    <span>移动窗口</span>
+                                </DropdownMenuItem>
+                            )}
+                            {items.map(([direction, label, DirIcon]) => (
+                                <DropdownMenuItem
+                                    key={direction}
+                                    disabled={resizeDisabled}
+                                    onClick={() =>
+                                        beginOperation("resize", direction)}
+                                >
+                                    <DirIcon
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    <span>调整{label}</span>
+                                </DropdownMenuItem>
+                            ))}
+                        </DropdownMenuGroup>
+                    </Fragment>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
     return (
         <>
             <div
@@ -735,210 +876,31 @@ export function WindowFrame(
                         className="window-frame__actions"
                         onDoubleClick={(event) => event.stopPropagation()}
                     >
+                        {windowMenu}
+                        <FrameActionButton
+                            label={`最小化${title}`}
+                            tooltip="最小化"
+                            icon={Minus}
+                            dismiss
+                            onClick={onMinimize}
+                        />
                         {geometry?.wide && (
-                            <DropdownMenu
-                                open={menuOpen}
-                                onOpenChange={setMenuOpen}
-                            >
-                                <Tooltip disabled={menuOpen}>
-                                    <TooltipTrigger
-                                        render={
-                                            <DropdownMenuTrigger
-                                                render={
-                                                    <Button
-                                                        type="button"
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="window-frame__button touch-target"
-                                                        aria-label={`${title}窗口菜单`}
-                                                    />
-                                                }
-                                            />
-                                        }
-                                    >
-                                        <MoreHorizontal
-                                            size="1em"
-                                            className="icon-md"
-                                        />
-                                    </TooltipTrigger>
-                                    <TooltipContent>窗口菜单</TooltipContent>
-                                </Tooltip>
-                                <DropdownMenuContent>
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuLabel>
-                                            布局预设
-                                        </DropdownMenuLabel>
-                                        {PRESETS.map((
-                                            [preset, label, announcement],
-                                        ) => (
-                                            <DropdownMenuItem
-                                                key={preset}
-                                                onClick={() =>
-                                                    applyPreset(
-                                                        preset,
-                                                        announcement,
-                                                    )}
-                                            >
-                                                <LayoutTemplate
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>{label}</span>
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuGroup>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuLabel>
-                                            移动与调整
-                                        </DropdownMenuLabel>
-                                        <DropdownMenuItem
-                                            disabled={!geometry?.wide ||
-                                                maximized}
-                                            onClick={() =>
-                                                beginOperation("move")}
-                                        >
-                                            <Move
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>移动窗口</span>
-                                        </DropdownMenuItem>
-                                        {([
-                                            ["n", "上边", ArrowUp],
-                                            ["s", "下边", ArrowDown],
-                                            ["w", "左边", ArrowLeft],
-                                            ["e", "右边", ArrowRight],
-                                        ] as const).map((
-                                            [direction, label, DirIcon],
-                                        ) => (
-                                            <DropdownMenuItem
-                                                key={direction}
-                                                disabled={!geometry?.wide ||
-                                                    maximized}
-                                                onClick={() =>
-                                                    beginOperation(
-                                                        "resize",
-                                                        direction,
-                                                    )}
-                                            >
-                                                <DirIcon
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>调整{label}</span>
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuGroup>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuLabel>
-                                            调整边角
-                                        </DropdownMenuLabel>
-                                        {([
-                                            ["nw", "左上角", ArrowUpLeft],
-                                            ["ne", "右上角", ArrowUpRight],
-                                            ["sw", "左下角", ArrowDownLeft],
-                                            ["se", "右下角", ArrowDownRight],
-                                        ] as const).map((
-                                            [direction, label, DirIcon],
-                                        ) => (
-                                            <DropdownMenuItem
-                                                key={direction}
-                                                disabled={!geometry?.wide ||
-                                                    maximized}
-                                                onClick={() =>
-                                                    beginOperation(
-                                                        "resize",
-                                                        direction,
-                                                    )}
-                                            >
-                                                <DirIcon
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>调整{label}</span>
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuGroup>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
+                            <FrameActionButton
+                                label={`${
+                                    maximized ? "还原" : "最大化"
+                                }${title}`}
+                                tooltip={maximized ? "还原" : "最大化"}
+                                icon={maximized ? Minimize2 : Maximize2}
+                                onClick={toggleMaximize}
+                            />
                         )}
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="window-frame__button touch-target"
-                                        data-window-dismiss
-                                        aria-label={`最小化${title}`}
-                                        onClick={onMinimize}
-                                    />
-                                }
-                            >
-                                <Minus size="1em" className="icon-md" />
-                            </TooltipTrigger>
-                            <TooltipContent>最小化</TooltipContent>
-                        </Tooltip>
-                        {geometry?.wide && (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="window-frame__button touch-target"
-                                            aria-label={`${
-                                                maximized ? "还原" : "最大化"
-                                            }${title}`}
-                                            onClick={toggleMaximize}
-                                        />
-                                    }
-                                >
-                                    {maximized
-                                        ? (
-                                            <Minimize2
-                                                size="1em"
-                                                className="icon-md"
-                                            />
-                                        )
-                                        : (
-                                            <Maximize2
-                                                size="1em"
-                                                className="icon-md"
-                                            />
-                                        )}
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                    {maximized ? "还原" : "最大化"}
-                                </TooltipContent>
-                            </Tooltip>
-                        )}
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="window-frame__button touch-target"
-                                        data-window-dismiss
-                                        aria-label={`关闭${title}`}
-                                        onClick={onClose}
-                                    />
-                                }
-                            >
-                                <X size="1em" className="icon-md" />
-                            </TooltipTrigger>
-                            <TooltipContent>关闭</TooltipContent>
-                        </Tooltip>
+                        <FrameActionButton
+                            label={`关闭${title}`}
+                            tooltip="关闭"
+                            icon={X}
+                            dismiss
+                            onClick={onClose}
+                        />
                     </div>
                 </header>
                 {operation && (
@@ -950,20 +912,13 @@ export function WindowFrame(
                         </span>
                         <Button
                             variant="ghost"
-                            onClick={() => {
-                                setBounds(operation.saved);
-                                setOperation(null);
-                                setAnnouncement("已取消窗口调整");
-                            }}
+                            onClick={() => finishOperation(true)}
                         >
                             取消
                         </Button>
                         <Button
                             variant="default"
-                            onClick={() => {
-                                setOperation(null);
-                                setAnnouncement("已完成窗口调整");
-                            }}
+                            onClick={() => finishOperation(false)}
                         >
                             完成
                         </Button>
@@ -975,16 +930,7 @@ export function WindowFrame(
                         : null}
                 </div>
                 {geometry?.wide && !maximized &&
-                    ([
-                        "n",
-                        "s",
-                        "e",
-                        "w",
-                        "ne",
-                        "nw",
-                        "se",
-                        "sw",
-                    ] as Direction[]).map((direction) => (
+                    RESIZE_DIRECTIONS.map((direction) => (
                         <div
                             key={direction}
                             aria-hidden="true"

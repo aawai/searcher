@@ -55,28 +55,31 @@ export function mastheadTaskKey(noteId: string, index: number): string {
     return `${noteId}:${index}`;
 }
 
+const SKIP_READABLE = new Set([
+    "html",
+    "definition",
+    "image",
+    "imageReference",
+    "thematicBreak",
+]);
+const INLINE_TYPES = new Set([
+    "paragraph",
+    "heading",
+    "strong",
+    "emphasis",
+    "delete",
+    "link",
+    "linkReference",
+]);
+const SKIP_MEANINGFUL = new Set(["html", "definition", "thematicBreak"]);
+
 function readableSegments(node: MdastNode): MastheadTextSegment[] {
-    if (
-        node.type === "html" ||
-        node.type === "definition" ||
-        node.type === "image" ||
-        node.type === "imageReference" ||
-        node.type === "thematicBreak"
-    ) {
-        return [];
-    }
+    if (SKIP_READABLE.has(node.type)) return [];
     if (node.value !== undefined) {
         return [{ text: node.value, code: node.type === "inlineCode" }];
     }
-    const inline = node.type === "paragraph" ||
-        node.type === "heading" ||
-        node.type === "strong" ||
-        node.type === "emphasis" ||
-        node.type === "delete" ||
-        node.type === "link" ||
-        node.type === "linkReference";
     const parts = (node.children ?? []).map(readableSegments);
-    if (inline) return parts.flat();
+    if (INLINE_TYPES.has(node.type)) return parts.flat();
     return parts.flatMap((part, index) =>
         index === 0 ? part : [{ text: " ", code: false }, ...part]
     );
@@ -133,16 +136,8 @@ function dropLeadingText(
 }
 
 function isMeaningfulBlock(node: MdastNode): boolean {
-    if (
-        node.type === "html" ||
-        node.type === "definition" ||
-        node.type === "thematicBreak"
-    ) {
-        return false;
-    }
-    if (node.type === "code") {
-        return Boolean(node.value && node.value.trim().length > 0);
-    }
+    if (SKIP_MEANINGFUL.has(node.type)) return false;
+    if (node.type === "code") return Boolean(node.value?.trim());
     return normalizeWhitespace(readableNodeText(node)).length > 0 ||
         containsTaskItems(node);
 }

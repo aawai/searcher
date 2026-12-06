@@ -169,6 +169,189 @@ function defaultAppearanceFor(userId: string | null): Appearance {
     return initial;
 }
 
+const BOOLEAN_APPEARANCE_KEYS = [
+    "showAppLabels",
+    "showHomeApps",
+    "showHomeAppPlate",
+    "showHomeDate",
+    "showHomeTime",
+    "showHomeContinue",
+    "homeMastheadCollapsed",
+] as const;
+
+const DIRECT_SYNC_KEYS = [
+    "theme",
+    "accent",
+    "glassIntensity",
+    "tabIcon",
+    "darkWallpaperMode",
+    "botanicalScene",
+    "wallpaperPresentations",
+    ...BOOLEAN_APPEARANCE_KEYS,
+] as const;
+
+const VALID_ENGINES = new Set<string>([
+    "bing",
+    "google",
+    "baidu",
+    "duckduckgo",
+]);
+
+const isUnauthorized = (error: unknown) =>
+    error instanceof ApiError && error.code === 401;
+
+const emptySyncQueue = (owner: string | null): AppearanceSyncQueue => ({
+    owner,
+    tail: Promise.resolve(),
+    pending: {},
+    reconciled: {},
+});
+
+function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
+    const patch: Partial<Appearance> = {
+        engine: prefs.defaultEngine,
+        theme: prefs.theme,
+        accent: normalizeAccent(prefs.accent),
+        shape: prefs.searchShape,
+        glassIntensity: prefs.glassIntensity,
+        tabIcon: prefs.tabIcon,
+        target: prefs.searchTarget === "new" ? "new_tab" : "current",
+        wallpaper: prefs.backgroundImage ?? "",
+        darkWallpaperMode: normalizeDarkWallpaperMode(prefs.darkWallpaperMode),
+        darkWallpaper: prefs.darkBackgroundImage ?? "",
+        botanicalScene: prefs.botanicalScene ?? null,
+        wallpaperPresentations: prefs.wallpaperPresentations,
+    };
+    for (const key of BOOLEAN_APPEARANCE_KEYS) patch[key] = prefs[key];
+    return patch;
+}
+
+function appearanceToPatch(next: Partial<Appearance>): Record<string, unknown> {
+    const updates: Record<string, unknown> = {};
+    for (const key of DIRECT_SYNC_KEYS) {
+        if (next[key] !== undefined) updates[key] = next[key];
+    }
+    if (next.shape !== undefined) updates.searchShape = next.shape;
+    if (next.engine !== undefined) updates.defaultEngine = next.engine;
+    if (next.target !== undefined) {
+        updates.searchTarget = next.target === "new_tab" ? "new" : "same";
+    }
+    if (next.wallpaper !== undefined) {
+        updates.backgroundImage = next.wallpaper || null;
+    }
+    if (next.darkWallpaper !== undefined) {
+        updates.darkBackgroundImage = next.darkWallpaper || null;
+    }
+    return updates;
+}
+
+/** Validates and opens a web app URL according to its configured target. */
+export function openWebAppUrl(
+    app: {
+        url: string;
+        openMode?: "current" | "new_tab" | "global" | null;
+    },
+    defaultTarget: "current" | "new_tab",
+    explicitTarget?: "current" | "new_tab",
+): boolean {
+    const raw = /^https?:\/\//i.test(app.url) ? app.url : `https://${app.url}`;
+    try {
+        const url = new URL(raw);
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+            return false;
+        }
+        const target = explicitTarget ??
+            ((app.openMode ?? "global") === "global"
+                ? defaultTarget
+                : app.openMode === "new_tab"
+                ? "new_tab"
+                : "current");
+        if (target === "new_tab") {
+            globalThis.open(url.href, "_blank", "noopener,noreferrer");
+        } else {
+            globalThis.location.assign(url.href);
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+interface SessionCache<T, Empty> {
+    load: (options?: { force?: boolean }) => Promise<T | Empty>;
+    update: (data: T) => void;
+    reset: (ownerId: string | null) => void;
+}
+
+function createSessionCache<T, Empty>(
+    getOwnerId: () => string | null,
+    fetchData: () => Promise<T>,
+    empty: () => Empty,
+): SessionCache<T, Empty> {
+    const cache = {
+        ownerId: null as string | null,
+        data: null as T | null,
+        inFlight: null as Promise<T> | null,
+    };
+    return {
+        load(options) {
+            const ownerId = getOwnerId();
+            if (!ownerId) return Promise.resolve(empty());
+            if (cache.ownerId !== ownerId) {
+                cache.ownerId = ownerId;
+                cache.data = null;
+                cache.inFlight = null;
+            }
+            if (!options?.force) {
+                if (cache.data !== null) return Promise.resolve(cache.data);
+                if (cache.inFlight !== null) return cache.inFlight;
+            }
+            const req = fetchData().then(
+                (data) => {
+                    if (cache.ownerId === ownerId && cache.inFlight === req) {
+                        cache.data = data;
+                        cache.inFlight = null;
+                    }
+                    return data;
+                },
+                (err) => {
+                    if (cache.ownerId === ownerId && cache.inFlight === req) {
+                        cache.inFlight = null;
+                    }
+                    throw err;
+                },
+            );
+            cache.inFlight = req;
+            return req;
+        },
+        update(data) {
+            const ownerId = getOwnerId();
+            if (!ownerId) return;
+            cache.ownerId = ownerId;
+            cache.data = data;
+        },
+        reset(ownerId) {
+            cache.ownerId = ownerId;
+            cache.data = null;
+            cache.inFlight = null;
+        },
+    };
+}
+
+function createAuthSession(
+    userId: string | null,
+    isCurrent: (session: AuthSession) => boolean,
+): AuthSession {
+    const session: AuthSession = {
+        userId,
+        isCurrent: () => isCurrent(session),
+        documentEvents: createDocumentEventSubscriptions(undefined, {
+            scheduleConnect: scheduleIdleConnect,
+        }),
+    };
+    return session;
+}
+
 /** 旧设备缓存和旧 API 响应缺少字段时，仍生成有效的背景参数。 */
 export function normalizeAppearance(
     raw: unknown,
@@ -182,10 +365,9 @@ export function normalizeAppearance(
         ...defaults,
         ...normalizeFirstFrame(saved, defaults.accent),
     };
-    if (
-        saved.engine === "bing" || saved.engine === "google" ||
-        saved.engine === "baidu" || saved.engine === "duckduckgo"
-    ) result.engine = saved.engine;
+    if (typeof saved.engine === "string" && VALID_ENGINES.has(saved.engine)) {
+        result.engine = saved.engine as EngineId;
+    }
     if (saved.target === "current" || saved.target === "new_tab") {
         result.target = saved.target;
     }
@@ -221,19 +403,7 @@ export function normalizeAppearance(
                 | undefined,
         },
     );
-    if (typeof saved.showAppLabels === "boolean") {
-        result.showAppLabels = saved.showAppLabels;
-    }
-    for (
-        const key of [
-            "showHomeApps",
-            "showHomeAppPlate",
-            "showHomeDate",
-            "showHomeTime",
-            "showHomeContinue",
-            "homeMastheadCollapsed",
-        ] as const
-    ) {
+    for (const key of BOOLEAN_APPEARANCE_KEYS) {
         const value = saved[key];
         if (typeof value === "boolean") result[key] = value;
     }
@@ -343,124 +513,27 @@ export function AppState({ children }: { children: ReactNode }) {
         return store;
     }, [firstFrame]);
     const sessionRef = useRef<AuthSession | null>(null);
-    if (sessionRef.current === null) {
-        const session: AuthSession = {
-            userId: null,
-            isCurrent: () => sessionRef.current === session,
-            documentEvents: createDocumentEventSubscriptions(undefined, {
-                scheduleConnect: scheduleIdleConnect,
-            }),
-        };
-        sessionRef.current = session;
-    }
-    const preferencesCacheRef = useRef<{
-        ownerId: string | null;
-        data: PreferencesDto | null;
-        inFlight: Promise<PreferencesDto> | null;
-    }>({ ownerId: null, data: null, inFlight: null });
-    const webAppsCacheRef = useRef<{
-        ownerId: string | null;
-        data: ExtendedWebApp[] | null;
-        inFlight: Promise<ExtendedWebApp[]> | null;
-    }>({ ownerId: null, data: null, inFlight: null });
-
-    const loadPreferences = useCallback(
-        (options?: { force?: boolean }): Promise<PreferencesDto | null> => {
-            const ownerId = userRef.current?.id ?? null;
-            if (!ownerId) return Promise.resolve(null);
-            const cache = preferencesCacheRef.current;
-            if (cache.ownerId !== ownerId) {
-                cache.ownerId = ownerId;
-                cache.data = null;
-                cache.inFlight = null;
-            }
-            if (!options?.force) {
-                if (cache.data !== null) return Promise.resolve(cache.data);
-                if (cache.inFlight !== null) return cache.inFlight;
-            }
-            const req = api<PreferencesDto>("/api/preferences").then(
-                (prefs) => {
-                    if (
-                        preferencesCacheRef.current.ownerId === ownerId &&
-                        preferencesCacheRef.current.inFlight === req
-                    ) {
-                        preferencesCacheRef.current.data = prefs;
-                        preferencesCacheRef.current.inFlight = null;
-                    }
-                    return prefs;
-                },
-                (err) => {
-                    if (
-                        preferencesCacheRef.current.ownerId === ownerId &&
-                        preferencesCacheRef.current.inFlight === req
-                    ) {
-                        preferencesCacheRef.current.inFlight = null;
-                    }
-                    throw err;
-                },
-            );
-            cache.inFlight = req;
-            return req;
-        },
-        [],
+    sessionRef.current ??= createAuthSession(
+        null,
+        (s) => sessionRef.current === s,
     );
-
-    const updatePreferencesCache = useCallback((prefs: PreferencesDto) => {
-        const ownerId = userRef.current?.id ?? null;
-        if (!ownerId) return;
-        const cache = preferencesCacheRef.current;
-        cache.ownerId = ownerId;
-        cache.data = prefs;
-    }, []);
-
-    const loadWebApps = useCallback(
-        (options?: { force?: boolean }): Promise<ExtendedWebApp[]> => {
-            const ownerId = userRef.current?.id ?? null;
-            if (!ownerId) return Promise.resolve([]);
-            const cache = webAppsCacheRef.current;
-            if (cache.ownerId !== ownerId) {
-                cache.ownerId = ownerId;
-                cache.data = null;
-                cache.inFlight = null;
-            }
-            if (!options?.force) {
-                if (cache.data !== null) return Promise.resolve(cache.data);
-                if (cache.inFlight !== null) return cache.inFlight;
-            }
-            const req = api<ExtendedWebApp[]>("/api/webapps").then(
-                (apps) => {
-                    if (
-                        webAppsCacheRef.current.ownerId === ownerId &&
-                        webAppsCacheRef.current.inFlight === req
-                    ) {
-                        webAppsCacheRef.current.data = apps;
-                        webAppsCacheRef.current.inFlight = null;
-                    }
-                    return apps;
-                },
-                (err) => {
-                    if (
-                        webAppsCacheRef.current.ownerId === ownerId &&
-                        webAppsCacheRef.current.inFlight === req
-                    ) {
-                        webAppsCacheRef.current.inFlight = null;
-                    }
-                    throw err;
-                },
-            );
-            cache.inFlight = req;
-            return req;
-        },
-        [],
+    const [preferencesCache] = useState(() =>
+        createSessionCache(
+            () => userRef.current?.id ?? null,
+            () => api<PreferencesDto>("/api/preferences"),
+            () => null,
+        )
     );
-
-    const updateWebAppsCache = useCallback((apps: ExtendedWebApp[]) => {
-        const ownerId = userRef.current?.id ?? null;
-        if (!ownerId) return;
-        const cache = webAppsCacheRef.current;
-        cache.ownerId = ownerId;
-        cache.data = apps;
-    }, []);
+    const [webAppsCache] = useState(() =>
+        createSessionCache(
+            () => userRef.current?.id ?? null,
+            () => api<ExtendedWebApp[]>("/api/webapps"),
+            (): ExtendedWebApp[] => [],
+        )
+    );
+    const { load: loadPreferences, update: updatePreferencesCache } =
+        preferencesCache;
+    const { load: loadWebApps, update: updateWebAppsCache } = webAppsCache;
 
     // Object identity is the auth epoch, renewed even when the same account logs in again.
     const updateUser = useCallback(
@@ -475,42 +548,24 @@ export function AppState({ children }: { children: ReactNode }) {
             }
             if (renew || previousUserId !== nextUserId) {
                 if (!preserveSearch) searchContinuation.current = null;
-                preferencesCacheRef.current = {
-                    ownerId: next?.id ?? null,
-                    data: null,
-                    inFlight: null,
-                };
-                webAppsCacheRef.current = {
-                    ownerId: next?.id ?? null,
-                    data: null,
-                    inFlight: null,
-                };
+                preferencesCache.reset(nextUserId);
+                webAppsCache.reset(nextUserId);
                 sessionRef.current!.documentEvents.dispose();
-                const session: AuthSession = {
-                    userId: next?.id ?? null,
-                    isCurrent: () => sessionRef.current === session,
-                    documentEvents: createDocumentEventSubscriptions(
-                        undefined,
-                        { scheduleConnect: scheduleIdleConnect },
-                    ),
-                };
-                sessionRef.current = session;
+                sessionRef.current = createAuthSession(
+                    nextUserId,
+                    (s) => sessionRef.current === s,
+                );
             }
             userRef.current = next;
             setUser(next);
         },
-        [getOrCreateStore],
+        [getOrCreateStore, preferencesCache, webAppsCache],
     );
     useEffect(() => {
         void cleanupLegacyNoteDrafts().catch(() => undefined);
         return () => sessionRef.current!.documentEvents.dispose();
     }, []);
-    const sync = useRef<AppearanceSyncQueue>({
-        owner: null,
-        tail: Promise.resolve(),
-        pending: {},
-        reconciled: {},
-    });
+    const sync = useRef<AppearanceSyncQueue>(emptySyncQueue(null));
     // Per-owner revisions live inside storeRef.current.
     useEffect(() => {
         // 旧缓存未关联用户，不能作为匿名或账号偏好继续使用。
@@ -536,46 +591,41 @@ export function AppState({ children }: { children: ReactNode }) {
                 "/api/preferences",
                 json("PATCH", patch),
             );
-            if (userRef.current?.id === owner) {
-                updatePreferencesCache(updated);
-            }
+            if (userRef.current?.id === owner) updatePreferencesCache(updated);
         },
-        () => {
-            setSyncFailed(false);
-        },
+        () => setSyncFailed(false),
         (error) => {
-            if (!(error instanceof ApiError && error.code === 401)) {
-                setSyncFailed(true);
-            }
+            if (!isUnauthorized(error)) setSyncFailed(true);
         },
     ), [updatePreferencesCache]);
 
     const checkAuth = useCallback(async () => {
         const session = sessionRef.current!;
         try {
-            const { user } = await api<{ user: UserDto | null }>(
-                "/api/auth/session",
-                {
-                    signal: AbortSignal.timeout(5000),
-                },
-            );
-            if (sessionRef.current !== session) return;
-            const next = handleAuthCheckResult(
-                { user: userRef.current, connectionError: false },
-                { type: "success", user },
-            );
-            if (next.user === null) {
-                void clearAllSnapshots();
+            let outcome:
+                | { type: "success"; user: UserDto | null }
+                | { type: "error"; error: unknown };
+            try {
+                const { user } = await api<{ user: UserDto | null }>(
+                    "/api/auth/session",
+                    { signal: AbortSignal.timeout(5000) },
+                );
+                outcome = { type: "success", user };
+            } catch (error) {
+                outcome = { type: "error", error };
             }
-            updateUser(next.user);
-            setAuthConnectionError(next.connectionError);
-        } catch (error) {
             if (sessionRef.current !== session) return;
             const next = handleAuthCheckResult(
-                { user: userRef.current, connectionError: true },
-                { type: "error", error },
+                {
+                    user: userRef.current,
+                    connectionError: outcome.type === "error",
+                },
+                outcome,
             );
-            if (error instanceof ApiError && error.code === 401) {
+            if (
+                (outcome.type === "success" && next.user === null) ||
+                (outcome.type === "error" && isUnauthorized(outcome.error))
+            ) {
                 void clearAllSnapshots();
             }
             updateUser(next.user);
@@ -596,7 +646,7 @@ export function AppState({ children }: { children: ReactNode }) {
         } catch (error) {
             if (
                 sync.current === queue && userRef.current?.id === owner &&
-                !(error instanceof ApiError && error.code === 401)
+                !isUnauthorized(error)
             ) {
                 setSyncFailed(true);
             }
@@ -628,12 +678,7 @@ export function AppState({ children }: { children: ReactNode }) {
             store.isAlive() &&
             (userRef.current?.id ?? null) === userId;
         const initialRevision = store.revision();
-        sync.current = {
-            owner: userId,
-            tail: Promise.resolve(),
-            pending: {},
-            reconciled: {},
-        };
+        sync.current = emptySyncQueue(userId);
         setSyncFailed(false);
         async function loadCloudAppearance(force = false) {
             if (!userId) return;
@@ -643,45 +688,16 @@ export function AppState({ children }: { children: ReactNode }) {
                 setSyncFailed(false);
             }
             await store.applyCloud(
-                {
-                    engine: prefs.defaultEngine,
-                    theme: prefs.theme,
-                    accent: normalizeAccent(prefs.accent),
-                    shape: prefs.searchShape,
-                    glassIntensity: prefs.glassIntensity,
-                    tabIcon: prefs.tabIcon,
-                    target: prefs.searchTarget === "new"
-                        ? "new_tab"
-                        : "current",
-                    wallpaper: prefs.backgroundImage ?? "",
-                    darkWallpaperMode: normalizeDarkWallpaperMode(
-                        prefs.darkWallpaperMode,
-                    ),
-                    darkWallpaper: prefs.darkBackgroundImage ?? "",
-                    botanicalScene: prefs.botanicalScene ?? null,
-                    wallpaperPresentations: prefs.wallpaperPresentations,
-                    showAppLabels: prefs.showAppLabels,
-                    showHomeApps: prefs.showHomeApps,
-                    showHomeAppPlate: prefs.showHomeAppPlate,
-                    showHomeDate: prefs.showHomeDate,
-                    showHomeTime: prefs.showHomeTime,
-                    showHomeContinue: prefs.showHomeContinue,
-                    homeMastheadCollapsed: prefs.homeMastheadCollapsed,
-                },
+                appearanceFromPreferences(prefs),
                 initialRevision,
             );
         }
         const retryLoad = () => loadCloudAppearance(true);
         retryAppearanceLoad.current = retryLoad;
-        async function loadAppearance() {
-            const hydrated = await store.hydrate();
-            if (!hydrated || !active()) return;
-            await loadCloudAppearance(false);
-        }
-        void loadAppearance().catch((err) => {
-            if (active() && !(err instanceof ApiError && err.code === 401)) {
-                setSyncFailed(true);
-            }
+        void store.hydrate().then((hydrated) =>
+            hydrated && active() ? loadCloudAppearance(false) : undefined
+        ).catch((err) => {
+            if (active() && !isUnauthorized(err)) setSyncFailed(true);
         });
         return () => {
             store.dispose();
@@ -766,68 +782,22 @@ export function AppState({ children }: { children: ReactNode }) {
         const store = getOrCreateStore(currentUser?.id ?? null);
         const localDone = store.update(next);
         if (currentUser) {
-            const updates: Record<string, unknown> = {};
-            if (next.theme !== undefined) updates.theme = next.theme;
-            if (next.accent !== undefined) updates.accent = next.accent;
-            if (next.shape !== undefined) updates.searchShape = next.shape;
-            if (next.glassIntensity !== undefined) {
-                updates.glassIntensity = next.glassIntensity;
-            }
-            if (next.tabIcon !== undefined) updates.tabIcon = next.tabIcon;
-            if (next.engine !== undefined) updates.defaultEngine = next.engine;
-            if (next.target !== undefined) {
-                updates.searchTarget = next.target === "new_tab"
-                    ? "new"
-                    : "same";
-            }
-            if (next.wallpaper !== undefined) {
-                updates.backgroundImage = next.wallpaper || null;
-            }
-            if (next.darkWallpaperMode !== undefined) {
-                updates.darkWallpaperMode = next.darkWallpaperMode;
-            }
-            if (next.darkWallpaper !== undefined) {
-                updates.darkBackgroundImage = next.darkWallpaper || null;
-            }
-            if (next.botanicalScene !== undefined) {
-                updates.botanicalScene = next.botanicalScene;
-            }
-            if (next.wallpaperPresentations !== undefined) {
-                updates.wallpaperPresentations = next.wallpaperPresentations;
-            }
-            if (next.showAppLabels !== undefined) {
-                updates.showAppLabels = next.showAppLabels;
-            }
-            for (
-                const key of [
-                    "showHomeApps",
-                    "showHomeAppPlate",
-                    "showHomeDate",
-                    "showHomeTime",
-                    "showHomeContinue",
-                    "homeMastheadCollapsed",
-                ] as const
-            ) {
-                if (next[key] !== undefined) updates[key] = next[key];
-            }
+            const updates = appearanceToPatch(next);
             if (Object.keys(updates).length === 0) return localDone;
             const owner = currentUser.id;
             const queue = sync.current;
             if (queue.owner !== owner) return localDone;
+            const [target, other] = options?.sync === false
+                ? [queue.reconciled, queue.pending]
+                : [queue.pending, queue.reconciled];
+            Object.assign(target, updates);
+            for (const key of Object.keys(updates)) delete other[key];
             if (options?.sync === false) {
-                Object.assign(queue.reconciled, updates);
-                for (const key of Object.keys(updates)) {
-                    delete queue.pending[key];
-                }
                 if (Object.keys(queue.pending).length === 0) {
                     setSyncFailed(false);
                 }
                 return localDone;
             }
-            for (const key of Object.keys(updates)) {
-                delete queue.reconciled[key];
-            }
-            Object.assign(queue.pending, updates);
             const syncDone = sendPendingAppearance(queue, owner);
             return Promise.allSettled([localDone, syncDone]).then(
                 ([localResult, syncResult]) => {

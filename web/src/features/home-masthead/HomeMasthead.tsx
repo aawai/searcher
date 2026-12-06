@@ -111,31 +111,29 @@ function browserLocalStorage(): MastheadStorage | null {
     }
 }
 
-export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
-    const {
-        user,
-        notes,
-        notesLoading,
-        showDate,
-        showTime,
-        showContinue,
-        continueCandidates,
-        collapsedByDefault,
-        scheme,
-        wallpaper,
-        viewportWidth,
-        availableRect,
-        searchRect,
-        onOpenNote,
-        onOpenDocument,
-        onOpenNotes,
-        onToggleTask,
-        onUnpin,
-        onDelete,
-        onReorder,
-        onSearchDockChange,
-    } = props;
-
+export function HomeMasthead({
+    user,
+    notes,
+    notesLoading,
+    showDate,
+    showTime,
+    showContinue,
+    continueCandidates,
+    collapsedByDefault,
+    scheme,
+    wallpaper,
+    viewportWidth,
+    availableRect,
+    searchRect,
+    onOpenNote,
+    onOpenDocument,
+    onOpenNotes,
+    onToggleTask,
+    onUnpin,
+    onDelete,
+    onReorder,
+    onSearchDockChange,
+}: HomeMastheadProps): JSX.Element | null {
     const { Link, active: hostActive } = usePageHost();
     const now = useCalmClock(showTime ? "minute" : "day");
     const dateParts = useMemo(() => mastheadDateParts(now), [now]);
@@ -178,18 +176,11 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
     const sideCollapseRef = useRef<HTMLButtonElement>(null);
     const sideColumnRef = useRef<HTMLDivElement>(null);
 
-    const handleSideCollapse = useCallback(() => {
-        sideFocusIntentRef.current = "stamp";
+    const toggleSideCollapsed = useCallback((next: boolean) => {
+        sideFocusIntentRef.current = next ? "stamp" : "column";
         setSideMotion(true);
-        setSideCollapsed(true);
-        writeMastheadSideCollapsed(browserLocalStorage(), identityId, true);
-    }, [identityId]);
-
-    const handleSideExpand = useCallback(() => {
-        sideFocusIntentRef.current = "column";
-        setSideMotion(true);
-        setSideCollapsed(false);
-        writeMastheadSideCollapsed(browserLocalStorage(), identityId, false);
+        setSideCollapsed(next);
+        writeMastheadSideCollapsed(browserLocalStorage(), identityId, next);
     }, [identityId]);
 
     useEffect(() => {
@@ -237,11 +228,8 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
         > => {
             const target = notes.find((item) => item.id === targetNoteId) ??
                 notes[0];
-            if (!target) {
-                return { ok: false, message: "暂无首页置顶笔记" };
-            }
-            const cleanCheck = appendTaskToMarkdown("", rawText);
-            if (!cleanCheck) {
+            if (!target) return { ok: false, message: "暂无首页置顶笔记" };
+            if (!appendTaskToMarkdown("", rawText)) {
                 return { ok: false, message: "请输入待办内容" };
             }
             try {
@@ -266,10 +254,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                     };
                 }
                 if (cause instanceof ApiError && cause.code === 404) {
-                    return {
-                        ok: false,
-                        message: "目标笔记不存在或已删除",
-                    };
+                    return { ok: false, message: "目标笔记不存在或已删除" };
                 }
                 return {
                     ok: false,
@@ -452,53 +437,51 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             return true;
         };
 
+        const beginSwipe = (
+            target: EventTarget | null,
+            x: number,
+            y: number,
+        ) => {
+            tracking = canStartSwipe(target);
+            if (tracking) {
+                startX = x;
+                startY = y;
+            }
+        };
+        const endSwipe = (x: number, y: number) => {
+            if (!tracking) return;
+            tracking = false;
+            const action = resolveMastheadSwipe({
+                deltaX: x - startX,
+                deltaY: y - startY,
+                collapsed: effectiveCollapsed,
+                panelScrollTop: scrollRef.current?.scrollTop ?? 0,
+            });
+            if (action === "expand") setCollapsed(false);
+            else if (action === "collapse") setCollapsed(true);
+        };
         const onTouchStart = (event: TouchEvent) => {
-            if (event.touches.length !== 1) return;
-            if (!canStartSwipe(event.target)) {
-                tracking = false;
-                return;
+            if (event.touches.length === 1) {
+                beginSwipe(
+                    event.target,
+                    event.touches[0].clientX,
+                    event.touches[0].clientY,
+                );
             }
-            startX = event.touches[0].clientX;
-            startY = event.touches[0].clientY;
-            tracking = true;
         };
-
         const onTouchEnd = (event: TouchEvent) => {
-            if (!tracking || event.changedTouches.length === 0) return;
-            tracking = false;
             const touch = event.changedTouches[0];
-            const action = resolveMastheadSwipe({
-                deltaX: touch.clientX - startX,
-                deltaY: touch.clientY - startY,
-                collapsed: effectiveCollapsed,
-                panelScrollTop: scrollRef.current?.scrollTop ?? 0,
-            });
-            if (action === "expand") setCollapsed(false);
-            else if (action === "collapse") setCollapsed(true);
+            if (touch) endSwipe(touch.clientX, touch.clientY);
         };
-
         const onPointerDown = (event: PointerEvent) => {
-            if (event.pointerType !== "touch") return;
-            if (!canStartSwipe(event.target)) {
-                tracking = false;
-                return;
+            if (event.pointerType === "touch") {
+                beginSwipe(event.target, event.clientX, event.clientY);
             }
-            startX = event.clientX;
-            startY = event.clientY;
-            tracking = true;
         };
-
         const onPointerUp = (event: PointerEvent) => {
-            if (event.pointerType !== "touch" || !tracking) return;
-            tracking = false;
-            const action = resolveMastheadSwipe({
-                deltaX: event.clientX - startX,
-                deltaY: event.clientY - startY,
-                collapsed: effectiveCollapsed,
-                panelScrollTop: scrollRef.current?.scrollTop ?? 0,
-            });
-            if (action === "expand") setCollapsed(false);
-            else if (action === "collapse") setCollapsed(true);
+            if (event.pointerType === "touch") {
+                endSwipe(event.clientX, event.clientY);
+            }
         };
 
         document.addEventListener("touchstart", onTouchStart, {
@@ -547,7 +530,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             className="home-masthead__side-collapse"
             aria-label="收起今日概览"
             aria-expanded="true"
-            onClick={handleSideCollapse}
+            onClick={() => toggleSideCollapsed(true)}
         >
             <ChevronUp size="1em" className="icon-sm" aria-hidden="true" />
         </Button>
@@ -591,6 +574,48 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
         </time>
     );
 
+    const continueNav = continueList.length > 0
+        ? (
+            <nav className="home-masthead__continue" aria-label="继续">
+                {continueList.map((entry) => {
+                    const isConv = entry.kind === "conversation";
+                    const inner = (
+                        <>
+                            <span className="home-masthead__continue-verb">
+                                {isConv ? "继续对话" : "继续编辑"}
+                            </span>{" "}
+                            <span className="home-masthead__continue-title">
+                                {entry.title}
+                            </span>
+                        </>
+                    );
+                    return isConv
+                        ? (
+                            <Link
+                                key={`conversation:${entry.id}`}
+                                className="home-masthead__continue-item touch-target"
+                                to={routes.askConversation(entry.id)}
+                                viewTransition
+                            >
+                                {inner}
+                            </Link>
+                        )
+                        : (
+                            <Button
+                                key={`document:${entry.id}`}
+                                type="button"
+                                variant="link"
+                                className="home-masthead__continue-item touch-target"
+                                onClick={() => onOpenDocument(entry.id)}
+                            >
+                                {inner}
+                            </Button>
+                        );
+                })}
+            </nav>
+        )
+        : <span className="home-masthead__dek-label">今日</span>;
+
     const showDek = !isGuest && hasSignedInContent;
     const bodyContent = (
         <>
@@ -604,58 +629,7 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             {showDek && (
                 <div className="home-masthead__dek">
                     <div className="home-masthead__dek-row">
-                        {continueList.length > 0
-                            ? (
-                                <nav
-                                    className="home-masthead__continue"
-                                    aria-label="继续"
-                                >
-                                    {continueList.map((entry) =>
-                                        entry.kind === "conversation"
-                                            ? (
-                                                <Link
-                                                    key={`conversation:${entry.id}`}
-                                                    className="home-masthead__continue-item touch-target"
-                                                    to={routes.askConversation(
-                                                        entry.id,
-                                                    )}
-                                                    viewTransition
-                                                >
-                                                    <span className="home-masthead__continue-verb">
-                                                        继续对话
-                                                    </span>{" "}
-                                                    <span className="home-masthead__continue-title">
-                                                        {entry.title}
-                                                    </span>
-                                                </Link>
-                                            )
-                                            : (
-                                                <Button
-                                                    key={`document:${entry.id}`}
-                                                    type="button"
-                                                    variant="link"
-                                                    className="home-masthead__continue-item touch-target"
-                                                    onClick={() =>
-                                                        onOpenDocument(
-                                                            entry.id,
-                                                        )}
-                                                >
-                                                    <span className="home-masthead__continue-verb">
-                                                        继续编辑
-                                                    </span>{" "}
-                                                    <span className="home-masthead__continue-title">
-                                                        {entry.title}
-                                                    </span>
-                                                </Button>
-                                            )
-                                    )}
-                                </nav>
-                            )
-                            : (
-                                <span className="home-masthead__dek-label">
-                                    今日
-                                </span>
-                            )}
+                        {continueNav}
                         {hasNotes && (
                             <span className="home-masthead__dek-status">
                                 {openTaskCount > 0 &&
@@ -749,79 +723,68 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
             })
             : null;
 
-        return (
-            <section
-                className="home-masthead"
-                aria-label="今日概览"
-                {...focusContainer}
-                data-mode="side"
-                data-side={placement.side}
-                data-collapsed={effectiveSideCollapsed ? "true" : "false"}
-                data-compact={isCompactSide ||
-                        (effectiveSideCollapsed && hasHeader)
-                    ? "true"
-                    : undefined}
-                data-wallpaper-image={wallpaper.source ? "true" : undefined}
-                data-backdrop-tone={backdropTone}
-            >
-                {effectiveSideCollapsed && stamp && !hasHeader
-                    ? (
-                        <button
-                            ref={sideStampRef}
-                            type="button"
-                            className="home-masthead__stamp"
-                            data-ink-polarity={sideInkPolarity}
-                            aria-expanded="false"
-                            aria-label={stamp.ariaLabel}
-                            data-animate={sideMotion ? "true" : undefined}
-                            style={columnAnchorStyle}
-                            onClick={handleSideExpand}
+        const sideContent = effectiveSideCollapsed && stamp && !hasHeader
+            ? (
+                <button
+                    ref={sideStampRef}
+                    type="button"
+                    className="home-masthead__stamp"
+                    data-ink-polarity={sideInkPolarity}
+                    aria-expanded="false"
+                    aria-label={stamp.ariaLabel}
+                    data-animate={sideMotion ? "true" : undefined}
+                    style={columnAnchorStyle}
+                    onClick={() => toggleSideCollapsed(false)}
+                >
+                    <span
+                        className="home-masthead__stamp-primary"
+                        data-kind="fallback"
+                        aria-hidden="true"
+                    >
+                        {stamp.primary}
+                    </span>
+                    {(stamp.tasksLabel || stamp.notesLabel) && (
+                        <span
+                            className="home-masthead__stamp-sub"
+                            aria-hidden="true"
                         >
-                            <span
-                                className="home-masthead__stamp-primary"
-                                data-kind="fallback"
-                                aria-hidden="true"
-                            >
-                                {stamp.primary}
-                            </span>
-                            {(stamp.tasksLabel || stamp.notesLabel) && (
-                                <span
-                                    className="home-masthead__stamp-sub"
-                                    aria-hidden="true"
-                                >
-                                    {stamp.tasksLabel && (
-                                        <span className="home-masthead__stamp-tasks">
-                                            {stamp.tasksLabel}
-                                        </span>
-                                    )}
-                                    {stamp.tasksLabel && stamp.notesLabel && (
-                                        <span className="home-masthead__stamp-sep">
-                                            ·
-                                        </span>
-                                    )}
-                                    {stamp.notesLabel && (
-                                        <span className="home-masthead__stamp-notes">
-                                            {stamp.notesLabel}
-                                        </span>
-                                    )}
+                            {stamp.tasksLabel && (
+                                <span className="home-masthead__stamp-tasks">
+                                    {stamp.tasksLabel}
                                 </span>
                             )}
-                            <ChevronDown
-                                size={14}
-                                className="home-masthead__stamp-chevron"
-                                aria-hidden="true"
-                            />
-                        </button>
-                    )
-                    : effectiveSideCollapsed && stamp && clockElement
-                    ? (
-                        <div
-                            ref={sideColumnRef}
-                            tabIndex={-1}
-                            className="home-masthead__column"
-                            data-ink-polarity={sideInkPolarity}
-                            style={sideColumnStyle}
-                        >
+                            {stamp.tasksLabel && stamp.notesLabel && (
+                                <span className="home-masthead__stamp-sep">
+                                    ·
+                                </span>
+                            )}
+                            {stamp.notesLabel && (
+                                <span className="home-masthead__stamp-notes">
+                                    {stamp.notesLabel}
+                                </span>
+                            )}
+                        </span>
+                    )}
+                    <ChevronDown
+                        size={14}
+                        className="home-masthead__stamp-chevron"
+                        aria-hidden="true"
+                    />
+                </button>
+            )
+            : (
+                <div
+                    ref={sideColumnRef}
+                    tabIndex={-1}
+                    className="home-masthead__column"
+                    data-ink-polarity={sideInkPolarity}
+                    data-animate={!effectiveSideCollapsed && sideMotion
+                        ? (hasHeader ? "body" : "true")
+                        : undefined}
+                    style={sideColumnStyle}
+                >
+                    {effectiveSideCollapsed && stamp && clockElement
+                        ? (
                             <div
                                 ref={scrollRef}
                                 className="home-masthead__scroll"
@@ -837,7 +800,8 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                                             className="home-masthead__stamp-header"
                                             aria-expanded="false"
                                             aria-label={stamp.ariaLabel}
-                                            onClick={handleSideExpand}
+                                            onClick={() =>
+                                                toggleSideCollapsed(false)}
                                         >
                                             {clockElement}
                                             <span
@@ -853,27 +817,36 @@ export function HomeMasthead(props: HomeMastheadProps): JSX.Element | null {
                                     </header>
                                 </div>
                             </div>
-                        </div>
-                    )
-                    : (
-                        <div
-                            ref={sideColumnRef}
-                            tabIndex={-1}
-                            className="home-masthead__column"
-                            data-ink-polarity={sideInkPolarity}
-                            data-animate={sideMotion
-                                ? (hasHeader ? "body" : "true")
-                                : undefined}
-                            style={sideColumnStyle}
-                        >
-                            {scrollArea}
-                            {allNotesButton && (
-                                <footer className="home-masthead__footer">
-                                    {allNotesButton}
-                                </footer>
-                            )}
-                        </div>
-                    )}
+                        )
+                        : (
+                            <>
+                                {scrollArea}
+                                {allNotesButton && (
+                                    <footer className="home-masthead__footer">
+                                        {allNotesButton}
+                                    </footer>
+                                )}
+                            </>
+                        )}
+                </div>
+            );
+
+        return (
+            <section
+                className="home-masthead"
+                aria-label="今日概览"
+                {...focusContainer}
+                data-mode="side"
+                data-side={placement.side}
+                data-collapsed={effectiveSideCollapsed ? "true" : "false"}
+                data-compact={isCompactSide ||
+                        (effectiveSideCollapsed && hasHeader)
+                    ? "true"
+                    : undefined}
+                data-wallpaper-image={wallpaper.source ? "true" : undefined}
+                data-backdrop-tone={backdropTone}
+            >
+                {sideContent}
             </section>
         );
     }

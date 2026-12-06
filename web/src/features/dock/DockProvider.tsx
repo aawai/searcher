@@ -68,6 +68,11 @@ export function useDock(): DockContextValue {
 
 const FOCUS_REFRESH_COOLDOWN_MS = 30_000;
 
+function toggleInList<T>(list: readonly T[], item: T, include: boolean): T[] {
+    if (include) return list.includes(item) ? [...list] : [...list, item];
+    return list.filter((entry) => entry !== item);
+}
+
 export interface DockSessionProps {
     userId: string | null;
     loadPreferences?: (
@@ -124,9 +129,6 @@ export function DockProviderSession(
     // 1. Initial layout load per session with revision guard against early setLayout
     useEffect(() => {
         const currentSession = ++sessionRef.current;
-        const active = () =>
-            sessionRef.current === currentSession &&
-            ownerRef.current === userId;
         setPreferences({ ...DEFAULT_DOCK_PREFERENCES });
         setApps([]);
         setReady(!userId);
@@ -144,14 +146,14 @@ export function DockProviderSession(
         const initialRevision = ++layoutRevisionRef.current;
         getLocal<unknown>(layoutKey)
             .then((saved) => {
-                if (!active()) return;
+                if (!isActive(currentSession)) return;
                 if (layoutRevisionRef.current === initialRevision && saved) {
                     setLayoutState(normalizeDockLayout(saved));
                 }
                 layoutLoadedRef.current = true;
             })
             .catch(() => {
-                if (!active()) return;
+                if (!isActive(currentSession)) return;
                 layoutLoadedRef.current = true;
                 setError("读取任务栏设置失败");
             });
@@ -186,6 +188,8 @@ export function DockProviderSession(
         const currentSession = sessionRef.current;
         const epoch = ++refreshEpochRef.current;
         const startRevision = mutationRevisionRef.current;
+        const isCurrent = () =>
+            isActive(currentSession) && refreshEpochRef.current === epoch;
 
         if (!isActive(currentSession)) return;
         lastRefreshAtRef.current = Date.now();
@@ -198,11 +202,7 @@ export function DockProviderSession(
                     ? loadWebApps({ force })
                     : api<ExtendedWebApp[]>("/api/webapps"),
             ]);
-            if (
-                !isActive(currentSession) || refreshEpochRef.current !== epoch
-            ) {
-                return;
-            }
+            if (!isCurrent()) return;
 
             // Only apply server dock preferences if no mutations occurred while or before GET was in flight
             if (
@@ -215,36 +215,21 @@ export function DockProviderSession(
                 latestPreferencesRef.current = normalized;
                 setPreferences(normalized);
             }
-            if (Array.isArray(webappsList)) {
-                setApps(webappsList);
-            }
+            if (Array.isArray(webappsList)) setApps(webappsList);
             setError("");
         } catch (err) {
-            if (
-                !isActive(currentSession) || refreshEpochRef.current !== epoch
-            ) {
-                return;
-            }
+            if (!isCurrent()) return;
             if (!(err instanceof ApiError)) {
                 const cached = await readSnapshot<{ apps: ExtendedWebApp[] }>(
                     userId,
                     OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
                 );
-                if (
-                    !isActive(currentSession) ||
-                    refreshEpochRef.current !== epoch
-                ) {
-                    return;
-                }
-                if (cached && Array.isArray(cached.apps)) {
-                    setApps(cached.apps);
-                }
+                if (!isCurrent()) return;
+                if (cached && Array.isArray(cached.apps)) setApps(cached.apps);
             }
             setError(errorMessage(err));
         } finally {
-            if (isActive(currentSession) && refreshEpochRef.current === epoch) {
-                setReady(true);
-            }
+            if (isCurrent()) setReady(true);
         }
     }, [userId, loadPreferences, loadWebApps]);
 
@@ -341,96 +326,68 @@ export function DockProviderSession(
     );
 
     const setPinned = useCallback(
-        async (id: string, pinned: boolean): Promise<void> => {
-            try {
-                await mutatePreferences((prev) => {
-                    const appIds = pinned
-                        ? prev.appIds.includes(id)
-                            ? prev.appIds
-                            : [...prev.appIds, id]
-                        : prev.appIds.filter((item) => item !== id);
-                    return {
-                        ...prev,
-                        appIds,
-                    };
-                });
-            } catch (err) {
-                setError(errorMessage(err));
-            }
-        },
+        (id: string, pinned: boolean) =>
+            mutatePreferences((prev) => ({
+                ...prev,
+                appIds: toggleInList(prev.appIds, id, pinned),
+            })),
         [mutatePreferences],
     );
 
     const setSystemOrder = useCallback(
-        async (ids: DockSystemId[]): Promise<void> => {
+        async (ids: DockSystemId[]) => {
             if (
                 !Array.isArray(ids) ||
                 ids.length !== DOCK_SYSTEM_IDS.length ||
                 new Set(ids).size !== DOCK_SYSTEM_IDS.length ||
-                !ids.every((id) => isValidDockSystemId(id))
+                !ids.every(isValidDockSystemId)
             ) {
                 setError("系统入口顺序无效");
                 return;
             }
-            try {
-                await mutatePreferences((prev) => ({
-                    ...prev,
-                    systemOrder: [...ids],
-                }));
-            } catch (err) {
-                setError(errorMessage(err));
-            }
+            await mutatePreferences((prev) => ({
+                ...prev,
+                systemOrder: [...ids],
+            }));
         },
         [mutatePreferences],
     );
 
     const setSystemVisible = useCallback(
-        async (id: DockSystemId, visible: boolean): Promise<void> => {
+        async (id: DockSystemId, visible: boolean) => {
             if (!isValidDockSystemId(id)) {
                 setError("系统入口无效");
                 return;
             }
-            try {
-                await mutatePreferences((prev) => {
-                    const hiddenSystemIds = visible
-                        ? prev.hiddenSystemIds.filter((item) => item !== id)
-                        : prev.hiddenSystemIds.includes(id)
-                        ? prev.hiddenSystemIds
-                        : [...prev.hiddenSystemIds, id];
-                    return {
-                        ...prev,
-                        hiddenSystemIds,
-                    };
-                });
-            } catch (err) {
-                setError(errorMessage(err));
-            }
+            await mutatePreferences((prev) => ({
+                ...prev,
+                hiddenSystemIds: toggleInList(
+                    prev.hiddenSystemIds,
+                    id,
+                    !visible,
+                ),
+            }));
         },
         [mutatePreferences],
     );
 
     const setAppOrder = useCallback(
-        async (ids: string[]): Promise<void> => {
+        async (ids: string[]) => {
             if (!Array.isArray(ids)) {
                 setError("应用顺序无效");
                 return;
             }
-            const seen = new Set<string>();
-            const validIds: string[] = [];
-            for (const id of ids) {
-                if (typeof id === "string" && id.trim() && !seen.has(id)) {
-                    seen.add(id);
-                    validIds.push(id);
-                }
-            }
-            try {
-                await mutatePreferences((prev) => ({
-                    ...prev,
-                    appIds: validIds,
-                }));
-            } catch (err) {
-                setError(errorMessage(err));
-            }
+            const validIds = Array.from(
+                new Set(
+                    ids.filter((id) =>
+                        typeof id === "string" && id.trim().length > 0
+                    ),
+                ),
+            );
+            await mutatePreferences((prev) => ({
+                ...prev,
+                appIds: validIds,
+            }));
         },
         [mutatePreferences],
     );

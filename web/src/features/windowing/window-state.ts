@@ -71,6 +71,20 @@ export function resolveWindowLocation(
     return record?.location ?? retained ?? fallback;
 }
 
+export function applyWindowLeave(
+    windows: readonly WindowRecord[],
+    id: WindowId,
+    kind: "minimize" | "close",
+): WindowRecord[] {
+    return kind === "close"
+        ? windows.filter((window) => window.id !== id)
+        : windows.map((window) =>
+            window.id === id
+                ? { ...window, status: "minimized" as const }
+                : window
+        );
+}
+
 /**
  * Window state after the address changed. The address decides the focused
  * window; a pending minimize or close completes once its destination commits.
@@ -85,20 +99,18 @@ export function stateForLocation(
         action && action.sourceKey !== location.key &&
         action.target === locationUrl(location)
     ) {
-        windows = action.kind === "close"
-            ? windows.filter((window) => window.id !== action.id)
-            : windows.map((window) =>
-                window.id === action.id
-                    ? { ...window, status: "minimized" as const }
-                    : window
-            );
+        windows = applyWindowLeave(windows, action.id, action.kind);
     }
     const id = windowForLocation(location);
     if (id) {
-        const previous = windows.find((window) => window.id === id);
         const current: WindowRecord = { id, status: "visible", location };
-        const others = windows.filter((window) => window !== previous);
-        return { windows: [...others, current], activeId: id };
+        return {
+            windows: [
+                ...windows.filter((window) => window.id !== id),
+                current,
+            ],
+            activeId: id,
+        };
     }
     if (location.pathname === routes.home) {
         return {
