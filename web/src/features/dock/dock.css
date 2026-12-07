@@ -818,21 +818,29 @@
         min-width: 0;
         overflow: auto hidden;
         scrollbar-width: none;
+        scroll-snap-type: x proximity;
     }
 
     .dock-group--system::-webkit-scrollbar {
         display: none;
     }
 
+    .dock-group--system > .dock-item--system {
+        scroll-snap-align: start;
+    }
+
+    .dock-group--system[data-overflow-start] {
+        --dock-fade-start: var(--space-3);
+    }
+
+    .dock-group--system[data-overflow-end] {
+        --dock-fade-end: var(--space-3);
+    }
+
     .dock-group--apps {
         flex: 0 1 auto;
         min-width: var(--dock-item-size);
         max-width: none;
-    }
-
-    .dock-item--system {
-        width: auto;
-        padding: 0 var(--space-2);
     }
 
     .dock-options-menu.dock-control-popover {

@@ -20,6 +20,9 @@ export interface BranchSample {
     angle: number;
     u: number;
     localFlex: number;
+    wFactor?: number;
+    edgeL?: number;
+    edgeR?: number;
 }
 
 export interface WorldSample {
@@ -51,10 +54,12 @@ export interface BranchData {
     waveLag?: number;
     ghost: boolean;
     midground?: boolean;
-    brushStyle?: "standard" | "iron-plum";
+    brushStyle?: "standard" | "woody-gnarl" | "iron-plum";
     twistU?: number;
     snowCushions?: boolean;
     parentRef: BranchParentRef | null;
+    isContinuation?: boolean;
+    hasContinuation?: boolean;
     frameId: number;
     worldCache: WorldSample[] | null;
     tipPush?: number;
@@ -163,6 +168,22 @@ export interface Drifter {
     ambient?: boolean;
     maxAlpha?: number;
     focusFade?: number;
+}
+
+export interface LightMote {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    wakeVx: number;
+    wakeVy: number;
+    depth: number;
+    radius: number;
+    phase: number;
+    twinkleFreq: number;
+    age: number;
+    life: number;
+    focusFade: number;
 }
 
 export interface FireflySeed {
@@ -294,6 +315,9 @@ export interface BotanicalRuntimeState {
     fireflySimSec: number;
     ambientSimSec: number;
     nextAmbientDriftSec: number;
+    lightMotes: LightMote[];
+    nextLightMoteSec: number;
+    lightMoteSeq: number;
 }
 
 export type BotanicalArchetype = 0 | 1 | 2;
@@ -351,6 +375,8 @@ export interface BotanicalSceneGenContext {
     readonly h: number;
     readonly S: number;
     readonly isNarrow: boolean;
+    readonly isPortraitNarrow: boolean;
+    readonly isLandscapeCompact: boolean;
     readonly isWide: boolean;
     readonly embedded: boolean;
     readonly archetype: BotanicalArchetype;
@@ -433,6 +459,13 @@ export interface BotanicalScene {
     isSnowSeason?: boolean;
 }
 
+export interface BotanicalSoftClearRect {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+}
+
 export interface BotanicalRenderParams {
     ctx: CanvasRenderingContext2D;
     scene: BotanicalScene;
@@ -454,4 +487,5 @@ export interface BotanicalRenderParams {
     sceneSide?: "left" | "right";
     cache?: BotanicalRenderCache;
     dpr?: number;
+    softClearRect?: BotanicalSoftClearRect | null;
 }

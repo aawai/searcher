@@ -299,7 +299,8 @@ export const plumSpecies: BotanicalSpeciesModule = {
         for (const [u, kind, sz, angleOffset, tint] of echoPlums) {
             pushPlum(ornaments, {
                 kind,
-                ghost: true,
+                ghost: echo.ghost,
+                midground: echo.midground,
                 branch: echo,
                 idx: branchIndex(echo, u),
                 angleOffset,
@@ -320,6 +321,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
             h,
             S,
             isNarrow,
+            isPortraitNarrow,
             archetype,
             solar,
             rng,
@@ -330,62 +332,90 @@ export const plumSpecies: BotanicalSpeciesModule = {
             branches,
             ornaments,
         } = gen;
-        const plumScale = isNarrow ? 0.86 : 1;
+        const plumScale = isPortraitNarrow ? 0.96 : isNarrow ? 0.86 : 1;
         const isHanging = !isNarrow && archetype === 2;
-        const g0 = isNarrow
+        const g0 = isPortraitNarrow
+            ? { x: w + 10 * S, y: h * rand(0.090, 0.100) }
+            : isNarrow
             ? { x: rootX + 4 * S, y: rootY - 30 * S }
             : isHanging
             ? { x: w + 14 * S, y: Math.max(110 * S, h * 0.14) + topShift }
             : { x: rootX - 10 * S, y: rootY - 95 * S };
-        const g3 = isNarrow
+        const g3 = isPortraitNarrow
+            ? { x: w * rand(0.64, 0.70), y: h * rand(0.155, 0.178) }
+            : isNarrow
             ? { x: w - rand(120, 150) * S, y: rootY - rand(195, 225) * S }
             : isHanging
             ? { x: w - rand(210, 260) * S, y: h * 0.44 }
             : { x: w - rand(195, 250) * S, y: h - rand(460, 525) * S };
         const ghost = sampleBranch(
             g0,
-            lerpPoint(g0, g3, 0.35, 22 * S * plumScale, -28 * S * plumScale),
-            lerpPoint(g0, g3, 0.70, -18 * S * plumScale, 16 * S * plumScale),
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.38, -6 * S, 8 * S)
+                : lerpPoint(
+                    g0,
+                    g3,
+                    0.35,
+                    22 * S * plumScale,
+                    -28 * S * plumScale,
+                ),
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.72, 6 * S, -4 * S)
+                : lerpPoint(
+                    g0,
+                    g3,
+                    0.70,
+                    -18 * S * plumScale,
+                    16 * S * plumScale,
+                ),
             g3,
             {
                 steps: 26,
-                widthStart: 1.55 * S * plumScale,
+                widthStart: (isPortraitNarrow ? 1.9 : 1.55) * S * plumScale,
                 widthEnd: 0.45 * S,
                 t0: 0.10,
                 t1: 0.54,
                 flexSpan: 0.85,
                 phase: 2.0,
                 ghost: true,
-                wobble: 1.5 * S * plumScale,
+                wobble: (isPortraitNarrow ? 0.9 : 1.5) * S * plumScale,
             },
             rng,
         );
         branches.push(ghost);
-        [0.60, 0.84, 0.98].forEach((u, i) => {
-            const isBud = i === 2;
-            pushPlum(ornaments, {
-                kind: isBud ? "plumBud" : "plumBlossom",
-                ghost: true,
-                branch: ghost,
-                idx: branchIndex(ghost, u),
-                angleOffset: i % 2 === 0 ? -0.6 : 0.6,
-                size: (isBud ? 4.8 : rand(14, 18)) * S * plumScale,
-                rotation: rand(0, 6.28),
-                tint: "accent",
-                profile: false,
-                t0: branchTime(ghost, u, 0.08),
-                t1: branchTime(ghost, u, 0.36),
-                phase: rand(0, 6.28),
-            });
-        });
+        (isPortraitNarrow ? [0.64, 0.94] : [0.60, 0.84, 0.98]).forEach(
+            (u, i) => {
+                const isBud = isPortraitNarrow ? i === 1 : i === 2;
+                pushPlum(ornaments, {
+                    kind: isBud ? "plumBud" : "plumBlossom",
+                    ghost: true,
+                    branch: ghost,
+                    idx: branchIndex(ghost, u),
+                    angleOffset: i % 2 === 0 ? -0.6 : 0.6,
+                    size: (isBud ? 4.8 : rand(14, 18)) * S * plumScale,
+                    rotation: rand(0, 6.28),
+                    tint: "accent",
+                    profile: false,
+                    t0: branchTime(ghost, u, 0.08),
+                    t1: branchTime(ghost, u, 0.36),
+                    phase: rand(0, 6.28),
+                });
+            },
+        );
 
-        const p0 = isNarrow ? { x: rootX + 4 * S, y: rootY } : isHanging
+        const p0 = isPortraitNarrow
+            ? { x: w + 14 * S, y: h * rand(0.118, 0.136) }
+            : isNarrow
+            ? { x: rootX + 4 * S, y: rootY }
+            : isHanging
             ? {
                 x: rootX + 18 * S,
                 y: Math.max(150 * S, h * 0.20) + topShift,
             }
             : { x: rootX - rand(40, 72) * S, y: rootY - rand(6, 26) * S };
-        const mid1 = isNarrow
+        const mid1 = isPortraitNarrow
+            ? { x: w * rand(0.75, 0.80), y: h * rand(0.162, 0.182) }
+            : isNarrow
             ? { x: w - rand(110, 132) * S, y: rootY - rand(72, 92) * S }
             : isHanging
             ? { x: w - rand(165, 200) * S, y: h * 0.31 + topShift }
@@ -397,7 +427,9 @@ export const plumSpecies: BotanicalSpeciesModule = {
                             archetype === 1 ? 235 : 200,
                         ) * S,
             };
-        const mid2 = isNarrow
+        const mid2 = isPortraitNarrow
+            ? { x: w * rand(0.50, 0.55), y: h * rand(0.264, 0.288) }
+            : isNarrow
             ? { x: w - rand(180, 208) * S, y: rootY - rand(148, 174) * S }
             : isHanging
             ? { x: w - rand(275, 315) * S, y: h * 0.49 }
@@ -409,8 +441,10 @@ export const plumSpecies: BotanicalSpeciesModule = {
                             archetype === 1 ? 405 : 360,
                         ) * S,
             };
-        const tip = isNarrow
-            ? { x: w - rand(278, 312) * S, y: rootY - rand(182, 210) * S }
+        const tip = isPortraitNarrow
+            ? { x: w * rand(0.22, 0.27), y: h * rand(0.312, 0.336) }
+            : isNarrow
+            ? { x: w - rand(252, 286) * S, y: rootY - rand(182, 210) * S }
             : isHanging
             ? { x: w - rand(475, 535) * S, y: h * 0.59 }
             : {
@@ -428,206 +462,338 @@ export const plumSpecies: BotanicalSpeciesModule = {
 
         const seg1 = sampleBranch(
             p0,
-            lerpPoint(p0, mid1, 0.4, 14 * S, -18 * S),
-            lerpPoint(p0, mid1, 0.8, -8 * S, 10 * S),
+            isPortraitNarrow
+                ? lerpPoint(p0, mid1, 0.4, -6 * S, 10 * S)
+                : lerpPoint(p0, mid1, 0.4, 14 * S, -18 * S),
+            isPortraitNarrow
+                ? lerpPoint(p0, mid1, 0.8, 6 * S, -6 * S)
+                : lerpPoint(p0, mid1, 0.8, -8 * S, 10 * S),
             mid1,
             {
                 steps: 20,
-                widthStart: (isNarrow ? 5.4 : 8.8) * S,
-                widthEnd: (isNarrow ? 3.2 : 5.0) * S,
+                widthStart: (isPortraitNarrow ? 7.4 : isNarrow ? 5.4 : 8.8) * S,
+                widthEnd: (isPortraitNarrow ? 4.5 : isNarrow ? 3.2 : 5.0) * S,
                 t0: 0.0,
                 t1: 0.21,
                 flexSpan: 0.18,
                 phase: 0,
                 brushStyle: "iron-plum",
-                wobble: 1.2 * S,
+                wobble: 1.0 * S,
+                hasContinuation: true,
             },
             rng,
         );
         const seg2 = sampleBranch(
             mid1,
-            lerpPoint(mid1, mid2, 0.35, 18 * S, -24 * S),
-            lerpPoint(mid1, mid2, 0.78, -12 * S, 8 * S),
+            isPortraitNarrow
+                ? lerpPoint(mid1, mid2, 0.38, -8 * S, 12 * S)
+                : lerpPoint(mid1, mid2, 0.35, 18 * S, -24 * S),
+            isPortraitNarrow
+                ? lerpPoint(mid1, mid2, 0.78, 8 * S, -8 * S)
+                : lerpPoint(mid1, mid2, 0.78, -12 * S, 8 * S),
             mid2,
             {
                 steps: 22,
-                widthStart: (isNarrow ? 3.2 : 5.0) * S,
-                widthEnd: (isNarrow ? 1.75 : 2.5) * S,
+                widthStart: (isPortraitNarrow ? 4.5 : isNarrow ? 3.2 : 5.0) * S,
+                widthEnd: (isPortraitNarrow ? 2.2 : isNarrow ? 1.75 : 2.5) * S,
                 t0: 0.20,
                 t1: 0.40,
                 flexSpan: 0.35,
                 phase: 0.3,
                 brushStyle: "iron-plum",
-                wobble: 1.4 * S,
+                wobble: 1.1 * S,
                 parentRef: { branch: seg1, idx: seg1.points.length - 1 },
+                isContinuation: true,
+                hasContinuation: true,
             },
             rng,
         );
         const seg3 = sampleBranch(
             mid2,
-            lerpPoint(mid2, tip, 0.35, -12 * S, -24 * S),
-            lerpPoint(mid2, tip, 0.76, 18 * S, -8 * S),
+            isPortraitNarrow
+                ? lerpPoint(mid2, tip, 0.36, 6 * S, 10 * S)
+                : lerpPoint(mid2, tip, 0.35, -12 * S, -24 * S),
+            isPortraitNarrow
+                ? lerpPoint(mid2, tip, 0.76, -8 * S, -4 * S)
+                : lerpPoint(mid2, tip, 0.76, 18 * S, -8 * S),
             tip,
             {
                 steps: 22,
-                widthStart: (isNarrow ? 1.75 : 2.5) * S,
-                widthEnd: (isNarrow ? 0.56 : 0.65) * S,
+                widthStart: (isPortraitNarrow ? 2.2 : isNarrow ? 1.75 : 2.5) * S,
+                widthEnd: (isPortraitNarrow ? 0.65 : isNarrow ? 0.56 : 0.65) * S,
                 t0: 0.39,
                 t1: 0.56,
                 flexSpan: 0.42,
                 phase: 0.6,
                 brushStyle: "iron-plum",
-                wobble: 1.2 * S,
+                wobble: 0.9 * S,
                 parentRef: { branch: seg2, idx: seg2.points.length - 1 },
+                isContinuation: true,
             },
             rng,
         );
         branches.push(seg1, seg2, seg3);
 
-        [
-            { parent: seg1, u: 0.94, ang: -0.75, len: 22 * S },
-            { parent: seg2, u: 0.96, ang: -0.92, len: 18 * S },
-            { parent: seg3, u: 0.36, ang: -2.95, len: 16 * S },
-        ].forEach((sp, si) => {
-            const pIdx = branchIndex(sp.parent, sp.u);
-            const anc = sp.parent.points[pIdx];
-            const tp3 = {
-                x: anc.x + Math.cos(sp.ang) * sp.len,
-                y: anc.y + Math.sin(sp.ang) * sp.len,
-            };
-            const ts = branchTime(sp.parent, sp.u);
-            branches.push(sampleBranch(
-                { x: anc.x, y: anc.y },
-                lerpPoint(anc, tp3, 0.4),
-                lerpPoint(anc, tp3, 0.7),
-                tp3,
-                {
-                    steps: 8,
-                    widthStart: 1.3 * S,
-                    widthEnd: 0.32 * S,
-                    t0: ts,
-                    t1: ts + 0.12,
-                    flexSpan: 0.1,
-                    phase: 1.1 + si,
-                    parentRef: { branch: sp.parent, idx: pIdx },
-                },
-                rng,
-            ));
-        });
-
-        const twigs = isNarrow
+        (isPortraitNarrow
             ? [
-                { parent: seg1, u: 0.78, ang: -1.92, len: 112 * S },
-                { parent: seg2, u: 0.52, ang: -1.36, len: 100 * S },
-                { parent: seg2, u: 0.92, ang: -2.28, len: 82 * S },
-                { parent: seg3, u: 0.58, ang: -1.58, len: 62 * S },
-            ]
-            : isHanging
-            ? [
-                { parent: seg1, u: 0.72, ang: 2.28, len: 155 * S },
-                { parent: seg2, u: 0.52, ang: 1.86, len: 165 * S },
-                { parent: seg2, u: 0.88, ang: 2.68, len: 130 * S },
-                { parent: seg3, u: 0.52, ang: -2.52, len: 105 * S },
+                { parent: seg1, u: 0.88, ang: 2.55, len: 24 * S, hasBud: false },
+                { parent: seg2, u: 0.86, ang: -2.42, len: 26 * S, hasBud: true },
             ]
             : [
-                { parent: seg1, u: 0.78, ang: -1.68, len: 195 * S },
-                { parent: seg2, u: 0.52, ang: -1.26, len: 185 * S },
-                { parent: seg2, u: 0.92, ang: -2.62, len: 135 * S },
-                { parent: seg3, u: 0.52, ang: -2.74, len: 108 * S },
-            ];
-        twigs.forEach((tw, ti) => {
-            const pIdx = branchIndex(tw.parent, tw.u);
-            const anc = tw.parent.points[pIdx];
-            const ang = tw.ang + rand(-0.12, 0.12);
-            const tp0 = { x: anc.x, y: anc.y };
-            const rawEndY = anc.y + Math.sin(ang) * tw.len;
-            const clampLower = !isNarrow && !isHanging && ti >= 2;
-            const tp3 = {
-                x: anc.x + Math.cos(ang) * tw.len,
-                y: clampLower ? Math.max(435 * S, rawEndY) : rawEndY,
-            };
-            const ySign = isHanging ? -1 : 1;
-            const rawCp1Y = lerp(tp0.y, tp3.y, 0.38) -
-                ySign * rand(10, 20) * S * plumScale;
-            const rawCp2Y = lerp(tp0.y, tp3.y, 0.74) -
-                ySign * rand(6, 14) * S * plumScale;
-            const tp1 = {
-                x: lerp(tp0.x, tp3.x, 0.38) + rand(-14, 14) * S * plumScale,
-                y: clampLower ? Math.max(435 * S, rawCp1Y) : rawCp1Y,
-            };
-            const tp2 = {
-                x: lerp(tp0.x, tp3.x, 0.74) + rand(-10, 10) * S * plumScale,
-                y: clampLower ? Math.max(435 * S, rawCp2Y) : rawCp2Y,
-            };
-            const ts = branchTime(tw.parent, tw.u);
-            const twig = sampleBranch(
-                tp0,
-                tp1,
-                tp2,
-                tp3,
-                {
-                    steps: 20,
-                    widthStart: 1.4 * S,
-                    widthEnd: 0.48 * S,
-                    t0: ts,
-                    t1: ts + 0.24,
-                    flexSpan: 0.52,
-                    phase: 0.7 + ti * 0.8,
-                    wobble: 1.0 * S * plumScale,
-                    parentRef: { branch: tw.parent, idx: pIdx },
-                },
-                rng,
-            );
-            branches.push(twig);
-
-            const spots: ReadonlyArray<
-                readonly [
-                    number,
-                    "plumBlossom" | "plumBud",
-                    number,
-                    TintRole,
-                    boolean,
-                ]
-            > = ti % 2 === 0
-                ? [
-                    [0.46, "plumBlossom", 22, "accent", false],
-                    [0.74, "plumBlossom", 13.5, "sub", true],
-                    [0.96, "plumBud", 5.0, "accent", false],
-                ]
-                : [
-                    [0.38, "plumBud", 5.4, "accent", false],
-                    [0.66, "plumBlossom", 16, "accent", false],
-                    [0.86, "plumBud", 4.5, "sub", false],
-                    [0.97, "plumBud", 3.8, "accent", false],
-                ];
-
-            spots.forEach(([u, baseKind, sz, tint, profile], si) => {
-                const tS = branchTime(twig, u, 0.06);
-                const resolvedKind = resolvePlumKind(
-                    baseKind,
-                    solar.termIndex,
-                    (ti + si) % 3 === 0,
-                    si === 0,
+                { parent: seg1, u: 0.94, ang: -0.75, len: 22 * S, hasBud: false },
+                { parent: seg2, u: 0.96, ang: -0.92, len: 18 * S, hasBud: false },
+                { parent: seg3, u: 0.36, ang: -2.95, len: 16 * S, hasBud: false },
+            ]).forEach((sp, si) => {
+                const pIdx = branchIndex(sp.parent, sp.u);
+                const anc = sp.parent.points[pIdx];
+                const tp3 = {
+                    x: anc.x + Math.cos(sp.ang) * sp.len,
+                    y: anc.y + Math.sin(sp.ang) * sp.len,
+                };
+                const ts = branchTime(sp.parent, sp.u);
+                const spur = sampleBranch(
+                    { x: anc.x, y: anc.y },
+                    lerpPoint(
+                        anc,
+                        tp3,
+                        0.4,
+                        sp.hasBud ? 2.8 * S : 0,
+                        sp.hasBud ? -3.5 * S : 0,
+                    ),
+                    lerpPoint(
+                        anc,
+                        tp3,
+                        0.72,
+                        sp.hasBud ? -1.8 * S : 0,
+                        sp.hasBud ? 2.2 * S : 0,
+                    ),
+                    tp3,
+                    {
+                        steps: 10,
+                        widthStart: (isPortraitNarrow ? 1.05 : 1.3) * S,
+                        widthEnd: 0.28 * S,
+                        t0: ts,
+                        t1: ts + 0.12,
+                        flexSpan: 0.1,
+                        phase: 1.1 + si,
+                        parentRef: { branch: sp.parent, idx: pIdx },
+                    },
+                    rng,
                 );
-                pushPlum(ornaments, {
-                    kind: resolvedKind,
-                    ghost: false,
-                    branch: twig,
-                    idx: branchIndex(twig, u),
-                    angleOffset: (si % 2 === 0 ? -1 : 1) * rand(0.42, 0.90),
-                    size:
-                        (resolvedKind === "plumBud" ? 4.8 : Math.max(13, sz)) *
-                        rand(0.94, 1.06) * S * plumScale,
-                    rotation: rand(0, 6.28),
-                    tint,
-                    profile,
-                    pose: PLUM_POSES[(ti + si) % PLUM_POSES.length],
-                    t0: tS,
-                    t1: tS + 0.34,
-                    phase: rand(0, 6.28),
+                branches.push(spur);
+                if (sp.hasBud) {
+                    pushPlum(ornaments, {
+                        kind: "plumBud",
+                        ghost: false,
+                        branch: spur,
+                        idx: branchIndex(spur, 0.76),
+                        angleOffset: -0.48,
+                        size: 4.1 * S,
+                        rotation: rand(0, 6.28),
+                        tint: "accent",
+                        profile: false,
+                        t0: ts + 0.10,
+                        t1: ts + 0.30,
+                        phase: rand(0, 6.28),
+                    });
+                }
+            });
+
+        if (isPortraitNarrow) {
+            const portraitTwigs = [
+                {
+                    parent: seg1,
+                    u: 0.66,
+                    end: { x: w * rand(0.56, 0.62), y: h * rand(0.142, 0.162) },
+                    spots: [
+                        [0.52, "plumBlossom", 19, "sub", true],
+                        [0.94, "plumBud", 5.2, "accent", false],
+                    ] as const,
+                },
+                {
+                    parent: seg2,
+                    u: 0.56,
+                    end: { x: w * rand(0.54, 0.60), y: h * rand(0.325, 0.352) },
+                    spots: [
+                        [0.48, "plumBlossom", 18, "accent", false],
+                        [0.82, "plumBud", 5.0, "sub", false],
+                        [0.98, "plumBud", 4.2, "accent", false],
+                    ] as const,
+                },
+            ];
+            portraitTwigs.forEach((tw, ti) => {
+                const pIdx = branchIndex(tw.parent, tw.u);
+                const anc = tw.parent.points[pIdx];
+                const tp0 = { x: anc.x, y: anc.y };
+                const tp3 = tw.end;
+                const ts = branchTime(tw.parent, tw.u);
+                const twig = sampleBranch(
+                    tp0,
+                    lerpPoint(tp0, tp3, 0.38, (ti === 0 ? -8 : 8) * S, 6 * S),
+                    lerpPoint(tp0, tp3, 0.74, (ti === 0 ? 6 : -6) * S, -4 * S),
+                    tp3,
+                    {
+                        steps: 20,
+                        widthStart: 1.65 * S,
+                        widthEnd: 0.50 * S,
+                        t0: ts,
+                        t1: ts + 0.24,
+                        flexSpan: 0.52,
+                        phase: 0.7 + ti * 0.8,
+                        wobble: 0.8 * S,
+                        parentRef: { branch: tw.parent, idx: pIdx },
+                    },
+                    rng,
+                );
+                branches.push(twig);
+                tw.spots.forEach(([u, baseKind, sz, tint, profile], si) => {
+                    const tS = branchTime(twig, u, 0.06);
+                    const resolvedKind = resolvePlumKind(
+                        baseKind,
+                        solar.termIndex,
+                        (ti + si) % 3 === 0,
+                        si === 0,
+                    );
+                    pushPlum(ornaments, {
+                        kind: resolvedKind,
+                        ghost: false,
+                        branch: twig,
+                        idx: branchIndex(twig, u),
+                        angleOffset: (si % 2 === 0 ? -1 : 1) * rand(0.42, 0.85),
+                        size:
+                            (resolvedKind === "plumBud"
+                                ? 5.0
+                                : Math.max(14, sz)) *
+                            rand(0.95, 1.05) * S * plumScale,
+                        rotation: rand(0, 6.28),
+                        tint,
+                        profile,
+                        pose: PLUM_POSES[(ti + si) % PLUM_POSES.length],
+                        t0: tS,
+                        t1: tS + 0.34,
+                        phase: rand(0, 6.28),
+                    });
                 });
             });
-        });
+        } else {
+            const twigs = isNarrow
+                ? [
+                    { parent: seg1, u: 0.78, ang: -1.92, len: 112 * S },
+                    { parent: seg2, u: 0.52, ang: -1.36, len: 100 * S },
+                    { parent: seg2, u: 0.92, ang: -2.28, len: 82 * S },
+                    { parent: seg3, u: 0.58, ang: -1.58, len: 62 * S },
+                ]
+                : isHanging
+                ? [
+                    { parent: seg1, u: 0.72, ang: 2.28, len: 155 * S },
+                    { parent: seg2, u: 0.52, ang: 1.86, len: 165 * S },
+                    { parent: seg2, u: 0.88, ang: 2.68, len: 130 * S },
+                    { parent: seg3, u: 0.52, ang: -2.52, len: 105 * S },
+                ]
+                : [
+                    { parent: seg1, u: 0.78, ang: -1.68, len: 195 * S },
+                    { parent: seg2, u: 0.52, ang: -1.26, len: 185 * S },
+                    { parent: seg2, u: 0.92, ang: -2.62, len: 135 * S },
+                    { parent: seg3, u: 0.52, ang: -2.74, len: 108 * S },
+                ];
+            twigs.forEach((tw, ti) => {
+                const pIdx = branchIndex(tw.parent, tw.u);
+                const anc = tw.parent.points[pIdx];
+                const ang = tw.ang + rand(-0.12, 0.12);
+                const tp0 = { x: anc.x, y: anc.y };
+                const rawEndY = anc.y + Math.sin(ang) * tw.len;
+                const clampLower = !isNarrow && !isHanging && ti >= 2;
+                const tp3 = {
+                    x: anc.x + Math.cos(ang) * tw.len,
+                    y: clampLower ? Math.max(435 * S, rawEndY) : rawEndY,
+                };
+                const ySign = isHanging ? -1 : 1;
+                const rawCp1Y = lerp(tp0.y, tp3.y, 0.38) -
+                    ySign * rand(10, 20) * S * plumScale;
+                const rawCp2Y = lerp(tp0.y, tp3.y, 0.74) -
+                    ySign * rand(6, 14) * S * plumScale;
+                const tp1 = {
+                    x: lerp(tp0.x, tp3.x, 0.38) +
+                        rand(-14, 14) * S * plumScale,
+                    y: clampLower ? Math.max(435 * S, rawCp1Y) : rawCp1Y,
+                };
+                const tp2 = {
+                    x: lerp(tp0.x, tp3.x, 0.74) +
+                        rand(-10, 10) * S * plumScale,
+                    y: clampLower ? Math.max(435 * S, rawCp2Y) : rawCp2Y,
+                };
+                const ts = branchTime(tw.parent, tw.u);
+                const twig = sampleBranch(
+                    tp0,
+                    tp1,
+                    tp2,
+                    tp3,
+                    {
+                        steps: 20,
+                        widthStart: 1.4 * S,
+                        widthEnd: 0.48 * S,
+                        t0: ts,
+                        t1: ts + 0.24,
+                        flexSpan: 0.52,
+                        phase: 0.7 + ti * 0.8,
+                        wobble: 1.0 * S * plumScale,
+                        parentRef: { branch: tw.parent, idx: pIdx },
+                    },
+                    rng,
+                );
+                branches.push(twig);
+
+                const spots: ReadonlyArray<
+                    readonly [
+                        number,
+                        "plumBlossom" | "plumBud",
+                        number,
+                        TintRole,
+                        boolean,
+                    ]
+                > = ti % 2 === 0
+                    ? [
+                        [0.46, "plumBlossom", 22, "accent", false],
+                        [0.74, "plumBlossom", 13.5, "sub", true],
+                        [0.96, "plumBud", 5.0, "accent", false],
+                    ]
+                    : [
+                        [0.38, "plumBud", 5.4, "accent", false],
+                        [0.66, "plumBlossom", 16, "accent", false],
+                        [0.86, "plumBud", 4.5, "sub", false],
+                        [0.97, "plumBud", 3.8, "accent", false],
+                    ];
+
+                spots.forEach(([u, baseKind, sz, tint, profile], si) => {
+                    const tS = branchTime(twig, u, 0.06);
+                    const resolvedKind = resolvePlumKind(
+                        baseKind,
+                        solar.termIndex,
+                        (ti + si) % 3 === 0,
+                        si === 0,
+                    );
+                    pushPlum(ornaments, {
+                        kind: resolvedKind,
+                        ghost: false,
+                        branch: twig,
+                        idx: branchIndex(twig, u),
+                        angleOffset: (si % 2 === 0 ? -1 : 1) * rand(0.42, 0.90),
+                        size:
+                            (resolvedKind === "plumBud"
+                                ? 4.8
+                                : Math.max(13, sz)) *
+                            rand(0.94, 1.06) * S * plumScale,
+                        rotation: rand(0, 6.28),
+                        tint,
+                        profile,
+                        pose: PLUM_POSES[(ti + si) % PLUM_POSES.length],
+                        t0: tS,
+                        t1: tS + 0.34,
+                        phase: rand(0, 6.28),
+                    });
+                });
+            });
+        }
 
         // 主景画眼繁簇（密不透风）：在 seg2 折转处排布大小错落、正侧仰背俱全的重叠梅花
         const mainPlums: ReadonlyArray<
@@ -795,12 +961,14 @@ export const plumSpecies: BotanicalSpeciesModule = {
         const budIndices: number[] = [];
         for (let i = 0; i < ornaments.length && budIndices.length < 2; i++) {
             const orn = ornaments[i];
-            if (!orn.ghost && orn.kind === "plumBud") budIndices.push(i);
+            if (!orn.ghost && !orn.midground && orn.kind === "plumBud") {
+                budIndices.push(i);
+            }
         }
         const primaryIdx = Math.max(2, branchIndex(perchBranch, 0.42));
         const tipBranch = fgBranches[2] ?? fgBranches[0] ?? branches[0];
         const openBlossom = ornaments.find(
-            (o) => !o.ghost && o.kind === "plumBlossom",
+            (o) => !o.ghost && !o.midground && o.kind === "plumBlossom",
         );
         const blossomAnchor = openBlossom
             ? { branch: openBlossom.branch, idx: openBlossom.idx }
@@ -810,15 +978,25 @@ export const plumSpecies: BotanicalSpeciesModule = {
             };
         const perches: Array<{ readonly branch: BranchData; readonly idx: number }> =
             [{ branch: perchBranch, idx: primaryIdx }];
+        const basePt = perchBranch.points[primaryIdx];
+        const maxHopDist = 180 * gen.S;
+        const canAddPerch = (branch: BranchData, idx: number) => {
+            if (!basePt) return true;
+            const pt = branch.points[idx];
+            if (!pt) return false;
+            return Math.hypot(pt.x - basePt.x, pt.y - basePt.y) <= maxHopDist;
+        };
         if (
-            blossomAnchor.branch !== perchBranch ||
-            blossomAnchor.idx !== primaryIdx
+            (blossomAnchor.branch !== perchBranch ||
+                blossomAnchor.idx !== primaryIdx) &&
+            canAddPerch(blossomAnchor.branch, blossomAnchor.idx)
         ) {
             perches.push(blossomAnchor);
         }
         const tipIdx = Math.max(2, branchIndex(tipBranch, 0.72));
         if (
-            tipBranch !== perchBranch && tipBranch !== blossomAnchor.branch
+            tipBranch !== perchBranch && tipBranch !== blossomAnchor.branch &&
+            canAddPerch(tipBranch, tipIdx)
         ) {
             perches.push({ branch: tipBranch, idx: tipIdx });
         }

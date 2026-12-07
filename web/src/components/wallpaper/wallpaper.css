@@ -4,6 +4,7 @@
 
 .wallpaper-surface {
     --wallpaper-previous-image: none;
+    --wallpaper-safe-bottom: env(safe-area-inset-bottom, 0px);
     container-type: size;
     position: fixed;
     inset: 0;
@@ -81,6 +82,27 @@
 
 .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived)::before {
     background: var(--wallpaper-canvas-ambient);
+}
+
+/* 浅色水墨宣纸微光（由浏览器硬件抖动 + 纸纹层覆盖，替代 2D Canvas 8-bit 浅底径向渐变以避免色阶环） */
+:where(:root:not([data-theme="dark"])) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):where([data-wallpaper-scene])::before {
+    background:
+        radial-gradient(
+            ellipse 68% 42% at 84% 18%,
+            color-mix(in oklab, var(--accent) 4.5%, color-mix(in oklab, var(--surface-solid) 76%, transparent)),
+            transparent 72%
+        ),
+        var(--wallpaper-canvas-ambient);
+}
+
+:where(:root:not([data-theme="dark"])) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):where([data-wallpaper-scene][data-scene-side="left"])::before {
+    background:
+        radial-gradient(
+            ellipse 68% 42% at 16% 18%,
+            color-mix(in oklab, var(--accent) 4.5%, color-mix(in oklab, var(--surface-solid) 76%, transparent)),
+            transparent 72%
+        ),
+        var(--wallpaper-canvas-ambient);
 }
 
 .wallpaper-surface__grain {

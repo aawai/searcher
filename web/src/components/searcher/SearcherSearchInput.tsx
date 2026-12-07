@@ -159,6 +159,18 @@ export function SearcherSearchInput(
     // IME 组合态：组合期间的方向键、Enter 属于输入法候选操作，不能驱动联想或提交。
     const composingRef = useRef(false);
     const capturingRef = useRef(false);
+    const submittedQueryRef = useRef<string | null>(null);
+    const pointerFocusUntilRef = useRef(0);
+    const deferredOpenRafRef = useRef<number | null>(null);
+
+    function cancelDeferredOpen() {
+        if (deferredOpenRafRef.current !== null) {
+            cancelAnimationFrame(deferredOpenRafRef.current);
+            deferredOpenRafRef.current = null;
+        }
+    }
+
+    useEffect(() => cancelDeferredOpen, []);
 
     useLayoutEffect(() => {
         const snapshot = restored.current;
@@ -378,6 +390,8 @@ export function SearcherSearchInput(
     function run(action: OmniboxAction | null) {
         if (!action || disabled) return;
         if (action.type === "fill") {
+            submittedQueryRef.current = null;
+            cancelDeferredOpen();
             setQuery(action.text);
             setDismissed(false);
             setSelection(null);
@@ -387,6 +401,7 @@ export function SearcherSearchInput(
         finish();
         switch (action.type) {
             case "search":
+                submittedQueryRef.current = action.text.trim();
                 if (action.engine) onEngineChange(action.engine);
                 if (action.text !== query.trim()) setQuery(action.text);
                 saveToLocalHistory(action.text);
@@ -397,16 +412,20 @@ export function SearcherSearchInput(
                 );
                 return;
             case "ask-ai":
+                submittedQueryRef.current = null;
                 saveToLocalHistory(action.text);
                 onAskAi?.(action.text);
                 return;
             case "open-document":
+                submittedQueryRef.current = null;
                 onOpenDocument?.(action.id);
                 return;
             case "open-folder":
+                submittedQueryRef.current = null;
                 onOpenFolder?.(action.id);
                 return;
             case "open-app":
+                submittedQueryRef.current = null;
                 if (onOpenApp) onOpenApp(action.app);
                 else {
                     globalThis.open(
@@ -417,6 +436,7 @@ export function SearcherSearchInput(
                 }
                 return;
             case "command":
+                submittedQueryRef.current = null;
                 setQuery("");
                 onCommand?.(action.command);
                 return;
@@ -438,6 +458,7 @@ export function SearcherSearchInput(
         capturingRef.current = true;
         try {
             if (await onCapture(text)) {
+                submittedQueryRef.current = null;
                 setQuery("");
                 finish();
             }
@@ -549,6 +570,8 @@ export function SearcherSearchInput(
                         details.cancel();
                         return;
                     }
+                    submittedQueryRef.current = null;
+                    cancelDeferredOpen();
                     setQuery(nextValue);
                     setFocused(true);
                     setDismissed(false);
@@ -596,11 +619,41 @@ export function SearcherSearchInput(
                                 onCompositionEnd={() => {
                                     composingRef.current = false;
                                 }}
+                                onPointerDown={() => {
+                                    pointerFocusUntilRef.current =
+                                        performance.now() + 500;
+                                }}
                                 onFocus={() => {
                                     setFocused(true);
+                                    const trimmed = query.trim();
+                                    if (
+                                        submittedQueryRef.current !== null &&
+                                        trimmed === submittedQueryRef.current
+                                    ) {
+                                        return;
+                                    }
+                                    if (
+                                        performance.now() <=
+                                            pointerFocusUntilRef.current
+                                    ) {
+                                        cancelDeferredOpen();
+                                        deferredOpenRafRef.current =
+                                            requestAnimationFrame(() => {
+                                                deferredOpenRafRef.current =
+                                                    null;
+                                                if (
+                                                    document.activeElement ===
+                                                        field.current
+                                                ) {
+                                                    setDismissed(false);
+                                                }
+                                            });
+                                        return;
+                                    }
                                     setDismissed(false);
                                 }}
                                 onBlur={() => {
+                                    cancelDeferredOpen();
                                     setFocused(false);
                                     setSelection(null);
                                 }}

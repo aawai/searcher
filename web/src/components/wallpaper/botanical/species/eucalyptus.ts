@@ -6,6 +6,7 @@ import {
     lerp,
     lerpPoint,
     sampleBranch,
+    sampleWoodyBranch,
 } from "../physics.ts";
 import {
     drawLeafStem,
@@ -51,10 +52,10 @@ function drawEucalyptusLeaf(
     ctx.rotate(angle);
     drawLeafStem(
         ctx,
-        stem,
+        stem * 0.94,
         pal,
-        0.72 * layerA,
-        o.ghost ? 0.56 : 0.88,
+        0.56 * layerA,
+        o.ghost ? 0.45 : 0.58,
         -stem * 0.08,
     );
 
@@ -256,7 +257,8 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         ];
         for (const [u, angleOffset, r, tint, profile] of nodes) {
             pushEucalyptusLeaf(ornaments, {
-                ghost: true,
+                ghost: echo.ghost,
+                midground: echo.midground,
                 branch: echo,
                 idx: branchIndex(echo, u),
                 angleOffset,
@@ -278,6 +280,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             h,
             S,
             isNarrow,
+            isPortraitNarrow,
             archetype,
             rng,
             rand,
@@ -286,59 +289,70 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             branches,
             ornaments,
         } = gen;
-        const scale = isNarrow ? 0.84 : 1;
+        const scale = isPortraitNarrow ? 0.94 : isNarrow ? 0.84 : 1;
 
         // 远景淡墨虚茎
-        const g0 = isNarrow
+        const g0 = isPortraitNarrow
+            ? { x: w + 10 * S, y: h * rand(0.090, 0.100) }
+            : isNarrow
             ? { x: rootX - 4 * S, y: rootY - 22 * S }
             : { x: rootX - 10 * S, y: rootY - 56 * S };
-        const g3 = isNarrow
+        const g3 = isPortraitNarrow
+            ? { x: w * rand(0.65, 0.71), y: h * rand(0.152, 0.175) }
+            : isNarrow
             ? { x: w - rand(112, 140) * S, y: rootY - rand(182, 210) * S }
             : { x: w - rand(148, 190) * S, y: h - rand(430, 480) * S };
         const ghost = sampleBranch(
             g0,
-            {
-                x: g0.x - (isNarrow ? 18 : 34) * S,
-                y: g0.y - (isNarrow ? 94 : 175) * S,
-            },
-            {
-                x: g3.x + (isNarrow ? 30 : 48) * S,
-                y: g3.y + (isNarrow ? 54 : 95) * S,
-            },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.38, -5 * S, 8 * S)
+                : {
+                    x: g0.x - (isNarrow ? 18 : 34) * S,
+                    y: g0.y - (isNarrow ? 94 : 175) * S,
+                },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.72, 5 * S, -4 * S)
+                : {
+                    x: g3.x + (isNarrow ? 30 : 48) * S,
+                    y: g3.y + (isNarrow ? 54 : 95) * S,
+                },
             g3,
             {
                 steps: 26,
-                widthStart: (isNarrow ? 0.95 : 1.1) * S,
+                widthStart: (isPortraitNarrow ? 1.7 : isNarrow ? 0.95 : 1.1) *
+                    S,
                 widthEnd: 0.38 * S,
                 t0: 0.08,
                 t1: 0.50,
                 flexSpan: 1.0,
                 phase: 1.9,
                 ghost: true,
-                wobble: 1.0 * S * scale,
+                wobble: (isPortraitNarrow ? 0.7 : 1.0) * S * scale,
             },
             rng,
         );
         branches.push(ghost);
-        [0.44, 0.72, 0.96].forEach((u, i) => {
-            const r = (14.5 - i * 1.8) * S * scale;
-            pushEucalyptusLeaf(ornaments, {
-                ghost: true,
-                branch: ghost,
-                idx: branchIndex(ghost, u),
-                angleOffset: i % 2 === 0 ? -0.66 : 0.62,
-                rx: r,
-                ry: r * 0.90,
-                stemLen: 4.5 * S * scale,
-                tint: i === 1 ? "sub" : "ink",
-                profile: i === 0,
-                t0: branchTime(ghost, u, 0.05),
-                t1: branchTime(ghost, u, 0.34),
-                phase: rand(0, 6.28),
-            });
-        });
+        (isPortraitNarrow ? [0.56, 0.94] : [0.44, 0.72, 0.96]).forEach(
+            (u, i) => {
+                const r = (14.5 - i * 1.8) * S * scale;
+                pushEucalyptusLeaf(ornaments, {
+                    ghost: true,
+                    branch: ghost,
+                    idx: branchIndex(ghost, u),
+                    angleOffset: i % 2 === 0 ? -0.66 : 0.62,
+                    rx: r,
+                    ry: r * 0.90,
+                    stemLen: 4.5 * S * scale,
+                    tint: i === 1 ? "sub" : "ink",
+                    profile: i === 0,
+                    t0: branchTime(ghost, u, 0.05),
+                    t1: branchTime(ghost, u, 0.34),
+                    phase: rand(0, 6.28),
+                });
+            },
+        );
 
-        // 主茎：优雅 45°–50° 斜上舒展的文人尤加利折枝（梢端自然舒展不扁折）
+        // 主茎：优雅斜展的文人尤加利折枝
         const mainH =
             (isNarrow
                 ? 214
@@ -347,11 +361,15 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                 : archetype === 2
                 ? 455
                 : 475) * S;
-        const p0 = isNarrow
+        const p0 = isPortraitNarrow
+            ? { x: w + 12 * S, y: h * rand(0.106, 0.122) }
+            : isNarrow
             ? { x: rootX + 4 * S, y: rootY }
             : { x: rootX - rand(62, 78) * S, y: rootY };
-        const p3 = isNarrow
-            ? { x: w - rand(222, 250) * S, y: rootY - rand(194, 216) * S }
+        const p3 = isPortraitNarrow
+            ? { x: w * rand(0.24, 0.29), y: h * rand(0.326, 0.352) }
+            : isNarrow
+            ? { x: w - rand(208, 238) * S, y: rootY - rand(194, 216) * S }
             : {
                 x: w -
                     rand(
@@ -360,89 +378,142 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                         ) * S,
                 y: h - mainH,
             };
-        const main = sampleBranch(
-            p0,
-            {
-                x: p0.x - (isNarrow ? 18 : 32) * S,
-                y: p0.y - mainH * 0.44,
-            },
-            {
-                x: p3.x + (isNarrow ? 52 : 96) * S,
-                y: p3.y + (isNarrow ? 12 : 18) * S,
-            },
-            p3,
-            {
-                steps: 38,
-                widthStart: (isNarrow ? 2.4 : 3.3) * S,
-                widthEnd: 0.46 * S,
-                t0: 0.0,
-                t1: 0.46,
-                flexSpan: 0.96,
-                phase: 0,
-                wobble: 1.0 * S * scale,
-            },
-            rng,
-        );
+        const main = isPortraitNarrow
+            ? sampleWoodyBranch(
+                [
+                    { x: w + 12 * S, y: h * rand(0.106, 0.122) },
+                    { x: w * rand(0.75, 0.79), y: h * rand(0.190, 0.210) },
+                    { x: w * rand(0.51, 0.56), y: h * rand(0.292, 0.314) },
+                    { x: w * rand(0.24, 0.29), y: h * rand(0.320, 0.344) },
+                ],
+                {
+                    steps: 38,
+                    widthStart: 3.1 * S,
+                    widthEnd: 0.72 * S,
+                    t0: 0.0,
+                    t1: 0.46,
+                    flexSpan: 0.96,
+                    phase: 0,
+                    wobble: 0.55 * S,
+                    segCurve: 0.09,
+                    forkNodes: [0.30],
+                },
+                rng,
+            )
+            : sampleBranch(
+                p0,
+                {
+                    x: p0.x - (isNarrow ? 18 : 32) * S,
+                    y: p0.y - mainH * 0.44,
+                },
+                {
+                    x: p3.x + (isNarrow ? 52 : 96) * S,
+                    y: p3.y + (isNarrow ? 12 : 18) * S,
+                },
+                p3,
+                {
+                    steps: 38,
+                    widthStart: (isNarrow ? 2.4 : 3.3) * S,
+                    widthEnd: 0.46 * S,
+                    t0: 0.0,
+                    t1: 0.46,
+                    flexSpan: 0.96,
+                    phase: 0,
+                    wobble: 1.0 * S * scale,
+                },
+                rng,
+            );
         branches.push(main);
 
-        // 伴茎：向右上方独立舒展，与主茎构成开阔扇形留白（全程零交叉碰撞）
+        // 伴茎：与主茎构成开阔扇形留白
         const compH = (isNarrow ? 156 : 385) * S;
-        const c0 = isNarrow
+        const c0 = isPortraitNarrow
+            ? { x: w + 12 * S, y: h * rand(0.190, 0.210) }
+            : isNarrow
             ? { x: rootX + 6 * S, y: rootY + 12 * S }
             : { x: rootX - rand(8, 18) * S, y: rootY };
-        const c3 = isNarrow
+        const c3 = isPortraitNarrow
+            ? { x: w * rand(0.57, 0.63), y: h * rand(0.352, 0.378) }
+            : isNarrow
             ? { x: w - rand(118, 144) * S, y: rootY - compH }
             : { x: w - rand(135, 170) * S, y: h - compH };
-        const companion = sampleBranch(
-            c0,
-            {
-                x: c0.x - (isNarrow ? 6 : 10) * S,
-                y: c0.y - compH * 0.42,
-            },
-            {
-                x: c3.x + (isNarrow ? 16 : 28) * S,
-                y: c3.y + compH * 0.24,
-            },
-            c3,
-            {
-                steps: 30,
-                widthStart: (isNarrow ? 1.85 : 2.45) * S,
-                widthEnd: 0.42 * S,
-                t0: 0.06,
-                t1: 0.50,
-                flexSpan: 0.90,
-                phase: 1.15,
-                wobble: 0.9 * S * scale,
-            },
-            rng,
-        );
+        const companion = isPortraitNarrow
+            ? sampleWoodyBranch(
+                [
+                    c0,
+                    { x: w * rand(0.79, 0.84), y: h * rand(0.285, 0.305) },
+                    c3,
+                ],
+                {
+                    steps: 30,
+                    widthStart: 2.2 * S,
+                    widthEnd: 0.62 * S,
+                    t0: 0.06,
+                    t1: 0.50,
+                    flexSpan: 0.90,
+                    phase: 1.15,
+                    wobble: 0.50 * S,
+                    segCurve: 0.085,
+                },
+                rng,
+            )
+            : sampleBranch(
+                c0,
+                {
+                    x: c0.x - (isNarrow ? 6 : 10) * S,
+                    y: c0.y - compH * 0.42,
+                },
+                {
+                    x: c3.x + (isNarrow ? 16 : 28) * S,
+                    y: c3.y + compH * 0.24,
+                },
+                c3,
+                {
+                    steps: 30,
+                    widthStart: (isNarrow ? 1.85 : 2.45) * S,
+                    widthEnd: 0.42 * S,
+                    t0: 0.06,
+                    t1: 0.50,
+                    flexSpan: 0.90,
+                    phase: 1.15,
+                    wobble: 0.9 * S * scale,
+                },
+                rng,
+            );
         branches.push(companion);
 
-        // 主茎中段轻柔侧叉（向左略仰 18° 舒展，与主茎上段留出清晰呼吸缝）
+        // 主茎中段轻柔侧叉（桌面端向左略仰 18° 舒展；竖屏右上短叉打破双茎平行）
         let fork: BranchData | null = null;
-        if (!isNarrow) {
-            const fIdx = branchIndex(main, 0.44);
+        if (!isNarrow || isPortraitNarrow) {
+            const fU = isPortraitNarrow ? 0.30 : 0.44;
+            const fIdx = branchIndex(main, fU);
             const fAnc = main.points[fIdx];
             const fLen = 148 * S;
-            const fp3 = {
-                x: fAnc.x - fLen * 0.94,
-                y: Math.max(h * 0.48, fAnc.y - fLen * 0.30),
-            };
-            const ft0 = branchTime(main, 0.44);
+            const fp3 = isPortraitNarrow
+                ? { x: w * rand(0.59, 0.64), y: h * rand(0.142, 0.162) }
+                : {
+                    x: fAnc.x - fLen * 0.94,
+                    y: Math.max(h * 0.48, fAnc.y - fLen * 0.30),
+                };
+            const ft0 = branchTime(main, fU);
             fork = sampleBranch(
                 { x: fAnc.x, y: fAnc.y },
-                lerpPoint(fAnc, fp3, 0.38, -8 * S, -14 * S),
-                lerpPoint(fAnc, fp3, 0.74, 4 * S, -8 * S),
+                isPortraitNarrow
+                    ? lerpPoint(fAnc, fp3, 0.40, 4 * S, -10 * S)
+                    : lerpPoint(fAnc, fp3, 0.38, -8 * S, -14 * S),
+                isPortraitNarrow
+                    ? lerpPoint(fAnc, fp3, 0.74, 0, -5 * S)
+                    : lerpPoint(fAnc, fp3, 0.74, 4 * S, -8 * S),
                 fp3,
                 {
-                    steps: 20,
-                    widthStart: 1.55 * S,
-                    widthEnd: 0.42 * S,
+                    steps: isPortraitNarrow ? 18 : 20,
+                    widthStart: (isPortraitNarrow ? 1.45 : 1.55) * S,
+                    widthEnd: (isPortraitNarrow ? 0.40 : 0.42) * S,
                     t0: ft0,
                     t1: ft0 + 0.24,
                     flexSpan: 0.65,
                     phase: 2.3,
-                    wobble: 0.8 * S,
+                    wobble: (isPortraitNarrow ? 0.65 : 0.8) * S,
                     parentRef: { branch: main, idx: fIdx },
                 },
                 rng,
@@ -471,12 +542,16 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                     ghost: false,
                     branch,
                     idx: lIdx,
-                    angleOffset: -spread + rand(-0.07, 0.07),
-                    rx: r * rand(0.94, 1.06),
-                    ry: r * 0.90 * rand(0.94, 1.06),
+                    angleOffset: -spread +
+                        rand(
+                            isPortraitNarrow ? -0.14 : -0.07,
+                            isPortraitNarrow ? 0.14 : 0.07,
+                        ),
+                    rx: r * rand(0.92, 1.08),
+                    ry: r * 0.90 * rand(0.92, 1.08),
                     stemLen: lerp(5.5, 3.6, frac) * S * scale,
                     tint: leftTint,
-                    profile: ni % 3 === 1,
+                    profile: isPortraitNarrow ? ni % 2 === 1 : ni % 3 === 1,
                     t0: lt,
                     t1: lt + 0.34,
                     phase: rand(0, 6.28),
@@ -485,12 +560,16 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                     ghost: false,
                     branch,
                     idx: lIdx,
-                    angleOffset: spread + rand(-0.07, 0.07),
-                    rx: r * rand(0.92, 1.05),
-                    ry: r * 0.88 * rand(0.92, 1.05),
+                    angleOffset: spread +
+                        rand(
+                            isPortraitNarrow ? -0.14 : -0.07,
+                            isPortraitNarrow ? 0.14 : 0.07,
+                        ),
+                    rx: r * rand(0.90, 1.06),
+                    ry: r * 0.88 * rand(0.90, 1.06),
                     stemLen: lerp(5.5, 3.6, frac) * S * scale,
                     tint: rightTint,
-                    profile: ni % 3 === 2,
+                    profile: isPortraitNarrow ? ni % 2 === 0 : ni % 3 === 2,
                     t0: lt + 0.04,
                     t1: lt + 0.38,
                     phase: rand(0, 6.28),
@@ -553,8 +632,8 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             populateOppositePairs(
                 fork,
                 [0.44, 0.78],
-                16.5,
-                12.8,
+                isPortraitNarrow ? 14.5 : 16.5,
+                isPortraitNarrow ? 11.2 : 12.8,
                 [
                     ["sub", "accent"],
                     ["accent", "sub"],
@@ -575,7 +654,8 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         const { S, branches, ornaments } = gen;
         const eucLeaves = ornaments.filter(
             (o): o is EucalyptusOrnament =>
-                o.kind === "eucalyptus" && !o.ghost && !o.profile,
+                o.kind === "eucalyptus" && !o.ghost && !o.midground &&
+                !o.profile,
         );
         const outwardLeaf = eucLeaves.find(
             (o) => o.branch === fgBranches[2] && o.angleOffset < 0,

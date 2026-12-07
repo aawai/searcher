@@ -1,15 +1,18 @@
 import type { BotanicalResonanceKind } from "../botanical-resonance.ts";
-import { clamp, computeBranchWorldPoints, easeOutCubic } from "./physics.ts";
+import {
+    clamp,
+    computeBranchWorldPoints,
+    easeOutCubic,
+    resolveVisitorRoamDuration,
+} from "./physics.ts";
 import { fillRadialWash } from "./strokes.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
-    BotanicalPointerState,
     BotanicalRewardAnchor,
     BotanicalRuntimeState,
     BotanicalScene,
     Drifter,
-    FireflySeed,
 } from "./types.ts";
 
 export function spawnDrifter(
@@ -185,7 +188,7 @@ export function drawDrifters(
         const fadeOut = clamp((d.life - age) / (isAmbient ? 2.0 : 1.4), 0, 1);
         const alpha = fadeIn * fadeOut * zoneFade * (d.focusFade ?? 1) *
             (d.maxAlpha ?? 0.8);
-        const flipY = 0.38 + 0.62 * Math.abs(Math.cos(timeSec * 1.9 + d.phase));
+        const flipY = 0.56 + 0.44 * Math.abs(Math.cos(timeSec * 1.7 + d.phase));
 
         ctx.save();
         ctx.translate(d.x, d.y);
@@ -296,7 +299,16 @@ export function triggerBotanicalResonance(
         runtime.roamWaypointX = rewardPt.x;
         runtime.roamWaypointY = rewardPt.y - 24 * scene.scale;
         runtime.roamTargetPerchIdx = runtime.visitorPerchIdx;
-        runtime.roamDurSec = 2.2;
+        const visitDist = Math.hypot(
+            rewardPt.x - fromPt.x,
+            rewardPt.y - fromPt.y,
+        );
+        runtime.roamDurSec = va.kind !== "dew-or-firefly"
+            ? Math.max(
+                0.75,
+                resolveVisitorRoamDuration(va.kind, visitDist * 1.4, scene.scale),
+            )
+            : 1.4;
         runtime.roamDidMidAction = false;
         runtime.nextRoamSec = timeSec + 22;
     };
@@ -363,6 +375,7 @@ export function drawSparrow(
     facingRight = false,
     ambientClock = timeSec,
     resting = false,
+    pitch = 0,
 ): void {
     if (alpha <= 0.02) return;
     const s = scale;
@@ -383,6 +396,7 @@ export function drawSparrow(
     ctx.save();
     ctx.translate(x, y);
     if (facingRight) ctx.scale(-1, 1);
+    if (pitch !== 0) ctx.rotate(pitch);
     if (chestBreath !== 1) ctx.scale(1, chestBreath);
 
     if (!flapping) {
@@ -452,7 +466,7 @@ export function drawSparrow(
 
     // Stroke 4: Folded or flapping Xieyi wings
     if (flapping) {
-        const flap = Math.sin(timeSec * 34) * 0.65;
+        const flap = Math.sin(timeSec * 17) * 0.62;
         for (const side of [-1, 1] as const) {
             ctx.save();
             ctx.translate(-1 * s, -11 * s);
@@ -489,6 +503,7 @@ export function drawDragonfly(
     reducedMotion: boolean,
     facingRight = false,
     ambientClock = timeSec,
+    pitch = 0,
 ): void {
     if (alpha <= 0.02) return;
     const s = scale;
@@ -496,7 +511,7 @@ export function drawDragonfly(
     const shimmer = reducedMotion || flapping || shimmerPhase > 0.9
         ? 0
         : Math.sin((shimmerPhase / 0.9) * Math.PI) *
-            Math.sin(shimmerPhase * 32) * 0.14;
+            Math.sin(shimmerPhase * 11) * 0.13;
     const tailBob = reducedMotion || flapping
         ? 0
         : Math.sin(ambientClock * 1.1) * 0.055;
@@ -504,6 +519,7 @@ export function drawDragonfly(
     ctx.save();
     ctx.translate(x, y);
     if (facingRight) ctx.scale(-1, 1);
+    if (pitch !== 0) ctx.rotate(pitch);
 
     // Slender segmented autumn dragonfly abdomen (ink + warm vermilion/accent tail wash)
     ctx.save();
@@ -557,7 +573,7 @@ export function drawDragonfly(
     ctx.fill();
 
     // Four spread gossamer wings (fore & hind pairs)
-    const beat = flapping ? Math.sin(timeSec * 38) * 0.42 : shimmer;
+    const beat = flapping ? Math.sin(timeSec * 24) * 0.38 : shimmer;
     const wingSpecs: ReadonlyArray<readonly [number, number, number, number]> =
         [
             [-0.42 + beat, 13.5, 2.3, 0.88],
@@ -603,14 +619,14 @@ export function drawButterfly(
     reducedMotion: boolean,
     facingRight = false,
     ambientClock = timeSec,
-    options?: { resting?: boolean; waveBoost?: boolean },
+    options?: { resting?: boolean; waveBoost?: boolean; pitch?: number },
 ): void {
     if (alpha <= 0.02) return;
     const s = scale;
     const wingOpen = reducedMotion
         ? 0.75
         : flying
-        ? 0.25 + 0.75 * Math.abs(Math.sin(timeSec * 22))
+        ? 0.22 + 0.78 * Math.abs(Math.sin(timeSec * 8.5))
         : options?.resting
         ? 0.22 + 0.14 * (0.5 + 0.5 * Math.sin(ambientClock * 0.55))
         : options?.waveBoost
@@ -620,6 +636,7 @@ export function drawButterfly(
     ctx.save();
     ctx.translate(x, y);
     if (facingRight) ctx.scale(-1, 1);
+    if (options?.pitch) ctx.rotate(options.pitch);
     ctx.rotate(flying ? -0.25 : clamp(angle * 0.15, -0.35, 0.35));
 
     const drawWingPair = (mirrorScale: number, depthAlpha: number) => {
@@ -730,6 +747,7 @@ export function drawDamselfly(
     reducedMotion: boolean,
     facingRight = false,
     ambientClock = timeSec,
+    pitch = 0,
 ): void {
     if (alpha <= 0.02) return;
     const s = scale;
@@ -737,7 +755,7 @@ export function drawDamselfly(
     const wingLift = reducedMotion
         ? 0
         : flapping
-        ? 0.55 + Math.sin(timeSec * 36) * 0.35
+        ? 0.55 + Math.sin(timeSec * 16) * 0.32
         : flutterPhase < 1.1
         ? Math.sin((flutterPhase / 1.1) * Math.PI) * 0.24
         : 0;
@@ -748,6 +766,7 @@ export function drawDamselfly(
     ctx.save();
     ctx.translate(x, y);
     if (facingRight) ctx.scale(-1, 1);
+    if (pitch !== 0) ctx.rotate(pitch);
 
     // Ultra-slender celadon/ink needle abdomen
     ctx.save();
@@ -977,7 +996,7 @@ export function drawPlumCompanion(
         (reducedMotion ? 10 * s : Math.sin(cycle * 2.1) * 14 * s + 6 * s);
     const hoverY = by + yieldY +
         (reducedMotion ? -8 * s : Math.cos(cycle * 2.8) * 7 * s - 9 * s);
-    const wingBuzz = reducedMotion ? 0.4 : Math.sin(ambientClock * 42) * 0.35;
+    const wingBuzz = reducedMotion ? 0.4 : Math.sin(ambientClock * 12.5) * 0.30;
 
     ctx.save();
     ctx.translate(hoverX, hoverY);
@@ -1037,44 +1056,69 @@ export function drawDewdropAndRipple(
         const [topY, c1x, c1y, c2x, c2y, botY] = staticDrop
             ? [-3.5, 2.5, -0.5, 2.6, 3.2, 3.6]
             : [-3.2, 2.4, -0.4, 2.5, 3.0, 3.4];
+        const traceDrop = (oy = 0) => {
+            ctx.beginPath();
+            ctx.moveTo(0, (topY + oy) * ds);
+            ctx.bezierCurveTo(
+                c1x * ds,
+                (c1y + oy) * ds,
+                c2x * ds,
+                (c2y + oy) * ds,
+                0,
+                (botY + oy) * ds,
+            );
+            ctx.bezierCurveTo(
+                -c2x * ds,
+                (c2y + oy) * ds,
+                -c1x * ds,
+                (c1y + oy) * ds,
+                0,
+                (topY + oy) * ds,
+            );
+            ctx.closePath();
+        };
+
         ctx.save();
         ctx.translate(x, y);
-        ctx.beginPath();
-        ctx.moveTo(0, topY * ds);
-        ctx.bezierCurveTo(c1x * ds, c1y * ds, c2x * ds, c2y * ds, 0, botY * ds);
-        ctx.bezierCurveTo(
-            -c2x * ds,
-            c2y * ds,
-            -c1x * ds,
-            c1y * ds,
-            0,
-            topY * ds,
-        );
-        ctx.fillStyle = pal.luminous(
-            staticDrop ? 0.85 : 0.86 * growScale,
-        );
+        // 极轻下方环境微影（无灰黑矢量线框）
+        traceDrop(0.75);
+        ctx.fillStyle = pal.wash("ink", (pal.isDark ? 0.10 : 0.16) * growScale);
         ctx.fill();
-        ctx.strokeStyle = pal.stroke(
-            "sub",
-            staticDrop ? 0.46 : 0.48 * growScale,
+
+        // 真折射水珠体：偏心冷青折射月牙渐变
+        traceDrop(0);
+        fillRadialWash(
+            ctx,
+            -0.6 * ds,
+            -0.5 * ds,
+            Math.max(0.2, 0.35 * ds),
+            0.2 * ds,
+            0.8 * ds,
+            Math.max(1.2, 3.8 * ds),
+            pal.isDark
+                ? [
+                    [0, pal.luminous(0.74 * growScale)],
+                    [0.55, pal.wash("sub", 0.34 * growScale)],
+                    [1, pal.luminous(0.28 * growScale)],
+                ]
+                : [
+                    [0, pal.luminous(0.88 * growScale)],
+                    [0.58, pal.wash("sub", 0.24 * growScale)],
+                    [1, pal.stroke("sub", 0.44 * growScale)],
+                ],
         );
-        ctx.lineWidth = Math.max(
-            staticDrop ? 0.55 : 0.5,
-            (staticDrop ? 0.75 : 0.72) * ds,
+
+        // 顶部针尖晶莹高光
+        ctx.beginPath();
+        ctx.arc(
+            -0.75 * ds,
+            -0.35 * ds,
+            Math.max(0.32, 0.65 * ds),
+            0,
+            Math.PI * 2,
         );
-        ctx.stroke();
-        if (!staticDrop) {
-            ctx.beginPath();
-            ctx.arc(
-                -0.7 * ds,
-                0.8 * ds,
-                Math.max(0.35, 0.7 * ds),
-                0,
-                Math.PI * 2,
-            );
-            ctx.fillStyle = pal.luminous(0.95 * growScale);
-            ctx.fill();
-        }
+        ctx.fillStyle = pal.luminous((staticDrop ? 0.92 : 0.96) * growScale);
+        ctx.fill();
         ctx.restore();
     };
 
@@ -1179,69 +1223,6 @@ export function drawDewdropAndRipple(
         growScale,
         false,
     );
-}
-
-export function drawFireflies(
-    ctx: CanvasRenderingContext2D,
-    seeds: readonly FireflySeed[],
-    runtime: BotanicalRuntimeState,
-    timeSec: number,
-    scale: number,
-    pal: BotanicalPalette,
-    pointer: BotanicalPointerState,
-    reducedMotion: boolean,
-): void {
-    const boostAge = timeSec - runtime.fireflyBoostStartSec;
-    const boost = !reducedMotion && boostAge >= 0 && boostAge < 1.8
-        ? 1 + Math.sin((boostAge / 1.8) * Math.PI) * 0.65
-        : 1;
-
-    const fTime = runtime.fireflySimSec;
-    for (const f of seeds) {
-        let fx = f.x +
-            (reducedMotion
-                ? 0
-                : Math.sin(fTime * f.speed + f.phase) * 22 * scale);
-        let fy = f.y +
-            (reducedMotion
-                ? 0
-                : Math.cos(fTime * f.speed * 0.82 + f.phase * 1.3) * 16 *
-                    scale);
-
-        if (!reducedMotion && pointer.x > -1000) {
-            const dx = fx - pointer.x;
-            const dy = fy - pointer.y;
-            const dist = Math.hypot(dx, dy);
-            const repulseR = 110 * scale;
-            if (dist > 1 && dist < repulseR) {
-                const push = ((repulseR - dist) / repulseR) * 28 * scale;
-                fx += (dx / dist) * push;
-                fy += (dy / dist) * push;
-            }
-        }
-
-        const breath = reducedMotion ? 0.75 : 0.42 +
-            0.58 *
-                (0.5 +
-                    0.5 * Math.sin(fTime * f.speed * Math.PI * 2 + f.phase));
-        const glowR = Math.max(4, 16 * scale * breath * boost);
-
-        ctx.save();
-        ctx.globalCompositeOperation = "screen";
-        ctx.beginPath();
-        ctx.arc(fx, fy, glowR, 0, Math.PI * 2);
-        fillRadialWash(ctx, fx, fy, 0.5, fx, fy, glowR, [
-            [0, pal.wash("accent", clamp(0.85 * breath * boost, 0, 1))],
-            [0.4, pal.fill("accent", clamp(0.45 * breath * boost, 0, 1))],
-            [1, pal.fill("accent", 0)],
-        ]);
-        ctx.restore();
-
-        ctx.beginPath();
-        ctx.arc(fx, fy, Math.max(0.8, 1.5 * scale), 0, Math.PI * 2);
-        ctx.fillStyle = pal.luminous(clamp(0.96 * breath, 0.45, 1));
-        ctx.fill();
-    }
 }
 
 export function drawRewardBloom(

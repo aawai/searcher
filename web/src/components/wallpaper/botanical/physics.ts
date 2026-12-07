@@ -144,6 +144,9 @@ export function createBotanicalRuntimeState(): BotanicalRuntimeState {
         fireflySimSec: 0,
         ambientSimSec: 0,
         nextAmbientDriftSec: -999,
+        lightMotes: [],
+        nextLightMoteSec: -999,
+        lightMoteSeq: 0,
     };
 }
 
@@ -263,6 +266,63 @@ export function stepBotanicalWindSpring(
         }
     }
     return current;
+}
+
+export type FlyingVisitorKind =
+    | "sparrow"
+    | "dragonfly"
+    | "butterfly"
+    | "damselfly";
+
+/**
+ * Computes natural distance-aware roam duration per species so short hops feel
+ * brisk and longer flights glide without fixed-duration warp or sluggishness.
+ */
+export function resolveVisitorRoamDuration(
+    kind: FlyingVisitorKind,
+    distPx: number,
+    scale: number,
+): number {
+    const s = Math.max(0.45, scale);
+    const normD = Math.max(0, distPx) / s;
+    switch (kind) {
+        case "sparrow":
+            return clamp(0.28 + normD / 420, 0.30, 0.58);
+        case "dragonfly":
+            return clamp(0.42 + normD / 340, 0.45, 1.10);
+        case "butterfly":
+            return clamp(0.90 + normD / 140, 0.95, 2.15);
+        case "damselfly":
+            return clamp(0.55 + normD / 240, 0.60, 1.30);
+    }
+}
+
+/**
+ * Species-specific kinematic easing for perch-to-perch flights:
+ * - sparrow: quick takeoff burst + soft landing settle (easeOutQuad)
+ * - dragonfly: dart -> brief mid-air hover -> dart settle
+ * - butterfly: smooth sinusoidal glide (easeInOutSine)
+ * - damselfly: graceful cubic arc (easeInOutCubic)
+ */
+export function evalVisitorRoamProgress(
+    kind: FlyingVisitorKind,
+    rawP: number,
+): number {
+    const p = clamp(rawP, 0, 1);
+    const easeInOutCubic = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    switch (kind) {
+        case "sparrow":
+            return 1 - (1 - p) * (1 - p);
+        case "dragonfly":
+            if (p < 0.44) return 0.5 * easeOutCubic(p / 0.44);
+            if (p < 0.56) return 0.5;
+            return 0.5 + 0.5 * easeInOutCubic((p - 0.56) / 0.44);
+        case "butterfly":
+            return 0.5 - 0.5 * Math.cos(p * Math.PI);
+        case "damselfly":
+            return easeInOutCubic(p);
+    }
 }
 
 export function getVisitorReturnShowSec(
@@ -416,9 +476,25 @@ export function resolveBotanicalArchetype(
 }
 
 /**
+ * Determines whether the scene should use the compact mobile composition.
+ * Unifies the 768px layout breakpoint, covers short landscape viewports,
+ * and ensures portrait embedded previews (e.g. 9:19.5 phone cards) render
+ * the true mobile composition.
+ */
+export function isCompactBotanicalViewport(
+    width: number,
+    height: number,
+    embedded = false,
+): boolean {
+    if (width <= 0 || height <= 0) return false;
+    if (embedded) return height > width;
+    return width < 768 || height < 540;
+}
+
+/**
  * Resolves the virtual coordinate space for botanical scene generation.
- * Embedded previews render a full desktop-proportioned scene (1440px wide)
- * scaled down to fit the preview container without cropping or distortion.
+ * Embedded desktop previews render a full desktop-proportioned scene (1440px wide)
+ * while portrait mobile previews render a mobile-proportioned scene (390px wide).
  */
 export function resolveBotanicalViewport(
     width: number,
@@ -428,7 +504,7 @@ export function resolveBotanicalViewport(
     if (!embedded || width <= 0 || height <= 0) {
         return { sceneWidth: width, sceneHeight: height, renderScale: 1 };
     }
-    const sceneWidth = 1440;
+    const sceneWidth = height > width ? 390 : 1440;
     const sceneHeight = Math.max(1, Math.round(sceneWidth * (height / width)));
     return {
         sceneWidth,
@@ -508,11 +584,46 @@ export interface SampleBranchOpts {
     waveLag?: number;
     ghost?: boolean;
     midground?: boolean;
-    brushStyle?: "standard" | "iron-plum";
+    brushStyle?: "standard" | "woody-gnarl" | "iron-plum";
     twistU?: number;
     snowCushions?: boolean;
     wobble?: number;
     parentRef?: BranchParentRef | null;
+    isContinuation?: boolean;
+    hasContinuation?: boolean;
+    forkNodes?: readonly number[];
+}
+
+function evalEdgeTooth(
+    u: number,
+    phase: number,
+    sideShift: number,
+): number {
+    const raw = Math.sin(u * Math.PI * 5.2 + phase + sideShift) * 0.48 +
+        Math.sin(u * Math.PI * 11.7 + phase * 1.73 + sideShift * 1.9 + 1.1) *
+            0.34 +
+        Math.sin(u * Math.PI * 19.3 + phase * 2.91 + sideShift * 2.7 + 2.4) *
+            0.18;
+    return clamp(raw, -1, 1);
+}
+
+function evalForkWidthFactor(
+    u: number,
+    forkNodes: readonly number[] | undefined,
+): number {
+    if (!forkNodes || forkNodes.length === 0) return 1;
+    let factor = 1;
+    const stepPerFork = clamp(0.18 / Math.max(1, forkNodes.length), 0.06, 0.14);
+    for (const nu of forkNodes) {
+        // Subtle nodal swell right at the fork joint
+        const dist = (u - nu) / 0.045;
+        factor += 0.11 * Math.exp(-dist * dist);
+        // Smooth stepped reduction after the fork (da Vinci pipe-model feel)
+        const s = clamp((u - (nu - 0.025)) / 0.05, 0, 1);
+        const smooth = s * s * (3 - 2 * s);
+        factor -= stepPerFork * smooth;
+    }
+    return clamp(factor, 0.62, 1.24);
 }
 
 export function sampleBranch(
@@ -532,12 +643,15 @@ export function sampleBranch(
         const pt = cubicPoint(p0, p1, p2, p3, u);
         const ang = cubicTangent(p0, p1, p2, p3, u);
         const env = Math.sin(u * Math.PI);
-        const ironKick = opts.brushStyle === "iron-plum"
+        const gnarlKick = opts.brushStyle === "iron-plum"
             ? Math.sin(u * Math.PI * 3.6 + phaseW * 0.7) * 1.45 * env
+            : opts.brushStyle === "woody-gnarl"
+            ? Math.sin(u * Math.PI * 3.2 + phaseW * 0.85) * 1.05 * env +
+                Math.sin(u * Math.PI * 6.8 + phaseW * 1.6) * 0.32 * env
             : 0;
         const off = wobble
-            ? Math.sin(u * Math.PI * 2.8 + phaseW) * wobble * env + ironKick
-            : ironKick;
+            ? Math.sin(u * Math.PI * 2.8 + phaseW) * wobble * env + gnarlKick
+            : gnarlKick;
         const rx = pt.x - Math.sin(ang) * off;
         const ry = pt.y + Math.cos(ang) * off;
         points.push({
@@ -548,6 +662,9 @@ export function sampleBranch(
             angle: ang,
             u,
             localFlex: Math.pow(u, 1.55) * (opts.flexSpan ?? 1.0),
+            wFactor: evalForkWidthFactor(u, opts.forkNodes),
+            edgeL: evalEdgeTooth(u, phaseW, 0),
+            edgeR: evalEdgeTooth(u, phaseW, 2.37),
         });
     }
     return {
@@ -564,6 +681,192 @@ export function sampleBranch(
         twistU: opts.twistU,
         snowCushions: opts.snowCushions,
         parentRef: opts.parentRef ?? null,
+        isContinuation: Boolean(opts.isContinuation),
+        hasContinuation: Boolean(opts.hasContinuation),
+        frameId: -1,
+        worldCache: null,
+    };
+}
+
+export interface SampleWoodyBranchOpts extends SampleBranchOpts {
+    readonly segCurve?: number;
+}
+
+/**
+ * Generates an organic multi-internode woody branch through 3–5 waypoints.
+ * Internodes are taut with gentle alternation; interior nodes preserve crisp
+ * 14°–30° calligraphic bends with localized nodal swell and stepped taper.
+ */
+export function sampleWoodyBranch(
+    nodes: readonly Point2D[],
+    opts: SampleWoodyBranchOpts,
+    rng: () => number,
+): BranchData {
+    if (nodes.length < 2) {
+        const pt = nodes[0] ?? { x: 0, y: 0 };
+        return sampleBranch(pt, pt, pt, pt, opts, rng);
+    }
+    if (nodes.length === 2) {
+        const a = nodes[0];
+        const b = nodes[1];
+        return sampleBranch(
+            a,
+            lerpPoint(a, b, 0.35),
+            lerpPoint(a, b, 0.70),
+            b,
+            opts,
+            rng,
+        );
+    }
+
+    const totalSteps = Math.max(nodes.length * 4, opts.steps ?? 42);
+    const segCurve = opts.segCurve ?? 0.06;
+    const phaseW = rng() * 6.28;
+
+    const segLens: number[] = [];
+    let totalLen = 0;
+    for (let k = 0; k < nodes.length - 1; k++) {
+        const len = Math.max(
+            1,
+            Math.hypot(nodes[k + 1].x - nodes[k].x, nodes[k + 1].y - nodes[k].y),
+        );
+        segLens.push(len);
+        totalLen += len;
+    }
+
+    // Allocate integer steps per internode proportional to chord length
+    const segSteps: number[] = [];
+    let allocated = 0;
+    for (let k = 0; k < segLens.length; k++) {
+        const s = k === segLens.length - 1
+            ? Math.max(3, totalSteps - allocated)
+            : Math.max(3, Math.round((segLens[k] / totalLen) * totalSteps));
+        segSteps.push(s);
+        allocated += s;
+    }
+
+    const rawPts: Point2D[] = [];
+    const interiorNodeIndices: number[] = [];
+    for (let k = 0; k < nodes.length - 1; k++) {
+        const a = nodes[k];
+        const b = nodes[k + 1];
+        const len = segLens[k];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const sign = k % 2 === 0 ? 1 : -1;
+        const arch = len * segCurve * sign;
+        const cp1 = {
+            x: lerp(a.x, b.x, 0.34) + nx * arch,
+            y: lerp(a.y, b.y, 0.34) + ny * arch,
+        };
+        const cp2 = {
+            x: lerp(a.x, b.x, 0.68) + nx * arch * 0.55,
+            y: lerp(a.y, b.y, 0.68) + ny * arch * 0.55,
+        };
+        const stepsK = segSteps[k];
+        const startI = k === 0 ? 0 : 1;
+        if (k > 0) {
+            interiorNodeIndices.push(rawPts.length - 1);
+        }
+        const internodeGnarl = opts.wobble ??
+            (opts.brushStyle === "woody-gnarl" ? 0.95 : 0.48);
+        for (let i = startI; i <= stepsK; i++) {
+            const tSeg = i / stepsK;
+            const pt = cubicPoint(a, cp1, cp2, b, tSeg);
+            if (internodeGnarl > 0) {
+                const segEnv = Math.sin(tSeg * Math.PI);
+                const tremor = (Math.sin(
+                    tSeg * Math.PI * 2.4 + phaseW + k * 1.7,
+                ) * 0.68 +
+                    Math.sin(tSeg * Math.PI * 5.2 + phaseW * 1.9 + k * 2.3) *
+                        0.32) * internodeGnarl * segEnv;
+                rawPts.push({
+                    x: pt.x + nx * tremor,
+                    y: pt.y + ny * tremor,
+                });
+            } else {
+                rawPts.push(pt);
+            }
+        }
+    }
+
+    // 3-sample muscular wood bend at interior nodes: preserves calligraphic elbow
+    // character while eliminating harsh 1px bent-wire kinks
+    const snap = rawPts.map((p) => ({ x: p.x, y: p.y }));
+    for (const idx of interiorNodeIndices) {
+        if (idx >= 2 && idx <= rawPts.length - 3) {
+            const prev = snap[idx - 1];
+            const curr = snap[idx];
+            const next = snap[idx + 1];
+            rawPts[idx - 1] = {
+                x: prev.x * 0.85 + curr.x * 0.15,
+                y: prev.y * 0.85 + curr.y * 0.15,
+            };
+            rawPts[idx] = {
+                x: prev.x * 0.26 + curr.x * 0.48 + next.x * 0.26,
+                y: prev.y * 0.26 + curr.y * 0.48 + next.y * 0.26,
+            };
+            rawPts[idx + 1] = {
+                x: next.x * 0.85 + curr.x * 0.15,
+                y: next.y * 0.85 + curr.y * 0.15,
+            };
+        } else if (idx > 0 && idx < rawPts.length - 1) {
+            const prev = snap[idx - 1];
+            const curr = snap[idx];
+            const next = snap[idx + 1];
+            rawPts[idx] = {
+                x: prev.x * 0.24 + curr.x * 0.52 + next.x * 0.24,
+                y: prev.y * 0.24 + curr.y * 0.52 + next.y * 0.24,
+            };
+        }
+    }
+
+    const n = rawPts.length;
+    const denom = Math.max(1, n - 1);
+    const nodeUs = interiorNodeIndices.map((idx) => idx / denom);
+    const mergedForks = opts.forkNodes
+        ? [...nodeUs, ...opts.forkNodes]
+        : nodeUs;
+    const p0 = rawPts[0];
+    const points: BranchSample[] = [];
+    for (let i = 0; i < n; i++) {
+        const u = i / denom;
+        const prev = rawPts[Math.max(0, i - 1)];
+        const next = rawPts[Math.min(n - 1, i + 1)];
+        const ang = Math.atan2(next.y - prev.y, next.x - prev.x);
+        const pt = rawPts[i];
+        points.push({
+            x: pt.x,
+            y: pt.y,
+            lx: pt.x - p0.x,
+            ly: pt.y - p0.y,
+            angle: ang,
+            u,
+            localFlex: Math.pow(u, 1.55) * (opts.flexSpan ?? 1.0),
+            wFactor: evalForkWidthFactor(u, mergedForks),
+            edgeL: evalEdgeTooth(u, phaseW, 0),
+            edgeR: evalEdgeTooth(u, phaseW, 2.37),
+        });
+    }
+
+    return {
+        points,
+        widthStart: opts.widthStart,
+        widthEnd: opts.widthEnd,
+        t0: opts.t0,
+        t1: opts.t1,
+        phase: opts.phase ?? 0,
+        waveLag: opts.waveLag,
+        ghost: Boolean(opts.ghost),
+        midground: Boolean(opts.midground),
+        brushStyle: opts.brushStyle ?? "standard",
+        twistU: opts.twistU,
+        snowCushions: opts.snowCushions,
+        parentRef: opts.parentRef ?? null,
+        isContinuation: Boolean(opts.isContinuation),
+        hasContinuation: Boolean(opts.hasContinuation),
         frameId: -1,
         worldCache: null,
     };

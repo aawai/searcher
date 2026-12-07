@@ -236,6 +236,7 @@ export function resolveBotanicalBackdropAdaptation(input: {
     backdropBands?: MastheadBands | null;
     fallbackPolarity?: BackdropPolarity;
     solidSurface?: boolean;
+    compact?: boolean;
 }): BotanicalBackdropAdaptation {
     const solidSurface = Boolean(input.solidSurface);
     if (!input.overPhoto) {
@@ -246,6 +247,7 @@ export function resolveBotanicalBackdropAdaptation(input: {
             solidSurface,
         };
     }
+    const gongbiThreshold = input.compact ? 0.11 : 0.16;
     const band = input.backdropBands?.[input.sceneSide] ?? null;
     if (
         band && Number.isFinite(band.lightness) && Number.isFinite(band.spread)
@@ -257,7 +259,9 @@ export function resolveBotanicalBackdropAdaptation(input: {
         return {
             isDark: polarity === "dark",
             photoSpread: band.spread,
-            photoStyle: band.spread > 0.16 ? "gongbi-line" : "silk-wash",
+            photoStyle: band.spread > gongbiThreshold
+                ? "gongbi-line"
+                : "silk-wash",
             solidSurface,
         };
     }
@@ -275,6 +279,7 @@ export function resolveBotanicalBackdropAdaptation(input: {
 export interface BotanicalPaletteOptions {
     photoSpread?: number;
     solidSurface?: boolean;
+    compact?: boolean;
 }
 
 export function buildBotanicalPalette(
@@ -382,9 +387,10 @@ export function buildBotanicalPalette(
     const luminousRgb: Rgb = isDark ? [242, 245, 250] : [250, 248, 243];
     const photoSpread = options?.photoSpread ?? 0;
     const solidSurface = Boolean(options?.solidSurface);
+    const gongbiThreshold = options?.compact ? 0.11 : 0.16;
     const photoStyle: BotanicalPhotoStyle = !overPhoto
         ? "xuan"
-        : photoSpread > 0.16
+        : photoSpread > gongbiThreshold
         ? "gongbi-line"
         : "silk-wash";
     const isGongbi = photoStyle === "gongbi-line";

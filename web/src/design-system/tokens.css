@@ -1334,6 +1334,7 @@
         --space-page-block: var(--space-4);
         --search-height: 46px;
         --home-hero-inset: max(60px, calc(46dvh - var(--topbar-height) - var(--search-height) / 2));
+        --home-hero-inset-zen: max(68px, calc(54dvh - var(--topbar-height) - var(--search-height) / 2));
         --home-hero-inset-engaged: clamp(56px, 15dvh, 132px);
         --space-search-inset-block: var(--space-1);
         --space-search-inset-inline: 6px;
