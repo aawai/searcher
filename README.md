@@ -21,14 +21,14 @@
 
 ## 功能
 
-| 功能 | 概要 | 详细说明 |
-| --- | --- | --- |
-| 搜索 | 多搜索引擎、搜索联想与快捷命令；访客即可使用 | [docs/workspace.md](docs/workspace.md#搜索框) |
-| 首页与工作区 | 单一 Zen（极简）首页：搜索框为主操作，下方为应用库（应用与文件夹）与固定到首页的笔记（纸张）；应用、笔记、设置与回收站以页面内窗口打开（桌面可拖动与调整，平板与手机为单活动窗口） | [docs/workspace.md](docs/workspace.md) |
-| 应用 | 首页即应用库：网址快捷方式与文件夹、拖拽整理、可用 AI 生成图标 | [docs/apps.md](docs/apps.md) |
-| 笔记 | Markdown 笔记，Live Preview / 源码模式，固定到首页的纸张形态、笔记本、图片、分页与打印、收藏、回收站、自动保存、实时同步、冲突处理与版本历史 | [docs/documents.md](docs/documents.md) |
-| AI 问答 | `/ask` 多模型对话、分支历史、附件、只读工具与 SearXNG 联网搜索；Provider 使用 OpenAI-compatible API | [docs/ai.md](docs/ai.md) |
-| 外观与壁纸 | 主题与强调色、搜索引擎与打开方式、壁纸来源与构图、可读性遮罩与上传历史、AI 生成默认参数 | [docs/appearance.md](docs/appearance.md) |
+| 功能 | 概要 |
+| --- | --- |
+| 搜索 | 多搜索引擎、搜索联想与快捷命令；访客即可使用 |
+| 首页与工作区 | 单一 Zen（极简）首页：搜索框为主操作，下方为应用库（应用与文件夹）与固定到首页的笔记（纸张）；应用、笔记、设置与回收站以页面内窗口打开（桌面可拖动与调整，平板与手机为单活动窗口） |
+| 应用 | 首页即应用库：网址快捷方式与文件夹、拖拽整理、可用 AI 生成图标 |
+| 笔记 | Markdown 笔记，Live Preview / 源码模式，固定到首页的纸张形态、笔记本、图片、分页与打印、收藏、回收站、自动保存、实时同步、冲突处理与版本历史 |
+| AI 问答 | `/ask` 多模型对话、分支历史、附件、只读工具与 SearXNG 联网搜索；Provider 使用 OpenAI-compatible API |
+| 外观与壁纸 | 主题与强调色、搜索引擎与打开方式、壁纸来源与构图、可读性遮罩与上传历史、AI 生成默认参数 |
 
 快捷键说明统一在“设置 → 快捷键”（`/settings/shortcuts`），无需登录即可查阅。
 
@@ -93,10 +93,11 @@ deno task dev:lan
 | 单元与契约测试 | `deno task test` |
 | 安装 E2E 浏览器 | `deno run -A npm:playwright@1.56.1 install chromium` |
 | 完整 E2E | `deno task test:e2e:full`（只构建一次） |
+| 架构与代码门禁 | `deno task lint`、`deno task check:arch` |
 | UI 门禁 | `deno task check:ui` |
 | Bundle 预算 | `deno task check:bundle` |
 
-专项 E2E（`test:routing`、`test:workspace`、`test:documents`、`test:wallpaper` 等）的覆盖范围见 [docs/testing.md](docs/testing.md)，执行与报告机制见 [Production E2E](scripts/e2e/README.md)。
+专项 E2E（`test:routing`、`test:workspace`、`test:documents`、`test:wallpaper` 等）的清单与路径映射见 `scripts/e2e/suites.ts`。
 
 ## 部署
 
@@ -107,7 +108,7 @@ NODE_ENV=production APP_ORIGIN=https://example.com deno task start
 
 - 仅支持单进程与持久本地磁盘。同一服务提供 API 与前端，反向代理将页面请求全部交给 Searcher，不维护前端 URL 白名单。
 - 反向代理的请求体上限不应低于 50 MiB（壁纸与备份上传）。
-- 请求路由、请求体限制、静态资源缓存、镜像构成与 CI 发布见 [docs/deployment.md](docs/deployment.md)。
+- 反代核验、Service Worker 回滚与运维细节见 [docs/deployment.md](docs/deployment.md)。
 
 ### 管理员
 
@@ -154,7 +155,7 @@ chown -R 1000:1000 /mnt/user/appdata/searcher
 chmod -R u+rwX /mnt/user/appdata/searcher
 ```
 
-使用其他运行用户（`--user`）见 [运行用户与目录权限](docs/deployment.md#运行用户与目录权限)。
+使用其他运行用户（`--user`）见 [Docker 运行用户与目录权限](docs/deployment.md#docker-运行用户与目录权限)。
 
 容器内没有开发 tasks，管理员命令直接调用 CLI 入口：
 
@@ -165,7 +166,7 @@ docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <
 
 ### 备份
 
-数据库采用 WAL，不要在运行中直接复制 `.sqlite` 文件。使用管理员后台导出 ZIP（数据库、系统设置、壁纸与图标），还原前会校验完整性与引用。备份不包含 `ENCRYPTION_KEY`，跨部署恢复须另行提供原密钥。备份 ZIP、密钥与 `data/` 不要提交到 Git。校验规则见 [备份与恢复](docs/deployment.md#备份与恢复)。
+数据库采用 WAL，不要在运行中直接复制 `.sqlite` 文件。使用管理员后台导出 ZIP（数据库、系统设置、壁纸与图标），还原前会校验完整性与引用。备份不包含 `ENCRYPTION_KEY`，跨部署恢复须另行提供原密钥。备份 ZIP、密钥与 `data/` 不要提交到 Git。详情见 [备份与恢复](docs/deployment.md#备份与恢复)。
 
 ## 项目结构
 
@@ -183,8 +184,8 @@ docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <
 │   ├── src/                 # React 应用（features、components、contexts、styles）
 │   └── vite.config.ts       # 构建与开发代理
 ├── drizzle/                 # 已提交的 SQL 迁移
-├── docs/                    # 功能契约、部署与测试细节、设计规范与历史计划
-├── scripts/                 # E2E、UI 门禁、bundle 检查与运行时依赖脚本
+├── docs/                    # 运维指南与 UI 基础可用性底线
+├── scripts/                 # E2E、架构/UI 门禁、bundle 检查与运行时依赖脚本
 ├── Dockerfile
 └── deno.jsonc               # 依赖与 task 的唯一事实来源
 ```
@@ -193,21 +194,17 @@ docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <
 
 | 文档 | 内容 |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | 项目不变量、协作与代码约定、按任务查阅的文档入口 |
-| [docs/frontend.md](docs/frontend.md) | 组件与样式位置、UI 门禁、前端路由、构建分包 |
-| [Visual Language](docs/design/VISUAL_LANGUAGE.md) / [UI 验收清单](docs/design/UI_CHECKLIST.md) | UI Contract |
-| [Markdown Editor](docs/editor/MARKDOWN_EDITOR.md) / [M0A 报告](docs/editor/MARKDOWN_EDITOR_M0A.md) | 共享编辑器接口、consumer / lazy / styling 契约、草稿降级；M0A 技术验证 |
-| [docs/testing.md](docs/testing.md) / [Production E2E](scripts/e2e/README.md) | 验证策略、证据标准、测试入口与 E2E 调度机制 |
-| [docs/deployment.md](docs/deployment.md) | 部署细节与 CI 发布 |
-| [docs/plans/](docs/plans/README.md) | 既有实施计划与设计方案（历史背景） |
+| [AGENTS.md](AGENTS.md) | 项目工程与安全判断、自动化门禁入口 |
+| [docs/deployment.md](docs/deployment.md) | 运维边界、反代核验、SW 回滚、Docker 权限与备份恢复 |
+| [Visual Language](docs/design/VISUAL_LANGUAGE.md) / [UI 验收清单](docs/design/UI_CHECKLIST.md) | UI 基础可用性底线与自检清单 |
 | [CHANGELOG.md](CHANGELOG.md) | 用户可观察变化 |
 
 ## 贡献
 
-1. 从 `main` 创建分支，按 [AGENTS.md](AGENTS.md) 的工程约定与[测试调度](docs/testing.md#验证调度)实现改动。
-2. 提交前至少运行与改动相关的测试；涉及 UI 时运行 `deno task check:ui`，并按 [UI 验收清单](docs/design/UI_CHECKLIST.md) 在 PR 描述中逐项填写。
+1. 从 `main` 创建分支，按 [AGENTS.md](AGENTS.md) 的工程约定实现改动。
+2. 提交前至少运行与改动相关的测试及自动化门禁（`deno task lint`、`deno task check:arch`、`deno task check:ui`、`deno task check:agents`）。
 3. 修改 schema 后执行 `deno task db:generate` 并提交迁移。
-4. 用户可观察的行为变化同步更新 `docs/` 中对应文档，并记录在 [CHANGELOG.md](CHANGELOG.md) 的 `## [Unreleased]` 下。
+4. 用户可观察的行为变化记录在 [CHANGELOG.md](CHANGELOG.md) 的 `## [Unreleased]` 下。
 5. 不提交 `data/`、`.env*`（`.env.example` 除外）、`node_modules/` 与 `web/dist/`。
 
 ## 许可证
