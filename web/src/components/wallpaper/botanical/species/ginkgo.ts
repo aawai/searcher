@@ -600,22 +600,56 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
         const { S, branches, ornaments } = gen;
-        const leafOrn =
-            ornaments.find((o) =>
-                o.kind === "ginkgo" && !o.ghost && !o.profile
-            ) ?? ornaments.find((o) => o.kind === "ginkgo" && !o.ghost);
+        const fgGinkgo = ornaments.filter(
+            (o): o is GinkgoOrnament => o.kind === "ginkgo" && !o.ghost,
+        );
+        const openGinkgo = fgGinkgo.filter((o) => !o.profile);
+        const leafPool = openGinkgo.length ? openGinkgo : fgGinkgo;
+        const leafOrn = leafPool[0];
         const perchBranch = leafOrn?.branch ?? fgBranches[0] ?? branches[0];
         const mainBranch = fgBranches[0] ?? branches[0];
+        const perches: Array<{
+            readonly branch: BranchData;
+            readonly idx: number;
+            readonly angleOffset: number;
+            readonly leafSize: number;
+            readonly ornament?: BotanicalOrnament;
+        }> = [];
+        const seenBranches = new Set<BranchData>();
+        for (const o of leafPool) {
+            if (perches.length >= 3) break;
+            if (seenBranches.has(o.branch) && leafPool.length > 3) continue;
+            seenBranches.add(o.branch);
+            perches.push({
+                branch: o.branch,
+                idx: o.idx,
+                angleOffset: o.angleOffset,
+                leafSize: o.size + o.stemLen,
+                ornament: o,
+            });
+        }
+        if (perches.length < 2) {
+            for (const o of leafPool) {
+                if (perches.length >= 2) break;
+                if (perches.some((p) => p.ornament === o)) continue;
+                perches.push({
+                    branch: o.branch,
+                    idx: o.idx,
+                    angleOffset: o.angleOffset,
+                    leafSize: o.size + o.stemLen,
+                    ornament: o,
+                });
+            }
+        }
         return {
             visitorAnchor: {
-                kind: "ladybug",
+                kind: "butterfly",
                 branch: perchBranch,
                 idx: leafOrn?.idx ??
                     Math.max(1, branchIndex(perchBranch, 0.72)),
                 angleOffset: leafOrn?.angleOffset ?? 0.2,
-                leafSize: leafOrn && leafOrn.kind === "ginkgo"
-                    ? leafOrn.size + leafOrn.stemLen
-                    : 46 * S,
+                leafSize: leafOrn ? leafOrn.size + leafOrn.stemLen : 46 * S,
+                perches: perches.length ? perches : undefined,
                 fireflies,
             },
             rewardAnchor: {

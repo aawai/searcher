@@ -7,6 +7,7 @@ import type {
     BranchData,
     BranchParentRef,
     BranchSample,
+    BranchSpringParams,
     ConcreteBotanicalSpecies,
     Drifter,
     EucalyptusOrnament,
@@ -113,6 +114,19 @@ export function createBotanicalRuntimeState(): BotanicalRuntimeState {
         visitorY: 0,
         visitorVx: 0,
         visitorVy: 0,
+        visitorPerchIdx: 0,
+        roamKind: "hop",
+        roamFromX: 0,
+        roamFromY: 0,
+        roamWaypointX: 0,
+        roamWaypointY: 0,
+        roamTargetPerchIdx: 0,
+        roamDurSec: 0,
+        roamDidMidAction: false,
+        nextRoamSec: -999,
+        silkSparkStartSec: -999,
+        butterflyWaveUntilSec: -999,
+        plumSnowBurstStartSec: -999,
         dewState: "hanging",
         dewStateStartSec: -999,
         dewFallDist: 0,
@@ -128,7 +142,68 @@ export function createBotanicalRuntimeState(): BotanicalRuntimeState {
         windPos: 0,
         windVel: 0,
         fireflySimSec: 0,
+        ambientSimSec: 0,
+        nextAmbientDriftSec: -999,
     };
+}
+
+export function evalBranchBendBasis(
+    angle: number,
+): { readonly bx: number; readonly by: number } {
+    const rawX = -Math.sin(angle) * 0.65 + 0.35;
+    const rawY = Math.cos(angle) * 0.65;
+    const len = Math.hypot(rawX, rawY) || 1;
+    return { bx: rawX / len, by: rawY / len };
+}
+
+export function resolveBranchSpringParams(
+    branch: BranchData,
+    scale: number,
+): BranchSpringParams {
+    const ghostScale = branch.ghost ? 0.45 : 1.0;
+    const normW = branch.widthStart / Math.max(0.5, scale);
+    if (branch.brushStyle === "iron-plum" && normW >= 4.0) {
+        return {
+            stiffness: 12.0,
+            damping: 4.0,
+            maxPush: 0.70,
+            ambientWeight: 0.25 * ghostScale,
+        };
+    }
+    if (normW >= 4.5) {
+        return {
+            stiffness: 9.0,
+            damping: 3.3,
+            maxPush: 0.55,
+            ambientWeight: 0.38 * ghostScale,
+        };
+    }
+    if (normW >= 2.0) {
+        return {
+            stiffness: 14.5,
+            damping: 3.9,
+            maxPush: 0.90,
+            ambientWeight: 0.72 * ghostScale,
+        };
+    }
+    return {
+        stiffness: 19.0,
+        damping: 4.3,
+        maxPush: 1.10,
+        ambientWeight: 1.0 * ghostScale,
+    };
+}
+
+export function isBotanicalAmbientEnabled(params: {
+    rawProgress: number;
+    reducedMotion: boolean;
+    embedded: boolean;
+    dormant?: boolean;
+    searchFocused?: boolean;
+    pageHidden?: boolean;
+}): boolean {
+    return !params.embedded && !params.reducedMotion && !params.dormant &&
+        !params.searchFocused && !params.pageHidden && params.rawProgress >= 1;
 }
 
 export function evalGustEnvelope(
@@ -193,7 +268,11 @@ export function stepBotanicalWindSpring(
 export function getVisitorReturnShowSec(
     scene?: BotanicalScene | null,
 ): number {
-    return scene?.visitorAnchor?.kind === "ladybug" ? 14.5 : 16.5;
+    const kind = scene?.visitorAnchor?.kind;
+    if (kind === "dragonfly" || kind === "butterfly" || kind === "damselfly") {
+        return 14.5;
+    }
+    return 16.5;
 }
 
 export function triggerBotanicalGust(
@@ -236,7 +315,7 @@ export function isBotanicalSceneActive(params: {
     } = params;
     if (embedded || reducedMotion) return false;
     if (rawProgress < 1) return true;
-    if (drifters.length > 0) return true;
+    if (drifters.some((d) => !d.ambient)) return true;
     if (
         scene &&
         scene.ornaments.some((o) =>
@@ -268,11 +347,17 @@ export function isBotanicalSceneActive(params: {
             inTimeWindow(timeSec, runtime.awakenStartSec, 1.9)) ||
         inTimeWindow(timeSec, runtime.haloPulseStartSec, 1.45) ||
         inTimeWindow(timeSec, runtime.fireflyBoostStartSec, 1.85) ||
+        inTimeWindow(timeSec, runtime.plumSnowBurstStartSec, 2.2) ||
         inTimeWindow(timeSec, runtime.lastInteractionSec, 2.2)
     ) {
         return true;
     }
-    if (runtime.visitorMode === "departing") return true;
+    if (
+        runtime.visitorMode === "departing" ||
+        runtime.visitorMode === "roaming"
+    ) {
+        return true;
+    }
     if (runtime.visitorMode === "returning") {
         const showAt = getVisitorReturnShowSec(scene);
         if (timeSec - runtime.visitorStateStartSec >= showAt) {
@@ -301,7 +386,7 @@ export function nextBotanicalWakeDelayMs(
         }
     }
     if (runtime.dewState === "hanging" && runtime.dewStateStartSec > -100) {
-        const dewDropAt = runtime.dewStateStartSec + 26.1;
+        const dewDropAt = runtime.dewStateStartSec + 13.6;
         if (dewDropAt > timeSec) {
             candidates.push((dewDropAt - timeSec) * 1000);
         }
@@ -527,12 +612,25 @@ export function mirrorSceneGeometryToLeft(
         for (const ff of scene.visitorAnchor.fireflies) {
             (ff as { x: number }).x = width - ff.x;
         }
-        if (scene.visitorAnchor.kind === "ladybug") {
+        if (scene.visitorAnchor.kind === "butterfly") {
             (scene.visitorAnchor as { angleOffset: number }).angleOffset =
                 -scene.visitorAnchor.angleOffset;
+            if (scene.visitorAnchor.perches) {
+                for (const slot of scene.visitorAnchor.perches) {
+                    if (slot.angleOffset !== undefined) {
+                        (slot as { angleOffset: number }).angleOffset =
+                            -slot.angleOffset;
+                    }
+                }
+            }
         } else if (scene.visitorAnchor.kind === "dew-or-firefly") {
             (scene.visitorAnchor as { tipOffsetX: number }).tipOffsetX = -scene
                 .visitorAnchor.tipOffsetX;
+        } else if (
+            scene.visitorAnchor.kind === "damselfly" && scene.visitorAnchor.dew
+        ) {
+            (scene.visitorAnchor.dew as { tipOffsetX: number }).tipOffsetX =
+                -scene.visitorAnchor.dew.tipOffsetX;
         }
     }
     if (scene.bounds) {
@@ -669,6 +767,7 @@ export function computeBranchWorldPoints(
     const gustEnv = evalGustEnvelope(runtime, timeSec, windCalm, reducedMotion);
     const gustAge = gustEnv > 0 && runtime ? timeSec - runtime.gustStartSec : 0;
     const branchPush = reducedMotion ? 0 : (branch.tipPush ?? 0);
+    const springParams = resolveBranchSpringParams(branch, scale);
 
     let out = branch.worldCache;
     if (!out || out.length !== branch.points.length) {
@@ -686,13 +785,20 @@ export function computeBranchWorldPoints(
         let breeze = 0;
         if (!reducedMotion) {
             if (runtime) {
+                const ambPhase = runtime.ambientSimSec * 0.72 + branch.phase -
+                    pt.u * (waveLag * 0.5 + 0.35);
+                const rawAmb = Math.sin(ambPhase) * 0.62 +
+                    Math.sin(ambPhase * 0.61 + 1.4) * 0.38;
+                const ambientWave = rawAmb * 0.35 *
+                    springParams.ambientWeight * windCalm *
+                    (1 - clamp(gustEnv, 0, 1) * 0.55);
                 const wavePhase = gustAge * 2.5 - rx * 0.0022 - pt.u * waveLag +
                     branch.phase;
                 const gustWave = gustEnv > 0
                     ? (Math.sin(wavePhase) * 0.65 +
                         Math.sin(wavePhase * 1.68 + 0.9) * 0.35) * gustEnv
                     : 0;
-                breeze = gustWave + breezeImpulse + branchPush;
+                breeze = ambientWave + gustWave + breezeImpulse + branchPush;
             } else {
                 breeze =
                     (Math.sin(timeSec * 0.66 + branch.phase - pt.u * waveLag) *

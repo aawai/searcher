@@ -582,6 +582,15 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         ) ?? eucLeaves.find((o) => o.angleOffset < -0.5) ?? eucLeaves[0];
         const mainBranch = fgBranches[0] ?? branches[0];
         const dewBranch = outwardLeaf?.branch ?? mainBranch;
+        const threadPeer = fgBranches[2] ?? fgBranches[1];
+        const silkThread = threadPeer && threadPeer !== mainBranch
+            ? {
+                branchA: mainBranch,
+                idxA: Math.max(1, branchIndex(mainBranch, 0.52)),
+                branchB: threadPeer,
+                idxB: Math.max(1, branchIndex(threadPeer, 0.42)),
+            }
+            : undefined;
         return {
             visitorAnchor: {
                 kind: "dew-or-firefly",
@@ -591,6 +600,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                 tipOffsetX: 12 * S,
                 tipOffsetY: 16 * S,
                 ornament: outwardLeaf,
+                silkThread,
                 fireflies,
             },
             rewardAnchor: {

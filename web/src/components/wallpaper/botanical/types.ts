@@ -34,6 +34,13 @@ export interface BranchParentRef {
     idx: number;
 }
 
+export interface BranchSpringParams {
+    readonly stiffness: number;
+    readonly damping: number;
+    readonly maxPush: number;
+    readonly ambientWeight: number;
+}
+
 export interface BranchData {
     points: BranchSample[];
     widthStart: number;
@@ -153,6 +160,9 @@ export interface Drifter {
     tint: TintRole;
     born: number;
     life: number;
+    ambient?: boolean;
+    maxAlpha?: number;
+    focusFade?: number;
 }
 
 export interface FireflySeed {
@@ -162,19 +172,58 @@ export interface FireflySeed {
     speed: number;
 }
 
+export interface SilkThreadAnchor {
+    readonly branchA: BranchData;
+    readonly idxA: number;
+    readonly branchB: BranchData;
+    readonly idxB: number;
+}
+
+export interface DewAnchorRef {
+    readonly branch: BranchData;
+    readonly idx: number;
+    readonly tipOffsetX: number;
+    readonly tipOffsetY: number;
+    readonly ornament?: FernPinnaOrnament | EucalyptusOrnament;
+}
+
+export interface VisitorPerchSlot {
+    readonly branch: BranchData;
+    readonly idx: number;
+    readonly angleOffset?: number;
+    readonly leafSize?: number;
+    readonly ornament?: BotanicalOrnament;
+}
+
+export type VisitorRoamKind =
+    | "hop"
+    | "gust-hover"
+    | "dew-touch"
+    | "reward-visit";
+
 export type BotanicalVisitorAnchor =
     | {
         kind: "sparrow";
         branch: BranchData;
         idx: number;
+        blossomAnchor?: { readonly branch: BranchData; readonly idx: number };
+        perches?: readonly VisitorPerchSlot[];
         fireflies: readonly FireflySeed[];
     }
     | {
-        kind: "ladybug";
+        kind: "dragonfly";
+        branch: BranchData;
+        idx: number;
+        perches?: readonly VisitorPerchSlot[];
+        fireflies: readonly FireflySeed[];
+    }
+    | {
+        kind: "butterfly";
         branch: BranchData;
         idx: number;
         angleOffset: number;
         leafSize: number;
+        perches?: readonly VisitorPerchSlot[];
         fireflies: readonly FireflySeed[];
     }
     | {
@@ -184,6 +233,15 @@ export type BotanicalVisitorAnchor =
         tipOffsetX: number;
         tipOffsetY: number;
         ornament?: FernPinnaOrnament | EucalyptusOrnament;
+        silkThread?: SilkThreadAnchor;
+        fireflies: readonly FireflySeed[];
+    }
+    | {
+        kind: "damselfly";
+        branch: BranchData;
+        idx: number;
+        perches?: readonly VisitorPerchSlot[];
+        dew?: DewAnchorRef;
         fireflies: readonly FireflySeed[];
     };
 
@@ -200,12 +258,25 @@ export interface BotanicalRuntimeState {
     awakened: boolean;
     awakenStartSec: number;
     haloPulseStartSec: number;
-    visitorMode: "perched" | "departing" | "returning";
+    visitorMode: "perched" | "roaming" | "departing" | "returning";
     visitorStateStartSec: number;
     visitorX: number;
     visitorY: number;
     visitorVx: number;
     visitorVy: number;
+    visitorPerchIdx: number;
+    roamKind: VisitorRoamKind;
+    roamFromX: number;
+    roamFromY: number;
+    roamWaypointX: number;
+    roamWaypointY: number;
+    roamTargetPerchIdx: number;
+    roamDurSec: number;
+    roamDidMidAction: boolean;
+    nextRoamSec: number;
+    silkSparkStartSec: number;
+    butterflyWaveUntilSec: number;
+    plumSnowBurstStartSec: number;
     dewState: "hanging" | "falling" | "ripple" | "regrowing";
     dewStateStartSec: number;
     dewFallDist: number;
@@ -221,6 +292,8 @@ export interface BotanicalRuntimeState {
     windPos: number;
     windVel: number;
     fireflySimSec: number;
+    ambientSimSec: number;
+    nextAmbientDriftSec: number;
 }
 
 export type BotanicalArchetype = 0 | 1 | 2;
@@ -356,8 +429,8 @@ export interface BotanicalScene {
     visitorAnchor: BotanicalVisitorAnchor | null;
     rewardAnchor: BotanicalRewardAnchor | null;
     bounds?: BotanicalSceneBounds;
-    fgSpeckBranches?: readonly BranchData[];
     dewOrnIndex?: number;
+    isSnowSeason?: boolean;
 }
 
 export interface BotanicalRenderParams {

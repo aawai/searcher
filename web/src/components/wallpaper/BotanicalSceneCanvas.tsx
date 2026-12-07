@@ -18,6 +18,7 @@ import {
     formatLocalDateKey,
     generateBotanicalScene,
     invalidateBotanicalCache,
+    isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
     loadBotanicalSpecies,
     nextBotanicalWakeDelayMs,
@@ -59,6 +60,7 @@ export function resolveEffectiveSceneSide(
 
 const PLAYED_STORAGE_KEY = "searcher:botanical-played";
 const GROWTH_DURATION_SEC = 2.55;
+const AMBIENT_FRAME_INTERVAL_MS = 42;
 
 function readPlayedKey(): string {
     try {
@@ -339,7 +341,7 @@ export default function BotanicalSceneCanvas({
             frameSeq++;
             const timeSec = nowMs / 1000;
             const dt = prevFrameSec > 0
-                ? Math.min(timeSec - prevFrameSec, 0.05)
+                ? Math.min(timeSec - prevFrameSec, 0.065)
                 : 0.016;
             prevFrameSec = timeSec;
 
@@ -399,9 +401,29 @@ export default function BotanicalSceneCanvas({
                 reducedMotion: staticMode,
                 embedded,
             });
+            const ambientEnabled = isBotanicalAmbientEnabled({
+                rawProgress,
+                reducedMotion: staticMode,
+                embedded,
+                dormant: propsRef.current.dormant,
+                searchFocused,
+                pageHidden,
+            });
+            const drainingAmbient = !staticMode && !embedded && !pageHidden &&
+                !propsRef.current.dormant && searchFocused &&
+                drifters.length > 0;
             if (active) {
                 canvas.dataset.motionState = "active";
                 rafId = requestAnimationFrame(renderFrame);
+            } else if (ambientEnabled || drainingAmbient) {
+                canvas.dataset.motionState = "ambient";
+                if (wakeTimerId !== null) globalThis.clearTimeout(wakeTimerId);
+                wakeTimerId = globalThis.setTimeout(() => {
+                    wakeTimerId = null;
+                    if (canAnimate()) {
+                        rafId = requestAnimationFrame(renderFrame);
+                    }
+                }, AMBIENT_FRAME_INTERVAL_MS);
             } else {
                 canvas.dataset.motionState = "idle";
                 prevFrameSec = 0;
@@ -492,6 +514,9 @@ export default function BotanicalSceneCanvas({
 
         onDormantChangeRef.current = (isDormant: boolean) => {
             if (isDormant) {
+                for (let i = drifters.length - 1; i >= 0; i--) {
+                    if (drifters[i].ambient) drifters.splice(i, 1);
+                }
                 cancelLoop();
                 renderFrame(performance.now());
             } else if (canAnimate()) {
@@ -610,7 +635,14 @@ export default function BotanicalSceneCanvas({
                 if (isEditableElement(e.target)) searchFocused = true;
             });
             listen(document, "focusout", () => {
+                const wasFocused = searchFocused;
                 searchFocused = isEditableElement(document.activeElement);
+                if (
+                    wasFocused && !searchFocused && canAnimate() &&
+                    rafId === null
+                ) {
+                    scheduleRender();
+                }
             });
             listen(globalThis, "pointermove", onPointerMove, { passive: true });
         }
