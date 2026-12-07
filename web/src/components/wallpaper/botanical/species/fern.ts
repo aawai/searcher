@@ -3,16 +3,13 @@ import {
     branchTime,
     clamp,
     easeOutCubic,
-    easeOutQuart,
-    evalDewOrnamentTipLocal,
-    evalFernPinnaPoint,
     lerp,
     sampleBranch,
 } from "../physics.ts";
 import {
     fillRadialWash,
     strokeGongbiOutline,
-    traceRibbon,
+    strokeWaterline,
 } from "../strokes.ts";
 import type {
     BotanicalOrnament,
@@ -22,6 +19,7 @@ import type {
     BotanicalSpeciesModule,
     BotanicalVisitorAnchor,
     BranchData,
+    FernCrozierOrnament,
     FernPinnaOrnament,
     FireflySeed,
     Point2D,
@@ -38,137 +36,213 @@ function drawFernPinna(
     pal: BotanicalPalette,
     layerA: number,
 ): void {
-    const strokeP = easeOutQuart(clamp(p / 0.72, 0, 1));
-    const veinP = easeOutCubic(clamp((p - 0.24) / 0.65, 0, 1));
-    if (strokeP <= 0.02) return;
+    const growP = easeOutCubic(clamp(p / 0.72, 0, 1));
+    const detailP = easeOutCubic(clamp((p - 0.38) / 0.62, 0, 1));
+    if (growP <= 0.02) return;
 
-    const len = o.len * strokeP;
-    const w = o.width * 0.92;
-    const midPt = (t: number): Point2D => evalFernPinnaPoint(o, t, len);
-
-    const samples = 26;
-    const upper: Point2D[] = [];
-    const lower: Point2D[] = [];
-    const spine: Point2D[] = [];
-    const widths: number[] = [];
-
-    for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const mp = midPt(t);
-        const mpNext = midPt(Math.min(1, t + 0.02));
-        const tang = Math.atan2(mpNext.y - mp.y, mpNext.x - mp.x);
-        const nx = -Math.sin(tang);
-        const ny = Math.cos(tang);
-
-        let hw: number;
-        if (o.profile) {
-            if (t < 0.45) {
-                const lt = t / 0.45;
-                hw = w * (0.18 + 0.88 * Math.sin(lt * Math.PI * 0.72)) *
-                    lerp(1, 0.18, Math.pow(lt, 2.2));
-            } else {
-                const rt = (t - 0.45) / 0.55;
-                hw = w *
-                    (0.18 + 0.42 * Math.sin(rt * Math.PI * 0.88)) *
-                    Math.pow(1 - rt, 0.78);
-            }
-        } else {
-            const belly = t < 0.30
-                ? lerp(0.20, 1.05, Math.sin((t / 0.30) * Math.PI * 0.5))
-                : 1.05 * Math.pow(1 - (t - 0.30) / 0.70, 1.38);
-            hw = w * belly;
-        }
-        hw = Math.max(0.18, hw);
-
-        const asym = o.profile && t > 0.45 ? 0.85 : 1.08;
-        upper.push({ x: mp.x - nx * hw * asym, y: mp.y - ny * hw * asym });
-        lower.push({ x: mp.x + nx * hw, y: mp.y + ny * hw });
-        spine.push(mp);
-        widths.push(hw);
-    }
-
-    const tipPt = spine[spine.length - 1];
+    const len = o.len * growP;
+    const hw = o.width * (0.56 + 0.44 * growP);
+    const spineY = (t: number) => o.curve * len * Math.pow(t, 1.55);
+    const tipY = spineY(1.0);
 
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
 
-    const iw = o.inkWeight;
-    const isInk = o.tint === "ink";
-    const grad = ctx.createLinearGradient(0, 0, Math.max(1, tipPt.x), tipPt.y);
-    grad.addColorStop(
-        0,
-        pal.wash(o.tint, (isInk ? 1.24 : 1.26) * iw * strokeP * layerA),
-    );
-    grad.addColorStop(
-        0.55,
-        pal.fill(o.tint, (isInk ? 1.05 : 1.08) * iw * strokeP * layerA),
-    );
-    grad.addColorStop(
-        1,
-        pal.fill(o.tint, (isInk ? 0.12 : 0.14) * strokeP * layerA),
-    );
-
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    for (let i = 1; i < upper.length; i++) {
-        ctx.lineTo(upper[i].x, upper[i].y);
-    }
-    for (let i = lower.length - 2; i >= 0; i--) {
-        ctx.lineTo(lower[i].x, lower[i].y);
-    }
-    ctx.closePath();
-
-    // True transparent dry-brush flying-white (feibai) bristle slits via evenodd
-    const useFeibai = o.feibai && !o.ghost && !o.profile && len >= 62 &&
-        strokeP > 0.72;
-    if (useFeibai) {
-        const slits = [
-            { t0: 0.36, t1: 0.78, off: 0.24, r: 0.13 },
-            { t0: 0.44, t1: 0.70, off: -0.22, r: 0.10 },
-        ];
-        for (const sl of slits) {
-            const i0 = Math.round(sl.t0 * samples);
-            const i1 = Math.round(sl.t1 * samples);
-            if (i1 - i0 < 4) continue;
-            const sUp: Point2D[] = [];
-            const sLo: Point2D[] = [];
-            for (let i = i0; i <= i1; i++) {
-                const env = Math.sin(((i - i0) / (i1 - i0)) * Math.PI);
-                const mp = spine[i];
-                const mpN = spine[Math.min(samples, i + 1)];
-                const tang = Math.atan2(mpN.y - mp.y, mpN.x - mp.x);
-                const nx = -Math.sin(tang);
-                const ny = Math.cos(tang);
-                const hw = widths[i];
-                const cx = mp.x + nx * hw * sl.off;
-                const cy = mp.y + ny * hw * sl.off;
-                const sr = Math.max(0.28, hw * sl.r * env);
-                sUp.push({ x: cx - nx * sr, y: cy - ny * sr });
-                sLo.push({ x: cx + nx * sr, y: cy + ny * sr });
-            }
-            traceRibbon(ctx, sUp, sLo, false);
-        }
-    }
-
-    ctx.fillStyle = grad;
-    ctx.fill(useFeibai ? "evenodd" : "nonzero");
-    if (!o.ghost && strokeP > 0.35) {
-        strokeGongbiOutline(ctx, o.tint, pal, strokeP * layerA, 0.58);
-    }
-
-    // Half-length calligraphic midrib fading into the boneless whip tip
-    if (veinP > 0.02) {
-        const vEnd = midPt(0.54 * veinP);
-        const vCtrl = midPt(0.27 * veinP);
+    // 写意墨蕨羽片：一笔流畅光滑披针弧叶，基部微润贴轴、向梢端优雅前弯收锋（零破浪锯齿）
+    const tracePinna = () => {
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(vCtrl.x, vCtrl.y, vEnd.x, vEnd.y);
-        ctx.strokeStyle = pal.stroke("ink", 0.52 * veinP * layerA);
-        ctx.lineWidth = o.ghost ? 0.42 : 0.66;
+        ctx.bezierCurveTo(
+            len * 0.16,
+            -hw * 1.18 + spineY(0.16),
+            len * 0.58,
+            -hw * 0.72 + spineY(0.58),
+            len,
+            tipY,
+        );
+        ctx.bezierCurveTo(
+            len * 0.58,
+            hw * 0.56 + spineY(0.58),
+            len * 0.14,
+            hw * 1.04 + spineY(0.14),
+            0,
+            0,
+        );
+        ctx.closePath();
+    };
+
+    // 1. 宣纸渗化淡底晕
+    if (!o.ghost) {
+        ctx.save();
+        ctx.translate(0.9, 0.6);
+        tracePinna();
+        ctx.fillStyle = pal.fill(o.tint, 0.34 * growP * layerA * o.inkWeight);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // 2. 饱润松烟翠撞水主晕染
+    tracePinna();
+    fillRadialWash(
+        ctx,
+        len * 0.16,
+        spineY(0.16),
+        Math.max(0.8, hw * 0.25),
+        len * 0.44,
+        spineY(0.44),
+        Math.max(2, len * 0.98),
+        [
+            [0, pal.wash(o.tint, 1.28 * growP * layerA * o.inkWeight)],
+            [0.54, pal.fill(o.tint, 1.06 * growP * layerA * o.inkWeight)],
+            [1, pal.fill(o.tint, 0.32 * growP * layerA * o.inkWeight)],
+        ],
+    );
+
+    // 3. 温润淡竹伴色微透（去除灰干瘪感）
+    if (!o.ghost) {
+        tracePinna();
+        fillRadialWash(
+            ctx,
+            o.tint === "ink" ? len * 0.58 : len * 0.14,
+            spineY(0.3),
+            0.5,
+            len * 0.36,
+            spineY(0.36),
+            Math.max(2, len * 0.62),
+            [
+                [
+                    0,
+                    pal.wash(
+                        "sub",
+                        (o.tint === "ink" ? 0.34 : 0.50) * growP * layerA,
+                    ),
+                ],
+                [1, pal.fill("sub", 0)],
+            ],
+        );
+    }
+
+    // 4. 没骨错位副笔触（柔润宣纸质感）
+    if (!o.ghost) {
+        ctx.save();
+        ctx.rotate(0.032 * Math.sin(o.phase * 1.9 + 0.4));
+        ctx.scale(0.93, 0.91);
+        tracePinna();
+        ctx.fillStyle = pal.wash(
+            o.tint,
+            0.44 * growP * layerA * o.inkWeight,
+        );
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // 5. 轻柔水渍边与工笔细廓（克制不过硬）
+    if (!o.ghost && growP > 0.4) {
+        strokeWaterline(ctx, o.tint, pal, 1, 0.36 * growP * layerA, len);
+        tracePinna();
+        strokeGongbiOutline(ctx, o.tint, pal, growP * layerA, 0.52);
+    }
+
+    // 6. 一笔极细淡墨中脉
+    if (detailP > 0.04 && !o.ghost) {
+        ctx.beginPath();
+        ctx.moveTo(0.8, 0);
+        ctx.quadraticCurveTo(
+            len * 0.48,
+            spineY(0.48),
+            len * 0.86 * detailP,
+            spineY(0.86) * detailP,
+        );
+        ctx.strokeStyle = pal.stroke("ink", 0.38 * detailP * layerA);
+        ctx.lineWidth = Math.max(0.30, hw * 0.068);
         ctx.lineCap = "round";
         ctx.stroke();
     }
+
+    ctx.restore();
+}
+
+function drawFernCrozier(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    o: FernCrozierOrnament,
+    p: number,
+    pal: BotanicalPalette,
+    layerA: number,
+): void {
+    const growP = easeOutCubic(clamp(p / 0.80, 0, 1));
+    if (growP <= 0.03) return;
+
+    const r0 = o.size;
+    const totalTheta = o.curlTurns * Math.PI * 2 * growP;
+    const steps = 32;
+    const dir = o.side;
+
+    // 极简淡墨嫩芽小卷：纯水墨细笔收锋 + 极淡青晕，零荧光、零珠串
+    const cx = 0;
+    const cy = dir * r0;
+    const spine: Point2D[] = [];
+    for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const theta = u * totalTheta;
+        const rad = r0 * Math.pow(0.24, u);
+        const a = -dir * Math.PI * 0.5 + dir * theta;
+        spine.push({
+            x: cx + Math.cos(a) * rad,
+            y: cy + Math.sin(a) * rad,
+        });
+    }
+    if (spine.length < 3) return;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // 极淡卷心水墨微晕
+    ctx.beginPath();
+    ctx.arc(cx, cy, r0 * 0.82, 0, Math.PI * 2);
+    fillRadialWash(
+        ctx,
+        cx,
+        cy,
+        0.5,
+        cx,
+        cy,
+        Math.max(2, r0 * 0.92),
+        [
+            [0, pal.wash(o.tint, 0.36 * growP * layerA)],
+            [0.65, pal.fill(o.tint, 0.20 * growP * layerA)],
+            [1, pal.fill(o.tint, 0)],
+        ],
+    );
+
+    // 连续平滑渐细纯墨缎带卷茎
+    const upper: Point2D[] = [];
+    const lower: Point2D[] = [];
+    for (let i = 0; i < spine.length; i++) {
+        const u = i / (spine.length - 1);
+        const prev = spine[Math.max(0, i - 1)];
+        const next = spine[Math.min(spine.length - 1, i + 1)];
+        const tang = Math.atan2(next.y - prev.y, next.x - prev.x);
+        const nx = -Math.sin(tang);
+        const ny = Math.cos(tang);
+        const hw = Math.max(0.26, lerp(1.15, 0.34, u) * (r0 / 10));
+        upper.push({ x: spine[i].x + nx * hw, y: spine[i].y + ny * hw });
+        lower.push({ x: spine[i].x - nx * hw, y: spine[i].y - ny * hw });
+    }
+    ctx.beginPath();
+    ctx.moveTo(upper[0].x, upper[0].y);
+    for (let i = 1; i < upper.length; i++) ctx.lineTo(upper[i].x, upper[i].y);
+    for (let i = lower.length - 1; i >= 0; i--) {
+        ctx.lineTo(lower[i].x, lower[i].y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = pal.inkGrade("nong", 0.72 * growP * layerA);
+    ctx.fill();
+
     ctx.restore();
 }
 
@@ -179,22 +253,85 @@ function pushPinna(
     ornaments.push({ kind: "fernPinna", ...opts, push: 0, vel: 0 });
 }
 
-interface FernFrondConfig {
-    ghost: boolean;
-    role: "ghost" | "companion" | "hero";
-    len: number;
-    rx: number;
-    tx: number;
-    ty: number;
-    pairs: number;
-    pinnaBase: number;
-    tipLen: number;
-    t0: number;
-    t1Span: number;
-    c1x: number;
-    c1y: number;
-    c2x: number;
-    c2y: number;
+function populateFrondPinnae(
+    gen: BotanicalSceneGenContext,
+    frond: BranchData,
+    opts: {
+        readonly pairs: number;
+        readonly uStart: number;
+        readonly uEnd: number;
+        readonly maxLen: number;
+        readonly maxWidth: number;
+        readonly ghost: boolean;
+        readonly role: "hero" | "companion" | "ghost";
+    },
+): void {
+    const { rand, ornaments } = gen;
+    const { pairs, uStart, uEnd, maxLen, maxWidth, ghost, role } = opts;
+
+    for (let i = 0; i < pairs; i++) {
+        const frac = pairs > 1 ? i / (pairs - 1) : 1;
+        const u = lerp(uStart, uEnd, frac);
+        // 经典蕨类梭形羽状复叶包络：中下段饱满，向梢端平滑收尖成羽梢
+        const env = Math.sin(Math.pow(frac, 0.76) * Math.PI * 0.90 + 0.16);
+        const pinnaLen = maxLen * (0.24 + 0.76 * env);
+        const pinnaW = maxWidth * (0.44 + 0.56 * env);
+        const spread = lerp(1.04, 0.50, frac);
+        const lIdx = branchIndex(frond, u);
+        const lt = branchTime(frond, u, 0.03);
+
+        for (const side of [-1, 1] as const) {
+            const staggerIdx = side === 1
+                ? Math.min(frond.points.length - 2, lIdx + 1)
+                : lIdx;
+            // 整羽分层设色：主羽通体松烟清翠（仅最底两对背阴过渡 sub），伴羽通体静谧淡墨影羽
+            const tint: TintRole = role === "ghost"
+                ? "ink"
+                : role === "hero"
+                ? (i < 2 ? "sub" : "accent")
+                : (i >= pairs - 3 ? "sub" : "ink");
+
+            pushPinna(ornaments, {
+                ghost,
+                branch: frond,
+                idx: staggerIdx,
+                side,
+                angleOffset: side * spread + rand(-0.04, 0.04),
+                len: pinnaLen * rand(0.95, 1.05),
+                width: pinnaW * rand(0.94, 1.06),
+                curve: side * lerp(-0.09, -0.13, frac),
+                whip: 0,
+                inkWeight: ghost ? 0.72 : lerp(0.92, 1.04, env),
+                feibai: false,
+                tint,
+                profile: false,
+                t0: lt + (side === 1 ? 0.02 : 0),
+                t1: lt + 0.30 + (side === 1 ? 0.02 : 0),
+                phase: rand(0, 6.28),
+            });
+        }
+    }
+
+    // 梢端收笔尖叶
+    const tipT = frond.t1 - 0.02;
+    pushPinna(ornaments, {
+        ghost,
+        branch: frond,
+        idx: frond.points.length - 1,
+        side: 1,
+        angleOffset: rand(-0.06, 0.06),
+        len: maxLen * 0.30,
+        width: maxWidth * 0.44,
+        curve: -0.04,
+        whip: 0,
+        inkWeight: ghost ? 0.70 : 0.96,
+        feibai: false,
+        tint: role === "hero" ? "accent" : role === "companion" ? "sub" : "ink",
+        profile: false,
+        t0: tipT,
+        t1: tipT + 0.28,
+        phase: rand(0, 6.28),
+    });
 }
 
 export const fernSpecies: BotanicalSpeciesModule = {
@@ -205,58 +342,15 @@ export const fernSpecies: BotanicalSpeciesModule = {
         echo: BranchData,
         echoScale: number,
     ): void {
-        const { S, ornaments } = gen;
-        const echoPairs = 5;
-        for (let i = 1; i <= echoPairs; i++) {
-            const easedT = 1 - Math.pow(1 - i / echoPairs, 1.15);
-            const u = lerp(0.24, 0.88, easedT);
-            const idx = branchIndex(echo, u);
-            const env = Math.sin(Math.pow(u, 0.70) * Math.PI);
-            const pl = 66 * S * echoScale * (0.28 + env * 0.78);
-            const ts = branchTime(echo, u, 0.02);
-            for (const side of [-1, 1] as const) {
-                const actualLen = pl * (side > 0 ? 0.94 : 1.02);
-                pushPinna(ornaments, {
-                    ghost: true,
-                    branch: echo,
-                    idx: clamp(
-                        idx + (side > 0 ? 0 : -1),
-                        2,
-                        echo.points.length - 2,
-                    ),
-                    side,
-                    angleOffset: side * lerp(0.84, 0.34, u),
-                    len: actualLen,
-                    width: actualLen * 0.105,
-                    curve: side * -0.18,
-                    inkWeight: i % 2 === 0 ? 0.76 : 0.96,
-                    whip: side * 0.07,
-                    feibai: false,
-                    tint: i === echoPairs ? "sub" : "ink",
-                    profile: i === 2 && side === 1,
-                    t0: ts,
-                    t1: ts + 0.24,
-                    phase: u * 3.5 + side * 0.3,
-                });
-            }
-        }
-        pushPinna(ornaments, {
+        const { S } = gen;
+        populateFrondPinnae(gen, echo, {
+            pairs: 6,
+            uStart: 0.26,
+            uEnd: 0.92,
+            maxLen: 36 * S * echoScale,
+            maxWidth: 4.6 * S * echoScale,
             ghost: true,
-            branch: echo,
-            idx: echo.points.length - 1,
-            side: 1,
-            angleOffset: 0.03,
-            len: 42 * S * echoScale,
-            width: 4.2 * S * echoScale,
-            curve: -0.10,
-            inkWeight: 0.92,
-            whip: 0.06,
-            feibai: false,
-            tint: "sub",
-            profile: false,
-            t0: echo.t1 - 0.02,
-            t1: echo.t1 + 0.22,
-            phase: 4.2,
+            role: "ghost",
         });
     },
 
@@ -272,243 +366,148 @@ export const fernSpecies: BotanicalSpeciesModule = {
             rootX,
             rootY,
             branches,
-            ornaments,
-            rocks,
         } = gen;
-        const fernScale = isNarrow ? 0.85 : 1;
-        const configs: FernFrondConfig[] = isNarrow
-            ? [
-                {
-                    ghost: true,
-                    role: "ghost",
-                    len: 265,
-                    rx: 4,
-                    tx: 118,
-                    ty: 0.88,
-                    pairs: 4,
-                    pinnaBase: 54,
-                    tipLen: 36,
-                    t0: 0.10,
-                    t1Span: 0.52,
-                    c1x: 16,
-                    c1y: 0.58,
-                    c2x: 68,
-                    c2y: 24,
-                },
-                {
-                    ghost: false,
-                    role: "hero",
-                    len: 318,
-                    rx: 18,
-                    tx: 278,
-                    ty: 0.66,
-                    pairs: 6,
-                    pinnaBase: 76,
-                    tipLen: 54,
-                    t0: 0.00,
-                    t1Span: 0.54,
-                    c1x: 24,
-                    c1y: 0.56,
-                    c2x: 96,
-                    c2y: 34,
-                },
-            ]
-            : [
-                {
-                    ghost: true,
-                    role: "ghost",
-                    len: 500,
-                    rx: 8,
-                    tx: 105,
-                    ty: 0.93,
-                    pairs: 4,
-                    pinnaBase: 86,
-                    tipLen: 56,
-                    t0: 0.08,
-                    t1Span: 0.52,
-                    c1x: 16,
-                    c1y: 0.60,
-                    c2x: 78,
-                    c2y: 32,
-                },
-                {
-                    ghost: false,
-                    role: "companion",
-                    len: 555,
-                    rx: 34,
-                    tx: 190,
-                    ty: 0.90,
-                    pairs: 5,
-                    pinnaBase: 102,
-                    tipLen: 74,
-                    t0: 0.10,
-                    t1Span: 0.52,
-                    c1x: 16,
-                    c1y: 0.62,
-                    c2x: 88,
-                    c2y: 34,
-                },
-                {
-                    ghost: false,
-                    role: "hero",
-                    len: archetype === 1 ? 670 : archetype === 2 ? 610 : 640,
-                    rx: archetype === 1 ? 82 : archetype === 2 ? 112 : 96,
-                    tx: archetype === 1 ? 445 : archetype === 2 ? 515 : 482,
-                    ty: archetype === 1 ? 0.71 : archetype === 2 ? 0.61 : 0.66,
-                    pairs: 6,
-                    pinnaBase: 142,
-                    tipLen: 94,
-                    t0: 0.00,
-                    t1Span: 0.54,
-                    c1x: 42,
-                    c1y: 0.58,
-                    c2x: 182,
-                    c2y: 62,
-                },
-            ];
+        const scale = isNarrow ? 0.80 : 1;
 
-        configs.forEach((cfg, ci) => {
-            const len = cfg.len * S;
-            const p0 = isNarrow
-                ? { x: rootX + 4 * S, y: rootY + (ci === 0 ? -14 : 6) * S }
-                : { x: rootX - cfg.rx * S, y: rootY + 14 * S };
-            const p3 = {
-                x: w - cfg.tx * S * rand(0.97, 1.03),
-                y: (isNarrow ? rootY : h) - len * cfg.ty,
-            };
-            const frond = sampleBranch(
-                p0,
-                { x: p0.x - cfg.c1x * S, y: p0.y - len * cfg.c1y },
-                { x: p3.x + cfg.c2x * S, y: p3.y - cfg.c2y * S },
-                p3,
-                {
-                    steps: 46,
-                    widthStart: (cfg.ghost ? 1.12 : 1.78) * S,
-                    widthEnd: 0.40 * S,
-                    t0: cfg.t0,
-                    t1: cfg.t0 + cfg.t1Span,
-                    flexSpan: 1.16,
-                    phase: ci * 1.4,
-                    waveLag: 1.9,
-                    ghost: cfg.ghost,
-                    wobble: 0.68 * S * fernScale,
-                },
-                rng,
-            );
-            branches.push(frond);
-
-            const isHero = cfg.role === "hero";
-            for (let i = 1; i <= cfg.pairs; i++) {
-                const easedT = 1 - Math.pow(1 - i / cfg.pairs, 1.15);
-                const u = lerp(0.28, 0.90, easedT);
-                const idx = branchIndex(frond, u);
-                const env = Math.sin(Math.pow(u, 0.68) * Math.PI);
-                const pinnaLenBase = cfg.pinnaBase * S * (0.28 + env * 0.80);
-                const ts = branchTime(frond, u, 0.02);
-
-                for (const side of [-1, 1] as const) {
-                    const isUpperSide = side > 0;
-                    const actualLen = pinnaLenBase *
-                        (isUpperSide ? 0.86 : 1.06) * rand(0.94, 1.06);
-
-                    // Five-shades-of-ink tonal contrast + restrained accent/sub highlights
-                    const isFolded = !cfg.ghost &&
-                        ((isHero && ((i === 2 && side === -1) ||
-                            (i === 4 && side === 1) ||
-                            (i === 5 && side === -1))) ||
-                            (cfg.role === "companion" &&
-                                ((i === 2 && side === 1) ||
-                                    (i === 4 && side === -1))));
-                    const isAccent = !cfg.ghost && isUpperSide &&
-                        ((isHero && (i === 4 || i === 6)) ||
-                            (cfg.role === "companion" && i === 4));
-                    const isSub = !cfg.ghost && !isAccent &&
-                        ((isHero && side === -1 && i === 5) ||
-                            (cfg.role === "companion" && isUpperSide &&
-                                i === 3));
-                    const tint: TintRole = isAccent
-                        ? "accent"
-                        : isSub
-                        ? "sub"
-                        : "ink";
-                    const inkWeight = cfg.role === "companion"
-                        ? rand(0.68, 0.92)
-                        : (i + (isUpperSide ? 0 : 1)) % 2 === 0
-                        ? rand(1.06, 1.24)
-                        : rand(0.72, 0.88);
-
-                    pushPinna(ornaments, {
-                        ghost: cfg.ghost,
-                        branch: frond,
-                        idx: clamp(
-                            idx + (isUpperSide ? 0 : -1),
-                            2,
-                            frond.points.length - 2,
-                        ),
-                        side,
-                        angleOffset: side * lerp(0.84, 0.30, u) *
-                            (isUpperSide ? 0.92 : 1.06),
-                        len: actualLen,
-                        width: actualLen * (isFolded ? 0.115 : 0.105),
-                        curve: side * (-0.19 - (isUpperSide ? 0 : 0.05)),
-                        inkWeight,
-                        whip: side * (0.06 + (i % 2) * 0.04),
-                        feibai: !cfg.ghost && !isFolded && actualLen >= 62 * S,
-                        tint,
-                        profile: isFolded,
-                        t0: ts,
-                        t1: ts + 0.26,
-                        phase: u * 4.2 + side * 0.35 + ci * 0.7,
-                    });
-                }
-            }
-
-            pushPinna(ornaments, {
-                ghost: cfg.ghost,
-                branch: frond,
-                idx: frond.points.length - 1,
-                side: 1,
-                angleOffset: 0.03,
-                len: cfg.tipLen * S * fernScale,
-                width: cfg.tipLen * 0.095 * S * fernScale,
-                curve: -0.11,
-                inkWeight: isHero ? 1.05 : 0.90,
-                whip: 0.08,
-                feibai: false,
-                tint: cfg.ghost ? "sub" : "accent",
-                profile: false,
-                t0: frond.t1 - 0.04,
-                t1: frond.t1 + 0.24,
-                phase: ci + 2.4,
-            });
+        // 远景淡墨虚羽（最右侧垫底）
+        const g0 = isNarrow
+            ? { x: rootX + 8 * S, y: rootY - 10 * S }
+            : { x: rootX - 4 * S, y: rootY - 22 * S };
+        const g3 = isNarrow
+            ? { x: w - rand(105, 132) * S, y: rootY - rand(168, 192) * S }
+            : { x: w - rand(115, 148) * S, y: h - rand(425, 465) * S };
+        const ghost = sampleBranch(
+            g0,
+            {
+                x: g0.x - (isNarrow ? 6 : 10) * S,
+                y: g0.y - (isNarrow ? 105 : 215) * S,
+            },
+            {
+                x: g3.x + (isNarrow ? 28 : 44) * S,
+                y: g3.y - (isNarrow ? 8 : 14) * S,
+            },
+            g3,
+            {
+                steps: 40,
+                widthStart: (isNarrow ? 0.95 : 1.15) * S,
+                widthEnd: 0.34 * S,
+                t0: 0.08,
+                t1: 0.50,
+                flexSpan: 1.05,
+                phase: 2.1,
+                ghost: true,
+                wobble: 0.7 * S * scale,
+            },
+            rng,
+        );
+        branches.push(ghost);
+        populateFrondPinnae(gen, ghost, {
+            pairs: isNarrow ? 6 : 9,
+            uStart: 0.28,
+            uEnd: 0.94,
+            maxLen: (isNarrow ? 34 : 44) * S * scale,
+            maxWidth: (isNarrow ? 4.4 : 5.2) * S * scale,
+            ghost: true,
+            role: "ghost",
         });
-        if (!isNarrow) {
-            const bx = rootX - 18 * S;
-            const by = h + 8 * S;
-            rocks.push({
-                points: [
-                    [26, 0],
-                    [-165, 0],
-                    [-132, -38],
-                    [-72, -56],
-                    [-18, -40],
-                    [26, -22],
-                ].map(([dx, dy]) => ({ x: bx + dx * S, y: by + dy * S })),
-                mossDots: [
-                    [-122, -36, 4.2, 1.9, -0.25],
-                    [-74, -54, 3.6, 1.6, -0.1],
-                    [-62, -49, 2.5, 1.2, 0.15],
-                ].map(([dx, dy, rx, ry, rot]) => ({
-                    x: bx + dx * S,
-                    y: by + dy * S,
-                    rx: rx * S,
-                    ry: ry * S,
-                    rot,
-                })),
+
+        // 伴羽：通体静谧淡墨影羽，清晰落于主羽右下方开阔留白中（零穿插打架）
+        const compH = (isNarrow ? 152 : 370) * S;
+        const c0 = isNarrow
+            ? { x: rootX + 6 * S, y: rootY + 10 * S }
+            : { x: rootX - rand(16, 26) * S, y: rootY };
+        const c3 = isNarrow
+            ? { x: w - rand(132, 158) * S, y: rootY - compH }
+            : { x: w - rand(170, 205) * S, y: h - compH };
+        const companion = sampleBranch(
+            c0,
+            {
+                x: c0.x - (isNarrow ? 4 : 6) * S,
+                y: c0.y - compH * 0.52,
+            },
+            {
+                x: c3.x + (isNarrow ? 24 : 38) * S,
+                y: c3.y - (isNarrow ? 8 : 14) * S,
+            },
+            c3,
+            {
+                steps: 40,
+                widthStart: (isNarrow ? 1.50 : 1.95) * S,
+                widthEnd: 0.34 * S,
+                t0: 0.08,
+                t1: 0.52,
+                flexSpan: 0.95,
+                phase: 1.35,
+                wobble: 0.65 * S * scale,
+            },
+            rng,
+        );
+        branches.push(companion);
+        populateFrondPinnae(gen, companion, {
+            pairs: isNarrow ? 7 : 11,
+            uStart: 0.24,
+            uEnd: 0.94,
+            maxLen: (isNarrow ? 40 : 52) * S * scale,
+            maxWidth: (isNarrow ? 4.8 : 6.0) * S * scale,
+            ghost: false,
+            role: "companion",
+        });
+
+        // 主羽：通体清润松烟翠羽，向左上方优雅大弓垂拱（与伴羽清晰分离）
+        const heroH =
+            (isNarrow
+                ? 204
+                : archetype === 1
+                ? 480
+                : archetype === 2
+                ? 440
+                : 460) * S;
+        const h0 = isNarrow
+            ? { x: rootX + 4 * S, y: rootY }
+            : { x: rootX - rand(68, 84) * S, y: rootY };
+        const h3 = isNarrow
+            ? { x: w - rand(238, 268) * S, y: rootY - rand(180, 202) * S }
+            : {
+                x: w -
+                    rand(
+                            archetype === 1 ? 425 : 435,
+                            archetype === 1 ? 455 : 465,
+                        ) * S,
+                y: h - heroH,
+            };
+        const hero = sampleBranch(
+            h0,
+            {
+                x: h0.x - (isNarrow ? 30 : 58) * S,
+                y: h0.y - heroH * 0.66,
+            },
+            {
+                x: h3.x + (isNarrow ? 88 : 165) * S,
+                y: h3.y - (isNarrow ? 24 : 46) * S,
+            },
+            h3,
+            {
+                steps: 44,
+                widthStart: (isNarrow ? 1.90 : 2.55) * S,
+                widthEnd: 0.36 * S,
                 t0: 0.0,
-                t1: 0.28,
-            });
-        }
+                t1: 0.46,
+                flexSpan: 1.0,
+                phase: 0,
+                wobble: 0.75 * S * scale,
+            },
+            rng,
+        );
+        branches.push(hero);
+        populateFrondPinnae(gen, hero, {
+            pairs: isNarrow ? 9 : 14,
+            uStart: 0.22,
+            uEnd: 0.95,
+            maxLen: (isNarrow ? 50 : 68) * S * scale,
+            maxWidth: (isNarrow ? 6.0 : 7.4) * S * scale,
+            ghost: false,
+            role: "hero",
+        });
     },
 
     buildAnchors(
@@ -520,33 +519,23 @@ export const fernSpecies: BotanicalSpeciesModule = {
         rewardAnchor: BotanicalRewardAnchor | null;
     } {
         const { S, branches, ornaments } = gen;
-        const heroOrn =
-            ornaments.find((o): o is FernPinnaOrnament =>
-                o.kind === "fernPinna" && !o.ghost && !o.profile &&
-                o.len >= 50 * S
-            ) ?? ornaments.find((o): o is FernPinnaOrnament =>
-                o.kind === "fernPinna" && !o.ghost
-            );
-        const perchBranch = heroOrn?.branch ??
-            fgBranches[fgBranches.length - 1] ?? branches[0];
-        const perchIdx = heroOrn?.idx ??
-            Math.max(1, branchIndex(perchBranch, 0.65));
-        const ang = (perchBranch.points[perchIdx]?.angle ?? -1.2) +
-            (heroOrn?.angleOffset ?? -0.5);
-        const localTip = heroOrn
-            ? evalDewOrnamentTipLocal(heroOrn)
-            : { x: 64 * S, y: 0 };
-        const heroBranch = fgBranches[fgBranches.length - 1] ?? branches[0];
+        const heroPinnae = ornaments.filter(
+            (o): o is FernPinnaOrnament =>
+                o.kind === "fernPinna" && !o.ghost && o.side === -1,
+        );
+        const dewPinna = heroPinnae[Math.floor(heroPinnae.length * 0.52)] ??
+            heroPinnae[0];
+        const heroBranch = fgBranches[0] ?? branches[0];
+        const dewBranch = dewPinna?.branch ?? heroBranch;
         return {
             visitorAnchor: {
                 kind: "dew-or-firefly",
-                branch: perchBranch,
-                idx: perchIdx,
-                tipOffsetX: localTip.x * Math.cos(ang) -
-                    localTip.y * Math.sin(ang),
-                tipOffsetY: localTip.x * Math.sin(ang) +
-                    localTip.y * Math.cos(ang),
-                ornament: heroOrn,
+                branch: dewBranch,
+                idx: dewPinna?.idx ??
+                    Math.max(1, branchIndex(dewBranch, 0.58)),
+                tipOffsetX: 16 * S,
+                tipOffsetY: 10 * S,
+                ornament: dewPinna,
                 fireflies,
             },
             rewardAnchor: {
@@ -559,56 +548,54 @@ export const fernSpecies: BotanicalSpeciesModule = {
     },
 
     drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
-        if (o.kind !== "fernPinna") return;
-        drawFernPinna(ctx, wx, wy, angle, o, op, pal, layerA);
+        if (o.kind === "fernPinna") {
+            drawFernPinna(ctx, wx, wy, angle, o, op, pal, layerA);
+        } else if (o.kind === "fernCrozier") {
+            drawFernCrozier(ctx, wx, wy, angle, o, op, pal, layerA);
+        }
     },
 
     traceDrifterPath(ctx: CanvasRenderingContext2D, size: number): void {
-        const s = size * 1.25;
         ctx.beginPath();
-        ctx.moveTo(-s * 0.72, 0);
-        ctx.bezierCurveTo(
-            -s * 0.2,
-            -s * 0.34,
-            s * 0.38,
-            -s * 0.22,
-            s * 0.82,
-            -s * 0.14,
-        );
-        ctx.bezierCurveTo(
-            s * 0.36,
-            s * 0.18,
-            -s * 0.2,
-            s * 0.28,
-            -s * 0.72,
-            0,
-        );
+        ctx.moveTo(-size * 0.9, 0);
+        ctx.quadraticCurveTo(0, -size * 0.42, size * 0.9, 0);
+        ctx.quadraticCurveTo(0, size * 0.42, -size * 0.9, 0);
         ctx.closePath();
     },
 
-    drawReward(ctx, scene, _reward, tipPt, bloomP, pal): void {
+    drawReward(ctx, scene, reward, tipPt, bloomP, pal): void {
         const s = scene.scale;
-        const u = s * bloomP;
-        // Fern spiral fiddlehead crozier at hero tip
-        ctx.save();
-        ctx.translate(tipPt.x, tipPt.y);
-        ctx.rotate(tipPt.angle);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(14 * u, -2 * u, 18 * u, -16 * u, 8 * u, -16 * u);
-        ctx.bezierCurveTo(2 * u, -16 * u, 2 * u, -8 * u, 8 * u, -9 * u);
-        ctx.strokeStyle = pal.stroke("accent", 0.88 * bloomP);
-        ctx.lineWidth = Math.max(1.0, 1.65 * s);
-        ctx.lineCap = "round";
-        ctx.stroke();
-
-        const glowR = Math.max(2, 10 * u * 1.4);
-        ctx.beginPath();
-        ctx.arc(8 * u, -11 * u, glowR, 0, Math.PI * 2);
-        fillRadialWash(ctx, 8 * u, -11 * u, 0.5, 8 * u, -11 * u, glowR, [
-            [0, pal.wash("accent", 0.45 * bloomP)],
-            [1, pal.fill("accent", 0)],
-        ]);
-        ctx.restore();
+        for (const side of [-1, 1] as const) {
+            drawFernPinna(
+                ctx,
+                tipPt.x,
+                tipPt.y,
+                tipPt.angle + side * 0.48,
+                {
+                    kind: "fernPinna",
+                    branch: reward.branch,
+                    idx: reward.idx,
+                    ghost: false,
+                    t0: 0,
+                    t1: 1,
+                    phase: 1.1,
+                    angleOffset: side * 0.48,
+                    tint: "accent",
+                    profile: false,
+                    push: 0,
+                    vel: 0,
+                    side,
+                    len: 28 * s * bloomP,
+                    width: 4.2 * s * bloomP,
+                    curve: side * 0.08,
+                    inkWeight: 1.0,
+                    whip: side * 0.04,
+                    feibai: false,
+                },
+                bloomP,
+                pal,
+                1.0,
+            );
+        }
     },
 };

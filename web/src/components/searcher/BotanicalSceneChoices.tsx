@@ -18,19 +18,34 @@ export interface BotanicalSceneChoicesProps {
     itemTestIdPrefix?: string;
 }
 
-const EUCALYPTUS_LEAVES: readonly [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-][] = [
-    [29, 25, 5.4, 4.3, -18, 0.55],
-    [37, 22, 4.8, 3.8, 24, 0.44],
-    [22, 18, 4.9, 3.8, -24, 0.66],
-    [31, 14, 4.4, 3.4, 20, 0.50],
-    [17, 10, 3.7, 2.9, -28, 0.58],
+const EUCALYPTUS_LEAVES: readonly [string, number, string?][] = [
+    [
+        "M32 25 C27 22 23 25 24 29 C26 32 31 30 32 25 Z",
+        0.54,
+        "M32 25 Q28 26.8 25.5 28.2",
+    ],
+    [
+        "M34 21 C38 17 42 19 41 23 C39 26 35 25 34 21 Z",
+        0.46,
+    ],
+    [
+        "M27 18 C21 15 17 19 19 23 C22 26 27 23 27 18 Z",
+        0.72,
+        "M27 18 Q23 19.6 20.5 21.4",
+    ],
+    [
+        "M29 15 C32 10 37 11 36 15 C34.5 18 30.5 17.5 29 15 Z",
+        0.56,
+    ],
+    [
+        "M22 12 C17 9 13 11 14.5 14.5 C16.5 17 20.5 15.5 22 12 Z",
+        0.64,
+        "M22 12 Q18 12.2 16 13.4",
+    ],
+    [
+        "M17 8 C13 6 11 8 12.5 10.5 C14.5 11.8 16.5 10.2 17 8 Z",
+        0.76,
+    ],
 ];
 
 const PLUM_PETALS: readonly [number, number, number][] = [
@@ -41,13 +56,16 @@ const PLUM_PETALS: readonly [number, number, number][] = [
     [-4, -1.3, 0.76],
 ];
 
-const FERN_FRONDS: readonly [string, "ink" | "pigment", number][] = [
-    ["M36 25 Q27 23 20 26 Q28 27 36 25 Z", "ink", 0.34],
-    ["M32 20 Q23 16 15 19 Q23 21 32 20 Z", "pigment", 0.56],
-    ["M27 16 Q21 10 13 12 Q20 15 27 16 Z", "pigment", 0.66],
-    ["M34 21 Q38 14 41 10 Q36 14 34 21 Z", "ink", 0.30],
-    ["M28 16 Q32 9 35 6 Q30 10 28 16 Z", "pigment", 0.50],
-    ["M19 12 Q12 9 7 11 Q13 13 19 12 Z", "pigment", 0.74],
+const FERN_FRONDS: readonly [string, number][] = [
+    ["M37 29 Q30 26.8 24 29 Q30 30.8 37 29 Z", 0.44],
+    ["M34.5 24.5 Q26.5 21.8 19.5 24.2 Q26.8 26.5 34.5 24.5 Z", 0.56],
+    ["M31 20 Q22 16.8 14.5 19.2 Q22.5 21.4 31 20 Z", 0.66],
+    ["M26.5 15.8 Q18.2 12.2 11 14.2 Q18.6 16.8 26.5 15.8 Z", 0.74],
+    ["M20.8 12.2 Q14.2 9.2 8.5 10.6 Q14.4 12.8 20.8 12.2 Z", 0.62],
+    ["M36 25.5 Q38.2 20.2 42.5 17.4 Q40.6 22.0 36 25.5 Z", 0.46],
+    ["M32.5 20.5 Q34.8 14.8 39.6 11.8 Q37.4 16.6 32.5 20.5 Z", 0.56],
+    ["M28 16 Q30.4 10.6 35 8.0 Q32.8 12.6 28 16 Z", 0.64],
+    ["M22.5 12.4 Q24.4 8.0 28.4 6.0 Q26.4 9.8 22.5 12.4 Z", 0.56],
 ];
 
 /**
@@ -142,29 +160,29 @@ function BotanicalSpeciesGlyph({ species }: { species: BotanicalSpecies }) {
                 return (
                     <>
                         <path
-                            d="M46 4 Q35 11 23 18 M34 11 Q31 19 29 24"
+                            d="M44 35 Q39 27 33 23 Q24 20 15 21 M33 23 Q30 16 25 12"
                             fill="none"
                             stroke="var(--botanical-ink)"
-                            strokeWidth="1.35"
+                            strokeWidth="1.3"
                             strokeLinecap="round"
                         />
                         <path
-                            d="M23 18 L19 10 L17 15 L9 12 L14.5 18.5 L8.5 24 L16 22.5 L18 29 L21.5 22.5 L27 25 L23 18 Z"
+                            d="M25 12 C23.8 8.8 25.2 5.4 28.4 4.2 C28.2 7.4 27 9.8 26.8 10.6 C29.4 8.4 33 8.4 34.8 10.8 C31.8 12.6 29.2 13.2 27.6 13.4 C29.4 15 30 17.8 28.4 20 C26.6 18 25.4 16 24.8 14.8 C23 17 19.8 18 17.2 17 C19.4 15 21.4 13.8 22.8 13.2 C19.6 12.8 17.2 10.8 16.4 8 C19.6 8.4 22 9.8 23.6 11.2 C22.8 8.4 23.4 5.8 25.2 4.2 C25.8 7 25.8 9.6 25 12 Z"
                             fill="var(--botanical-pigment)"
                             fillOpacity="0.72"
                         />
                         <path
-                            d="M23 18 L18.5 13.5 M23 18 L13 15 M23 18 L12.5 22 M23 18 L18.5 25"
+                            d="M25 12 L27.5 6.4 M25 12 L32 10.8 M25 12 L18.8 9.4 M25 12 L19.6 15.8"
                             fill="none"
                             stroke="var(--botanical-ink)"
-                            strokeWidth="0.6"
-                            strokeOpacity="0.55"
+                            strokeWidth="0.56"
+                            strokeOpacity="0.48"
                             strokeLinecap="round"
                         />
                         <path
-                            d="M29 24 L27 20 L31 22 L35 20.5 L32 24.5 L34.5 28.5 L30.5 26.5 L28 30 L29 24 Z"
+                            d="M15 21 C13.8 18.6 14.6 16 16.8 15 C17 17.2 16.4 18.8 16.4 19.4 C18.2 18 20.6 18.4 21.6 20.2 C19.6 21.4 17.8 21.8 16.6 21.8 C17.8 23.2 17.8 25.4 16.2 26.8 C14.8 25.2 14.2 23.6 14 22.6 C12 24 9.6 24.4 7.8 23.2 C9.8 21.8 11.4 21.2 12.8 21 C10.6 20.4 9 18.8 8.6 16.8 C11 17.2 13 18.8 15 21 Z"
                             fill="var(--botanical-pigment)"
-                            fillOpacity="0.46"
+                            fillOpacity="0.48"
                         />
                     </>
                 );
@@ -172,32 +190,31 @@ function BotanicalSpeciesGlyph({ species }: { species: BotanicalSpecies }) {
                 return (
                     <>
                         <path
-                            d="M40 35 Q33 21 18 7"
+                            d="M41 35 Q33 21 17 8 M31 22 Q24 22 18 23"
                             fill="none"
                             stroke="var(--botanical-ink)"
-                            strokeWidth="1.3"
+                            strokeWidth="1.2"
                             strokeLinecap="round"
                         />
-                        {EUCALYPTUS_LEAVES.map(([cx, cy, rx, ry, deg, op]) => (
-                            <ellipse
-                                key={`${cx}-${cy}`}
-                                cx={cx}
-                                cy={cy}
-                                rx={rx}
-                                ry={ry}
-                                transform={`rotate(${deg} ${cx} ${cy})`}
-                                fill="var(--botanical-pigment)"
-                                fillOpacity={op}
-                            />
+                        {EUCALYPTUS_LEAVES.map(([d, op, vein], i) => (
+                            <g key={i}>
+                                <path
+                                    d={d}
+                                    fill="var(--botanical-pigment)"
+                                    fillOpacity={op}
+                                />
+                                {vein && (
+                                    <path
+                                        d={vein}
+                                        fill="none"
+                                        stroke="var(--botanical-ink)"
+                                        strokeWidth="0.5"
+                                        strokeOpacity="0.38"
+                                        strokeLinecap="round"
+                                    />
+                                )}
+                            </g>
                         ))}
-                        <circle
-                            cx="19"
-                            cy="22.8"
-                            r="1.1"
-                            fill="var(--surface)"
-                            stroke="var(--botanical-pigment)"
-                            strokeWidth="0.7"
-                        />
                     </>
                 );
             case "plum":
@@ -249,17 +266,17 @@ function BotanicalSpeciesGlyph({ species }: { species: BotanicalSpecies }) {
                 return (
                     <>
                         <path
-                            d="M42 35 Q35 18 11 10"
+                            d="M42 35 Q34 18 9 8.5"
                             fill="none"
                             stroke="var(--botanical-ink)"
-                            strokeWidth="1.25"
+                            strokeWidth="1.15"
                             strokeLinecap="round"
                         />
-                        {FERN_FRONDS.map(([d, color, op], i) => (
+                        {FERN_FRONDS.map(([d, op], i) => (
                             <path
                                 key={i}
                                 d={d}
-                                fill={`var(--botanical-${color})`}
+                                fill="var(--botanical-pigment)"
                                 fillOpacity={op}
                             />
                         ))}

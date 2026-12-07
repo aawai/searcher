@@ -164,28 +164,46 @@ export function computeOrnamentLocalBounds(o: BotanicalOrnament): {
         }
         case "eucalyptus":
             return {
-                minX: -10,
-                minY: -(o.ry * 1.55 + 10),
-                maxX: o.stemLen + o.rx * 1.85 + 10,
-                maxY: o.ry * 1.3 + 10,
+                minX: -12,
+                minY: -(o.ry * 1.65 + 10),
+                maxX: o.stemLen + o.rx * 1.95 + 10,
+                maxY: o.ry * 1.45 + 10,
             };
-        case "mapleLeaf": {
-            const r = o.size * 1.2 + 10;
+        case "eucalyptusPod": {
+            const pad = o.size * 2.4 + 10;
             return {
-                minX: Math.min(-10, o.stemLen - r),
+                minX: -10,
+                minY: -pad,
+                maxX: o.stemLen + pad,
+                maxY: pad,
+            };
+        }
+        case "mapleLeaf": {
+            const r = o.size * 1.35 + 12;
+            return {
+                minX: Math.min(-12, o.stemLen - r),
                 minY: -r,
                 maxX: o.stemLen + r,
                 maxY: r,
             };
         }
         case "fernPinna": {
-            const maxY = (Math.abs(o.curve) + Math.abs(o.whip) + 0.08) * o.len +
-                o.width * 1.7 + 10;
+            const maxY = (Math.abs(o.curve) + Math.abs(o.whip) + 0.12) * o.len +
+                o.width * 1.9 + 10;
             return {
                 minX: -(o.width + 10),
                 minY: -maxY,
                 maxX: o.len + o.width + 10,
                 maxY,
+            };
+        }
+        case "fernCrozier": {
+            const pad = o.size * 2.3 + 12;
+            return {
+                minX: -pad,
+                minY: -pad,
+                maxX: pad,
+                maxY: pad,
             };
         }
     }
