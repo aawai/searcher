@@ -12,13 +12,16 @@ import {
     computeBranchWorldPoints,
     createBounds,
     easeOutCubic,
+    evalBranchBendBasis,
     evalDewOrnamentTipLocal,
     evalGustEnvelope,
     expandBounds,
     hashString,
+    inTimeWindow,
     mirrorSceneGeometryToLeft,
     mulberry32,
     resolveBotanicalArchetype,
+    resolveBranchSpringParams,
     sampleBranch,
     stepBotanicalWindSpring,
     triggerBotanicalGust,
@@ -41,10 +44,14 @@ import type {
     RockStroke,
 } from "./types.ts";
 import {
+    drawButterfly,
+    drawDamselfly,
     drawDewdropAndRipple,
+    drawDragonfly,
     drawDrifters,
     drawFireflies,
-    drawLadybug,
+    drawMorningSilkThread,
+    drawPlumCompanion,
     drawRewardBloom,
     drawSparrow,
     spawnDrifter,
@@ -53,6 +60,8 @@ import {
 interface FlyingVisitorSpec {
     px: number;
     py: number;
+    roamTargetX?: number;
+    roamTargetY?: number;
     scareSpeed: number;
     scareDist: number;
     departVx: number;
@@ -67,6 +76,9 @@ interface FlyingVisitorSpec {
     returnFadeMul: number;
     returnFlapUntil: number;
     trackPerchedPos?: boolean;
+    onRoamMid?: () => void;
+    onRoamLand?: () => void;
+    onReturnLand?: () => void;
     stepDepart: (dAge: number) => void;
     isDepartFlapping: (dAge: number) => boolean;
     draw: (
@@ -76,6 +88,34 @@ interface FlyingVisitorSpec {
         active: boolean,
         departing: boolean,
     ) => void;
+}
+
+function scheduleNextRoam(
+    runtime: BotanicalRuntimeState,
+    timeSec: number,
+    frameSeq: number,
+    minGap = 20,
+    span = 8,
+): void {
+    const jitter = (((Math.floor(timeSec * 5) + frameSeq) * 0.6180339) % 1 +
+        1) % 1;
+    runtime.nextRoamSec = timeSec + minGap + jitter * span;
+}
+
+function applyLandingImpulse(
+    branch: BranchData,
+    strength: number,
+    ornament?: BotanicalOrnament,
+): void {
+    if (branch.ghost || branch.points.length < 4) return;
+    const midIdx = Math.round((branch.points.length - 1) * 0.65);
+    const sample = branch.worldCache?.[midIdx] ?? branch.points[midIdx];
+    const { by } = evalBranchBendBasis(sample.angle);
+    const dir = Math.abs(by) > 0.15 ? Math.sign(by) : 1;
+    branch.tipVel = clamp((branch.tipVel ?? 0) + strength * dir, -4.5, 4.5);
+    if (ornament) {
+        ornament.vel = clamp(ornament.vel + 0.36, -1.8, 1.8);
+    }
 }
 
 function stepFlyingVisitor(
@@ -111,6 +151,52 @@ function stepFlyingVisitor(
         }
         return;
     }
+    if (runtime.visitorMode === "roaming") {
+        const dur = Math.max(0.25, runtime.roamDurSec);
+        const p = clamp((timeSec - runtime.visitorStateStartSec) / dur, 0, 1);
+        const tx = spec.roamTargetX ?? spec.px;
+        const ty = spec.roamTargetY ?? spec.py;
+        const u = 1 - p;
+        const arcX = u * u * runtime.roamFromX +
+            2 * u * p * runtime.roamWaypointX +
+            p * p * tx;
+        const arcY = u * u * runtime.roamFromY +
+            2 * u * p * runtime.roamWaypointY +
+            p * p * ty -
+            Math.sin(p * Math.PI) * 6 * scale;
+        runtime.visitorX = arcX;
+        runtime.visitorY = arcY;
+
+        if (
+            !reducedMotion &&
+            pSpeed > spec.scareSpeed * 1.4 &&
+            Math.hypot(arcX - pointer.x, arcY - pointer.y) <
+                spec.scareDist * 0.85 * scale
+        ) {
+            runtime.visitorMode = "departing";
+            runtime.visitorStateStartSec = timeSec;
+            runtime.visitorVx = spec.departVx * flyDir;
+            runtime.visitorVy = spec.departVy;
+            spec.draw(arcX, arcY, visFade, true, true);
+            return;
+        }
+
+        if (p >= 0.46 && !runtime.roamDidMidAction) {
+            runtime.roamDidMidAction = true;
+            spec.onRoamMid?.();
+        }
+        if (p >= 1) {
+            runtime.visitorPerchIdx = runtime.roamTargetPerchIdx;
+            runtime.visitorMode = "perched";
+            runtime.visitorX = tx;
+            runtime.visitorY = ty;
+            spec.onRoamLand?.();
+            spec.draw(tx, ty, visFade, false, false);
+            return;
+        }
+        spec.draw(arcX, arcY, visFade, true, false);
+        return;
+    }
     if (runtime.visitorMode === "departing") {
         const dAge = timeSec - runtime.visitorStateStartSec;
         if (dAge > spec.departDur) {
@@ -132,6 +218,7 @@ function stepFlyingVisitor(
     const rAge = timeSec - runtime.visitorStateStartSec;
     if (rAge > spec.returnEnd) {
         runtime.visitorMode = "perched";
+        spec.onReturnLand?.();
     } else if (rAge > spec.returnShow) {
         const retP = clamp((rAge - spec.returnShow) / 1.5, 0, 1);
         const ease = easeOutCubic(retP);
@@ -331,13 +418,12 @@ export function generateBotanicalScene(
         fireflies,
     );
 
-    const fgSpeckBranches = branches.filter((b) =>
-        !b.ghost && (species !== "fern" || b.points.length >= 40)
-    );
-    const dewOrnIndex = visitorAnchor?.kind === "dew-or-firefly" &&
-            visitorAnchor.ornament
-        ? ornaments.indexOf(visitorAnchor.ornament)
-        : -1;
+    const dewOrnament = visitorAnchor?.kind === "dew-or-firefly"
+        ? visitorAnchor.ornament
+        : visitorAnchor?.kind === "damselfly"
+        ? visitorAnchor.dew?.ornament
+        : undefined;
+    const dewOrnIndex = dewOrnament ? ornaments.indexOf(dewOrnament) : -1;
 
     const accBounds = createBounds();
     for (const b of branches) {
@@ -371,8 +457,8 @@ export function generateBotanicalScene(
         visitorAnchor,
         rewardAnchor,
         bounds,
-        fgSpeckBranches,
         dewOrnIndex,
+        isSnowSeason: solar.isSnowSeason,
     };
     if (targetSide === "left") {
         mirrorSceneGeometryToLeft(builtScene, w);
@@ -416,6 +502,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
 
     if (runtime && !reducedMotion && !embedded) {
         runtime.fireflySimSec += dt;
+        runtime.ambientSimSec += dt;
     }
     const breezeImpulse = runtime
         ? stepBotanicalWindSpring(runtime, dt, reducedMotion)
@@ -510,38 +597,210 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         }
     };
 
-    // Precompute pointer twig-bend physics on foreground branches
+    // Precompute coupled 2D pointer branch & leaf physics (zero-alloc fast path when idle)
     const pSpeed = embedded ? 0 : Math.hypot(pointer.vx, pointer.vy);
+    let leafImpulses: Map<BotanicalOrnament, number> | null = null;
     if (!reducedMotion && !embedded) {
-        const pushRadius = 110 * scene.scale;
-        for (const b of scene.branches) {
-            if (b.ghost || b.points.length < 4) continue;
-            let vel = b.tipVel ?? 0;
-            let push = b.tipPush ?? 0;
+        const hasBranchEnergy = scene.branches.some((b) =>
+            !b.ghost &&
+            (Math.abs(b.tipPush ?? 0) > 1e-4 || Math.abs(b.tipVel ?? 0) > 1e-4)
+        );
+        if (pSpeed > 18 || hasBranchEnergy) {
+            const VEL_CLAMP = 7.5;
+            const readBranchSample = (b: BranchData, idx: number) =>
+                b.worldCache && b.worldCache.length === b.points.length
+                    ? b.worldCache[idx]
+                    : b.points[idx];
+            const branchRepBasis = (b: BranchData, idx: number) =>
+                evalBranchBendBasis(readBranchSample(b, idx).angle);
+
+            let baseImpulses: Map<BranchData, number> | null = null;
+            let propagatedRaw: Map<BranchData, number> | null = null;
+
             if (pSpeed > 18) {
-                const probePt =
-                    b.points[Math.floor((b.points.length - 1) * 0.72)];
-                const dist = Math.hypot(
-                    probePt.x - pointer.x,
-                    probePt.y - pointer.y,
-                );
-                if (dist < pushRadius) {
-                    const influence = (1 - dist / pushRadius) *
-                        clamp(pointer.vx * 0.0005, -0.22, 0.22);
-                    vel = clamp(vel + influence * 6.0 * dt, -2.5, 2.5);
+                const pushRadius = 115 * scene.scale;
+                const leafRadius = 88 * scene.scale;
+                const probeUs = [0.25, 0.5, 0.72, 0.92] as const;
+                leafImpulses = new Map();
+                baseImpulses = new Map();
+                const leafBranchRaw = new Map<BranchData, number>();
+
+                // 1. Multi-point world-space branch probing with 2D bend-basis projection
+                for (const b of scene.branches) {
+                    if (b.ghost || b.points.length < 4) continue;
+                    let bestDist = Infinity;
+                    let bestU = 0.72;
+                    let bestAngle = 0;
+                    const lastIdx = b.points.length - 1;
+                    for (const u of probeUs) {
+                        const idx = Math.round(lastIdx * u);
+                        const sample = readBranchSample(b, idx);
+                        const dist = Math.hypot(
+                            sample.x - pointer.x,
+                            sample.y - pointer.y,
+                        );
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestU = u;
+                            bestAngle = sample.angle;
+                        }
+                    }
+                    if (bestDist < pushRadius) {
+                        const { bx, by } = evalBranchBendBasis(bestAngle);
+                        const projSpeed = pointer.vx * bx + pointer.vy * by;
+                        const influence = (1 - bestDist / pushRadius) *
+                            Math.pow(bestU, 0.75) *
+                            clamp(projSpeed * 0.0018, -1.0, 1.0);
+                        baseImpulses.set(b, influence * 95 * dt);
+                    }
+                }
+
+                // 2. Leaf hit + host-branch bend-basis-aligned leaf-to-branch reaction
+                for (const o of scene.ornaments) {
+                    if (o.ghost) continue;
+                    const op = clamp((rawProgress - o.t0) / (o.t1 - o.t0), 0, 1);
+                    if (op <= 0.005) continue;
+                    const sample = readBranchSample(o.branch, o.idx);
+                    const dist = Math.hypot(
+                        sample.x - pointer.x,
+                        sample.y - pointer.y,
+                    );
+                    if (dist < leafRadius) {
+                        const leafAng = sample.angle + o.angleOffset;
+                        const lnx = -Math.sin(leafAng);
+                        const lny = Math.cos(leafAng);
+                        const projLeaf = pointer.vx * lnx + pointer.vy * lny;
+                        const leafInfluence = (1 - dist / leafRadius) *
+                            clamp(projLeaf * 0.0006, -0.26, 0.26);
+                        leafImpulses.set(o, leafInfluence * 13 * dt);
+
+                        const { bx, by } = evalBranchBendBasis(sample.angle);
+                        const projBranch = pointer.vx * bx + pointer.vy * by;
+                        const u = o.idx /
+                            Math.max(1, o.branch.points.length - 1);
+                        const reaction = (1 - dist / leafRadius) *
+                            clamp(projBranch * 0.0018, -1.0, 1.0) *
+                            38 * dt * Math.pow(u, 0.65);
+                        leafBranchRaw.set(
+                            o.branch,
+                            (leafBranchRaw.get(o.branch) ?? 0) + reaction,
+                        );
+                    }
+                }
+
+                const leafCap = Math.max(0.05, 16 * dt);
+                for (const [b, raw] of leafBranchRaw) {
+                    const capped = Math.tanh(raw / leafCap) * leafCap;
+                    baseImpulses.set(b, (baseImpulses.get(b) ?? 0) + capped);
+                }
+
+                // 3. Bottom-up 2D basis-aligned torque propagation along parentRef chain
+                if (baseImpulses.size > 0) {
+                    propagatedRaw = new Map();
+                    for (const [b, imp] of baseImpulses) {
+                        let cur = b;
+                        let curImp = imp;
+                        let depth = 0;
+                        while (
+                            cur.parentRef && depth < 6 &&
+                            Math.abs(curImp) > 1e-6
+                        ) {
+                            const parent = cur.parentRef.branch;
+                            const curBasis = branchRepBasis(
+                                cur,
+                                Math.round((cur.points.length - 1) * 0.65),
+                            );
+                            const parentBasis = branchRepBasis(
+                                parent,
+                                cur.parentRef.idx,
+                            );
+                            const align = clamp(
+                                curBasis.bx * parentBasis.bx +
+                                    curBasis.by * parentBasis.by,
+                                -1,
+                                1,
+                            );
+                            const parentU = cur.parentRef.idx /
+                                Math.max(1, parent.points.length - 1);
+                            const widthRatio = clamp(
+                                cur.widthStart / Math.max(0.5, parent.widthStart),
+                                0.15,
+                                1.0,
+                            );
+                            const transfer = curImp * align * 0.85 *
+                                Math.max(0.42, parentU) *
+                                Math.pow(widthRatio, 0.42);
+                            propagatedRaw.set(
+                                parent,
+                                (propagatedRaw.get(parent) ?? 0) + transfer,
+                            );
+                            cur = parent;
+                            curImp = transfer;
+                            depth++;
+                        }
+                    }
                 }
             }
-            if (Math.abs(push) > 1e-4 || Math.abs(vel) > 1e-4) {
-                const accel = -18.0 * push - 4.2 * vel;
-                vel += accel * dt;
-                push = clamp(push + vel * dt, -0.45, 0.45);
-                if (Math.abs(push) < 0.0012 && Math.abs(vel) < 0.0012) {
-                    push = 0;
-                    vel = 0;
+
+            // 4. Tiered spring integration + basis-aligned sibling follow-through
+            const propCap = Math.max(0.05, 22 * dt);
+            const branchDeltaV = new Map<BranchData, number>();
+            for (const b of scene.branches) {
+                if (b.ghost || b.points.length < 4) continue;
+                const prevVel = b.tipVel ?? 0;
+                let vel = prevVel;
+                let push = b.tipPush ?? 0;
+                const direct = baseImpulses?.get(b) ?? 0;
+                const rawProp = propagatedRaw?.get(b) ?? 0;
+                const prop = rawProp !== 0
+                    ? Math.tanh(rawProp / propCap) * propCap
+                    : 0;
+                if (direct !== 0 || prop !== 0) {
+                    vel = clamp(vel + direct + prop, -VEL_CLAMP, VEL_CLAMP);
                 }
+                if (b.parentRef) {
+                    const pDv = branchDeltaV.get(b.parentRef.branch) ?? 0;
+                    if (Math.abs(pDv) > 1e-4) {
+                        const childBasis = branchRepBasis(
+                            b,
+                            Math.round((b.points.length - 1) * 0.65),
+                        );
+                        const parentBasis = branchRepBasis(
+                            b.parentRef.branch,
+                            b.parentRef.idx,
+                        );
+                        const align = clamp(
+                            childBasis.bx * parentBasis.bx +
+                                childBasis.by * parentBasis.by,
+                            -1,
+                            1,
+                        );
+                        vel = clamp(
+                            vel - pDv * align * 0.18,
+                            -VEL_CLAMP,
+                            VEL_CLAMP,
+                        );
+                    }
+                }
+                if (Math.abs(push) > 1e-4 || Math.abs(vel) > 1e-4) {
+                    const spring = resolveBranchSpringParams(b, scene.scale);
+                    const accel = -spring.stiffness * push -
+                        spring.damping * vel;
+                    vel = clamp(vel + accel * dt, -VEL_CLAMP, VEL_CLAMP);
+                    push = clamp(
+                        push + vel * dt,
+                        -spring.maxPush,
+                        spring.maxPush,
+                    );
+                    if (Math.abs(push) < 0.0012 && Math.abs(vel) < 0.0012) {
+                        push = 0;
+                        vel = 0;
+                    }
+                }
+                branchDeltaV.set(b, vel - prevVel);
+                b.tipPush = push;
+                b.tipVel = vel;
             }
-            b.tipPush = push;
-            b.tipVel = vel;
         }
     } else {
         for (const b of scene.branches) {
@@ -570,33 +829,30 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         const wp = evalBranch(o.branch)[o.idx];
 
         if (!reducedMotion && !o.ghost && !embedded) {
-            if (pSpeed > 18) {
-                const dist = Math.hypot(wp.x - pointer.x, wp.y - pointer.y);
-                if (dist < 88) {
-                    const influence = (1 - dist / 88) *
-                        clamp(pointer.vx * 0.00055, -0.22, 0.22);
-                    o.vel += influence * 14 * dt;
-                    if (
-                        rawProgress >= 1 &&
-                        pSpeed > 260 &&
-                        drifters.length < 3 &&
-                        timeSec - pointer.lastRustleSpawn > 2.8
-                    ) {
-                        spawnDrifter(
-                            scene,
-                            drifters,
-                            timeSec,
-                            windCalm,
-                            frameSeq,
-                            o,
-                        );
-                        pointer.lastRustleSpawn = timeSec;
-                    }
+            const leafDv = leafImpulses?.get(o);
+            if (leafDv !== undefined) {
+                o.vel += leafDv;
+                if (
+                    rawProgress >= 1 &&
+                    pSpeed > 260 &&
+                    drifters.length < 3 &&
+                    timeSec - pointer.lastRustleSpawn > 2.8
+                ) {
+                    spawnDrifter(
+                        scene,
+                        drifters,
+                        timeSec,
+                        windCalm,
+                        frameSeq,
+                        o,
+                        { width, runtime },
+                    );
+                    pointer.lastRustleSpawn = timeSec;
                 }
             }
-            o.vel += -o.push * 22 * dt;
-            o.vel *= Math.pow(0.08, dt);
-            o.push = clamp(o.push + o.vel * dt * 12, -0.32, 0.32);
+            o.vel += -o.push * 20 * dt;
+            o.vel *= Math.pow(0.09, dt);
+            o.push = clamp(o.push + o.vel * dt * 11, -0.28, 0.28);
             if (Math.abs(o.push) < 0.001 && Math.abs(o.vel) < 0.001) {
                 o.push = 0;
                 o.vel = 0;
@@ -606,11 +862,17 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             o.vel = 0;
         }
 
+        const ambientLeafSway = !reducedMotion && runtime
+            ? Math.sin(runtime.ambientSimSec * 1.15 + o.phase) * 0.032 *
+                windCalm
+            : 0;
         const sway = reducedMotion
             ? 0
-            : (windEnergy > 0.002
-                ? Math.sin(timeSec * 1.85 + o.phase) * 0.044 * windEnergy
-                : 0) + o.push;
+            : ambientLeafSway +
+                (windEnergy > 0.002
+                    ? Math.sin(timeSec * 1.85 + o.phase) * 0.044 * windEnergy
+                    : 0) +
+                o.push;
         const item: ActiveOrnItem = {
             o,
             wx: wp.x,
@@ -744,78 +1006,67 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         }
     }
 
-    // Layer 4: 泥金砂子与飞墨微尘（点亮主景花簇周边空间；繁底双勾模式收敛防脏）
-    if (rawProgress > 0.72 && palette.photoStyle !== "gongbi-line") {
-        const speckFade = easeOutCubic(
-            clamp((rawProgress - 0.72) / 0.28, 0, 1),
-        );
-        const fgBranches = scene.fgSpeckBranches ??
-            scene.branches.filter((b) =>
-                !b.ghost && (scene.species !== "fern" || b.points.length >= 40)
-            );
-        for (let bi = 0; bi < Math.min(2, fgBranches.length); bi++) {
-            const b = fgBranches[bi];
-            const pts = evalBranch(b);
-            if (pts.length < 3) continue;
-            const anchor =
-                pts[Math.floor(pts.length * (bi === 0 ? 0.84 : 0.68))];
-            const speckCount = bi === 0 ? 3 : 2;
-            for (let k = 0; k < speckCount; k++) {
-                const seedAngle = b.phase * 3.1 + k * 1.38 + bi * 1.4;
-                const dist = (12 + k * 15) * scene.scale;
-                const sx = anchor.x + Math.cos(seedAngle) * dist;
-                const sy = anchor.y + Math.sin(seedAngle) * dist * 0.78;
-                const sr = (scene.species === "fern"
-                    ? (0.65 + ((k + bi) % 3) * 0.35)
-                    : (0.60 + ((k + bi) % 4) * 0.28)) * scene.scale;
-                ctx.beginPath();
-                ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-                ctx.fillStyle = palette.isDark
-                    ? (k % 3 === 1
-                        ? palette.waterline("accent", 0.38 * speckFade)
-                        : palette.goldDust(
-                            (0.36 + (k % 3) * 0.16) * speckFade,
-                        ))
-                    : (k % 3 === 0
-                        ? palette.goldDust(0.38 * speckFade)
-                        : k % 3 === 1
-                        ? palette.waterline("accent", 0.36 * speckFade)
-                        : palette.inkGrade("nong", 0.28 * speckFade));
-                ctx.fill();
-            }
-        }
-    }
-
     if (!embedded) {
         const pDecay = Math.exp(-12 * dt);
         pointer.vx *= pDecay;
         pointer.vy *= pDecay;
     }
 
-    // Layer 5: 3D-tumbling drifters
+    // Layer 5: 3D-tumbling drifters (single-leaf ambient relay with breathing gap + interactive/resonance)
     if (!reducedMotion && !embedded && rawProgress >= 1) {
-        if (
-            !searchFocused &&
-            timeSec - nextDriftSpawn > 7.5 &&
-            drifters.length < 2
-        ) {
-            spawnDrifter(scene, drifters, timeSec, windCalm, frameSeq);
-            nextDriftSpawn = timeSec;
-        }
-        drawDrifters(
+        const ambientEnded = drawDrifters(
             ctx,
             scene,
             drifters,
+            width,
             height,
             timeSec,
             dt,
             palette,
             gustEnv + breezeImpulse,
+            searchFocused,
         );
+        if (ambientEnded && runtime) {
+            const jitter =
+                (((Math.floor(timeSec * 7) + frameSeq) * 0.6180339) % 1 + 1) %
+                1;
+            runtime.nextAmbientDriftSec = timeSec + 1.8 + jitter * 1.4;
+        }
+        if (!searchFocused) {
+            const ambientCount = drifters.filter((d) => d.ambient).length;
+            const readyByRuntime = runtime
+                ? (runtime.nextAmbientDriftSec < -100 ||
+                    timeSec >= runtime.nextAmbientDriftSec)
+                : true;
+            if (
+                ambientCount === 0 &&
+                drifters.length < 2 &&
+                readyByRuntime &&
+                timeSec - nextDriftSpawn > 2.2
+            ) {
+                spawnDrifter(
+                    scene,
+                    drifters,
+                    timeSec,
+                    windCalm,
+                    frameSeq,
+                    null,
+                    { ambient: true, width, runtime },
+                );
+                nextDriftSpawn = timeSec;
+                if (runtime) runtime.nextAmbientDriftSec = -999;
+            }
+        }
     }
 
     // Layer 6: Micro-ecology visitors & tasks-cleared reward blooms
     if (!embedded && runtime) {
+        const hasDew = Boolean(
+            scene.visitorAnchor &&
+                (scene.visitorAnchor.kind === "dew-or-firefly" ||
+                    (scene.visitorAnchor.kind === "damselfly" &&
+                        scene.visitorAnchor.dew)),
+        );
         if (
             (!scene.visitorAnchor ||
                 scene.visitorAnchor.kind === "dew-or-firefly") &&
@@ -824,9 +1075,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             runtime.visitorMode = "perched";
         }
         if (
-            (!scene.visitorAnchor ||
-                scene.visitorAnchor.kind !== "dew-or-firefly" ||
-                palette.isDark) &&
+            (!hasDew || palette.isDark) &&
             runtime.dewState !== "hanging"
         ) {
             runtime.dewState = "hanging";
@@ -836,11 +1085,136 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         const visFade = easeOutCubic(clamp((rawProgress - 0.78) / 0.22, 0, 1));
         const facingRight = scene.side === "left" && !legacyMirrorLeft;
         const flyDir = facingRight ? 1 : -1;
+        const renderDewAnchor = (dew: {
+            readonly branch: BranchData;
+            readonly idx: number;
+            readonly tipOffsetX: number;
+            readonly tipOffsetY: number;
+            readonly ornament?: import("./types.ts").FernPinnaOrnament |
+                import("./types.ts").EucalyptusOrnament;
+        }) => {
+            if (palette.isDark) return;
+            const dewAnchorPt = evalBranch(dew.branch)[dew.idx];
+            let tipX = dewAnchorPt.x + dew.tipOffsetX;
+            let tipY = dewAnchorPt.y + dew.tipOffsetY;
+            if (dew.ornament) {
+                const matched = dewMatchedItem ??
+                    activeOrns.find((item) => item.o === dew.ornament);
+                if (matched) {
+                    const local = evalDewOrnamentTipLocal(dew.ornament);
+                    const cosA = Math.cos(matched.angle);
+                    const sinA = Math.sin(matched.angle);
+                    tipX = matched.wx + local.x * cosA - local.y * sinA;
+                    tipY = matched.wy + local.x * sinA + local.y * cosA;
+                }
+            }
+            if (
+                !reducedMotion &&
+                runtime.dewState === "hanging" &&
+                pSpeed > 25 &&
+                Math.hypot(tipX - pointer.x, tipY - pointer.y) <
+                    84 * scene.scale
+            ) {
+                runtime.dewState = "falling";
+                runtime.dewStateStartSec = timeSec;
+                runtime.dewFallDist = 0;
+            }
+            drawDewdropAndRipple(
+                ctx,
+                tipX,
+                tipY,
+                runtime,
+                timeSec,
+                dt,
+                scene.scale,
+                palette,
+                reducedMotion,
+            );
+        };
+
         if (scene.visitorAnchor) {
             const va = scene.visitorAnchor;
-            const anchorPt = evalBranch(va.branch)[va.idx];
+            const resolveSlot = (
+                perches: readonly import("./types.ts").VisitorPerchSlot[] |
+                    undefined,
+                idx: number,
+            ) => {
+                if (perches && perches.length > 0) {
+                    const safeIdx = ((idx % perches.length) + perches.length) %
+                        perches.length;
+                    return { slot: perches[safeIdx], safeIdx };
+                }
+                return {
+                    slot: { branch: va.branch, idx: va.idx },
+                    safeIdx: 0,
+                };
+            };
+            const resolveDewTip = (dew: {
+                readonly branch: BranchData;
+                readonly idx: number;
+                readonly tipOffsetX: number;
+                readonly tipOffsetY: number;
+                readonly ornament?: import("./types.ts").FernPinnaOrnament |
+                    import("./types.ts").EucalyptusOrnament;
+            }) => {
+                const dewAnchorPt = evalBranch(dew.branch)[dew.idx];
+                let tipX = dewAnchorPt.x + dew.tipOffsetX;
+                let tipY = dewAnchorPt.y + dew.tipOffsetY;
+                if (dew.ornament) {
+                    const matched = dewMatchedItem ??
+                        activeOrns.find((item) => item.o === dew.ornament);
+                    if (matched) {
+                        const local = evalDewOrnamentTipLocal(dew.ornament);
+                        const cosA = Math.cos(matched.angle);
+                        const sinA = Math.sin(matched.angle);
+                        tipX = matched.wx + local.x * cosA - local.y * sinA;
+                        tipY = matched.wy + local.x * sinA + local.y * cosA;
+                    }
+                }
+                return { tipX, tipY };
+            };
+
+            const canAutoRoam = !reducedMotion && !searchFocused &&
+                rawProgress >= 1 && runtime.visitorMode === "perched";
+            if (canAutoRoam && runtime.nextRoamSec < -100) {
+                runtime.nextRoamSec = timeSec + 11.5;
+            }
 
             if (va.kind === "sparrow") {
+                const perches = va.perches;
+                const { slot: curSlot, safeIdx: curIdx } = resolveSlot(
+                    perches,
+                    runtime.visitorPerchIdx,
+                );
+                const { slot: tgtSlot } = resolveSlot(
+                    perches,
+                    runtime.roamTargetPerchIdx,
+                );
+                const curPt = evalBranch(curSlot.branch)[curSlot.idx];
+                const tgtPt = evalBranch(tgtSlot.branch)[tgtSlot.idx];
+
+                if (
+                    canAutoRoam && !palette.isDark &&
+                    timeSec >= runtime.nextRoamSec
+                ) {
+                    const count = perches?.length ?? 1;
+                    const nextIdx = count > 1 ? (curIdx + 1) % count : 0;
+                    const { slot: nextSlot } = resolveSlot(perches, nextIdx);
+                    const nextPt = evalBranch(nextSlot.branch)[nextSlot.idx];
+                    runtime.visitorMode = "roaming";
+                    runtime.roamKind = "hop";
+                    runtime.visitorStateStartSec = timeSec;
+                    runtime.roamFromX = curPt.x;
+                    runtime.roamFromY = curPt.y;
+                    runtime.roamWaypointX = (curPt.x + nextPt.x) * 0.5;
+                    runtime.roamWaypointY = Math.min(curPt.y, nextPt.y) -
+                        28 * scene.scale;
+                    runtime.roamTargetPerchIdx = nextIdx;
+                    runtime.roamDurSec = 0.85;
+                    runtime.roamDidMidAction = false;
+                    applyLandingImpulse(curSlot.branch, 0.75);
+                }
+
                 stepFlyingVisitor(
                     runtime,
                     pointer,
@@ -851,8 +1225,10 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                     flyDir,
                     reducedMotion,
                     {
-                        px: anchorPt.x,
-                        py: anchorPt.y,
+                        px: curPt.x,
+                        py: curPt.y,
+                        roamTargetX: tgtPt.x,
+                        roamTargetY: tgtPt.y,
                         scareSpeed: 30,
                         scareDist: 96,
                         departVx: 74,
@@ -867,6 +1243,28 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                         returnFadeMul: 1.6,
                         returnFlapUntil: 0.62,
                         trackPerchedPos: true,
+                        onRoamLand: () => {
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 8);
+                            applyLandingImpulse(tgtSlot.branch, 1.35);
+                            if (scene.isSnowSeason) {
+                                runtime.plumSnowBurstStartSec = timeSec;
+                            } else if (drifters.length < 2 && !searchFocused) {
+                                const branchOrn = scene.ornaments.find((o) =>
+                                    !o.ghost && o.branch === tgtSlot.branch
+                                ) ?? null;
+                                spawnDrifter(
+                                    scene,
+                                    drifters,
+                                    timeSec,
+                                    windCalm,
+                                    frameSeq,
+                                    branchOrn,
+                                    { ambient: true, width, runtime },
+                                );
+                            }
+                        },
+                        onReturnLand: () =>
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 6),
                         stepDepart: (dAge) => {
                             const lift = dAge < 0.45 ? -48 * dt : -14 * dt;
                             runtime.visitorVx += 18 * flyDir * dt;
@@ -890,11 +1288,84 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                                 timeSec,
                                 reducedMotion,
                                 facingRight,
+                                runtime.ambientSimSec,
+                                palette.isDark,
                             ),
                     },
                 );
-            } else if (va.kind === "ladybug") {
-                const leafAng = anchorPt.angle + va.angleOffset;
+                if (va.blossomAnchor) {
+                    const bPt = evalBranch(va.blossomAnchor.branch)[
+                        va.blossomAnchor.idx
+                    ];
+                    const snowBurst = inTimeWindow(
+                            timeSec,
+                            runtime.plumSnowBurstStartSec,
+                            2.2,
+                        )
+                        ? Math.sin(
+                            ((timeSec - runtime.plumSnowBurstStartSec) / 2.2) *
+                                Math.PI,
+                        )
+                        : 0;
+                    drawPlumCompanion(
+                        ctx,
+                        bPt.x,
+                        bPt.y,
+                        scene.scale,
+                        visFade,
+                        palette,
+                        runtime.ambientSimSec,
+                        gustEnv + breezeImpulse,
+                        Boolean(scene.isSnowSeason),
+                        reducedMotion,
+                        {
+                            sparrowX: runtime.visitorX,
+                            sparrowY: runtime.visitorY,
+                            snowBurst,
+                        },
+                    );
+                }
+            } else if (va.kind === "dragonfly") {
+                const perches = va.perches;
+                const { slot: curSlot, safeIdx: curIdx } = resolveSlot(
+                    perches,
+                    runtime.visitorPerchIdx,
+                );
+                const { slot: tgtSlot } = resolveSlot(
+                    perches,
+                    runtime.roamTargetPerchIdx,
+                );
+                const curPt = evalBranch(curSlot.branch)[curSlot.idx];
+                const tgtPt = evalBranch(tgtSlot.branch)[tgtSlot.idx];
+
+                if (
+                    canAutoRoam && !palette.isDark &&
+                    timeSec >= runtime.nextRoamSec
+                ) {
+                    const nearDrifter = drifters.find((d) =>
+                        Math.hypot(d.x - curPt.x, d.y - curPt.y) <
+                            150 * scene.scale
+                    );
+                    const count = perches?.length ?? 1;
+                    const nextIdx = gustEnv > 0.25 && !nearDrifter
+                        ? curIdx
+                        : (count > 1 ? (curIdx + 1) % count : 0);
+                    runtime.visitorMode = "roaming";
+                    runtime.roamKind = "gust-hover";
+                    runtime.visitorStateStartSec = timeSec;
+                    runtime.roamFromX = curPt.x;
+                    runtime.roamFromY = curPt.y;
+                    runtime.roamWaypointX = nearDrifter
+                        ? (curPt.x + nearDrifter.x) * 0.5
+                        : curPt.x - 36 * flyDir * scene.scale;
+                    runtime.roamWaypointY = nearDrifter
+                        ? Math.min(curPt.y, nearDrifter.y) - 18 * scene.scale
+                        : curPt.y - 34 * scene.scale;
+                    runtime.roamTargetPerchIdx = nextIdx;
+                    runtime.roamDurSec = 1.85;
+                    runtime.roamDidMidAction = false;
+                }
+
                 stepFlyingVisitor(
                     runtime,
                     pointer,
@@ -905,81 +1376,360 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                     flyDir,
                     reducedMotion,
                     {
-                        px: anchorPt.x + Math.cos(leafAng) * va.leafSize * 0.72,
-                        py: anchorPt.y + Math.sin(leafAng) * va.leafSize * 0.72,
-                        scareSpeed: 25,
-                        scareDist: 88,
-                        departVx: 52,
-                        departVy: -46,
-                        departDur: 2.2,
-                        departFadeDur: 2.0,
+                        px: curPt.x,
+                        py: curPt.y,
+                        roamTargetX: tgtPt.x,
+                        roamTargetY: tgtPt.y,
+                        scareSpeed: 26,
+                        scareDist: 92,
+                        departVx: 96,
+                        departVy: -52,
+                        departDur: 2.0,
+                        departFadeDur: 1.85,
                         returnEnd: 16,
                         returnShow: 14.5,
-                        arcDx: 28,
-                        arcDy: 22,
-                        arcLift: 6,
-                        returnFadeMul: 1.5,
-                        returnFlapUntil: 0.7,
+                        arcDx: 48,
+                        arcDy: 28,
+                        arcLift: 8,
+                        returnFadeMul: 1.6,
+                        returnFlapUntil: 0.78,
+                        trackPerchedPos: true,
+                        onRoamLand: () => {
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 8);
+                            applyLandingImpulse(tgtSlot.branch, 0.55);
+                        },
+                        onReturnLand: () =>
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 6),
                         stepDepart: (dAge) => {
-                            runtime.visitorVy -= 14 * dt;
-                            runtime.visitorX += (runtime.visitorVx +
-                                Math.sin(dAge * 5) * 28) * scene.scale * dt;
+                            runtime.visitorVx += 26 * flyDir * dt;
+                            runtime.visitorVy +=
+                                (dAge < 0.35 ? -34 : 8) * dt;
+                            runtime.visitorX += runtime.visitorVx *
+                                scene.scale * dt;
                             runtime.visitorY += runtime.visitorVy *
                                 scene.scale * dt;
                         },
                         isDepartFlapping: () => true,
-                        draw: (x, y, alpha, flying, departing) =>
-                            drawLadybug(
+                        draw: (x, y, alpha, flapping) =>
+                            drawDragonfly(
                                 ctx,
                                 x,
                                 y,
-                                departing ? -0.6 : leafAng,
+                                scene.scale,
+                                alpha,
+                                palette,
+                                flapping,
+                                timeSec,
+                                reducedMotion,
+                                facingRight,
+                                runtime.ambientSimSec,
+                            ),
+                    },
+                );
+            } else if (va.kind === "butterfly") {
+                const perches = va.perches;
+                const { slot: curSlot, safeIdx: curIdx } = resolveSlot(
+                    perches,
+                    runtime.visitorPerchIdx,
+                );
+                const { slot: tgtSlot } = resolveSlot(
+                    perches,
+                    runtime.roamTargetPerchIdx,
+                );
+                const curBase = evalBranch(curSlot.branch)[curSlot.idx];
+                const curAng = curBase.angle +
+                    (curSlot.angleOffset ?? va.angleOffset);
+                const curSize = curSlot.leafSize ?? va.leafSize;
+                const curPx = curBase.x + Math.cos(curAng) * curSize * 0.62;
+                const curPy = curBase.y + Math.sin(curAng) * curSize * 0.62;
+
+                const tgtBase = evalBranch(tgtSlot.branch)[tgtSlot.idx];
+                const tgtAng = tgtBase.angle +
+                    (tgtSlot.angleOffset ?? va.angleOffset);
+                const tgtSize = tgtSlot.leafSize ?? va.leafSize;
+                const tgtPx = tgtBase.x + Math.cos(tgtAng) * tgtSize * 0.62;
+                const tgtPy = tgtBase.y + Math.sin(tgtAng) * tgtSize * 0.62;
+
+                if (
+                    !reducedMotion && !palette.isDark &&
+                    runtime.visitorMode === "perched" &&
+                    drifters.some((d) =>
+                        Math.hypot(d.x - curPx, d.y - curPy) <
+                            130 * scene.scale
+                    )
+                ) {
+                    runtime.butterflyWaveUntilSec = Math.max(
+                        runtime.butterflyWaveUntilSec,
+                        timeSec + 1.8,
+                    );
+                }
+
+                if (
+                    canAutoRoam && !palette.isDark &&
+                    timeSec >= runtime.nextRoamSec
+                ) {
+                    const count = perches?.length ?? 1;
+                    const nextIdx = count > 1 ? (curIdx + 1) % count : 0;
+                    const { slot: nextSlot } = resolveSlot(perches, nextIdx);
+                    const nBase = evalBranch(nextSlot.branch)[nextSlot.idx];
+                    const nAng = nBase.angle +
+                        (nextSlot.angleOffset ?? va.angleOffset);
+                    const nSize = nextSlot.leafSize ?? va.leafSize;
+                    const nPx = nBase.x + Math.cos(nAng) * nSize * 0.62;
+                    const nPy = nBase.y + Math.sin(nAng) * nSize * 0.62;
+                    runtime.visitorMode = "roaming";
+                    runtime.roamKind = "hop";
+                    runtime.visitorStateStartSec = timeSec;
+                    runtime.roamFromX = curPx;
+                    runtime.roamFromY = curPy;
+                    runtime.roamWaypointX = (curPx + nPx) * 0.5;
+                    runtime.roamWaypointY = Math.min(curPy, nPy) -
+                        32 * scene.scale;
+                    runtime.roamTargetPerchIdx = nextIdx;
+                    runtime.roamDurSec = 2.1;
+                    runtime.roamDidMidAction = false;
+                }
+
+                const waveBoost = !palette.isDark &&
+                    timeSec <= runtime.butterflyWaveUntilSec;
+                stepFlyingVisitor(
+                    runtime,
+                    pointer,
+                    pSpeed,
+                    timeSec,
+                    scene.scale,
+                    visFade,
+                    flyDir,
+                    reducedMotion,
+                    {
+                        px: curPx,
+                        py: curPy,
+                        roamTargetX: tgtPx,
+                        roamTargetY: tgtPy,
+                        scareSpeed: 24,
+                        scareDist: 88,
+                        departVx: 56,
+                        departVy: -42,
+                        departDur: 2.3,
+                        departFadeDur: 2.1,
+                        returnEnd: 16,
+                        returnShow: 14.5,
+                        arcDx: 34,
+                        arcDy: 26,
+                        arcLift: 12,
+                        returnFadeMul: 1.5,
+                        returnFlapUntil: 0.85,
+                        trackPerchedPos: true,
+                        onRoamLand: () => {
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 8);
+                            applyLandingImpulse(
+                                tgtSlot.branch,
+                                0.45,
+                                tgtSlot.ornament,
+                            );
+                        },
+                        onReturnLand: () =>
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 6),
+                        stepDepart: (dAge) => {
+                            runtime.visitorVy -= 10 * dt;
+                            runtime.visitorX += (runtime.visitorVx +
+                                Math.sin(dAge * 5.2) * 26) * scene.scale * dt;
+                            runtime.visitorY += (runtime.visitorVy +
+                                Math.cos(dAge * 4.4) * 18) * scene.scale * dt;
+                        },
+                        isDepartFlapping: () => true,
+                        draw: (x, y, alpha, flying, departing) =>
+                            drawButterfly(
+                                ctx,
+                                x,
+                                y,
+                                departing ? -0.4 : curAng,
                                 scene.scale,
                                 alpha,
                                 palette,
                                 flying,
                                 timeSec,
                                 reducedMotion,
+                                facingRight,
+                                runtime.ambientSimSec,
+                                { resting: palette.isDark, waveBoost },
                             ),
                     },
                 );
             } else if (va.kind === "dew-or-firefly") {
-                let tipX = anchorPt.x + va.tipOffsetX;
-                let tipY = anchorPt.y + va.tipOffsetY;
-                if (va.ornament) {
-                    const matched = dewMatchedItem ??
-                        activeOrns.find((item) => item.o === va.ornament);
-                    if (matched) {
-                        const local = evalDewOrnamentTipLocal(va.ornament);
-                        const cosA = Math.cos(matched.angle);
-                        const sinA = Math.sin(matched.angle);
-                        tipX = matched.wx + local.x * cosA - local.y * sinA;
-                        tipY = matched.wy + local.x * sinA + local.y * cosA;
+                if (va.silkThread) {
+                    const ptA = evalBranch(va.silkThread.branchA)[
+                        va.silkThread.idxA
+                    ];
+                    const ptB = evalBranch(va.silkThread.branchB)[
+                        va.silkThread.idxB
+                    ];
+                    const threadVel =
+                        Math.abs(va.silkThread.branchA.tipVel ?? 0) +
+                        Math.abs(va.silkThread.branchB.tipVel ?? 0);
+                    if (!reducedMotion && (gustEnv > 0.35 || threadVel > 0.45)) {
+                        runtime.silkSparkStartSec = timeSec;
                     }
-                }
-                if (!palette.isDark) {
                     if (
+                        !palette.isDark &&
                         !reducedMotion &&
                         runtime.dewState === "hanging" &&
-                        pSpeed > 25 &&
-                        Math.hypot(tipX - pointer.x, tipY - pointer.y) <
-                            84 * scene.scale
+                        runtime.dewStateStartSec > -100 &&
+                        timeSec - runtime.dewStateStartSec > 4.0 &&
+                        (gustEnv > 0.52 || threadVel > 1.2)
                     ) {
                         runtime.dewState = "falling";
                         runtime.dewStateStartSec = timeSec;
                         runtime.dewFallDist = 0;
                     }
-                    drawDewdropAndRipple(
+                    const sparkBoost = inTimeWindow(
+                            timeSec,
+                            runtime.silkSparkStartSec,
+                            1.6,
+                        )
+                        ? Math.sin(
+                            ((timeSec - runtime.silkSparkStartSec) / 1.6) *
+                                Math.PI,
+                        )
+                        : 0;
+                    drawMorningSilkThread(
                         ctx,
-                        tipX,
-                        tipY,
-                        runtime,
-                        timeSec,
-                        dt,
+                        ptA.x,
+                        ptA.y,
+                        ptB.x,
+                        ptB.y,
                         scene.scale,
                         palette,
+                        runtime.ambientSimSec,
+                        gustEnv + breezeImpulse,
+                        visFade,
                         reducedMotion,
+                        sparkBoost,
                     );
+                }
+                renderDewAnchor(va);
+            } else if (va.kind === "damselfly") {
+                const perches = va.perches;
+                const { slot: curSlot, safeIdx: curIdx } = resolveSlot(
+                    perches,
+                    runtime.visitorPerchIdx,
+                );
+                const { slot: tgtSlot } = resolveSlot(
+                    perches,
+                    runtime.roamTargetPerchIdx,
+                );
+                const curPt = evalBranch(curSlot.branch)[curSlot.idx];
+                const tgtPt = evalBranch(tgtSlot.branch)[tgtSlot.idx];
+
+                if (
+                    canAutoRoam && !palette.isDark &&
+                    timeSec >= runtime.nextRoamSec
+                ) {
+                    const count = perches?.length ?? 1;
+                    const nextIdx = count > 1 ? (curIdx + 1) % count : 0;
+                    const { slot: nextSlot } = resolveSlot(perches, nextIdx);
+                    const nextPt = evalBranch(nextSlot.branch)[nextSlot.idx];
+                    const dewRipe = Boolean(
+                        va.dew &&
+                            runtime.dewState === "hanging" &&
+                            runtime.dewStateStartSec > -100 &&
+                            timeSec - runtime.dewStateStartSec >= 9.0,
+                    );
+                    runtime.visitorMode = "roaming";
+                    runtime.visitorStateStartSec = timeSec;
+                    runtime.roamFromX = curPt.x;
+                    runtime.roamFromY = curPt.y;
+                    runtime.roamTargetPerchIdx = nextIdx;
+                    runtime.roamDidMidAction = false;
+                    if (dewRipe && va.dew) {
+                        const { tipX, tipY } = resolveDewTip(va.dew);
+                        runtime.roamKind = "dew-touch";
+                        runtime.roamWaypointX = tipX;
+                        runtime.roamWaypointY = tipY - 8 * scene.scale;
+                        runtime.roamDurSec = 2.15;
+                    } else {
+                        runtime.roamKind = "hop";
+                        runtime.roamWaypointX = (curPt.x + nextPt.x) * 0.5;
+                        runtime.roamWaypointY = Math.min(curPt.y, nextPt.y) -
+                            24 * scene.scale;
+                        runtime.roamDurSec = 1.65;
+                    }
+                }
+
+                stepFlyingVisitor(
+                    runtime,
+                    pointer,
+                    pSpeed,
+                    timeSec,
+                    scene.scale,
+                    visFade,
+                    flyDir,
+                    reducedMotion,
+                    {
+                        px: curPt.x,
+                        py: curPt.y,
+                        roamTargetX: tgtPt.x,
+                        roamTargetY: tgtPt.y,
+                        scareSpeed: 24,
+                        scareDist: 86,
+                        departVx: 68,
+                        departVy: -48,
+                        departDur: 2.1,
+                        departFadeDur: 1.9,
+                        returnEnd: 16,
+                        returnShow: 14.5,
+                        arcDx: 38,
+                        arcDy: 24,
+                        arcLift: 8,
+                        returnFadeMul: 1.5,
+                        returnFlapUntil: 0.78,
+                        trackPerchedPos: true,
+                        onRoamMid: () => {
+                            if (
+                                runtime.roamKind === "dew-touch" && va.dew &&
+                                !palette.isDark &&
+                                runtime.dewState === "hanging"
+                            ) {
+                                runtime.dewState = "falling";
+                                runtime.dewStateStartSec = timeSec;
+                                runtime.dewFallDist = 0;
+                                applyLandingImpulse(va.dew.branch, 0.55);
+                            }
+                        },
+                        onRoamLand: () => {
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 8);
+                            applyLandingImpulse(tgtSlot.branch, 0.42);
+                        },
+                        onReturnLand: () =>
+                            scheduleNextRoam(runtime, timeSec, frameSeq, 20, 6),
+                        stepDepart: (dAge) => {
+                            runtime.visitorVx += 16 * flyDir * dt;
+                            runtime.visitorVy +=
+                                (dAge < 0.4 ? -28 : 6) * dt;
+                            runtime.visitorX += runtime.visitorVx *
+                                scene.scale * dt;
+                            runtime.visitorY += runtime.visitorVy *
+                                scene.scale * dt;
+                        },
+                        isDepartFlapping: () => true,
+                        draw: (x, y, alpha, flapping) =>
+                            drawDamselfly(
+                                ctx,
+                                x,
+                                y,
+                                scene.scale,
+                                alpha,
+                                palette,
+                                flapping,
+                                timeSec,
+                                reducedMotion,
+                                facingRight,
+                                runtime.ambientSimSec,
+                            ),
+                    },
+                );
+                if (va.dew) {
+                    renderDewAnchor(va.dew);
                 }
             }
 

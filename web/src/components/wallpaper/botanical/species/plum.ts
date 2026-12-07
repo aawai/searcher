@@ -797,12 +797,38 @@ export const plumSpecies: BotanicalSpeciesModule = {
             const orn = ornaments[i];
             if (!orn.ghost && orn.kind === "plumBud") budIndices.push(i);
         }
+        const primaryIdx = Math.max(2, branchIndex(perchBranch, 0.42));
         const tipBranch = fgBranches[2] ?? fgBranches[0] ?? branches[0];
+        const openBlossom = ornaments.find(
+            (o) => !o.ghost && o.kind === "plumBlossom",
+        );
+        const blossomAnchor = openBlossom
+            ? { branch: openBlossom.branch, idx: openBlossom.idx }
+            : {
+                branch: tipBranch,
+                idx: Math.max(1, branchIndex(tipBranch, 0.72)),
+            };
+        const perches: Array<{ readonly branch: BranchData; readonly idx: number }> =
+            [{ branch: perchBranch, idx: primaryIdx }];
+        if (
+            blossomAnchor.branch !== perchBranch ||
+            blossomAnchor.idx !== primaryIdx
+        ) {
+            perches.push(blossomAnchor);
+        }
+        const tipIdx = Math.max(2, branchIndex(tipBranch, 0.72));
+        if (
+            tipBranch !== perchBranch && tipBranch !== blossomAnchor.branch
+        ) {
+            perches.push({ branch: tipBranch, idx: tipIdx });
+        }
         return {
             visitorAnchor: {
                 kind: "sparrow",
                 branch: perchBranch,
-                idx: Math.max(2, branchIndex(perchBranch, 0.42)),
+                idx: primaryIdx,
+                blossomAnchor,
+                perches,
                 fireflies,
             },
             rewardAnchor: {

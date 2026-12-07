@@ -10,9 +10,11 @@ import {
     type ConcreteBotanicalSpecies,
     createBotanicalRenderCache,
     createBotanicalRuntimeState,
+    evalBranchBendBasis,
     evalGustEnvelope,
     generateBotanicalScene,
     getVisitorReturnShowSec,
+    isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
     loadBotanicalSpecies,
     nextBotanicalWakeDelayMs,
@@ -21,6 +23,7 @@ import {
     resolveBotanicalBackdropAdaptation,
     resolveBotanicalSpecies,
     resolveBotanicalViewport,
+    resolveBranchSpringParams,
     resolveDiurnalWindScale,
     resolveSolarTerm,
     stepBotanicalWindSpring,
@@ -1531,11 +1534,17 @@ Deno.test("motion naturalness & performance: asymmetric gust, wind spring, retur
     );
 });
 
-Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across all dates on non-embedded scenes", () => {
-    const pal = rosePalette(false);
+Deno.test("micro-ecology visitors (Route A exclusive 5-species) are always present across all dates on non-embedded scenes", () => {
+    const expectedKind: Record<ConcreteBotanicalSpecies, string> = {
+        plum: "sparrow",
+        maple: "dragonfly",
+        ginkgo: "butterfly",
+        eucalyptus: "dew-or-firefly",
+        fern: "damselfly",
+    };
 
-    for (const dateKey of ["2026-11-29", "2026-11-30", "2026-12-01"]) {
-        for (const species of ["plum", "maple", "ginkgo"] as const) {
+    for (const dateKey of ["2026-04-06", "2026-10-25", "2026-11-29"]) {
+        for (const species of SPECIES) {
             const scene = desktopScene(species, dateKey);
             assert(
                 scene.visitorAnchor !== null,
@@ -1543,10 +1552,33 @@ Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across al
             );
             assertEquals(
                 scene.visitorAnchor.kind,
-                species === "ginkgo" ? "ladybug" : "sparrow",
+                expectedKind[species],
+                `${species} (${dateKey}) must use its exclusive Route A visitor`,
             );
 
-            // Resonance startles the visitor without forceVisitor or awakened
+            if (species === "plum" && scene.visitorAnchor.kind === "sparrow") {
+                assert(
+                    scene.visitorAnchor.blossomAnchor !== undefined,
+                    `plum (${dateKey}) must attach seasonal blossomAnchor`,
+                );
+            }
+            if (
+                species === "eucalyptus" &&
+                scene.visitorAnchor.kind === "dew-or-firefly"
+            ) {
+                assert(
+                    scene.visitorAnchor.silkThread !== undefined,
+                    `eucalyptus (${dateKey}) must attach coupled morning silkThread`,
+                );
+            }
+            if (species === "fern" && scene.visitorAnchor.kind === "damselfly") {
+                assert(
+                    scene.visitorAnchor.dew !== undefined,
+                    `fern (${dateKey}) must retain woodland dew anchor alongside damselfly`,
+                );
+            }
+
+            // Resonance startles flying visitors and drops dew on eucalyptus/fern
             const resRt = createBotanicalRuntimeState();
             assertEquals(resRt.awakened, false);
             triggerBotanicalResonance(
@@ -1559,36 +1591,64 @@ Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across al
                 1,
                 { isDark: false },
             );
-            assertEquals(
-                resRt.visitorMode,
-                "departing",
-                `${species} (${dateKey}) visitor must startle on search-submit without awakened/forceVisitor`,
-            );
-
-            // Render at rawProgress=1 must draw the visitor on every date
-            const renderRt = createBotanicalRuntimeState();
-            const { ctx, stats } = createMockCanvasContext();
-            const frame = makeFrameArgs({
-                ctx,
-                scene,
-                palette: pal,
-                runtime: renderRt,
-            });
-            renderBotanicalFrame({ ...frame, rawProgress: 0.5, frameSeq: 1 });
-            const ellipsesBeforeVisitor = stats.ellipse;
-            stats.ellipse = 0;
-            renderBotanicalFrame({ ...frame, rawProgress: 1, frameSeq: 2 });
-            if (species === "ginkgo") {
-                assert(
-                    stats.ellipse > ellipsesBeforeVisitor,
-                    `ginkgo (${dateKey}) must render ladybug at rawProgress=1`,
-                );
+            if (species === "eucalyptus") {
+                assertEquals(resRt.dewState, "falling");
             } else {
-                assert(
-                    renderRt.visitorX !== 0 || renderRt.visitorY !== 0,
-                    `${species} (${dateKey}) must render perched sparrow at rawProgress=1`,
+                assertEquals(
+                    resRt.visitorMode,
+                    "departing",
+                    `${species} (${dateKey}) flying visitor must startle on search-submit`,
                 );
+                if (species === "fern") {
+                    assertEquals(
+                        resRt.dewState,
+                        "falling",
+                        `fern (${dateKey}) must also drop dew on search-submit in light mode`,
+                    );
+                }
             }
+
+            // Render at rawProgress=1 across light/dark and left/right with finite coords
+            for (const isDark of [false, true]) {
+                const pal = rosePalette(isDark);
+                const renderRt = createBotanicalRuntimeState();
+                const { ctx, assertFiniteCoords } = createMockCanvasContext();
+                renderBotanicalFrame(
+                    makeFrameArgs({
+                        ctx,
+                        scene,
+                        palette: pal,
+                        reducedMotion: false,
+                        timeSec: 12,
+                        dt: 0.05,
+                        rawProgress: 1,
+                        lastDriftSpawn: 999,
+                        frameSeq: 2,
+                        runtime: renderRt,
+                    }),
+                );
+                assertFiniteCoords();
+                if (species !== "eucalyptus") {
+                    assert(
+                        renderRt.visitorX !== 0 || renderRt.visitorY !== 0,
+                        `${species} (${dateKey}, dark=${isDark}) must track perched visitor position at rawProgress=1`,
+                    );
+                }
+            }
+
+            // Left-side mirrored scene renders cleanly
+            const leftScene = desktopScene(species, dateKey, {
+                sceneSide: "left",
+            });
+            renderCheckedFrame({
+                scene: leftScene,
+                palette: rosePalette(false),
+                timeSec: 12,
+                reducedMotion: false,
+                sceneSide: "left",
+                lastDriftSpawn: 999,
+                runtime: createBotanicalRuntimeState(),
+            });
 
             // Embedded preview scenes still omit visitors
             const embeddedScene = generateBotanicalScene(
@@ -1601,6 +1661,19 @@ Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across al
             assertEquals(embeddedScene.visitorAnchor, null);
         }
     }
+
+    // Eucalyptus silkThread must suppress cleanly under solidSurface
+    const euc = desktopScene("eucalyptus", "2026-07-10");
+    renderCheckedFrame({
+        scene: euc,
+        palette: rosePalette(false, false, 12, "eucalyptus", {
+            solidSurface: true,
+        }),
+        timeSec: 12,
+        reducedMotion: false,
+        lastDriftSpawn: 999,
+        runtime: createBotanicalRuntimeState(),
+    });
 });
 
 Deno.test("visual constitution: lower-right restraint, ink-led balance, and ornament budgets across species", () => {
@@ -1655,6 +1728,1048 @@ Deno.test("visual constitution: lower-right restraint, ink-led balance, and orna
                 `${species} ink+sub ratio (${
                     inkSubRatio.toFixed(2)
                 }) must be >= 0.30 for ink-wash restraint`,
+            );
+        }
+    }
+});
+
+Deno.test("coupled branch mechanics: upward torque propagation, 2D normal projection, tiered stiffness, and bounded settling", () => {
+    const pal = rosePalette(false);
+
+    // 1. Tiered spring params: thicker / iron-plum trunks have smaller maxPush and ambientWeight than slender twigs
+    const plum = desktopScene("plum", "2026-11-28");
+    const plumRoot = plum.branches.find((b) => !b.ghost && !b.parentRef);
+    const plumTwig = plum.branches.find((b) =>
+        !b.ghost && b.parentRef && b.widthStart < 1.8 * plum.scale
+    );
+    assert(plumRoot && plumTwig, "Expected plum iron trunk and slender twig");
+    const rootParams = resolveBranchSpringParams(plumRoot, plum.scale);
+    const twigParams = resolveBranchSpringParams(plumTwig, plum.scale);
+    assert(
+        rootParams.maxPush < twigParams.maxPush,
+        `Expected iron-plum trunk maxPush (${rootParams.maxPush}) < twig (${twigParams.maxPush})`,
+    );
+    assert(
+        rootParams.ambientWeight < twigParams.ambientWeight,
+        `Expected iron-plum trunk ambientWeight (${rootParams.ambientWeight}) < twig (${twigParams.ambientWeight})`,
+    );
+
+    // 2. Sweeping a child twig propagates attenuated velocity/push up parentRef chain (including 4-level plum)
+    for (const species of ["ginkgo", "maple", "plum", "eucalyptus"] as const) {
+        const scene = desktopScene(species, "2026-11-28");
+        const child = scene.branches.find((b) => !b.ghost && b.parentRef);
+        assert(child && child.parentRef, `${species}: expected child branch`);
+        const parent = child.parentRef.branch;
+        const probe = child.points[Math.floor((child.points.length - 1) * 0.8)];
+        const rt = createBotanicalRuntimeState();
+        const { ctx } = createMockCanvasContext();
+        const sweepPointer = {
+            x: probe.x,
+            y: probe.y,
+            vx: 320,
+            vy: -180,
+            lastT: 100,
+            lastRustleSpawn: 999,
+        };
+        for (let f = 1; f <= 4; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    palette: pal,
+                    timeSec: 10 + f * 0.016,
+                    dt: 0.016,
+                    reducedMotion: false,
+                    pointer: { ...sweepPointer },
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+        }
+        const childMag = Math.abs(child.tipPush ?? 0) +
+            Math.abs(child.tipVel ?? 0);
+        const parentMag = Math.abs(parent.tipPush ?? 0) +
+            Math.abs(parent.tipVel ?? 0);
+        assert(
+            childMag > 0.005,
+            `${species}: expected child branch to respond to pointer sweep, got ${childMag}`,
+        );
+        assert(
+            parentMag > 0.001,
+            `${species}: expected parent branch to receive coupled torque, got ${parentMag}`,
+        );
+        assert(
+            Math.abs(parent.tipPush ?? 0) <= Math.abs(child.tipPush ?? 0) + 0.05,
+            `${species}: expected parent push (${parent.tipPush}) to stay attenuated vs child (${child.tipPush})`,
+        );
+    }
+
+    // 3. Pure vertical pointer sweep (vx = 0, vy != 0) near a branch produces non-zero push
+    const ginkgo = desktopScene("ginkgo", "2026-11-28");
+    const targetSub = ginkgo.branches.find((b) => !b.ghost && b.parentRef);
+    assert(targetSub);
+    const midPt = targetSub.points[Math.floor(targetSub.points.length * 0.5)];
+    const vertRt = createBotanicalRuntimeState();
+    const { ctx: vertCtx } = createMockCanvasContext();
+    for (let f = 1; f <= 4; f++) {
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: vertCtx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: 10 + f * 0.016,
+                dt: 0.016,
+                reducedMotion: false,
+                pointer: {
+                    x: midPt.x,
+                    y: midPt.y,
+                    vx: 0,
+                    vy: 280,
+                    lastT: 100,
+                    lastRustleSpawn: 999,
+                },
+                lastDriftSpawn: 999,
+                frameSeq: f,
+                runtime: vertRt,
+            }),
+        );
+    }
+    assert(
+        Math.abs(targetSub.tipPush ?? 0) > 0.001 ||
+            Math.abs(targetSub.tipVel ?? 0) > 0.002,
+        `Expected pure vertical sweep to move branch, got push=${targetSub.tipPush} vel=${targetSub.tipVel}`,
+    );
+
+    // 4. Dense fern pinnae sweep stays bounded within maxPush and settles cleanly to 0
+    const fern = desktopScene("fern", "2026-07-10");
+    const heroFrond = fern.branches.find((b) => !b.ghost && b.points.length >= 40);
+    assert(heroFrond);
+    const frondMid = heroFrond.points[Math.floor(heroFrond.points.length * 0.65)];
+    const fernRt = createBotanicalRuntimeState();
+    const { ctx: fernCtx } = createMockCanvasContext();
+    const fernParams = resolveBranchSpringParams(heroFrond, fern.scale);
+    for (let f = 1; f <= 10; f++) {
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: fernCtx,
+                scene: fern,
+                palette: pal,
+                timeSec: 10 + f * 0.016,
+                dt: 0.016,
+                reducedMotion: false,
+                pointer: {
+                    x: frondMid.x,
+                    y: frondMid.y,
+                    vx: 600,
+                    vy: -400,
+                    lastT: 100,
+                    lastRustleSpawn: 999,
+                },
+                lastDriftSpawn: 999,
+                frameSeq: f,
+                runtime: fernRt,
+            }),
+        );
+        assert(
+            Math.abs(heroFrond.tipPush ?? 0) <= fernParams.maxPush + 1e-6,
+            `Fern tipPush ${heroFrond.tipPush} exceeded maxPush ${fernParams.maxPush}`,
+        );
+    }
+    for (let f = 11; f <= 160; f++) {
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: fernCtx,
+                scene: fern,
+                palette: pal,
+                timeSec: 10.2 + f * 0.05,
+                dt: 0.05,
+                reducedMotion: false,
+                pointer: IDLE_POINTER,
+                lastDriftSpawn: 999,
+                frameSeq: f,
+                runtime: fernRt,
+            }),
+        );
+    }
+    for (const b of fern.branches) {
+        assertEquals(b.tipPush ?? 0, 0, "Fern branch tipPush must settle to 0");
+        assertEquals(b.tipVel ?? 0, 0, "Fern branch tipVel must settle to 0");
+    }
+});
+
+Deno.test("ambient motion (1+2+3+4) & dual-tier scheduling: micro-sway, single ambient drifter, dust motes, and focus/dormant gates", () => {
+    // 1. Dual-tier ambient gate
+    assertEquals(
+        isBotanicalAmbientEnabled({
+            rawProgress: 1,
+            reducedMotion: false,
+            embedded: false,
+            dormant: false,
+            searchFocused: false,
+            pageHidden: false,
+        }),
+        true,
+    );
+    for (
+        const disabled of [
+            { rawProgress: 0.5, reducedMotion: false, embedded: false },
+            { rawProgress: 1, reducedMotion: true, embedded: false },
+            { rawProgress: 1, reducedMotion: false, embedded: true },
+            { rawProgress: 1, reducedMotion: false, embedded: false, dormant: true },
+            {
+                rawProgress: 1,
+                reducedMotion: false,
+                embedded: false,
+                searchFocused: true,
+            },
+            {
+                rawProgress: 1,
+                reducedMotion: false,
+                embedded: false,
+                pageHidden: true,
+            },
+        ]
+    ) {
+        assertEquals(isBotanicalAmbientEnabled(disabled), false);
+    }
+
+    // 2. Continuous ambient micro-sway driven by ambientSimSec (no teleport, << gust, 0 under reducedMotion)
+    const pal = rosePalette(false);
+    const ginkgo = desktopScene("ginkgo", "2026-10-25");
+    const twig = ginkgo.branches.find((b) => !b.ghost && b.parentRef);
+    assert(twig);
+    const rt = createBotanicalRuntimeState();
+    rt.nextGustSec = 999;
+    rt.nextRoamSec = 999;
+    const { ctx } = createMockCanvasContext();
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx,
+            scene: ginkgo,
+            palette: pal,
+            timeSec: 10,
+            dt: 0.05,
+            reducedMotion: false,
+            lastDriftSpawn: 999,
+            frameSeq: 1,
+            runtime: rt,
+        }),
+    );
+    const simBefore = rt.ambientSimSec;
+    const tipA = twig.worldCache?.[twig.points.length - 1];
+    assert(tipA);
+    const ax = tipA.x;
+    const ay = tipA.y;
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx,
+            scene: ginkgo,
+            palette: pal,
+            timeSec: 35,
+            dt: 0.05,
+            reducedMotion: false,
+            lastDriftSpawn: 999,
+            frameSeq: 2,
+            runtime: rt,
+        }),
+    );
+    assert(
+        Math.abs(rt.ambientSimSec - (simBefore + 0.05)) < 1e-6,
+        "ambientSimSec must advance strictly by dt, not wall-clock delta",
+    );
+    // Advance ambient clock ~2.2s so micro-sway clearly moves tip without any gust
+    for (let f = 3; f <= 46; f++) {
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: 35 + f * 0.05,
+                dt: 0.05,
+                reducedMotion: false,
+                lastDriftSpawn: 999,
+                frameSeq: f,
+                runtime: rt,
+            }),
+        );
+    }
+    const tipB = twig.worldCache?.[twig.points.length - 1];
+    assert(tipB);
+    const ambientDisp = Math.hypot(tipB.x - ax, tipB.y - ay);
+    assert(
+        ambientDisp >= 0.25 && ambientDisp <= 4.5,
+        `Expected visibly perceptible ambient micro-sway displacement (0.25..4.5px), got ${ambientDisp}`,
+    );
+
+    // 3. Ambient single-drifter relay: <= 1 ambient drifter, lower maxAlpha, does not force isBotanicalSceneActive, fades before central search zone
+    const drifters: DrifterList = [];
+    const driftRt = createBotanicalRuntimeState();
+    driftRt.nextGustSec = 999;
+    let lastSpawn = 0;
+    for (let f = 1; f <= 15; f++) {
+        lastSpawn = renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: 10 + f * 0.5,
+                dt: 0.05,
+                reducedMotion: false,
+                drifters,
+                lastDriftSpawn: lastSpawn,
+                frameSeq: f,
+                runtime: driftRt,
+            }),
+        );
+    }
+    const ambientDrifters = drifters.filter((d) => d.ambient);
+    assertEquals(
+        ambientDrifters.length,
+        1,
+        `Expected at most 1 ambient drifter in steady state, got ${ambientDrifters.length}`,
+    );
+    assert(
+        (ambientDrifters[0].maxAlpha ?? 0.8) < 0.6,
+        `Expected ambient drifter maxAlpha < 0.6, got ${ambientDrifters[0].maxAlpha}`,
+    );
+    assertEquals(
+        isSceneActive(driftRt, ginkgo, 17.5, drifters),
+        false,
+        "Ambient-only drifter must not force 60fps isBotanicalSceneActive",
+    );
+    // Crossing into central search zone (x < 0.62 * 1440 = 892.8) must cull the right-side ambient drifter
+    ambientDrifters[0].x = 800;
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx,
+            scene: ginkgo,
+            palette: pal,
+            timeSec: 18,
+            dt: 0.05,
+            reducedMotion: false,
+            drifters,
+            lastDriftSpawn: 999,
+            frameSeq: 99,
+            runtime: driftRt,
+        }),
+    );
+    assertEquals(
+        drifters.filter((d) => d.ambient).length,
+        0,
+        "Ambient drifter entering central search zone must fade out & cull",
+    );
+});
+
+Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directional consistency, focus fadeout, relay gap, mobile survival, and spotless light/dark background", () => {
+    const pal = rosePalette(false);
+
+    // 1. evalBranchBendBasis returns unit vector aligned with computeBranchWorldPoints bend direction
+    for (const ang of [-2.4, -0.8, 0, 0.7, 2.1]) {
+        const { bx, by } = evalBranchBendBasis(ang);
+        assert(
+            Math.abs(Math.hypot(bx, by) - 1) < 1e-6,
+            `Expected unit bend basis for angle=${ang}`,
+        );
+    }
+
+    // 2. Real world-pixel displacement: brushing a child sub-branch visibly moves trunk (>=0.8px) & untouched sibling (>=0.4px), child > trunk
+    for (const species of ["ginkgo", "maple"] as const) {
+        const scene = desktopScene(species, "2026-10-25");
+        const main = scene.branches.find((b) => !b.ghost && !b.parentRef);
+        const children = scene.branches.filter((b) =>
+            !b.ghost && b.parentRef?.branch === main
+        );
+        assert(main && children.length >= 2, `${species}: expected main + >=2 child branches`);
+        const brushed = children[children.length - 1];
+        const sibling = children[0];
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        const { ctx } = createMockCanvasContext();
+
+        // Establish static baseline (reducedMotion=true)
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene,
+                palette: pal,
+                timeSec: 10,
+                dt: 0.016,
+                reducedMotion: true,
+                lastDriftSpawn: 999,
+                frameSeq: 1,
+                runtime: rt,
+            }),
+        );
+        const baseMain = { ...main.worldCache![main.points.length - 1] };
+        const baseChild = { ...brushed.worldCache![brushed.points.length - 1] };
+        const baseSib = { ...sibling.worldCache![sibling.points.length - 1] };
+
+        const probe = brushed.points[Math.floor((brushed.points.length - 1) * 0.78)];
+        const { bx, by } = evalBranchBendBasis(probe.angle);
+        const sweepVx = bx * 400;
+        const sweepVy = by * 400;
+
+        let maxMainDisp = 0;
+        let maxChildDisp = 0;
+        let maxSibDisp = 0;
+        for (let f = 2; f <= 15; f++) {
+            const sweeping = f <= 7;
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    palette: pal,
+                    timeSec: 10 + f * 0.016,
+                    dt: 0.016,
+                    reducedMotion: false,
+                    pointer: sweeping
+                        ? {
+                            x: probe.x,
+                            y: probe.y,
+                            vx: sweepVx,
+                            vy: sweepVy,
+                            lastT: 100,
+                            lastRustleSpawn: 999,
+                        }
+                        : IDLE_POINTER,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            const mTip = main.worldCache![main.points.length - 1];
+            const cTip = brushed.worldCache![brushed.points.length - 1];
+            const sTip = sibling.worldCache![sibling.points.length - 1];
+            maxMainDisp = Math.max(
+                maxMainDisp,
+                Math.hypot(mTip.x - baseMain.x, mTip.y - baseMain.y),
+            );
+            maxChildDisp = Math.max(
+                maxChildDisp,
+                Math.hypot(cTip.x - baseChild.x, cTip.y - baseChild.y),
+            );
+            maxSibDisp = Math.max(
+                maxSibDisp,
+                Math.hypot(sTip.x - baseSib.x, sTip.y - baseSib.y),
+            );
+        }
+        assert(
+            maxMainDisp >= 0.8 && maxMainDisp <= 6.0,
+            `${species}: expected perceptible main trunk disp (0.8..6.0px), got ${maxMainDisp.toFixed(3)}px`,
+        );
+        assert(
+            maxChildDisp > maxMainDisp,
+            `${species}: expected brushed child disp (${maxChildDisp.toFixed(3)}px) > main (${maxMainDisp.toFixed(3)}px)`,
+        );
+        assert(
+            maxSibDisp >= 0.4,
+            `${species}: expected sympathetic sibling disp >= 0.4px, got ${maxSibDisp.toFixed(3)}px`,
+        );
+    }
+
+    // 3. Plum 4-level trunk propagation: brushing a slender twig moves seg2 >= 0.3px while staying < twig
+    {
+        const plum = desktopScene("plum", "2026-11-28");
+        const seg1 = plum.branches.find((b) => !b.ghost && !b.parentRef);
+        const seg2 = plum.branches.find((b) => !b.ghost && b.parentRef?.branch === seg1);
+        const twig = plum.branches.find((b) =>
+            !b.ghost && b.parentRef && b.widthStart < 1.8 * plum.scale &&
+            (b.points[b.points.length - 1]?.localFlex ?? 0) >= 0.45
+        );
+        assert(seg1 && seg2 && twig, "Expected plum seg1, seg2, and slender twig");
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        const { ctx } = createMockCanvasContext();
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: plum,
+                palette: pal,
+                timeSec: 10,
+                dt: 0.016,
+                reducedMotion: true,
+                lastDriftSpawn: 999,
+                frameSeq: 1,
+                runtime: rt,
+            }),
+        );
+        const baseSeg2 = { ...seg2.worldCache![seg2.points.length - 1] };
+        const baseTwig = { ...twig.worldCache![twig.points.length - 1] };
+        const probe = twig.points[Math.floor((twig.points.length - 1) * 0.75)];
+        const { bx, by } = evalBranchBendBasis(probe.angle);
+        let maxSeg2 = 0;
+        let maxTwig = 0;
+        for (let f = 2; f <= 15; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: plum,
+                    palette: pal,
+                    timeSec: 10 + f * 0.016,
+                    dt: 0.016,
+                    reducedMotion: false,
+                    pointer: f <= 7
+                        ? {
+                            x: probe.x,
+                            y: probe.y,
+                            vx: bx * 420,
+                            vy: by * 420,
+                            lastT: 100,
+                            lastRustleSpawn: 999,
+                        }
+                        : IDLE_POINTER,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            const p2 = seg2.worldCache![seg2.points.length - 1];
+            const pt = twig.worldCache![twig.points.length - 1];
+            maxSeg2 = Math.max(maxSeg2, Math.hypot(p2.x - baseSeg2.x, p2.y - baseSeg2.y));
+            maxTwig = Math.max(maxTwig, Math.hypot(pt.x - baseTwig.x, pt.y - baseTwig.y));
+        }
+        assert(
+            maxSeg2 >= 0.3 && maxTwig > maxSeg2,
+            `Plum: expected seg2 disp (${maxSeg2.toFixed(3)}px) >= 0.3px and < twig (${maxTwig.toFixed(3)}px)`,
+        );
+    }
+
+    // 4. 2D directional consistency on paired-leaf fern and left/right ginkgo
+    for (
+        const [species, side] of [
+            ["fern", "right"],
+            ["ginkgo", "right"],
+            ["ginkgo", "left"],
+        ] as const
+    ) {
+        const scene = desktopScene(species, "2026-10-25", { sceneSide: side });
+        const branch = scene.branches.find((b) =>
+            !b.ghost && (species === "fern" ? b.points.length >= 40 : Boolean(b.parentRef))
+        );
+        assert(branch);
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        const { ctx } = createMockCanvasContext();
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene,
+                palette: pal,
+                timeSec: 10,
+                dt: 0.016,
+                reducedMotion: true,
+                lastDriftSpawn: 999,
+                frameSeq: 1,
+                runtime: rt,
+                sceneSide: side,
+            }),
+        );
+        const baseTip = { ...branch.worldCache![branch.points.length - 1] };
+        const probe = branch.points[Math.floor((branch.points.length - 1) * 0.72)];
+        const { bx, by } = evalBranchBendBasis(probe.angle);
+        const vx = bx * 400;
+        const vy = by * 400;
+        for (let f = 2; f <= 8; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    palette: pal,
+                    timeSec: 10 + f * 0.016,
+                    dt: 0.016,
+                    reducedMotion: false,
+                    pointer: {
+                        x: probe.x,
+                        y: probe.y,
+                        vx,
+                        vy,
+                        lastT: 100,
+                        lastRustleSpawn: 999,
+                    },
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                    sceneSide: side,
+                }),
+            );
+        }
+        const tip = branch.worldCache![branch.points.length - 1];
+        const dot = (tip.x - baseTip.x) * vx + (tip.y - baseTip.y) * vy;
+        assert(
+            dot > 0,
+            `${species} (${side}): expected branch to yield with pointer (dot > 0), got ${dot}`,
+        );
+    }
+
+    // 5. Ghost branch ambientWeight restraint
+    const ginkgo = desktopScene("ginkgo", "2026-10-25");
+    const ghostBranch = ginkgo.branches.find((b) => b.ghost);
+    const fgTwig = ginkgo.branches.find((b) =>
+        !b.ghost && b.parentRef && b.widthStart < 2.0 * ginkgo.scale
+    );
+    assert(ghostBranch && fgTwig);
+    assert(
+        resolveBranchSpringParams(ghostBranch, ginkgo.scale).ambientWeight <
+            resolveBranchSpringParams(fgTwig, ginkgo.scale).ambientWeight &&
+            resolveBranchSpringParams(ghostBranch, ginkgo.scale).ambientWeight <= 0.5,
+        "Ghost branch ambientWeight must stay <= 0.5 and quieter than foreground twigs",
+    );
+
+    // 6. Focus fadeout without mid-air freeze & true 3.5-5.5s relay breathing gap
+    {
+        const drifters: DrifterList = [];
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        const { ctx } = createMockCanvasContext();
+        let lastSpawn = 0;
+        lastSpawn = renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: 10,
+                dt: 0.05,
+                reducedMotion: false,
+                drifters,
+                lastDriftSpawn: lastSpawn,
+                frameSeq: 1,
+                runtime: rt,
+            }),
+        );
+        assertEquals(drifters.filter((d) => d.ambient).length, 1);
+
+        // Focus search input: existing ambient drifter must fade out smoothly within 1.2s
+        let t = 10;
+        for (let f = 2; f <= 26; f++) {
+            t += 0.05;
+            lastSpawn = renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: ginkgo,
+                    palette: pal,
+                    timeSec: t,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    searchFocused: true,
+                    drifters,
+                    lastDriftSpawn: lastSpawn,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+        }
+        assertEquals(
+            drifters.length,
+            0,
+            "Ambient drifter must smoothly fade out & cull within 1.2s when searchFocused=true",
+        );
+
+        // Blur search input: must respect 1.8-3.2s breathing gap before spawning next ambient drifter
+        const clearedAt = t;
+        lastSpawn = renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: clearedAt + 1.0,
+                dt: 0.05,
+                reducedMotion: false,
+                searchFocused: false,
+                drifters,
+                lastDriftSpawn: lastSpawn,
+                frameSeq: 40,
+                runtime: rt,
+            }),
+        );
+        assertEquals(
+            drifters.length,
+            0,
+            "Must NOT spawn next ambient drifter only 1.0s after previous ended",
+        );
+        lastSpawn = renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: clearedAt + 1.5,
+                dt: 0.05,
+                reducedMotion: false,
+                searchFocused: false,
+                drifters,
+                lastDriftSpawn: lastSpawn,
+                frameSeq: 41,
+                runtime: rt,
+            }),
+        );
+        assertEquals(
+            drifters.length,
+            0,
+            "Must NOT spawn next ambient drifter only 1.5s after previous ended",
+        );
+        lastSpawn = renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: ginkgo,
+                palette: pal,
+                timeSec: clearedAt + 3.5,
+                dt: 0.05,
+                reducedMotion: false,
+                searchFocused: false,
+                drifters,
+                lastDriftSpawn: lastSpawn,
+                frameSeq: 42,
+                runtime: rt,
+            }),
+        );
+        assertEquals(
+            drifters.filter((d) => d.ambient).length,
+            1,
+            "Must spawn next ambient drifter after 3.5s breathing gap",
+        );
+    }
+
+    // 7. Mobile (390x844) ambient drifter survival (not culled by desktop 0.62 horizontal cutoff)
+    {
+        const mobileGinkgo = generateBotanicalScene(
+            MODULES.ginkgo,
+            390,
+            844,
+            "2026-10-25",
+            false,
+        );
+        const drifters: DrifterList = [];
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        const { ctx } = createMockCanvasContext();
+        let lastSpawn = 0;
+        for (let f = 1; f <= 10; f++) {
+            lastSpawn = renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: mobileGinkgo,
+                    width: 390,
+                    height: 844,
+                    palette: pal,
+                    timeSec: 10 + f * 0.05,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    drifters,
+                    lastDriftSpawn: lastSpawn,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+        }
+        assertEquals(
+            drifters.filter((d) => d.ambient).length,
+            1,
+            "Mobile (390x844) ambient drifter must survive and not be killed by desktop 0.62 cutoff",
+        );
+    }
+
+    // 8. Spotless light & dark backgrounds: no floating dust motes or static specks in either mode
+    {
+        assertEquals("ambientMotes" in ginkgo, false);
+        assertEquals("fgSpeckBranches" in ginkgo, false);
+        const strippedScene: BotanicalScene = {
+            ...ginkgo,
+            branches: [],
+            ornaments: [],
+            rocks: [],
+            visitorAnchor: null,
+            rewardAnchor: null,
+        };
+        const captureFills = (isDark: boolean) => {
+            const fills: string[] = [];
+            const mock = createMockCanvasContext();
+            const rawCtx = mock.ctx as unknown as {
+                fillStyle: string;
+                fill: () => void;
+            };
+            const origFill = rawCtx.fill;
+            rawCtx.fill = () => {
+                fills.push(String(rawCtx.fillStyle));
+                origFill();
+            };
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx: mock.ctx,
+                    scene: strippedScene,
+                    palette: rosePalette(isDark, false, 12, "ginkgo", {
+                        solidSurface: false,
+                    }),
+                    timeSec: 10,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: 1,
+                    runtime: createBotanicalRuntimeState(),
+                }),
+            );
+            return fills;
+        };
+        assertEquals(
+            captureFills(false).length,
+            3,
+            "Light mode stripped scene must emit only the 3 atmospheric washes (0 dust motes/specks)",
+        );
+        assertEquals(
+            captureFills(true).length,
+            3,
+            "Dark mode stripped scene must emit only the 3 atmospheric washes (0 dust motes/specks)",
+        );
+    }
+});
+
+Deno.test("micro-story director: multi-perch roam, landing impulse, dew-touch, silk spark, reward-visit, and diurnal rest", () => {
+    const lightPal = rosePalette(false);
+    const darkPal = rosePalette(true);
+
+    // 1. All 4 flying species expose >= 2 curated perch slots on desktop, and ginkgo perches mirror on left
+    for (const species of ["plum", "maple", "ginkgo", "fern"] as const) {
+        const scene = desktopScene(species, "2026-10-25");
+        assert(
+            scene.visitorAnchor &&
+                scene.visitorAnchor.kind !== "dew-or-firefly" &&
+                scene.visitorAnchor.perches &&
+                scene.visitorAnchor.perches.length >= 2,
+            `${species}: expected >=2 perch slots on desktop`,
+        );
+    }
+    const rightGinkgo = desktopScene("ginkgo", "2026-10-25");
+    const leftGinkgo = desktopScene("ginkgo", "2026-10-25", {
+        sceneSide: "left",
+    });
+    if (
+        rightGinkgo.visitorAnchor?.kind === "butterfly" &&
+        leftGinkgo.visitorAnchor?.kind === "butterfly" &&
+        rightGinkgo.visitorAnchor.perches &&
+        leftGinkgo.visitorAnchor.perches
+    ) {
+        assertEquals(
+            leftGinkgo.visitorAnchor.perches[0].angleOffset,
+            -(rightGinkgo.visitorAnchor.perches[0].angleOffset ?? 0),
+        );
+    }
+
+    // 2. Plum hop + landing branch impulse + snow burst (winter) / petal shed (non-snow)
+    for (const [dateKey, expectSnow] of [["2026-12-22", true], ["2026-04-06", false]] as const) {
+        const plum = desktopScene("plum", dateKey);
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        rt.nextRoamSec = 10.5;
+        const drifters: DrifterList = [];
+        const { ctx } = createMockCanvasContext();
+        let sawRoaming = false;
+        for (let f = 1; f <= 35; f++) {
+            const t = 10.4 + f * 0.05;
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: plum,
+                    palette: lightPal,
+                    timeSec: t,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    drifters,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            if (rt.visitorMode === "roaming") {
+                sawRoaming = true;
+                assertEquals(
+                    isSceneActive(rt, plum, t, drifters),
+                    true,
+                    "Roaming visitor must elevate scene to 60fps active",
+                );
+            }
+        }
+        assert(sawRoaming, `plum (${dateKey}): expected autonomous hop roam`);
+        assertEquals(rt.visitorMode, "perched", `plum (${dateKey}): expected hop to land back to perched`);
+        assert(rt.visitorPerchIdx !== 0, `plum (${dateKey}): expected sparrow to hop to another perch slot`);
+        assert(
+            plum.branches.some((b) => Math.abs(b.tipVel ?? 0) > 0.01 || Math.abs(b.tipPush ?? 0) > 0.005),
+            `plum (${dateKey}): expected landing impulse on branch`,
+        );
+        if (expectSnow) {
+            assert(
+                rt.plumSnowBurstStartSec > 10,
+                "Winter plum landing must trigger snow-dust burst",
+            );
+        } else {
+            assert(
+                drifters.length >= 1,
+                "Non-snow plum landing must shed a gentle ambient petal",
+            );
+        }
+    }
+
+    // 3. Fern dew-touch story: damselfly swoops to ripe dewdrop and triggers falling mid-flight
+    {
+        const fern = desktopScene("fern", "2026-07-10");
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        rt.dewState = "hanging";
+        rt.dewStateStartSec = 1.0;
+        rt.nextRoamSec = 10.5;
+        const { ctx } = createMockCanvasContext();
+        let sawDewTouch = false;
+        let dewTriggered = false;
+        for (let f = 1; f <= 55; f++) {
+            const t = 10.4 + f * 0.05;
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: fern,
+                    palette: lightPal,
+                    timeSec: t,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            if (rt.visitorMode === "roaming" && rt.roamKind === "dew-touch") {
+                sawDewTouch = true;
+            }
+            const dewNow: string = rt.dewState;
+            if (dewNow === "falling" || dewNow === "ripple") {
+                dewTriggered = true;
+            }
+        }
+        assert(sawDewTouch, "Fern damselfly must start dew-touch roam when dew is ripe");
+        assert(dewTriggered, "Fern dew-touch must trigger dewdrop falling mid-flight");
+    }
+
+    // 4. Ginkgo diurnal rest: butterfly roams in light mode, rests quietly in dark mode
+    {
+        const ginkgoLight = desktopScene("ginkgo", "2026-10-25");
+        const rtL = createBotanicalRuntimeState();
+        rtL.nextGustSec = 999;
+        rtL.nextRoamSec = 10.5;
+        const { ctx } = createMockCanvasContext();
+        let sawLightRoam = false;
+        for (let f = 1; f <= 50; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: ginkgoLight,
+                    palette: lightPal,
+                    timeSec: 10.4 + f * 0.05,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rtL,
+                }),
+            );
+            if (rtL.visitorMode === "roaming") sawLightRoam = true;
+        }
+        assert(sawLightRoam, "Ginkgo butterfly must roam between leaves in light mode");
+
+        const ginkgoDark = desktopScene("ginkgo", "2026-10-25");
+        const rtD = createBotanicalRuntimeState();
+        rtD.nextGustSec = 999;
+        rtD.nextRoamSec = 10.5;
+        for (let f = 1; f <= 30; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: ginkgoDark,
+                    palette: darkPal,
+                    timeSec: 10.4 + f * 0.05,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rtD,
+                }),
+            );
+            assertEquals(
+                rtD.visitorMode,
+                "perched",
+                "Ginkgo butterfly must rest quietly in dark mode (昼蝶夜萤)",
+            );
+        }
+    }
+
+    // 5. Eucalyptus silk-thread shimmer + gust dew shake
+    {
+        const euc = desktopScene("eucalyptus", "2026-07-10");
+        const rt = createBotanicalRuntimeState();
+        rt.dewState = "hanging";
+        rt.dewStateStartSec = 2.0;
+        triggerBotanicalGust(rt, 10.0, 0.95, 4.0);
+        const { ctx } = createMockCanvasContext();
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: euc,
+                palette: lightPal,
+                timeSec: 11.1,
+                dt: 0.05,
+                reducedMotion: false,
+                lastDriftSpawn: 999,
+                frameSeq: 1,
+                runtime: rt,
+            }),
+        );
+        assert(
+            rt.silkSparkStartSec > 10,
+            "Strong gust on eucalyptus must trigger silk-thread shimmer",
+        );
+        assertEquals(
+            rt.dewState,
+            "falling",
+            "Strong gust on eucalyptus with ripe dew must shake dewdrop loose",
+        );
+    }
+
+    // 6. Reward-visit resonance on tasks-cleared
+    for (const species of ["plum", "maple", "ginkgo", "fern"] as const) {
+        const scene = desktopScene(species, "2026-10-25");
+        const rt = createBotanicalRuntimeState();
+        triggerBotanicalResonance(rt, "tasks-cleared", 12, scene, [], 1, 1, {
+            isDark: false,
+        });
+        assertEquals(
+            rt.visitorMode,
+            "roaming",
+            `${species}: tasks-cleared must launch reward-visit roam`,
+        );
+        assertEquals(rt.roamKind, "reward-visit");
+    }
+
+    // 7. Focus suppression: searchFocused=true must block autonomous roaming
+    {
+        const maple = desktopScene("maple", "2026-10-25");
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        rt.nextRoamSec = 10.5;
+        const { ctx } = createMockCanvasContext();
+        for (let f = 1; f <= 15; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: maple,
+                    palette: lightPal,
+                    timeSec: 10.4 + f * 0.05,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    searchFocused: true,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            assertEquals(
+                rt.visitorMode,
+                "perched",
+                "searchFocused=true must suppress autonomous roaming",
             );
         }
     }

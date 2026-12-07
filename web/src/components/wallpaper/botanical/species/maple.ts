@@ -638,17 +638,34 @@ export const mapleSpecies: BotanicalSpeciesModule = {
     } {
         const mainBranch = fgBranches[0] ?? gen.branches[0];
         const perchBranch = fgBranches[1] ?? mainBranch;
+        const primaryIdx = Math.max(
+            2,
+            branchIndex(
+                perchBranch,
+                perchBranch === mainBranch ? 0.78 : 0.88,
+            ),
+        );
+        const perches: Array<{ readonly branch: BranchData; readonly idx: number }> =
+            [{ branch: perchBranch, idx: primaryIdx }];
+        const altBranch = fgBranches[2];
+        if (altBranch && altBranch !== perchBranch) {
+            perches.push({
+                branch: altBranch,
+                idx: Math.max(2, branchIndex(altBranch, 0.84)),
+            });
+        }
+        if (mainBranch !== perchBranch) {
+            perches.push({
+                branch: mainBranch,
+                idx: Math.max(2, branchIndex(mainBranch, 0.78)),
+            });
+        }
         return {
             visitorAnchor: {
-                kind: "sparrow",
+                kind: "dragonfly",
                 branch: perchBranch,
-                idx: Math.max(
-                    2,
-                    branchIndex(
-                        perchBranch,
-                        perchBranch === mainBranch ? 0.58 : 0.36,
-                    ),
-                ),
+                idx: primaryIdx,
+                perches,
                 fireflies,
             },
             rewardAnchor: {

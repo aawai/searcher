@@ -526,16 +526,35 @@ export const fernSpecies: BotanicalSpeciesModule = {
         const dewPinna = heroPinnae[Math.floor(heroPinnae.length * 0.52)] ??
             heroPinnae[0];
         const heroBranch = fgBranches[0] ?? branches[0];
+        const perchBranch = fgBranches[1] ?? heroBranch;
+        const primaryIdx = Math.max(2, branchIndex(perchBranch, 0.82));
         const dewBranch = dewPinna?.branch ?? heroBranch;
+        const perches: Array<{ readonly branch: BranchData; readonly idx: number }> =
+            [{ branch: perchBranch, idx: primaryIdx }];
+        if (heroBranch !== perchBranch) {
+            perches.push({
+                branch: heroBranch,
+                idx: Math.max(2, branchIndex(heroBranch, 0.76)),
+            });
+        }
+        perches.push({
+            branch: perchBranch,
+            idx: Math.max(2, branchIndex(perchBranch, 0.56)),
+        });
         return {
             visitorAnchor: {
-                kind: "dew-or-firefly",
-                branch: dewBranch,
-                idx: dewPinna?.idx ??
-                    Math.max(1, branchIndex(dewBranch, 0.58)),
-                tipOffsetX: 16 * S,
-                tipOffsetY: 10 * S,
-                ornament: dewPinna,
+                kind: "damselfly",
+                branch: perchBranch,
+                idx: primaryIdx,
+                perches,
+                dew: {
+                    branch: dewBranch,
+                    idx: dewPinna?.idx ??
+                        Math.max(1, branchIndex(dewBranch, 0.58)),
+                    tipOffsetX: 16 * S,
+                    tipOffsetY: 10 * S,
+                    ornament: dewPinna,
+                },
                 fireflies,
             },
             rewardAnchor: {
