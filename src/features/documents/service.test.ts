@@ -1240,3 +1240,30 @@ Deno.test("Document events isolate users and service instances and publish commi
     await service.create("user-1", {});
     assertEquals(events.length, 6);
 });
+
+Deno.test("DocumentsService: softDelete moves to trash, bumps version, and preserves isHomeFixed for restore", async () => {
+    await using env = await openDocsService();
+    const { service, advanceTime } = env;
+
+    const created = await service.create("user-1", {
+        title: "Pinned Note",
+        body: "Keep pin state across trash restore",
+        isHomeFixed: true,
+    });
+    assertEquals(created.isHomeFixed, true);
+    assertEquals(created.version, 1);
+
+    advanceTime(10);
+    await service.softDelete("user-1", created.id, created.version);
+
+    const trashPage = await service.listTrash("user-1");
+    const trashed = trashPage.items.find((item) => item.id === created.id);
+    assertEquals(trashed?.id, created.id);
+    assertEquals(trashed?.isHomeFixed, true);
+
+    advanceTime(10);
+    const restored = await service.restore("user-1", created.id);
+    assertEquals((await service.listTrash("user-1")).items.length, 0);
+    assertEquals(restored.isHomeFixed, true);
+    assertEquals(restored.version, 3);
+});

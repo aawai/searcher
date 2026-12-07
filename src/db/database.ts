@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { dirname } from "@std/path";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
@@ -10,6 +11,7 @@ type PreparedStatement = ReturnType<DatabaseSync["prepare"]>;
 const STATEMENT_CACHE_LIMIT = 256;
 const WAL_INIT_PRAGMAS =
     "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+const activeStores = new AsyncLocalStorage<Set<DatabaseStore>>();
 
 function isSQLiteValue(value: unknown): value is SQLiteValue {
     return value === null || typeof value === "string" ||
@@ -75,21 +77,33 @@ export class DatabaseStore {
         return this.path;
     }
 
-    run<T>(fn: (db: SearchDatabase) => Promise<T>): Promise<T> {
+    run<T>(fn: (db: SearchDatabase) => Promise<T> | T): Promise<T> {
         if (this.#closed) {
             return Promise.reject(new Error("Database is closed"));
         }
-        const operation = this.#tail.then(() => fn(this.#db));
+        const active = activeStores.getStore();
+        if (active?.has(this)) {
+            return Promise.reject(
+                new Error(
+                    "Nested DatabaseStore.run() is forbidden (would deadlock FIFO queue)",
+                ),
+            );
+        }
+        const operation = this.#tail.then(() => {
+            const next = new Set(active);
+            next.add(this);
+            return activeStores.run(next, () => fn(this.#db));
+        });
         this.#tail = operation.then(() => {}, () => {});
         return operation;
     }
     /**
      * Runs `fn` in one synchronous native transaction while holding the FIFO
      * queue; a throw rolls the whole transaction back. Owned by migrations that
-     * must compute values in TypeScript (AGENTS.md database rule).
+     * must compute values in TypeScript.
      */
     nativeTransaction<T>(fn: (native: DatabaseSync) => T): Promise<T> {
-        return this.run(async () => {
+        return this.run(() => {
             this.native.exec("BEGIN IMMEDIATE");
             try {
                 const result = fn(this.native);

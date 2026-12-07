@@ -415,17 +415,15 @@ export function registerUserRoutes(
                     data.confirmation === targetUser.username;
 
                 if (!isConfirmed) {
-                    return c.json({
-                        code: 400,
-                        status: false,
-                        message:
-                            "请确认删除该用户，删除后该用户将无法登录并在所有设备退出",
-                        data: {
+                    return c.fail(
+                        400,
+                        "请确认删除该用户，删除后该用户将无法登录并在所有设备退出",
+                        {
                             requiresConfirmation: true,
                             userId: targetId,
                             username: targetUser.username,
                         },
-                    }, 400);
+                    );
                 }
 
                 const currentTime = now();

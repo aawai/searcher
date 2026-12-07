@@ -8,7 +8,6 @@ import {
     AUTH_USERNAME_PATTERN,
 } from "../shared/contracts.ts";
 
-let pipedRemainder = "";
 const decoder = new TextDecoder("utf-8");
 
 const usernameRules = AUTH_CREDENTIAL_RULES.username;
@@ -17,94 +16,97 @@ const usernamePattern = new RegExp(AUTH_USERNAME_PATTERN);
 const passwordLengthMessage =
     `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
 
-function readHiddenInput(prompt: string): string {
-    const encoder = new TextEncoder();
-    Deno.stdout.writeSync(encoder.encode(prompt));
+function createHiddenInputReader(): (prompt: string) => string {
+    let pipedRemainder = "";
+    return function readHiddenInput(prompt: string): string {
+        const encoder = new TextEncoder();
+        Deno.stdout.writeSync(encoder.encode(prompt));
 
-    let isTerminal = false;
-    try {
-        isTerminal = Deno.stdin.isTerminal();
-    } catch {
-        isTerminal = false;
-    }
-
-    if (!isTerminal) {
-        // Non-interactive / piped input (e.g. CI, scripts, pipe): read single byte or buffered chunks until newline or EOF
-        const buf = new Uint8Array(1);
-        while (true) {
-            const nlIdx = pipedRemainder.indexOf("\n");
-            if (nlIdx !== -1) {
-                let line = pipedRemainder.slice(0, nlIdx);
-                pipedRemainder = pipedRemainder.slice(nlIdx + 1);
-                if (line.endsWith("\r")) {
-                    line = line.slice(0, -1);
-                }
-                return line;
-            }
-
-            const n = Deno.stdin.readSync(buf);
-            if (n === null || n === 0) {
-                let line = pipedRemainder;
-                pipedRemainder = "";
-                if (line.endsWith("\r")) {
-                    line = line.slice(0, -1);
-                }
-                return line;
-            }
-            pipedRemainder += decoder.decode(buf.subarray(0, n), {
-                stream: true,
-            });
+        let isTerminal = false;
+        try {
+            isTerminal = Deno.stdin.isTerminal();
+        } catch {
+            isTerminal = false;
         }
-    }
 
-    let rawEnabled = false;
-    try {
-        Deno.stdin.setRaw(true);
-        rawEnabled = true;
-    } catch {
-        rawEnabled = false;
-    }
-
-    const buf = new Uint8Array(32);
-    let result = "";
-
-    try {
-        outer: while (true) {
-            const n = Deno.stdin.readSync(buf);
-            if (n === null || n === 0) break;
-            const decoded = decoder.decode(buf.subarray(0, n), {
-                stream: true,
-            });
-
-            for (const char of decoded) {
-                if (char === "\r" || char === "\n") {
-                    break outer;
-                } else if (char === "\u0003") { // Ctrl+C
-                    Deno.stdout.writeSync(encoder.encode("\n"));
-                    Deno.exit(130);
-                } else if (char === "\u0004") { // Ctrl+D (EOF)
-                    break outer;
-                } else if (char === "\u007f" || char === "\b") { // Backspace
-                    if (result.length > 0) {
-                        result = Array.from(result).slice(0, -1).join("");
+        if (!isTerminal) {
+            // Non-interactive / piped input (e.g. CI, scripts, pipe): read single byte or buffered chunks until newline or EOF
+            const buf = new Uint8Array(1);
+            while (true) {
+                const nlIdx = pipedRemainder.indexOf("\n");
+                if (nlIdx !== -1) {
+                    let line = pipedRemainder.slice(0, nlIdx);
+                    pipedRemainder = pipedRemainder.slice(nlIdx + 1);
+                    if (line.endsWith("\r")) {
+                        line = line.slice(0, -1);
                     }
-                } else if (char >= " " || char === "\t") {
-                    result += char;
+                    return line;
+                }
+
+                const n = Deno.stdin.readSync(buf);
+                if (n === null || n === 0) {
+                    let line = pipedRemainder;
+                    pipedRemainder = "";
+                    if (line.endsWith("\r")) {
+                        line = line.slice(0, -1);
+                    }
+                    return line;
+                }
+                pipedRemainder += decoder.decode(buf.subarray(0, n), {
+                    stream: true,
+                });
+            }
+        }
+
+        let rawEnabled = false;
+        try {
+            Deno.stdin.setRaw(true);
+            rawEnabled = true;
+        } catch {
+            rawEnabled = false;
+        }
+
+        const buf = new Uint8Array(32);
+        let result = "";
+
+        try {
+            outer: while (true) {
+                const n = Deno.stdin.readSync(buf);
+                if (n === null || n === 0) break;
+                const decoded = decoder.decode(buf.subarray(0, n), {
+                    stream: true,
+                });
+
+                for (const char of decoded) {
+                    if (char === "\r" || char === "\n") {
+                        break outer;
+                    } else if (char === "\u0003") { // Ctrl+C
+                        Deno.stdout.writeSync(encoder.encode("\n"));
+                        Deno.exit(130);
+                    } else if (char === "\u0004") { // Ctrl+D (EOF)
+                        break outer;
+                    } else if (char === "\u007f" || char === "\b") { // Backspace
+                        if (result.length > 0) {
+                            result = Array.from(result).slice(0, -1).join("");
+                        }
+                    } else if (char >= " " || char === "\t") {
+                        result += char;
+                    }
                 }
             }
-        }
-    } finally {
-        if (rawEnabled) {
-            try {
-                Deno.stdin.setRaw(false);
-            } catch {
-                // Ignore
+        } finally {
+            if (rawEnabled) {
+                try {
+                    Deno.stdin.setRaw(false);
+                } catch {
+                    // Ignore
+                }
             }
+            Deno.stdout.writeSync(encoder.encode("\n"));
         }
-        Deno.stdout.writeSync(encoder.encode("\n"));
-    }
 
-    return result;
+        return result;
+    };
 }
 function normalizeUsername(raw: string): string {
     const trimmed = raw.trim().toLowerCase();
@@ -151,6 +153,7 @@ async function handleCreateAdmin(
             Deno.exit(1);
         }
 
+        const readHiddenInput = createHiddenInputReader();
         const pass1 = readHiddenInput(
             `请输入管理员密码（${passwordRules.minLength}–${passwordRules.maxLength} 个字符）：`,
         );
@@ -223,6 +226,7 @@ async function handleResetAdmin(
             Deno.exit(1);
         }
 
+        const readHiddenInput = createHiddenInputReader();
         const pass1 = readHiddenInput(
             `请输入新密码（${passwordRules.minLength}–${passwordRules.maxLength} 个字符）：`,
         );
