@@ -497,54 +497,56 @@ Deno.test("renderBotanicalFrame: renders all species across progress and embedde
     }
 });
 
-Deno.test("generateBotanicalScene (fern): uses minimalist 3-frond orchid-brush composition with folded leaves and feibai", () => {
+Deno.test("generateBotanicalScene (fern): uses lush 3-frond pinnate composition with fiddlehead croziers and zero rock dome", () => {
     const desktop = desktopScene("fern", "2026-11-27");
-    const lowerBranches = desktop.branches.filter((b) => b.points[0].y > 500);
+    const mainFronds = desktop.branches.filter((b) =>
+        b.points[0].y > 500 && b.points.length >= 40
+    );
     assertEquals(
-        lowerBranches.length,
+        mainFronds.length,
         3,
-        "Expected ghost, companion, and hero fronds in minimalist desktop fern scene",
+        "Expected ghost, companion, and hero fronds in desktop fern scene",
     );
 
-    for (let i = 1; i < lowerBranches.length; i++) {
+    for (let i = 1; i < mainFronds.length; i++) {
         assert(
-            lowerBranches[i].points[0].x < lowerBranches[i - 1].points[0].x,
-            `Expected branch ${i} base to sit left of branch ${i - 1} base`,
+            mainFronds[i].points[0].x < mainFronds[i - 1].points[0].x,
+            `Expected frond ${i} base to sit left of frond ${i - 1} base`,
         );
     }
 
-    const fgTall = lowerBranches.filter((b) =>
-        !b.ghost && b.points.length >= 40
-    );
+    const fgTall = mainFronds.filter((b) => !b.ghost);
     assertEquals(fgTall.length, 2);
     const [companion, hero] = fgTall;
     assert(
         hero.points[hero.points.length - 1].x <
-            companion.points[companion.points.length - 1].x - 180,
+            companion.points[companion.points.length - 1].x - 160,
         "Expected wide breathing gap between companion and hero frond tips",
     );
 
-    const fernPinnae = desktop.ornaments.filter(
+    const fgFernPinnae = desktop.ornaments.filter(
         (o): o is Extract<typeof o, { kind: "fernPinna" }> =>
-            o.kind === "fernPinna",
+            o.kind === "fernPinna" && !o.ghost,
     );
     assert(
-        fernPinnae.length >= 30 && fernPinnae.length <= 50,
-        `Expected restrained pinna count (30..50), got ${fernPinnae.length}`,
+        fgFernPinnae.length >= 36 && fgFernPinnae.length <= 62,
+        `Expected airy ink-wash fern pinna count (36..62), got ${fgFernPinnae.length}`,
     );
-    for (const p of fernPinnae) {
+    for (const p of fgFernPinnae) {
         assert(
-            p.width / p.len <= 0.14,
-            `Expected slender orchid-brush pinna ratio, got ${p.width / p.len}`,
+            p.width / p.len <= 0.22,
+            `Expected calligraphic fern pinna ratio, got ${p.width / p.len}`,
         );
     }
+    const croziers = desktop.ornaments.filter((o) => o.kind === "fernCrozier");
     assert(
-        fernPinnae.some((p) => p.profile),
-        "Expected 3D folded (profile) fern pinnae",
+        croziers.length <= 1,
+        `Expected restrained crozier count (0..1) on desktop fern, got ${croziers.length}`,
     );
-    assert(
-        fernPinnae.some((p) => p.feibai),
-        "Expected dry-brush feibai fern pinnae",
+    assertEquals(
+        desktop.rocks.length,
+        0,
+        "Expected fern to omit glossy slope rock dome",
     );
 });
 
@@ -830,11 +832,9 @@ Deno.test("botanical evolution: OKLCH palette, non-destructive feibai, phenology
         })`,
     );
 
-    // Fern includes slope rock on wide desktop
-    assert(
-        desktopScene("fern", "2026-07-10").rocks.length >= 1,
-        "Expected slope rock base for wide fern",
-    );
+    // Fern omits glossy rock dome on wide desktop
+    const wideFern = desktopScene("fern", "2026-07-10");
+    assertEquals(wideFern.rocks.length, 0);
 
     // Generating with dockInsets emits valid finite coordinates
     const dockedPlum = desktopScene("plum", "2026-02-06", undefined, {
@@ -918,6 +918,30 @@ Deno.test("museum polish: intrinsic species color harmony and search clearance",
             "cool celadon eucalyptus accent (g > r) under rose theme",
         ],
         [
+            "eucalyptus",
+            "#0a66c2",
+            (r, g) => g > r,
+            "cool celadon eucalyptus accent (g > r) under blue theme",
+        ],
+        [
+            "maple",
+            "#0a66c2",
+            (r, g, b) => r > g && r > b,
+            "warm crimson maple accent even under blue theme",
+        ],
+        [
+            "fern",
+            "#be123c",
+            (r, g, b) => g > r && g > b,
+            "lush green fern accent even under rose theme",
+        ],
+        [
+            "fern",
+            "#0a66c2",
+            (r, g, b) => g > r && g > b,
+            "lush green fern accent even under blue theme",
+        ],
+        [
             "plum",
             "#be123c",
             (r, g, b) => r > g && r > b,
@@ -943,11 +967,23 @@ Deno.test("museum polish: intrinsic species color harmony and search clearance",
         assert(check(r, g, b), `Expected ${desc}, got (${r},${g},${b})`);
     }
 
-    assertClearsSearchZone(desktopScene("maple", "2026-10-23"), "Maple", {
+    const mapleScene = desktopScene("maple", "2026-10-23");
+    assertClearsSearchZone(mapleScene, "Maple", {
         yMin: 320,
         yMax: 410,
         skipGhost: false,
     });
+    assert(mapleScene.bounds && mapleScene.visitorAnchor);
+    for (const ff of mapleScene.visitorAnchor.fireflies) {
+        assert(
+            ff.x >= mapleScene.bounds.minX && ff.x <= mapleScene.bounds.maxX &&
+                ff.y >= mapleScene.bounds.minY &&
+                ff.y <= mapleScene.bounds.maxY,
+            `Maple firefly (${ff.x.toFixed(1)}, ${
+                ff.y.toFixed(1)
+            }) must hover within canopy bounds`,
+        );
+    }
     assertClearsSearchZone(desktopScene("plum", "2026-02-04"), "Plum", {
         yMin: 315,
         yMax: 420,
@@ -1174,9 +1210,10 @@ Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, al
             assertEquals(scene.archetype, arch);
             assertClearsSearchZone(scene, `${species} arch=${arch}`);
             if (species === "fern") {
-                assert(
-                    scene.rocks.length >= 1,
-                    `fern arch=${arch}: expected slope rock`,
+                assertEquals(
+                    scene.rocks.length,
+                    0,
+                    `fern arch=${arch}: expected zero rock dome`,
                 );
             }
         }
@@ -1433,7 +1470,24 @@ Deno.test("motion naturalness & performance: asymmetric gust, wind spring, retur
     );
 
     // 6. Offscreen render cache: bakes atmosphere, rocks & finished ornaments once, stamps on subsequent frames, invalidates on palette swap
-    const fern = desktopScene("fern", "2026-07-10");
+    const fernBase = desktopScene("fern", "2026-07-10");
+    const fern: BotanicalScene = {
+        ...fernBase,
+        rocks: [
+            {
+                points: [
+                    { x: 1420, y: 900 },
+                    { x: 1280, y: 900 },
+                    { x: 1320, y: 860 },
+                    { x: 1380, y: 850 },
+                    { x: 1420, y: 876 },
+                ],
+                mossDots: [{ x: 1350, y: 862, rx: 3.5, ry: 1.6, rot: -0.2 }],
+                t0: 0,
+                t1: 0.28,
+            },
+        ],
+    };
     let surfacesCreated = 0;
     const mockFactory: SurfaceFactory = (w, h) => {
         surfacesCreated++;
@@ -1545,6 +1599,63 @@ Deno.test("micro-ecology visitors (sparrow/ladybug) are always present across al
                 true,
             );
             assertEquals(embeddedScene.visitorAnchor, null);
+        }
+    }
+});
+
+Deno.test("visual constitution: lower-right restraint, ink-led balance, and ornament budgets across species", () => {
+    const W = 1440;
+    const H = 900;
+    const ranges: Record<
+        "maple" | "eucalyptus" | "fern",
+        readonly [number, number]
+    > = {
+        maple: [16, 26],
+        eucalyptus: [18, 30],
+        fern: [36, 62],
+    };
+
+    for (const species of SPECIES) {
+        const scene = desktopScene(species, "2026-10-23");
+        const fgBranches = scene.branches.filter((b) => !b.ghost);
+        let minX = Infinity;
+        let minY = Infinity;
+        for (const b of fgBranches) {
+            for (const pt of b.points) {
+                if (pt.x < minX) minX = pt.x;
+                if (pt.y < minY) minY = pt.y;
+            }
+        }
+        assert(
+            minY >= 0.28 * H,
+            `${species} foreground minY (${
+                minY.toFixed(1)
+            }) must stay below 28% top band (${0.28 * H})`,
+        );
+        assert(
+            minX >= 0.54 * W,
+            `${species} foreground minX (${
+                minX.toFixed(1)
+            }) must stay in lower-right quadrant (>= ${0.54 * W})`,
+        );
+
+        if (species in ranges) {
+            const [lo, hi] = ranges[species as keyof typeof ranges];
+            const fgOrns = scene.ornaments.filter((o) => !o.ghost);
+            assert(
+                fgOrns.length >= lo && fgOrns.length <= hi,
+                `${species} foreground ornament count (${fgOrns.length}) must stay within ${lo}..${hi}`,
+            );
+            const inkSubCount = fgOrns.filter(
+                (o) => o.tint === "ink" || o.tint === "sub",
+            ).length;
+            const inkSubRatio = inkSubCount / Math.max(1, fgOrns.length);
+            assert(
+                inkSubRatio >= 0.30,
+                `${species} ink+sub ratio (${
+                    inkSubRatio.toFixed(2)
+                }) must be >= 0.30 for ink-wash restraint`,
+            );
         }
     }
 });

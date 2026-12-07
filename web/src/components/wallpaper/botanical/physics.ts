@@ -93,8 +93,8 @@ export function evalDewOrnamentTipLocal(
 ): Point2D {
     if (o.kind === "fernPinna") return evalFernPinnaPoint(o, 0.96);
     return {
-        x: o.stemLen + o.rx * 1.66,
-        y: o.profile ? -o.ry * 0.18 : 0,
+        x: o.stemLen + o.rx * 1.98,
+        y: 0,
     };
 }
 
@@ -315,9 +315,9 @@ export const BOTANICAL_ARCHETYPE_NAMES: Readonly<
 > = {
     plum: ["横斜疏影", "昂霄双干", "临水倒挂"],
     ginkgo: ["斜柯金扇", "高枝垂荫", "交枝掩映"],
-    maple: ["高崖横柯", "霜林双枝", "飞崖探秋"],
-    eucalyptus: ["丛枝清露", "修枝独秀", "双株交映"],
-    fern: ["兰竹三叠", "坡石双清", "临涧舒卷"],
+    maple: ["斜柯丹枫", "高枝霜林", "双柯掩映"],
+    eucalyptus: ["折枝清露", "修枝素影", "双枝交映"],
+    fern: ["翠蕨舒卷", "双羽清荫", "临涧新卷"],
 };
 
 export function resolveBotanicalArchetype(
@@ -514,6 +514,8 @@ export function mirrorSceneGeometryToLeft(
             o.side = o.side === 1 ? -1 : 1;
             o.curve = -o.curve;
             o.whip = -o.whip;
+        } else if (o.kind === "fernCrozier") {
+            o.side = o.side === 1 ? -1 : 1;
         } else if (
             o.kind === "plumBlossom" || o.kind === "plumBud" ||
             o.kind === "mapleLeaf"

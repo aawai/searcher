@@ -79,10 +79,10 @@ export const BOTANICAL_SPECIES_SHORT_NOTES: Readonly<
 > = {
     auto: "随节气每日轮换",
     ginkgo: "金扇没骨 · 草虫",
-    maple: "高崖霜枝 · 宿雀",
-    eucalyptus: "青灰圆叶 · 晨露",
+    maple: "秋霜墨枫 · 宿雀",
+    eucalyptus: "霜青疏枝 · 晨露",
     plum: "铁干疏影 · 覆雪",
-    fern: "兰竹飞白 · 晨露",
+    fern: "幽谷墨蕨 · 晨露",
 };
 
 export const BOTANICAL_SPECIES_NOTES: Readonly<
@@ -90,10 +90,10 @@ export const BOTANICAL_SPECIES_NOTES: Readonly<
 > = {
     auto: "依二十四节气择枝轮换，每日一景",
     ginkgo: "金扇没骨，水渍凝边，偶栖七星草虫。",
-    maple: "高崖垂挂，霜枝红叶，偶有寒雀驻足。",
-    eucalyptus: "青灰圆叶，昼凝晨露，夜起微萤。",
+    maple: "墨枝丹枫，淡彩疏影，偶有寒雀驻足。",
+    eucalyptus: "霜青对叶，疏枝清气，昼凝晨露夜起萤。",
     plum: "铁干鹤膝，五态疏影，冬日覆雪栖雀。",
-    fern: "兰竹飞白，叶尖凝露，待办清零抽新卷。",
+    fern: "幽谷墨蕨，疏羽轻垂，昼凝晨露夜起萤。",
 };
 
 export interface WallpaperHistoryRecord {

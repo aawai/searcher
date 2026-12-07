@@ -209,16 +209,11 @@ export function generateBotanicalScene(
 
     if (isWide || isNarrow) {
         const echoScale = isNarrow ? 0.9 : 1;
-        const isWideMaple = !isNarrow && species === "maple";
         const tr0 = isNarrow
             ? { x: w + 8, y: rand(215, 235) * S }
-            : isWideMaple
-            ? { x: w - 180 * S, y: Math.max(48, 52 * S) + topShift }
             : { x: w + 10, y: rand(96, 118) * S + topShift };
         const tr3 = isNarrow
             ? { x: w - rand(130, 158) * S, y: tr0.y + rand(72, 92) * S }
-            : isWideMaple
-            ? { x: w - rand(345, 385) * S, y: tr0.y + rand(95, 120) * S }
             : { x: w - rand(180, 225) * S, y: tr0.y + rand(112, 142) * S };
         const echo = sampleBranch(
             tr0,
@@ -273,20 +268,62 @@ export function generateBotanicalScene(
     // Post-generation anchors for micro-ecology visitors & reward blooms
     // (sampled after all branch/ornament geometry to preserve deterministic layout).
     const fgBranches = branches.filter((b) => !b.ghost);
-    const fireflies: FireflySeed[] = [
-        {
-            x: w - (isNarrow ? 105 : 220) * S,
-            y: h - (isNarrow ? 150 : 280) * S,
-            phase: rand(0, 6.28),
-            speed: 0.42,
-        },
-        {
-            x: w - (isNarrow ? 175 : 350) * S,
-            y: h - (isNarrow ? 210 : 390) * S,
-            phase: rand(0, 6.28),
-            speed: 0.33,
-        },
-    ];
+    const canopyBounds = createBounds();
+    for (const b of fgBranches) {
+        for (const pt of b.points) expandBounds(canopyBounds, pt.x, pt.y);
+    }
+    const hasCanopy = Number.isFinite(canopyBounds.minX);
+    const canopyW = hasCanopy
+        ? Math.max(80 * S, canopyBounds.maxX - canopyBounds.minX)
+        : 260 * S;
+    const canopyH = hasCanopy
+        ? Math.max(80 * S, canopyBounds.maxY - canopyBounds.minY)
+        : 260 * S;
+    const fireflies: FireflySeed[] = hasCanopy
+        ? [
+            {
+                x: clamp(
+                    canopyBounds.minX + canopyW * 0.34,
+                    48 * S,
+                    w - 48 * S,
+                ),
+                y: clamp(
+                    canopyBounds.minY + canopyH * 0.36,
+                    48 * S,
+                    h - 48 * S,
+                ),
+                phase: rand(0, 6.28),
+                speed: 0.42,
+            },
+            {
+                x: clamp(
+                    canopyBounds.minX + canopyW * 0.66,
+                    48 * S,
+                    w - 48 * S,
+                ),
+                y: clamp(
+                    canopyBounds.minY + canopyH * 0.62,
+                    48 * S,
+                    h - 48 * S,
+                ),
+                phase: rand(0, 6.28),
+                speed: 0.33,
+            },
+        ]
+        : [
+            {
+                x: w - (isNarrow ? 105 : 220) * S,
+                y: h - (isNarrow ? 150 : 280) * S,
+                phase: rand(0, 6.28),
+                speed: 0.42,
+            },
+            {
+                x: w - (isNarrow ? 175 : 350) * S,
+                y: h - (isNarrow ? 210 : 390) * S,
+                phase: rand(0, 6.28),
+                speed: 0.33,
+            },
+        ];
 
     const { visitorAnchor, rewardAnchor } = speciesModule.buildAnchors(
         genCtx,
@@ -650,28 +687,58 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                 item.o.tint === "accent"
             ) {
                 const orn = item.o;
-                const isFernPinna = orn.kind === "fernPinna";
-                const haloRadius = orn.kind === "fernPinna"
-                    ? Math.min(Math.max(orn.len * 0.24, 10), 22)
-                    : ("size" in orn ? orn.size : 24) * 1.75;
-                const haloX = orn.kind === "fernPinna"
-                    ? item.wx + Math.cos(item.angle) * orn.len * 0.28
-                    : item.wx;
-                const haloY = orn.kind === "fernPinna"
-                    ? item.wy + Math.sin(item.angle) * orn.len * 0.28
-                    : item.wy;
-                const peakAlpha = isFernPinna ? 0.08 : 0.24;
-                ctx.save();
-                ctx.globalCompositeOperation = "screen";
-                ctx.beginPath();
-                ctx.arc(haloX, haloY, haloRadius, 0, Math.PI * 2);
-                fillRadialWash(ctx, haloX, haloY, 0, haloX, haloY, haloRadius, [
-                    [0, palette.wash("accent", peakAlpha * item.op)],
-                    [0.34, palette.wash("accent", peakAlpha * 0.42 * item.op)],
-                    [0.68, palette.wash("accent", peakAlpha * 0.10 * item.op)],
-                    [1, palette.wash("accent", 0)],
-                ]);
-                ctx.restore();
+                const skipHalo = orn.kind === "fernPinna" ||
+                    orn.kind === "fernCrozier";
+                if (!skipHalo) {
+                    const haloRadius = orn.kind === "eucalyptus"
+                        ? orn.rx * 1.3
+                        : ("size" in orn ? orn.size : 24) * 1.65;
+                    const haloX = orn.kind === "eucalyptus"
+                        ? item.wx +
+                            Math.cos(item.angle) * (orn.stemLen + orn.rx * 0.8)
+                        : item.wx;
+                    const haloY = orn.kind === "eucalyptus"
+                        ? item.wy +
+                            Math.sin(item.angle) * (orn.stemLen + orn.rx * 0.8)
+                        : item.wy;
+                    const peakAlpha = orn.kind === "eucalyptus"
+                        ? 0.08
+                        : orn.kind === "mapleLeaf"
+                        ? 0.18
+                        : 0.24;
+                    ctx.save();
+                    ctx.globalCompositeOperation = "screen";
+                    ctx.beginPath();
+                    ctx.arc(haloX, haloY, haloRadius, 0, Math.PI * 2);
+                    fillRadialWash(
+                        ctx,
+                        haloX,
+                        haloY,
+                        0,
+                        haloX,
+                        haloY,
+                        haloRadius,
+                        [
+                            [0, palette.wash("accent", peakAlpha * item.op)],
+                            [
+                                0.34,
+                                palette.wash(
+                                    "accent",
+                                    peakAlpha * 0.42 * item.op,
+                                ),
+                            ],
+                            [
+                                0.68,
+                                palette.wash(
+                                    "accent",
+                                    peakAlpha * 0.10 * item.op,
+                                ),
+                            ],
+                            [1, palette.wash("accent", 0)],
+                        ],
+                    );
+                    ctx.restore();
+                }
             }
             drawOrnamentFast(item, 1.0);
         }

@@ -715,11 +715,11 @@
 }
 
 .botanical-choices .botanical-choice[data-species="maple"] {
-    --botanical-pigment: light-dark(#c84638, #f07668);
+    --botanical-pigment: light-dark(#b84737, #e27d6b);
 }
 
 .botanical-choices .botanical-choice[data-species="eucalyptus"] {
-    --botanical-pigment: light-dark(#4e8a78, #74b8a3);
+    --botanical-pigment: light-dark(#4e8274, #7fb5a5);
 }
 
 .botanical-choices .botanical-choice[data-species="plum"] {
@@ -727,7 +727,7 @@
 }
 
 .botanical-choices .botanical-choice[data-species="fern"] {
-    --botanical-pigment: light-dark(#5c7f62, #86b08c);
+    --botanical-pigment: light-dark(#497a58, #7cb08b);
 }
 
 .botanical-choice-preview {

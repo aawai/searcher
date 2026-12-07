@@ -466,8 +466,8 @@ export function drawDewdropAndRipple(
         );
         ctx.fill();
         ctx.strokeStyle = pal.stroke(
-            "accent",
-            staticDrop ? 0.65 : 0.68 * growScale,
+            "sub",
+            staticDrop ? 0.46 : 0.48 * growScale,
         );
         ctx.lineWidth = Math.max(
             staticDrop ? 0.55 : 0.5,
@@ -522,7 +522,7 @@ export function drawDewdropAndRipple(
             ctx.ellipse(0, 0, 1.8 * scale, 2.8 * scale, 0, 0, Math.PI * 2);
             ctx.fillStyle = pal.luminous(0.88);
             ctx.fill();
-            ctx.strokeStyle = pal.stroke("accent", 0.7);
+            ctx.strokeStyle = pal.stroke("sub", 0.5);
             ctx.lineWidth = Math.max(0.55, 0.75 * scale);
             ctx.stroke();
             ctx.restore();

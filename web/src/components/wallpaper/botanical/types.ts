@@ -92,6 +92,13 @@ export interface EucalyptusOrnament extends BaseOrnament {
     stemLen: number;
 }
 
+export interface EucalyptusPodOrnament extends BaseOrnament {
+    kind: "eucalyptusPod";
+    size: number;
+    stemLen: number;
+    count: number;
+}
+
 export interface PlumOrnament extends BaseOrnament {
     kind: "plumBlossom" | "plumBud";
     size: number;
@@ -110,6 +117,13 @@ export interface FernPinnaOrnament extends BaseOrnament {
     feibai: boolean;
 }
 
+export interface FernCrozierOrnament extends BaseOrnament {
+    kind: "fernCrozier";
+    size: number;
+    side: -1 | 1;
+    curlTurns: number;
+}
+
 export interface MapleLeafOrnament extends BaseOrnament {
     kind: "mapleLeaf";
     size: number;
@@ -120,8 +134,10 @@ export interface MapleLeafOrnament extends BaseOrnament {
 export type BotanicalOrnament =
     | GinkgoOrnament
     | EucalyptusOrnament
+    | EucalyptusPodOrnament
     | PlumOrnament
     | FernPinnaOrnament
+    | FernCrozierOrnament
     | MapleLeafOrnament;
 
 export interface Drifter {
