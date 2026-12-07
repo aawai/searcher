@@ -362,7 +362,6 @@ export async function scanOwnership(
                 /\/\.git\//,
                 /\/dist\//,
                 /\/\.vite\//,
-                /\/\.omp\//,
                 /\/\.llm-wiki\//,
             ],
         })

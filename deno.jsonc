@@ -29,6 +29,8 @@
         "test:bundle": "deno run -A scripts/e2e/run.ts bundle",
         "test:home-masthead": "deno run -A scripts/e2e/run.ts home-masthead",
         "check:ui": "deno run -A scripts/check-ui.ts",
+        "check:arch": "deno run -A scripts/check-arch.ts",
+        "lint": "deno lint src web/src scripts",
         "check:agents": "deno run -A scripts/check-agents.ts",
         "check:bundle": "deno task build && deno run --allow-read --allow-env scripts/check-bundle.ts"
     },
@@ -123,9 +125,7 @@
             "web/dist/",
             "node_modules/",
             ".llm-wiki/",
-            ".omp/",
-            "README.md",
-            "docs/plans/WORKSPACE_LAYOUT_REDESIGN_PLAN.md"
+            "README.md"
         ]
     }
 }

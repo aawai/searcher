@@ -100,3 +100,80 @@ Deno.test("database: transaction rollback preserves consistency and next FIFO op
         assertEquals(rowsAfter.length, 2);
     });
 });
+
+Deno.test("database: nested store.run on the same store rejects immediately instead of deadlocking", async () => {
+    await withTestStore(async (store) => {
+        await assertRejects(
+            () =>
+                store.run(async () => {
+                    await store.run((db) => db.select().from(users).all());
+                }),
+            Error,
+            "Nested DatabaseStore.run() is forbidden",
+        );
+
+        // Queue remains healthy after rejected nested run
+        const rows = await store.run((db) => db.select().from(users).all());
+        assertEquals(rows.length, 0);
+    });
+});
+
+Deno.test("database: nesting two distinct DatabaseStore instances is allowed", async () => {
+    await withTestStore(async (storeA) => {
+        await withTestStore(async (storeB) => {
+            const counts = await storeA.run(async (dbA) => {
+                const a = await dbA.select().from(users).all();
+                const b = await storeB.run((dbB) =>
+                    dbB.select().from(users).all()
+                );
+                return [a.length, b.length];
+            });
+            assertEquals(counts, [0, 0]);
+        });
+    });
+});
+
+Deno.test("database: drizzle get() is rejected at runtime", async () => {
+    await withTestStore(async (store) => {
+        const err = await assertRejects(
+            () =>
+                store.run(async (db) => {
+                    await db.select().from(users).limit(1).get();
+                }),
+            Error,
+        );
+        const causeMsg = err instanceof Error && err.cause instanceof Error
+            ? err.cause.message
+            : err instanceof Error
+            ? err.message
+            : String(err);
+        assertEquals(causeMsg, "Use all() or limit(1), not get()");
+    });
+});
+
+Deno.test("database: nativeTransaction rolls back on throw and keeps FIFO queue healthy", async () => {
+    await withTestStore(async (store) => {
+        const now = Date.now();
+        await assertRejects(
+            () =>
+                store.nativeTransaction((native) => {
+                    native.prepare(
+                        "INSERT INTO users (id, username, display_name, password_hash, role, disabled, auth_version, created_at, updated_at) VALUES (?, ?, ?, ?, 'user', 0, 1, ?, ?)",
+                    ).run(
+                        crypto.randomUUID(),
+                        "native_tx_rollback",
+                        "Native Tx Rollback",
+                        "hash",
+                        now,
+                        now,
+                    );
+                    throw new Error("Simulated native transaction failure");
+                }),
+            Error,
+            "Simulated native transaction failure",
+        );
+
+        const rows = await store.run((db) => db.select().from(users).all());
+        assertEquals(rows.length, 0);
+    });
+});

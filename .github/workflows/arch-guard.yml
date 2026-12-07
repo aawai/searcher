@@ -1,0 +1,43 @@
+name: Architecture & Lint Guard
+
+on:
+    push:
+        branches:
+            - main
+            - "refactor/**"
+            - "feature/**"
+    pull_request:
+        branches:
+            - main
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+    contents: read
+
+jobs:
+    arch-and-lint:
+        name: Deno Lint & Architecture Invariants
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Setup Deno
+              uses: denoland/setup-deno@v2
+              with:
+                  deno-version: v2.9.7
+
+            - name: Install dependencies
+              run: deno install
+
+            - name: Run Deno lint (deno task lint)
+              run: deno task lint
+
+            - name: Verify architecture invariants (deno task check:arch)
+              run: deno task check:arch
+
+            - name: Run architecture guard test suite
+              run: deno test -A scripts/arch-guard/
