@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
     AutocompleteGroup,
     AutocompleteGroupLabel,
@@ -163,6 +164,26 @@ export function OmniboxListbox(
         onHover?: (item: OmniboxItem) => void;
     },
 ) {
+    const pressedKeyRef = useRef<string | null>(null);
+    useEffect(() => {
+        const clearPressed = () => {
+            pressedKeyRef.current = null;
+        };
+        document.addEventListener("pointerdown", clearPressed, {
+            capture: true,
+        });
+        document.addEventListener("pointercancel", clearPressed, {
+            capture: true,
+        });
+        return () => {
+            document.removeEventListener("pointerdown", clearPressed, {
+                capture: true,
+            });
+            document.removeEventListener("pointercancel", clearPressed, {
+                capture: true,
+            });
+        };
+    }, []);
     let index = 0;
     return (
         <AutocompleteList
@@ -208,9 +229,20 @@ export function OmniboxListbox(
                                 className={`suggestion-item${
                                     selected ? " active" : ""
                                 }`}
-                                onPointerDown={(event) =>
-                                    event.preventDefault()}
-                                onClick={() => onSelect?.(item)}
+                                onPointerDown={(event) => {
+                                    event.preventDefault();
+                                    pressedKeyRef.current = key;
+                                }}
+                                onClick={(event) => {
+                                    const fromKeyboardOrAt = event.detail === 0;
+                                    const matchedPress =
+                                        pressedKeyRef.current === key;
+                                    pressedKeyRef.current = null;
+                                    if (!fromKeyboardOrAt && !matchedPress) {
+                                        return;
+                                    }
+                                    onSelect?.(item);
+                                }}
                                 onMouseMove={() => {
                                     if (
                                         !selected ||

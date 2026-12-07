@@ -1558,6 +1558,67 @@ Deno.test("workspace dock contracts", async (t) => {
             await page.getByRole("menuitem", { name: "Overflow 2" }).tap();
             await page.getByRole("menuitem", { name: "取消固定" }).tap();
             await waitForAppUnpinned(page, extraApps[2].id);
+
+            // 393x852 mobile overflow: 6 system items + 5 pinned apps must snap system group to
+            // whole slots (3 * 44 + 2 * 4 = 140px) with no fractional trailing whitespace.
+            const moreApps = [];
+            for (let i = 0; i < 2; i++) {
+                moreApps.push(
+                    await createWebApp(touchContext, origin, {
+                        name: `Overflow Extra ${i}`,
+                        url: `https://overflow-extra-${i}.example.test/`,
+                    }),
+                );
+            }
+            await patchDockPrefs(touchContext, origin, {
+                appIds: [
+                    app1.id,
+                    extraApps[0].id,
+                    extraApps[1].id,
+                    ...moreApps.map((item) => item.id),
+                ],
+            });
+            await page.setViewportSize({ width: 393, height: 852 });
+            await page.reload();
+            await dockNav(page).waitFor({ state: "visible" });
+            await page.waitForFunction(() =>
+                document.querySelector(".dock-group--system")?.hasAttribute(
+                    "data-overflow-end",
+                )
+            );
+            const snapped = await page.evaluate(() => {
+                const sys = document.querySelector<HTMLElement>(
+                    ".dock-group--system",
+                )!;
+                const apps = document.querySelector<HTMLElement>(
+                    ".dock-group--apps",
+                )!;
+                const firstSys = sys.querySelector<HTMLElement>(
+                    ".dock-item--system",
+                )!;
+                const itemSize = firstSys.offsetWidth;
+                const gap = parseFloat(getComputedStyle(sys).columnGap) ||
+                    parseFloat(getComputedStyle(sys).gap) || 4;
+                return {
+                    sysWidth: Math.round(sys.getBoundingClientRect().width),
+                    appsWidth: Math.round(apps.getBoundingClientRect().width),
+                    itemSize,
+                    gap,
+                    sysOverflowEnd: sys.hasAttribute("data-overflow-end"),
+                    appsOverflowEnd: apps.hasAttribute("data-overflow-end"),
+                };
+            });
+            assertEquals(
+                snapped.sysWidth,
+                3 * snapped.itemSize + 2 * snapped.gap,
+                `expected whole-slot system width, got ${JSON.stringify(snapped)}`,
+            );
+            assert(
+                snapped.appsWidth >= 3 * snapped.itemSize + 2 * snapped.gap,
+                `freed space should let 3 pinned apps fit unclipped, got ${JSON.stringify(snapped)}`,
+            );
+            assert(snapped.sysOverflowEnd);
+            assert(snapped.appsOverflowEnd);
         },
     );
 });

@@ -510,4 +510,132 @@ Deno.test("production search shortcuts respect editable focus and submit command
             );
         },
     );
+
+    await t.step(
+        "mobile new-tab search return does not re-trigger search on tapping the search box",
+        async () => {
+            await harness.withPage(
+                {
+                    hasTouch: true,
+                    isMobile: true,
+                    viewport: { width: 393, height: 852 },
+                },
+                async (mobile, touchContext) => {
+                    await registerUser(mobile, origin, {
+                        username: "mobile_search_return",
+                        showHomeApps: false,
+                    });
+                    await apiRequest(mobile, "/api/preferences", "PATCH", {
+                        searchTarget: "new",
+                        showHomeApps: false,
+                    });
+                    await mobile.route(SUGGESTIONS_ROUTE, (route) =>
+                        route.fulfill({
+                            contentType: "application/json",
+                            body: JSON.stringify({
+                                status: true,
+                                data: Array.from({ length: 6 }, (_, i) => ({
+                                    text: `hello suggestion ${i}`,
+                                    source: "engine",
+                                })),
+                            }),
+                        }));
+                    await touchContext.route(
+                        "https://www.bing.com/**",
+                        (route) =>
+                            route.fulfill({
+                                status: 200,
+                                contentType: "text/html",
+                                body: "<html><body>Bing</body></html>",
+                            }),
+                    );
+                    await mobile.goto(origin);
+                    const input = mobile.locator("#search-query");
+                    await input.waitFor();
+
+                    let popupCount = 0;
+                    touchContext.on("page", () => {
+                        popupCount++;
+                    });
+
+                    await input.tap();
+                    await input.fill("hello");
+                    await mobile.getByRole("option").first().waitFor();
+
+                    const [popup] = await Promise.all([
+                        touchContext.waitForEvent("page"),
+                        mobile.locator(".search-submit").tap(),
+                    ]);
+                    await popup.waitForLoadState();
+                    await popup.close();
+                    await mobile.bringToFront();
+
+                    // Blur so the search bar rests at Zen center as on iOS Safari return.
+                    await blur(mobile.locator(":focus").first());
+                    await settleAnimations(mobile, ".hero");
+
+                    const frameBox = await mobile.locator(".search-frame")
+                        .boundingBox();
+                    assert(frameBox);
+                    const beforeTap = popupCount;
+                    await mobile.touchscreen.tap(
+                        frameBox.x + frameBox.width / 2,
+                        frameBox.y + frameBox.height / 2,
+                    );
+                    await mobile.waitForTimeout(150);
+
+                    assertEquals(
+                        popupCount,
+                        beforeTap,
+                        "tapping the search box after returning must not open a new search tab",
+                    );
+                    assert(await isFocused(input));
+                    await expectExpanded(input, "false");
+
+                    // Editing re-opens suggestions cleanly.
+                    await input.fill("hello2");
+                    await mobile.getByRole("option").first().waitFor();
+                    await expectExpanded(input, "true");
+
+                    // Non-submitted query: blurring and tapping again must not let mouseup hit an option.
+                    await blur(input);
+                    await settleAnimations(mobile, ".hero");
+                    await mobile.evaluate(() => {
+                        (globalThis as unknown as {
+                            __mouseupCls?: string;
+                        }).__mouseupCls = "";
+                        document.addEventListener("mouseup", (event) => {
+                            const target = event.target as HTMLElement | null;
+                            (globalThis as unknown as {
+                                __mouseupCls?: string;
+                            }).__mouseupCls = target?.closest?.(
+                                ".suggestion-item",
+                            )
+                                ? "suggestion-item"
+                                : target?.tagName ?? "";
+                        }, { capture: true, once: true });
+                    });
+                    const zenBox = await mobile.locator(".search-frame")
+                        .boundingBox();
+                    assert(zenBox);
+                    await mobile.touchscreen.tap(
+                        zenBox.x + zenBox.width / 2,
+                        zenBox.y + zenBox.height / 2,
+                    );
+                    await mobile.getByRole("option").first().waitFor();
+                    const mouseupTarget = await mobile.evaluate(
+                        () =>
+                            (globalThis as unknown as {
+                                __mouseupCls?: string;
+                            }).__mouseupCls,
+                    );
+                    assert(
+                        mouseupTarget !== "suggestion-item",
+                        `activating tap mouseup must not hit a suggestion item, got ${mouseupTarget}`,
+                    );
+                    assertEquals(popupCount, beforeTap);
+                },
+            );
+        },
+    );
 });

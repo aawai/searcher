@@ -5,6 +5,7 @@ import {
     easeOutCubic,
     lerpPoint,
     sampleBranch,
+    sampleWoodyBranch,
 } from "../physics.ts";
 import {
     drawLeafStem,
@@ -117,11 +118,11 @@ function drawMapleLeaf(
     ctx.rotate(angle);
     drawLeafStem(
         ctx,
-        stem,
+        stem * 0.94,
         pal,
-        0.74 * layerA,
-        o.ghost ? 0.62 : 0.96,
-        -stem * 0.12,
+        0.58 * layerA,
+        o.ghost ? 0.48 : 0.62,
+        -stem * 0.10,
     );
 
     if (washP <= 0.01) {
@@ -204,12 +205,14 @@ function drawMapleLeaf(
         ctx.closePath();
     };
 
+    const depthA = o.ghost ? layerA : layerA * (o.profile ? 0.72 : 1.12);
+
     // 1. 宣纸渗化淡底晕
     if (!o.ghost) {
         ctx.save();
         ctx.translate(1.0, 0.7);
         traceMaple();
-        ctx.fillStyle = pal.fill(o.tint, 0.38 * washP * layerA);
+        ctx.fillStyle = pal.fill(o.tint, 0.32 * washP * depthA);
         ctx.fill();
         ctx.restore();
     }
@@ -225,9 +228,9 @@ function drawMapleLeaf(
         0,
         Math.max(2, s * 1.12),
         [
-            [0, pal.wash(o.tint, 1.32 * washP * layerA)],
-            [0.52, pal.fill(o.tint, 1.10 * washP * layerA)],
-            [1, pal.fill(o.tint, 0.36 * washP * layerA)],
+            [0, pal.wash(o.tint, 1.45 * washP * depthA)],
+            [0.52, pal.fill(o.tint, 1.20 * washP * depthA)],
+            [1, pal.fill(o.tint, 0.34 * washP * depthA)],
         ],
     );
 
@@ -323,7 +326,8 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         ];
         for (const [u, angleOffset, sz, tint, profile] of echoLeaves) {
             pushMapleLeaf(ornaments, {
-                ghost: true,
+                ghost: echo.ghost,
+                midground: echo.midground,
                 branch: echo,
                 idx: branchIndex(echo, u),
                 angleOffset,
@@ -345,6 +349,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             h,
             S,
             isNarrow,
+            isPortraitNarrow,
             archetype,
             solar,
             rng,
@@ -354,58 +359,69 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             branches,
             ornaments,
         } = gen;
-        const leafScale = isNarrow ? 0.82 : 1;
+        const leafScale = isPortraitNarrow ? 0.92 : isNarrow ? 0.82 : 1;
 
-        // 远景淡墨虚枝（严格收敛在右下 1/4 象限）
-        const g0 = isNarrow
+        // 远景淡墨虚枝
+        const g0 = isPortraitNarrow
+            ? { x: w + 10 * S, y: h * rand(0.090, 0.100) }
+            : isNarrow
             ? { x: rootX - 6 * S, y: rootY - 24 * S }
             : { x: rootX - 14 * S, y: rootY - 64 * S };
-        const g3 = isNarrow
+        const g3 = isPortraitNarrow
+            ? { x: w * rand(0.64, 0.70), y: h * rand(0.155, 0.178) }
+            : isNarrow
             ? { x: w - rand(110, 140) * S, y: rootY - rand(185, 212) * S }
             : { x: w - rand(170, 220) * S, y: h - rand(420, 475) * S };
         const ghost = sampleBranch(
             g0,
-            {
-                x: g0.x - (isNarrow ? 26 : 44) * S,
-                y: g0.y - (isNarrow ? 98 : 175) * S,
-            },
-            {
-                x: g3.x + (isNarrow ? 40 : 64) * S,
-                y: g3.y + (isNarrow ? 58 : 102) * S,
-            },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.36, -6 * S, 8 * S)
+                : {
+                    x: g0.x - (isNarrow ? 26 : 44) * S,
+                    y: g0.y - (isNarrow ? 98 : 175) * S,
+                },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.72, 6 * S, -4 * S)
+                : {
+                    x: g3.x + (isNarrow ? 40 : 64) * S,
+                    y: g3.y + (isNarrow ? 58 : 102) * S,
+                },
             g3,
             {
                 steps: 26,
-                widthStart: (isNarrow ? 1.05 : 1.2) * S,
+                widthStart: (isPortraitNarrow ? 1.8 : isNarrow ? 1.05 : 1.2) *
+                    S,
                 widthEnd: 0.42 * S,
                 t0: 0.08,
                 t1: 0.50,
                 flexSpan: 1.0,
                 phase: 1.7,
                 ghost: true,
-                wobble: 1.2 * S * leafScale,
+                wobble: (isPortraitNarrow ? 0.8 : 1.2) * S * leafScale,
             },
             rng,
         );
         branches.push(ghost);
-        [0.54, 0.80, 1.0].forEach((u, i) => {
-            pushMapleLeaf(ornaments, {
-                ghost: true,
-                branch: ghost,
-                idx: branchIndex(ghost, u),
-                angleOffset: i % 2 === 0 ? -0.58 : 0.48,
-                size: rand(29, 36) * S * leafScale,
-                stemLen: rand(10, 15) * S * leafScale,
-                rotation: rand(-0.22, 0.22),
-                tint: i === 2 ? "sub" : "ink",
-                profile: i === 1,
-                t0: branchTime(ghost, u, 0.05),
-                t1: branchTime(ghost, u, 0.34),
-                phase: rand(0, 6.28),
-            });
-        });
+        (isPortraitNarrow ? [0.60, 0.96] : [0.54, 0.80, 1.0]).forEach(
+            (u, i) => {
+                pushMapleLeaf(ornaments, {
+                    ghost: true,
+                    branch: ghost,
+                    idx: branchIndex(ghost, u),
+                    angleOffset: i % 2 === 0 ? -0.58 : 0.48,
+                    size: rand(29, 36) * S * leafScale,
+                    stemLen: rand(10, 15) * S * leafScale,
+                    rotation: rand(-0.22, 0.22),
+                    tint: i === 2 ? "sub" : "ink",
+                    profile: i === 1,
+                    t0: branchTime(ghost, u, 0.05),
+                    t1: branchTime(ghost, u, 0.34),
+                    phase: rand(0, 6.28),
+                });
+            },
+        );
 
-        // 主干：优雅斜上横展的纯墨瘦劲枫枝（高度严格对齐银杏/寒梅，绝不冲顶）
+        // 主干：优雅斜上横展的纯墨瘦劲枫枝
         const mainHeight =
             (isNarrow
                 ? 202
@@ -414,13 +430,22 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 : archetype === 2
                 ? 430
                 : 460) * S;
-        const p0 = isNarrow ? { x: rootX + 4 * S, y: rootY } : {
-            x: rootX -
-                rand(archetype === 2 ? 72 : 48, archetype === 2 ? 105 : 82) * S,
-            y: rootY,
-        };
-        const p3 = isNarrow
-            ? { x: w - rand(228, 260) * S, y: rootY - rand(188, 212) * S }
+        const p0 = isPortraitNarrow
+            ? { x: w + 14 * S, y: h * rand(0.110, 0.126) }
+            : isNarrow
+            ? { x: rootX + 4 * S, y: rootY }
+            : {
+                x: rootX -
+                    rand(
+                            archetype === 2 ? 72 : 48,
+                            archetype === 2 ? 105 : 82,
+                        ) * S,
+                y: rootY,
+            };
+        const p3 = isPortraitNarrow
+            ? { x: w * rand(0.63, 0.68), y: h * rand(0.238, 0.260) }
+            : isNarrow
+            ? { x: w - rand(214, 246) * S, y: rootY - rand(188, 212) * S }
             : {
                 x: w -
                     rand(
@@ -431,28 +456,67 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             };
         const main = sampleBranch(
             p0,
-            {
-                x: p0.x - (isNarrow ? rand(18, 34) : rand(20, 36)) * S,
-                y: p0.y - mainHeight * 0.36,
-            },
-            {
-                x: p3.x + (isNarrow ? rand(64, 92) : rand(135, 168)) * S,
-                y: p3.y + mainHeight * 0.24,
-            },
+            isPortraitNarrow
+                ? lerpPoint(p0, p3, 0.36, 12 * S, 18 * S)
+                : {
+                    x: p0.x - (isNarrow ? rand(18, 34) : rand(20, 36)) * S,
+                    y: p0.y - mainHeight * 0.36,
+                },
+            isPortraitNarrow
+                ? lerpPoint(p0, p3, 0.72, 16 * S, 10 * S)
+                : {
+                    x: p3.x + (isNarrow ? rand(64, 92) : rand(135, 168)) * S,
+                    y: p3.y + mainHeight * 0.24,
+                },
             p3,
             {
-                steps: 40,
-                widthStart: (isNarrow ? 3.5 : 6.2) * S,
-                widthEnd: 0.68 * S,
+                steps: isPortraitNarrow ? 22 : 40,
+                widthStart: (isPortraitNarrow ? 5.8 : isNarrow ? 3.5 : 6.2) * S,
+                widthEnd: (isPortraitNarrow ? 3.1 : 0.68) * S,
                 t0: 0.0,
-                t1: 0.46,
-                flexSpan: 0.92,
+                t1: isPortraitNarrow ? 0.26 : 0.46,
+                flexSpan: isPortraitNarrow ? 0.56 : 0.92,
                 phase: 0,
-                wobble: 1.65 * S * leafScale,
+                brushStyle: "woody-gnarl",
+                wobble: (isPortraitNarrow ? 0.85 : 1.65) * S * leafScale,
+                hasContinuation: isPortraitNarrow,
             },
             rng,
         );
         branches.push(main);
+
+        // 竖屏主干第二段：在膝关节折笔转横，带中段肘折向左舒展收梢（标记续接段消除黑豆焊点）
+        let foreMain: BranchData | null = null;
+        if (isPortraitNarrow) {
+            const kneeIdx = main.points.length - 1;
+            const kneePt = main.points[kneeIdx];
+            const elbow2 = {
+                x: w * rand(0.42, 0.47),
+                y: h * rand(0.296, 0.318),
+            };
+            const tip = { x: w * rand(0.22, 0.27), y: h * rand(0.305, 0.330) };
+            foreMain = sampleWoodyBranch(
+                [{ x: kneePt.x, y: kneePt.y }, elbow2, tip],
+                {
+                    steps: 28,
+                    widthStart: 3.1 * S,
+                    widthEnd: 1.0 * S,
+                    t0: 0.25,
+                    t1: 0.50,
+                    flexSpan: 0.92,
+                    phase: 0.35,
+                    brushStyle: "woody-gnarl",
+                    wobble: 0.9 * S,
+                    segCurve: 0.055,
+                    forkNodes: [0.20, 0.56],
+                    parentRef: { branch: main, idx: kneeIdx },
+                    isContinuation: true,
+                },
+                rng,
+            );
+            branches.push(foreMain);
+        }
+        const tipBranch = foreMain ?? main;
 
         // 节气墨红律动：墨叶托底 + 秋红点染（复刻银杏高级留白与空气感）
         const isDeepAutumn = solar.termIndex >= 18 || solar.termIndex <= 1;
@@ -476,59 +540,154 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     ["ink", "accent", "sub"],
                 ];
 
-        const subs = isNarrow
+        const subs: ReadonlyArray<{
+            host?: BranchData;
+            u: number;
+            dir: number;
+            len: number;
+            lift: number;
+            flat: boolean;
+            end: { x: number; y: number } | null;
+        }> = isPortraitNarrow
             ? [
-                { u: 0.36, dir: -1, len: 112 * S, lift: 22 * S, flat: true },
-                { u: 0.62, dir: 1, len: 88 * S, lift: 56 * S, flat: false },
+                {
+                    host: main,
+                    u: 0.54,
+                    dir: -1,
+                    len: 0,
+                    lift: 0,
+                    flat: false,
+                    end: { x: w * rand(0.58, 0.64), y: h * rand(0.142, 0.162) },
+                },
+                {
+                    host: tipBranch,
+                    u: 0.20,
+                    dir: 1,
+                    len: 0,
+                    lift: 0,
+                    flat: false,
+                    end: { x: w * rand(0.40, 0.46), y: h * rand(0.338, 0.362) },
+                },
+            ]
+            : isNarrow
+            ? [
+                {
+                    u: 0.36,
+                    dir: -1,
+                    len: 112 * S,
+                    lift: 22 * S,
+                    flat: true,
+                    end: null,
+                },
+                {
+                    u: 0.62,
+                    dir: 1,
+                    len: 88 * S,
+                    lift: 56 * S,
+                    flat: false,
+                    end: null,
+                },
             ]
             : [
-                { u: 0.36, dir: -1, len: 185 * S, lift: 22 * S, flat: true },
-                { u: 0.56, dir: 1, len: 152 * S, lift: 98 * S, flat: false },
-                { u: 0.78, dir: -1, len: 118 * S, lift: 68 * S, flat: false },
+                {
+                    u: 0.36,
+                    dir: -1,
+                    len: 185 * S,
+                    lift: 22 * S,
+                    flat: true,
+                    end: null,
+                },
+                {
+                    u: 0.56,
+                    dir: 1,
+                    len: 152 * S,
+                    lift: 98 * S,
+                    flat: false,
+                    end: null,
+                },
+                {
+                    u: 0.78,
+                    dir: -1,
+                    len: 118 * S,
+                    lift: 68 * S,
+                    flat: false,
+                    end: null,
+                },
             ];
 
         subs.forEach((cfg, si) => {
-            const bi = branchIndex(main, cfg.u);
-            const anc = main.points[bi];
+            const host = cfg.host ?? main;
+            const bi = branchIndex(host, cfg.u);
+            const anc = host.points[bi];
             const ang = cfg.flat
                 ? Math.PI + rand(0.08, 0.18)
                 : anc.angle + cfg.dir * rand(0.42, 0.62);
             const sp0 = { x: anc.x, y: anc.y };
-            const sp3 = {
+            const sp3 = cfg.end ?? {
                 x: anc.x + Math.cos(ang) * cfg.len,
                 y: Math.max(
                     h * 0.34,
                     anc.y + Math.sin(ang) * cfg.len - cfg.lift * 0.18,
                 ),
             };
-            const ts = branchTime(main, cfg.u);
-            const sub = sampleBranch(
-                sp0,
-                lerpPoint(
+            const ts = branchTime(host, cfg.u);
+            const sub = isPortraitNarrow
+                ? sampleWoodyBranch(
+                    [
+                        sp0,
+                        cfg.dir < 0
+                            ? lerpPoint(sp0, sp3, 0.50, 4 * S, -8 * S)
+                            : lerpPoint(sp0, sp3, 0.52, -10 * S, 8 * S),
+                        sp3,
+                    ],
+                    {
+                        steps: 22,
+                        widthStart: 2.2 * S,
+                        widthEnd: 0.88 * S,
+                        t0: ts,
+                        t1: ts + 0.24,
+                        flexSpan: 0.54,
+                        phase: 0.8 + si * 0.9,
+                        brushStyle: "woody-gnarl",
+                        wobble: 0.62 * S,
+                        segCurve: 0.05,
+                        parentRef: { branch: host, idx: bi },
+                    },
+                    rng,
+                )
+                : sampleBranch(
                     sp0,
+                    lerpPoint(
+                        sp0,
+                        sp3,
+                        0.38,
+                        cfg.flat ? 0 : cfg.dir * 12 * S,
+                        cfg.flat ? -6 * S : -14 * S,
+                    ),
+                    lerpPoint(sp0, sp3, 0.74, 0, -5 * S),
                     sp3,
-                    0.38,
-                    cfg.flat ? 0 : cfg.dir * 12 * S,
-                    cfg.flat ? -6 * S : -14 * S,
-                ),
-                lerpPoint(sp0, sp3, 0.74, 0, -5 * S),
-                sp3,
-                {
-                    steps: 22,
-                    widthStart: (isNarrow ? 1.65 : cfg.flat ? 2.55 : 2.15) * S,
-                    widthEnd: 0.48 * S,
-                    t0: ts,
-                    t1: ts + 0.24,
-                    flexSpan: 0.54,
-                    phase: 0.8 + si * 0.9,
-                    wobble: 0.95 * S,
-                    parentRef: { branch: main, idx: bi },
-                },
-                rng,
-            );
+                    {
+                        steps: 22,
+                        widthStart: (isNarrow
+                            ? 1.65
+                            : cfg.flat
+                            ? 2.55
+                            : 2.15) * S,
+                        widthEnd: 0.48 * S,
+                        t0: ts,
+                        t1: ts + 0.24,
+                        flexSpan: 0.54,
+                        phase: 0.8 + si * 0.9,
+                        brushStyle: "woody-gnarl",
+                        wobble: 0.95 * S,
+                        parentRef: { branch: host, idx: bi },
+                    },
+                    rng,
+                );
             branches.push(sub);
 
             const tSet = subTints[si % subTints.length];
+            // 先画 profile 陪叶、后画正面主叶，消除后叶黑柄透穿主叶
             const clusters: ReadonlyArray<{
                 u: number;
                 leaves: ReadonlyArray<
@@ -537,23 +696,34 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             }> = [
                 {
                     u: cfg.flat ? 0.66 : 0.54,
-                    leaves: [
-                        [cfg.dir * 0.72, 41, tSet[0], false],
-                        [cfg.dir * 0.28, 33, tSet[1], true],
-                        ...(si === 1 && !isNarrow
-                            ? [[cfg.dir * 0.04, 30, "ink", false] as const]
-                            : []),
-                    ],
+                    leaves: isPortraitNarrow
+                        ? [
+                            [cfg.dir * 0.24, 28, tSet[1], true],
+                            [cfg.dir * 0.74, 42, tSet[0], false],
+                        ]
+                        : [
+                            [cfg.dir * 0.28, 33, tSet[1], true],
+                            [cfg.dir * 0.72, 41, tSet[0], false],
+                            ...(si === 1 && !isNarrow
+                                ? [[cfg.dir * 0.04, 30, "ink", false] as const]
+                                : []),
+                        ],
                 },
                 {
                     u: 0.96,
-                    leaves: [
-                        [-0.24, 46, tSet[2], false],
-                        [0.44, 38, tSet[0], si % 2 === 0],
-                        ...(!isNarrow && (si === 0 || si === 2)
-                            ? [[0.08, 32, "ink", true] as const]
-                            : []),
-                    ],
+                    leaves: isPortraitNarrow
+                        ? [
+                            [0.06, 22, "ink", true],
+                            [0.46, 30, tSet[0], true],
+                            [-0.26, 44, tSet[2], false],
+                        ]
+                        : [
+                            ...(!isNarrow && (si === 0 || si === 2)
+                                ? [[0.08, 32, "ink", true] as const]
+                                : []),
+                            [0.44, 38, tSet[0], si % 2 === 0],
+                            [-0.24, 46, tSet[2], false],
+                        ],
                 },
             ];
             for (const cl of clusters) {
@@ -577,6 +747,74 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 });
             }
         });
+
+        // 竖屏横枝中段过渡簇 + 1 根探空瘦梢破形
+        if (isPortraitNarrow) {
+            const shootIdx = branchIndex(tipBranch, 0.68);
+            const shootAnc = tipBranch.points[shootIdx];
+            const shootEnd = {
+                x: shootAnc.x - 16 * S,
+                y: shootAnc.y - 22 * S,
+            };
+            const shootT0 = branchTime(tipBranch, 0.68);
+            const shoot = sampleBranch(
+                { x: shootAnc.x, y: shootAnc.y },
+                lerpPoint(shootAnc, shootEnd, 0.42, 3 * S, -4 * S),
+                lerpPoint(shootAnc, shootEnd, 0.76, -2 * S, -3 * S),
+                shootEnd,
+                {
+                    steps: 10,
+                    widthStart: 1.0 * S,
+                    widthEnd: 0.28 * S,
+                    t0: shootT0,
+                    t1: shootT0 + 0.14,
+                    flexSpan: 0.35,
+                    phase: 2.9,
+                    parentRef: { branch: tipBranch, idx: shootIdx },
+                },
+                rng,
+            );
+            branches.push(shoot);
+            pushMapleLeaf(ornaments, {
+                ghost: false,
+                branch: shoot,
+                idx: shoot.points.length - 1,
+                angleOffset: -0.18,
+                size: 21 * S * leafScale,
+                stemLen: 7 * S * leafScale,
+                rotation: rand(-0.15, 0.15),
+                tint: isDeepAutumn ? "accent" : "sub",
+                profile: true,
+                t0: shoot.t1 - 0.02,
+                t1: shoot.t1 + 0.28,
+                phase: rand(0, 6.28),
+            });
+
+            const midIdx = branchIndex(tipBranch, 0.48);
+            const midT = branchTime(tipBranch, 0.48, 0.04);
+            const midLeaves: ReadonlyArray<
+                readonly [number, number, TintRole, boolean]
+            > = [
+                [-0.68, 38, isDeepAutumn ? "accent" : "ink", false],
+                [0.38, 24, isDeepAutumn ? "sub" : "accent", true],
+            ];
+            midLeaves.forEach(([angleOffset, sz, tint, profile], li) => {
+                pushMapleLeaf(ornaments, {
+                    ghost: false,
+                    branch: tipBranch,
+                    idx: midIdx,
+                    angleOffset,
+                    size: sz * rand(0.94, 1.06) * S * leafScale,
+                    stemLen: rand(10, 15) * S * leafScale,
+                    rotation: rand(-0.20, 0.20),
+                    tint,
+                    profile,
+                    t0: midT + li * 0.05,
+                    t1: midT + 0.34 + li * 0.05,
+                    phase: rand(0, 6.28),
+                });
+            });
+        }
 
         // 主干中段短簇（桌面端画眼）
         if (!isNarrow) {
@@ -613,16 +851,16 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         topLeaves.forEach(([u, angleOffset, sz, tint, profile], li) => {
             pushMapleLeaf(ornaments, {
                 ghost: false,
-                branch: main,
-                idx: branchIndex(main, u),
+                branch: tipBranch,
+                idx: branchIndex(tipBranch, u),
                 angleOffset,
                 size: sz * S * leafScale,
                 stemLen: rand(12, 17) * S * leafScale,
                 rotation: rand(-0.18, 0.18),
                 tint,
                 profile,
-                t0: main.t1 - 0.04 + li * 0.06,
-                t1: main.t1 + 0.34 + li * 0.06,
+                t0: tipBranch.t1 - 0.04 + li * 0.06,
+                t1: tipBranch.t1 + 0.34 + li * 0.06,
                 phase: rand(0, 6.28),
             });
         });

@@ -12,10 +12,13 @@ import {
     createBotanicalRuntimeState,
     evalBranchBendBasis,
     evalGustEnvelope,
+    evalLightShaftWeight,
+    evalVisitorRoamProgress,
     generateBotanicalScene,
     getVisitorReturnShowSec,
     isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
+    isCompactBotanicalViewport,
     loadBotanicalSpecies,
     nextBotanicalWakeDelayMs,
     renderBotanicalFrame,
@@ -26,10 +29,13 @@ import {
     resolveBranchSpringParams,
     resolveDiurnalWindScale,
     resolveSolarTerm,
+    resolveVisitorRoamDuration,
+    sampleWoodyBranch,
     stepBotanicalWindSpring,
     type SurfaceFactory,
     triggerBotanicalGust,
     triggerBotanicalResonance,
+    triggerBotanicalTap,
 } from "./botanical/index.ts";
 
 type RenderArgs = Parameters<typeof renderBotanicalFrame>[0];
@@ -338,7 +344,7 @@ Deno.test("resolveBotanicalViewport: maps embedded previews to 1440px virtual wi
     assert(Math.abs(embedded.renderScale - 440 / 1440) < 1e-6);
 });
 
-Deno.test("generateBotanicalScene: mobile (390x844) keeps upper-right echo and clears search/dock", () => {
+Deno.test("generateBotanicalScene: mobile (390x844) forms-follow-nature vertical scroll with calligraphic curvature and date clearance", () => {
     for (const species of SPECIES) {
         const scene = generateBotanicalScene(
             MODULES[species],
@@ -347,40 +353,91 @@ Deno.test("generateBotanicalScene: mobile (390x844) keeps upper-right echo and c
             "2026-11-22",
             false,
         );
-
-        const echoBranch = scene.branches.find((b) =>
-            b.ghost && b.points.some((p) => p.y < 290)
+        const fgBranches = scene.branches.filter((b) =>
+            !b.ghost && !b.midground
         );
-        assert(echoBranch, `${species}: expected upper-right echo branch`);
-        for (const p of echoBranch.points) {
-            assert(
-                p.x > 180 && p.y < 290,
-                `${species}: echo branch (${p.x}, ${p.y}) escaped upper-right zone`,
-            );
-        }
-
-        const lowerBranches = scene.branches.filter((b) => b !== echoBranch);
         assert(
-            lowerBranches.length >= 2,
-            `${species}: expected at least 2 lower branches for depth`,
+            fgBranches.length >= 2,
+            `${species}: expected at least 2 foreground branches`,
         );
-
-        for (const b of lowerBranches) {
+        let minX = Infinity;
+        for (const b of scene.branches) {
+            if (!b.ghost && !b.parentRef) {
+                assert(
+                    b.points[0].x >= 390,
+                    `${species}: root must enter off right edge (>=390), got ${b.points[0].x}`,
+                );
+            }
             for (const p of b.points) {
+                if (!b.ghost && p.x < minX) minX = p.x;
                 assert(
-                    p.x >= 20,
-                    `${species}: lower branch clipped near left edge at x=${p.x}`,
+                    p.x >= 32,
+                    `${species}: branch clipped near left edge at x=${p.x}`,
                 );
                 assert(
-                    p.y >= 455,
-                    `${species}: lower branch intruded into search zone at y=${p.y}`,
+                    p.y >= 64 && p.y <= 844 * 0.40,
+                    `${species}: branch escaped upper canopy (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`,
                 );
-                if (p.x < 370) {
+                if (p.x < 390 * 0.45) {
                     assert(
-                        p.y <= 775,
-                        `${species}: lower branch pierced dock zone at (${p.x}, ${p.y})`,
+                        p.y >= 844 * 0.24,
+                        `${species}: branch intruded into top-left date block at (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`,
                     );
                 }
+            }
+        }
+        assert(
+            minX <= 390 * 0.34,
+            `${species}: expected generous horizontal reach (minX <= ${390 * 0.34}), got ${minX.toFixed(1)}`,
+        );
+        assert(
+            scene.visitorAnchor && !scene.visitorAnchor.branch.ghost,
+            `${species}: visitorAnchor must sit on foreground branch`,
+        );
+
+        // Calligraphic curvature contract: main trunk (including 2-segment continuation) must have >= 14px sagitta
+        const rootFg = fgBranches.filter((b) => !b.parentRef);
+        const primaryRoot = rootFg.reduce((best, b) => {
+            const bestSpan = Math.abs(
+                best.points[0].x - best.points[best.points.length - 1].x,
+            );
+            const curSpan = Math.abs(
+                b.points[0].x - b.points[b.points.length - 1].x,
+            );
+            return curSpan > bestSpan ? b : best;
+        }, rootFg[0]);
+        const continuation = fgBranches.find(
+            (b) =>
+                b.parentRef?.branch === primaryRoot &&
+                b.parentRef.idx === primaryRoot.points.length - 1,
+        );
+        const trunkPts = continuation
+            ? [...primaryRoot.points, ...continuation.points]
+            : [...primaryRoot.points];
+        const a = trunkPts[0];
+        const z = trunkPts[trunkPts.length - 1];
+        const chordLen = Math.hypot(z.x - a.x, z.y - a.y);
+        let maxSagitta = 0;
+        for (const p of trunkPts) {
+            const dist = Math.abs(
+                (z.y - a.y) * p.x - (z.x - a.x) * p.y + z.x * a.y - z.y * a.x,
+            ) / Math.max(1, chordLen);
+            if (dist > maxSagitta) maxSagitta = dist;
+        }
+        assert(
+            maxSagitta >= 14,
+            `${species}: mobile main trunk looks too straight (sagitta ${maxSagitta.toFixed(1)}px < 14px)`,
+        );
+
+        // Top-left date ("十二月") clearance: upper ornaments (y < 200) must stay >= 205px from left edge
+        for (const o of scene.ornaments) {
+            if (o.ghost) continue;
+            const pt = o.branch.points[o.idx];
+            if (pt && pt.y < 200) {
+                assert(
+                    pt.x >= 205,
+                    `${species}: upper ornament anchor (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) crowded top-left date`,
+                );
             }
         }
     }
@@ -2468,7 +2525,7 @@ Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directi
         );
     }
 
-    // 8. Spotless light & dark backgrounds: no floating dust motes or static specks in either mode
+    // 8. Spotless static-speck removal & restrained light-shaft veil on stripped scene
     {
         assertEquals("ambientMotes" in ginkgo, false);
         assertEquals("fgSpeckBranches" in ginkgo, false);
@@ -2480,7 +2537,10 @@ Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directi
             visitorAnchor: null,
             rewardAnchor: null,
         };
-        const captureFills = (isDark: boolean) => {
+        const captureFills = (
+            isDark: boolean,
+            opts?: { solidSurface?: boolean; reducedMotion?: boolean },
+        ) => {
             const fills: string[] = [];
             const mock = createMockCanvasContext();
             const rawCtx = mock.ctx as unknown as {
@@ -2492,33 +2552,44 @@ Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directi
                 fills.push(String(rawCtx.fillStyle));
                 origFill();
             };
+            const rt = createBotanicalRuntimeState();
             renderBotanicalFrame(
                 makeFrameArgs({
                     ctx: mock.ctx,
                     scene: strippedScene,
                     palette: rosePalette(isDark, false, 12, "ginkgo", {
-                        solidSurface: false,
+                        solidSurface: opts?.solidSurface ?? false,
                     }),
                     timeSec: 10,
                     dt: 0.05,
-                    reducedMotion: false,
+                    reducedMotion: opts?.reducedMotion ?? true,
                     lastDriftSpawn: 999,
                     frameSeq: 1,
-                    runtime: createBotanicalRuntimeState(),
+                    runtime: rt,
                 }),
             );
-            return fills;
+            return { fills, motes: rt.lightMotes.length };
         };
+        const lightStatic = captureFills(false, { reducedMotion: true });
+        const darkStatic = captureFills(true, { reducedMotion: true });
         assertEquals(
-            captureFills(false).length,
-            3,
-            "Light mode stripped scene must emit only the 3 atmospheric washes (0 dust motes/specks)",
+            lightStatic.fills.length,
+            4,
+            "Light mode reducedMotion stripped scene must emit 3 atmospheric washes + 1 diagonal light-shaft veil (0 static specks/motes)",
         );
+        assertEquals(lightStatic.motes, 0);
         assertEquals(
-            captureFills(true).length,
-            3,
-            "Dark mode stripped scene must emit only the 3 atmospheric washes (0 dust motes/specks)",
+            darkStatic.fills.length,
+            4,
+            "Dark mode reducedMotion stripped scene must emit 3 atmospheric washes + 1 diagonal light-shaft veil (0 static specks/motes)",
         );
+        assertEquals(darkStatic.motes, 0);
+        const solidLight = captureFills(false, {
+            solidSurface: true,
+            reducedMotion: false,
+        });
+        assertEquals(solidLight.fills.length, 0);
+        assertEquals(solidLight.motes, 0);
     }
 });
 
@@ -2770,6 +2841,1076 @@ Deno.test("micro-story director: multi-perch roam, landing impulse, dew-touch, s
                 rt.visitorMode,
                 "perched",
                 "searchFocused=true must suppress autonomous roaming",
+            );
+        }
+    }
+});
+
+Deno.test("Mobile vertical-scroll composition: unified 768px breakpoint, small/landscape viewports, and portrait embedded preview", () => {
+    // 1. Unified 768px breakpoint & short landscape detection
+    assertEquals(isCompactBotanicalViewport(740, 844, false), true);
+    assertEquals(isCompactBotanicalViewport(767, 844, false), true);
+    assertEquals(isCompactBotanicalViewport(768, 844, false), false);
+    assertEquals(isCompactBotanicalViewport(844, 390, false), true);
+    assertEquals(isCompactBotanicalViewport(200, 433, true), true);
+    assertEquals(isCompactBotanicalViewport(440, 247.5, true), false);
+
+    // 2. Portrait 9:19.5 embedded preview maps to 390px mobile coordinate space and uses vertical-scroll geometry
+    const mobilePreview = resolveBotanicalViewport(200, 433, true);
+    assertEquals(mobilePreview.sceneWidth, 390);
+    assertEquals(mobilePreview.sceneHeight, Math.round(390 * (433 / 200)));
+    assert(Math.abs(mobilePreview.renderScale - 200 / 390) < 1e-6);
+    for (const species of SPECIES) {
+        const previewScene = generateBotanicalScene(
+            MODULES[species],
+            mobilePreview.sceneWidth,
+            mobilePreview.sceneHeight,
+            "2026-11-22",
+            true,
+        );
+        const fg = previewScene.branches.filter((b) => !b.ghost);
+        assert(fg.length >= 2);
+        for (const b of fg) {
+            for (const p of b.points) {
+                assert(
+                    p.y <= mobilePreview.sceneHeight * 0.40,
+                    `${species}: portrait preview branch escaped upper zone at y=${p.y}`,
+                );
+            }
+        }
+    }
+
+    // 3. 740x844 (former 720-767 gap) uses portrait compact composition
+    for (const species of SPECIES) {
+        const s740 = generateBotanicalScene(
+            MODULES[species],
+            740,
+            844,
+            "2026-11-22",
+            false,
+        );
+        for (const b of s740.branches) {
+            for (const p of b.points) {
+                assert(
+                    p.y <= 844 * 0.40,
+                    `${species}: 740x844 branch should render in upper scroll zone, got y=${p.y}`,
+                );
+            }
+        }
+    }
+
+    // 4. Small phone (375x667) satisfies upper L-interlock for all 5 species
+    for (const species of SPECIES) {
+        const s375 = generateBotanicalScene(
+            MODULES[species],
+            375,
+            667,
+            "2026-11-22",
+            false,
+        );
+        for (const b of s375.branches) {
+            for (const p of b.points) {
+                assert(
+                    p.x >= 32,
+                    `${species}: 375x667 branch clipped left at x=${p.x}`,
+                );
+                assert(
+                    p.y >= 56 && p.y <= 667 * 0.40,
+                    `${species}: 375x667 branch escaped upper canopy at y=${p.y}`,
+                );
+                if (p.x < 375 * 0.45) {
+                    assert(
+                        p.y >= 667 * 0.24,
+                        `${species}: 375x667 branch intruded into top-left date block at (${p.x}, ${p.y})`,
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. Phone landscape (844x390) converges into right-side compact composition without hitting center search
+    for (const species of SPECIES) {
+        const sLand = generateBotanicalScene(
+            MODULES[species],
+            844,
+            390,
+            "2026-11-22",
+            false,
+        );
+        assert(
+            sLand.scale <= 0.58,
+            `${species}: 844x390 landscape should clamp scale <= 0.58, got ${sLand.scale}`,
+        );
+        for (const b of sLand.branches) {
+            for (const p of b.points) {
+                assert(
+                    p.x >= 500,
+                    `${species}: 844x390 landscape branch intruded into center search at x=${p.x}`,
+                );
+            }
+        }
+    }
+});
+
+Deno.test("Plan C softClearRect feather & compact overPhoto gongbi threshold", () => {
+    const mobilePlum = generateBotanicalScene(
+        MODULES.plum,
+        390,
+        844,
+        "2026-01-20",
+        false,
+    );
+    const lightPal = buildBotanicalPalette(
+        false,
+        "#e11d48",
+        "#1f2328",
+        false,
+        10,
+        "plum",
+    );
+
+    const recordCompositeOps = (
+        softClearRect: RenderArgs["softClearRect"],
+    ): string[] => {
+        const ops: string[] = [];
+        const { ctx } = createMockCanvasContext();
+        const rawCtx = ctx as unknown as Record<string, unknown>;
+        let currentOp = "source-over";
+        Object.defineProperty(rawCtx, "globalCompositeOperation", {
+            get: () => currentOp,
+            set: (v: string) => {
+                currentOp = v;
+                ops.push(v);
+            },
+            configurable: true,
+        });
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: mobilePlum,
+                width: 390,
+                height: 844,
+                palette: lightPal,
+                rawProgress: 1,
+                reducedMotion: true,
+                softClearRect,
+            }),
+        );
+        return ops;
+    };
+
+    const withoutClear = recordCompositeOps(null);
+    assert(
+        !withoutClear.includes("destination-out"),
+        "Must not invoke destination-out when softClearRect is absent",
+    );
+
+    const withClear = recordCompositeOps({
+        x: 16,
+        y: 440,
+        width: 358,
+        height: 220,
+    });
+    assert(
+        withClear.includes("destination-out"),
+        "Must apply destination-out soft feather when softClearRect is provided",
+    );
+
+    // Compact overPhoto threshold: spread=0.13 switches to gongbi-line on compact, silk-wash on desktop
+    const bands = {
+        left: { lightness: 0.5, spread: 0.13 },
+        right: { lightness: 0.5, spread: 0.13 },
+    };
+    const compactAdapt = resolveBotanicalBackdropAdaptation({
+        overPhoto: true,
+        scheme: "light",
+        sceneSide: "right",
+        backdropBands: bands,
+        compact: true,
+    });
+    const desktopAdapt = resolveBotanicalBackdropAdaptation({
+        overPhoto: true,
+        scheme: "light",
+        sceneSide: "right",
+        backdropBands: bands,
+        compact: false,
+    });
+    assertEquals(compactAdapt.photoStyle, "gongbi-line");
+    assertEquals(desktopAdapt.photoStyle, "silk-wash");
+});
+
+Deno.test("Plan C touch interaction: triggerBotanicalTap handles dew, graceful visitor roam, branch sway, open breeze, and reducedMotion", () => {
+    // 1. Dewdrop hit (eucalyptus in light mode)
+    {
+        const euc = generateBotanicalScene(
+            MODULES.eucalyptus,
+            390,
+            844,
+            "2026-06-15",
+            false,
+        );
+        const rt = createBotanicalRuntimeState();
+        assert(euc.visitorAnchor?.kind === "dew-or-firefly");
+        const base = euc.visitorAnchor.branch.points[euc.visitorAnchor.idx];
+        const res = triggerBotanicalTap({
+            x: base.x + euc.visitorAnchor.tipOffsetX,
+            y: base.y + euc.visitorAnchor.tipOffsetY,
+            timeSec: 10,
+            scene: euc,
+            runtime: rt,
+            drifters: [],
+            windCalm: 1,
+            frameSeq: 1,
+            width: 390,
+            isDark: false,
+            reducedMotion: false,
+        });
+        assertEquals(res.kind, "dew");
+        assertEquals(rt.dewState, "falling");
+    }
+
+    // 2. Perched visitor hit -> graceful roam (NOT departing/fleeing)
+    {
+        const plum = generateBotanicalScene(
+            MODULES.plum,
+            390,
+            844,
+            "2026-01-20",
+            false,
+        );
+        const rt = createBotanicalRuntimeState();
+        assert(plum.visitorAnchor?.kind === "sparrow");
+        const perch = plum.visitorAnchor.perches?.[0] ?? plum.visitorAnchor;
+        const pt = perch.branch.points[perch.idx];
+        const res = triggerBotanicalTap({
+            x: pt.x,
+            y: pt.y,
+            timeSec: 10,
+            scene: plum,
+            runtime: rt,
+            drifters: [],
+            windCalm: 1,
+            frameSeq: 1,
+            width: 390,
+            isDark: false,
+            reducedMotion: false,
+        });
+        assertEquals(res.kind, "visitor-roam");
+        assertEquals(rt.visitorMode, "roaming");
+    }
+
+    // 3. Branch hit (upper portrait canopy branch far from visitor) -> sway + single drifter
+    {
+        const ginkgo = generateBotanicalScene(
+            MODULES.ginkgo,
+            390,
+            844,
+            "2026-11-22",
+            false,
+        );
+        const rt = createBotanicalRuntimeState();
+        const drifters: DrifterList = [];
+        const mainBranch = ginkgo.branches.find((b) =>
+            !b.ghost && !b.parentRef
+        );
+        assert(mainBranch, "expected mobile foreground ginkgo main branch");
+        const tapPt = mainBranch.points[Math.floor(mainBranch.points.length * 0.2)];
+        const res = triggerBotanicalTap({
+            x: tapPt.x,
+            y: tapPt.y,
+            timeSec: 12,
+            scene: ginkgo,
+            runtime: rt,
+            drifters,
+            windCalm: 1,
+            frameSeq: 2,
+            width: 390,
+            isDark: false,
+            reducedMotion: false,
+        });
+        assertEquals(res.kind, "branch");
+        assert(
+            Math.abs(mainBranch.tipVel ?? 0) > 0,
+            "tapping foreground branch should impart elastic tipVel",
+        );
+        assertEquals(drifters.length, 1);
+    }
+
+    // 4. Open negative space tap (lower-left calm area) -> soft passing breeze
+    {
+        const maple = generateBotanicalScene(
+            MODULES.maple,
+            390,
+            844,
+            "2026-10-25",
+            false,
+        );
+        const rt = createBotanicalRuntimeState();
+        const res = triggerBotanicalTap({
+            x: 48,
+            y: 620,
+            timeSec: 15,
+            scene: maple,
+            runtime: rt,
+            drifters: [],
+            windCalm: 1,
+            frameSeq: 3,
+            width: 390,
+            isDark: true,
+            reducedMotion: false,
+        });
+        assertEquals(res.kind, "breeze");
+        assert(rt.breezeImpulseStrength > 0);
+        assertEquals(rt.fireflyBoostStartSec, 15);
+    }
+
+    // 5. reducedMotion: true -> no-op
+    {
+        const maple = generateBotanicalScene(
+            MODULES.maple,
+            390,
+            844,
+            "2026-10-25",
+            false,
+        );
+        const rt = createBotanicalRuntimeState();
+        const res = triggerBotanicalTap({
+            x: 48,
+            y: 620,
+            timeSec: 15,
+            scene: maple,
+            runtime: rt,
+            drifters: [],
+            windCalm: 1,
+            frameSeq: 3,
+            width: 390,
+            isDark: false,
+            reducedMotion: true,
+        });
+        assertEquals(res.kind, "none");
+        assertEquals(rt.breezeImpulseStrength, 0);
+    }
+});
+
+Deno.test("Visitor kinematics: distance-aware durations, non-linear easing, bounded perches, and brisk departure", () => {
+    // 1. Distance-aware durations stay within natural species ranges and increase with distance
+    const sparrowShort = resolveVisitorRoamDuration("sparrow", 60, 1);
+    const sparrowLong = resolveVisitorRoamDuration("sparrow", 160, 1);
+    assert(sparrowShort >= 0.30 && sparrowShort <= 0.50);
+    assert(sparrowLong > sparrowShort && sparrowLong <= 0.58);
+
+    const butterflyShort = resolveVisitorRoamDuration("butterfly", 60, 1);
+    const butterflyLong = resolveVisitorRoamDuration("butterfly", 180, 1);
+    assert(butterflyShort >= 0.95 && butterflyLong > butterflyShort && butterflyLong <= 2.15);
+
+    // 2. Non-linear easing profiles
+    assert(
+        evalVisitorRoamProgress("sparrow", 0.5) >= 0.70,
+        "Sparrow easeOutQuad should cover >=70% of hop in first half",
+    );
+    assertEquals(
+        evalVisitorRoamProgress("dragonfly", 0.48),
+        evalVisitorRoamProgress("dragonfly", 0.54),
+        "Dragonfly should briefly hover at midpoint",
+    );
+
+    // 3. Plum mobile perches stay on foreground branches with bounded hop distance
+    const plum = generateBotanicalScene(
+        MODULES.plum,
+        390,
+        844,
+        "2026-01-20",
+        false,
+    );
+    assert(plum.visitorAnchor?.kind === "sparrow");
+    const perches = plum.visitorAnchor.perches ?? [];
+    assert(perches.length >= 1);
+    const p0 = perches[0].branch.points[perches[0].idx];
+    for (const slot of perches) {
+        assert(!slot.branch.ghost && !slot.branch.midground);
+        const pt = slot.branch.points[slot.idx];
+        assert(
+            Math.hypot(pt.x - p0.x, pt.y - p0.y) <= 185 * plum.scale,
+            "Plum sparrow perches must stay within natural hop range",
+        );
+    }
+
+    // 4. Brisk sparrow departure covers >120px within 0.8s
+    const rt = createBotanicalRuntimeState();
+    rt.visitorMode = "departing";
+    rt.visitorStateStartSec = 10;
+    rt.visitorX = 280;
+    rt.visitorY = 180;
+    rt.visitorVx = -235;
+    rt.visitorVy = -155;
+    const pal = buildBotanicalPalette(false, "#e11d48", "#1f2328", false, 10, "plum");
+    const { ctx } = createMockCanvasContext();
+    for (let f = 1; f <= 16; f++) {
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: plum,
+                width: 390,
+                height: 844,
+                palette: pal,
+                timeSec: 10 + f * 0.05,
+                dt: 0.05,
+                reducedMotion: false,
+                frameSeq: f,
+                runtime: rt,
+            }),
+        );
+    }
+    const disp = Math.hypot(rt.visitorX - 280, rt.visitorY - 180);
+    assert(
+        disp > 120,
+        `Expected brisk sparrow departure >120px in 0.8s, got ${disp.toFixed(1)}px`,
+    );
+});
+
+Deno.test("Woody branch realism: internode angularity, continuation seam cleanliness, and tapered brushwork", () => {
+    // 1. sampleWoodyBranch preserves internode angularity, nodal wFactor variation, and independent edge tooth
+    const woody = sampleWoodyBranch(
+        [
+            { x: 400, y: 100 },
+            { x: 300, y: 180 },
+            { x: 205, y: 265 },
+            { x: 100, y: 270 },
+        ],
+        {
+            steps: 42,
+            widthStart: 6.0,
+            widthEnd: 0.7,
+            t0: 0,
+            t1: 0.5,
+            forkNodes: [0.32, 0.62],
+        },
+        () => 0.42,
+    );
+    assert(woody.points.length >= 40);
+    let minW = Infinity;
+    let maxW = -Infinity;
+    let diffEdgeCount = 0;
+    let maxAngleJump = 0;
+    for (let i = 0; i < woody.points.length; i++) {
+        const pt = woody.points[i];
+        assert(Number.isFinite(pt.x) && Number.isFinite(pt.y));
+        const wf = pt.wFactor ?? 1;
+        if (wf < minW) minW = wf;
+        if (wf > maxW) maxW = wf;
+        if (Math.abs((pt.edgeL ?? 0) - (pt.edgeR ?? 0)) > 0.05) {
+            diffEdgeCount++;
+        }
+        if (i > 0) {
+            const dA = Math.abs(pt.angle - woody.points[i - 1].angle);
+            const wrapped = dA > Math.PI ? Math.PI * 2 - dA : dA;
+            if (wrapped > maxAngleJump) maxAngleJump = wrapped;
+        }
+    }
+    assert(
+        maxW - minW >= 0.12,
+        `Expected nodal wFactor modulation >= 0.12, got ${(maxW - minW).toFixed(3)}`,
+    );
+    assert(
+        diffEdgeCount >= 20,
+        `Expected independent left/right paper tooth, got ${diffEdgeCount}`,
+    );
+    assert(
+        maxAngleJump >= 0.12,
+        `Expected distinct woody elbow bend >= 0.12rad, got ${maxAngleJump.toFixed(3)}`,
+    );
+
+    // 2. Trunk continuation segments are marked isContinuation so weld-dot collars are suppressed
+    const mobilePlum = generateBotanicalScene(
+        MODULES.plum,
+        390,
+        844,
+        "2026-01-20",
+        false,
+    );
+    const plumContinuations = mobilePlum.branches.filter((b) =>
+        b.isContinuation
+    );
+    assertEquals(
+        plumContinuations.length,
+        2,
+        "Plum seg2 and seg3 must be marked isContinuation",
+    );
+    assertEquals(
+        mobilePlum.branches.filter((b) => b.hasContinuation).length,
+        2,
+        "Plum seg1 and seg2 must be marked hasContinuation",
+    );
+
+    const mobileMaple = generateBotanicalScene(
+        MODULES.maple,
+        390,
+        844,
+        "2026-11-22",
+        false,
+    );
+    assert(
+        mobileMaple.branches.some((b) => b.isContinuation),
+        "Mobile maple foreMain must be marked isContinuation",
+    );
+    assert(
+        mobileMaple.branches.some((b) => b.hasContinuation),
+        "Mobile maple main must be marked hasContinuation",
+    );
+
+    // 2b. Desktop PC ginkgo and maple trunks adopt woody-gnarl brushwork
+    for (const sp of ["ginkgo", "maple"] as const) {
+        const pc = desktopScene(sp, "2026-10-25");
+        const trunk = pc.branches.find((b) => !b.ghost && !b.parentRef);
+        assertEquals(
+            trunk?.brushStyle,
+            "woody-gnarl",
+            `Desktop ${sp} trunk should use woody-gnarl brushStyle`,
+        );
+    }
+
+    // 3. Rendering all 5 mobile species (incl. winter plum snowCushions & light-mode dewdrops) emits valid finite coords
+    for (const species of SPECIES) {
+        const scene = generateBotanicalScene(
+            MODULES[species],
+            390,
+            844,
+            species === "plum" ? "2026-12-07" : "2026-11-22",
+            false,
+        );
+        for (const isDark of [false, true]) {
+            const pal = buildBotanicalPalette(
+                isDark,
+                "#3b82f6",
+                isDark ? "#f5f5f7" : "#1d1d1f",
+                false,
+                10,
+                species,
+            );
+            const { ctx, stats, assertFiniteCoords } =
+                createMockCanvasContext();
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    width: 390,
+                    height: 844,
+                    palette: pal,
+                    rawProgress: 1,
+                    reducedMotion: true,
+                }),
+            );
+            assertFiniteCoords();
+            assert(
+                !stats.compositeOps.includes("destination-out"),
+                `${species} (dark=${isDark}): must not use destination-out without softClearRect`,
+            );
+            assertEquals(stats.nonEmptyDash, 0);
+            assertEquals(stats.fillText, 0);
+        }
+    }
+});
+
+Deno.test("generateBotanicalScene: tablet viewports (768x1024, 900x960, 1024x768, 1180x820) scale harmoniously without search-box intrusion", () => {
+    const dateKey = "2026-10-25";
+
+    // 1. Baseline desktop & embedded scales remain 100% unchanged
+    const desktop = generateBotanicalScene(
+        MODULES.ginkgo,
+        1440,
+        900,
+        dateKey,
+        false,
+    );
+    assert(
+        Math.abs(desktop.scale - 1.0) < 1e-6,
+        `1440x900 desktop scale should remain 1.0, got ${desktop.scale}`,
+    );
+
+    const embedded = generateBotanicalScene(
+        MODULES.ginkgo,
+        1440,
+        810,
+        dateKey,
+        true,
+    );
+    assert(
+        Math.abs(embedded.scale - 0.9) < 1e-6,
+        `1440x810 embedded scale should remain 0.9, got ${embedded.scale}`,
+    );
+
+    // 2. Tablet sweet-spot scale ranges
+    const tabletCases: Array<[number, number, number, number]> = [
+        [768, 1024, 0.74, 0.84],
+        [900, 960, 0.82, 0.92],
+        [1024, 768, 0.78, 0.86],
+        [1180, 820, 0.84, 0.92],
+    ];
+    for (const [w, h, minS, maxS] of tabletCases) {
+        const scene = generateBotanicalScene(
+            MODULES.ginkgo,
+            w,
+            h,
+            dateKey,
+            false,
+        );
+        assert(
+            scene.scale >= minS && scene.scale <= maxS,
+            `${w}x${h} tablet scale ${
+                scene.scale.toFixed(4)
+            } out of expected [${minS}, ${maxS}]`,
+        );
+    }
+
+    // 3. All 5 species render cleanly & clear centered search box on portrait/square/landscape tablets
+    for (const [w, h] of [[768, 1024], [900, 960], [1024, 768]] as const) {
+        for (const species of SPECIES) {
+            const scene = generateBotanicalScene(
+                MODULES[species],
+                w,
+                h,
+                species === "plum" ? "2026-12-07" : dateKey,
+                false,
+                { top: 0, right: 64, bottom: 0, left: 0 },
+            );
+            const pal = buildBotanicalPalette(
+                false,
+                "#3b82f6",
+                "#1d1d1f",
+                false,
+                10,
+                species,
+            );
+            const { ctx, stats, assertFiniteCoords } =
+                createMockCanvasContext();
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    width: w,
+                    height: h,
+                    palette: pal,
+                    rawProgress: 1,
+                    reducedMotion: true,
+                }),
+            );
+            assertFiniteCoords();
+            assert(
+                !stats.compositeOps.includes("destination-out"),
+                `${species} ${w}x${h}: must not use destination-out without softClearRect`,
+            );
+
+            const xMin = w / 2 - 220;
+            const xMax = w / 2 + 220;
+            const yMin = h * 0.35;
+            const yMax = h * 0.44;
+            for (const b of scene.branches) {
+                if (b.ghost) continue;
+                for (const p of b.points) {
+                    const inside = p.x >= xMin && p.x <= xMax &&
+                        p.y >= yMin && p.y <= yMax;
+                    assert(
+                        !inside,
+                        `${species} ${w}x${h}: branch point (${
+                            p.x.toFixed(1)
+                        }, ${p.y.toFixed(1)}) intruded centered search box`,
+                    );
+                }
+            }
+        }
+    }
+
+    // 4. Right dock inset shifts tablet trunk root further inward than desktop
+    const findRootX = (scene: BotanicalScene): number => {
+        const trunk = scene.branches.find((b) => !b.ghost && !b.parentRef);
+        assert(trunk && trunk.points.length > 0, "Expected main trunk branch");
+        return trunk.points[0].x;
+    };
+    const rightDock = { top: 0, right: 64, bottom: 0, left: 0 };
+    const tabletNoDock = generateBotanicalScene(
+        MODULES.ginkgo,
+        900,
+        960,
+        dateKey,
+        false,
+    );
+    const tabletWithDock = generateBotanicalScene(
+        MODULES.ginkgo,
+        900,
+        960,
+        dateKey,
+        false,
+        rightDock,
+    );
+    const desktopWithDock = generateBotanicalScene(
+        MODULES.ginkgo,
+        1440,
+        900,
+        dateKey,
+        false,
+        rightDock,
+    );
+    const tabletShift = findRootX(tabletNoDock) - findRootX(tabletWithDock);
+    const desktopShift = findRootX(desktop) - findRootX(desktopWithDock);
+    assert(
+        Math.abs(tabletShift - 64 * 0.62) < 1.5,
+        `900x960 tablet right-dock shift should be ~${
+            (64 * 0.62).toFixed(1)
+        }px, got ${tabletShift.toFixed(2)}px`,
+    );
+    assert(
+        tabletShift > desktopShift + 10,
+        `Tablet dock shift (${
+            tabletShift.toFixed(2)
+        }px) should exceed desktop shift (${desktopShift.toFixed(2)}px)`,
+    );
+});
+
+Deno.test("unified light shaft & micro-motes: dual-mode Layer 1.5 bokeh, firefly consolidation, unidirectional drift, air wake, focus fadeout, and search clearance", () => {
+    const rightGinkgo = desktopScene("ginkgo", "2026-10-25");
+    const leftGinkgo = desktopScene("ginkgo", "2026-10-25", {
+        sceneSide: "left",
+    });
+    const lightPal = rosePalette(false, false, 12, "ginkgo", {
+        solidSurface: false,
+    });
+    const darkPal = rosePalette(true, false, 22, "ginkgo", {
+        solidSurface: false,
+    });
+
+    // 1. Shaft weight peaks inside diagonal band on botanical side and vanishes in central search zone
+    assert(
+        evalLightShaftWeight(1160, 320, 1440, 900, 1, "right") > 0.5,
+        "Expected strong light-shaft weight inside right-side diagonal shaft",
+    );
+    assert(
+        evalLightShaftWeight(720, 320, 1440, 900, 1, "right") === 0,
+        "Expected zero light-shaft weight in central search zone",
+    );
+    assert(
+        evalLightShaftWeight(280, 320, 1440, 900, 1, "left") > 0.5,
+        "Expected mirrored light-shaft weight on left-side scene",
+    );
+
+    // 2. Layer 1.5 ordering & zero hard-core / zero duplicate dark fireflies
+    const rightEucalyptus = desktopScene("eucalyptus", "2026-10-25");
+    for (const isDark of [false, true]) {
+        const pal = isDark ? darkPal : lightPal;
+        const baseScene = isDark ? rightEucalyptus : rightGinkgo;
+        const strippedWithBranch: BotanicalScene = {
+            ...baseScene,
+            branches: baseScene.branches.filter((b) => !b.ghost).slice(0, 1),
+            ornaments: [],
+            rocks: [],
+            visitorAnchor: isDark ? rightEucalyptus.visitorAnchor : null,
+            rewardAnchor: null,
+        };
+        const events: string[] = [];
+        const moteStopAlphas: number[] = [];
+        const mock = createMockCanvasContext();
+        const rawCtx = mock.ctx as unknown as {
+            fill: () => void;
+            stroke: () => void;
+            createRadialGradient: (
+                x0: number,
+                y0: number,
+                r0: number,
+                x1: number,
+                y1: number,
+                r1: number,
+            ) => CanvasGradient;
+        };
+        const origFill = rawCtx.fill;
+        const origStroke = rawCtx.stroke;
+        const origGrad = rawCtx.createRadialGradient;
+        rawCtx.createRadialGradient = (x0, y0, r0, x1, y1, r1) => {
+            const g = origGrad(x0, y0, r0, x1, y1, r1);
+            if (r1 > 0 && r1 < 22) {
+                events.push("mote-grad");
+                return {
+                    addColorStop: (offset: number, color: string) => {
+                        if (offset === 0) moteStopAlphas.push(alphaOf(color));
+                        g.addColorStop(offset, color);
+                    },
+                } as unknown as CanvasGradient;
+            }
+            return g;
+        };
+        rawCtx.fill = () => {
+            events.push("fill");
+            origFill();
+        };
+        rawCtx.stroke = () => {
+            events.push("branch-stroke");
+            origStroke();
+        };
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        rt.nextRoamSec = 999;
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mock.ctx,
+                scene: strippedWithBranch,
+                palette: pal,
+                timeSec: 10,
+                dt: 0.05,
+                reducedMotion: false,
+                lastDriftSpawn: 999,
+                frameSeq: 1,
+                runtime: rt,
+            }),
+        );
+        assertEquals(rt.lightMotes.length, 2);
+        const firstMoteIdx = events.indexOf("mote-grad");
+        const firstBranchIdx = events.indexOf("branch-stroke");
+        assert(
+            firstMoteIdx >= 0 &&
+                (firstBranchIdx === -1 || firstMoteIdx < firstBranchIdx),
+            `dark=${isDark}: expected mote gradient strictly before foreground branch`,
+        );
+        // Dark mode must not emit legacy 16*scale firefly radial gradients (only 2 initial mote grads here)
+        assertEquals(
+            events.filter((e) => e === "mote-grad").length,
+            2,
+            `dark=${isDark}: expected exactly 2 initial mote radial gradients (no duplicate hard-core or legacy fireflies)`,
+        );
+        assert(
+            Math.max(...moteStopAlphas) >= 0.22,
+            `dark=${isDark}: expected genuinely visible mote peak alpha (>=0.22), got ${
+                Math.max(...moteStopAlphas).toFixed(3)
+            }`,
+        );
+    }
+
+    // 3. Caps & suppression: desktop <= 3, mobile <= 2, embedded/reducedMotion/solidSurface/gongbi-line == 0
+    {
+        const rt = createBotanicalRuntimeState();
+        rt.nextGustSec = 999;
+        rt.nextRoamSec = 999;
+        const { ctx } = createMockCanvasContext();
+        let maxSeen = 0;
+        for (let f = 1; f <= 300; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: rightGinkgo,
+                    palette: lightPal,
+                    timeSec: 10 + f * 0.1,
+                    dt: 0.1,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: rt,
+                }),
+            );
+            maxSeen = Math.max(maxSeen, rt.lightMotes.length);
+            for (const m of rt.lightMotes) {
+                assert(
+                    m.x >= 1440 * 0.62 - 14 * rightGinkgo.scale,
+                    `Right-side mote x=${m.x} must stay outside central search zone`,
+                );
+            }
+        }
+        assert(
+            maxSeen >= 3 && maxSeen <= 4,
+            `Desktop max lightMotes must stay in [3, 4], got ${maxSeen}`,
+        );
+        // Calm lightMotes must NOT force isBotanicalSceneActive to true
+        assertEquals(
+            isBotanicalSceneActive({
+                runtime: rt,
+                rawProgress: 1,
+                timeSec: 40,
+                scene: rightGinkgo,
+                drifters: [],
+                reducedMotion: false,
+                embedded: false,
+            }),
+            false,
+            "Calm ambient lightMotes must not force active 60fps mode",
+        );
+
+        // Mobile narrow cap <= 2
+        const mobileGinkgo = generateBotanicalScene(
+            MODULES.ginkgo,
+            390,
+            844,
+            "2026-10-25",
+            false,
+        );
+        const mobRt = createBotanicalRuntimeState();
+        mobRt.nextGustSec = 999;
+        mobRt.nextRoamSec = 999;
+        let mobMax = 0;
+        for (let f = 1; f <= 160; f++) {
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: mobileGinkgo,
+                    width: 390,
+                    height: 844,
+                    palette: lightPal,
+                    timeSec: 10 + f * 0.1,
+                    dt: 0.1,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: f,
+                    runtime: mobRt,
+                }),
+            );
+            mobMax = Math.max(mobMax, mobRt.lightMotes.length);
+        }
+        assert(
+            mobMax >= 2 && mobMax <= 3,
+            `Mobile max lightMotes must stay in [2, 3], got ${mobMax}`,
+        );
+
+        // Suppressed modes: embedded, reducedMotion, solidSurface, gongbi-line
+        const gongbiPal = rosePalette(false, true, 12, "ginkgo", {
+            photoSpread: 0.3,
+        });
+        assertEquals(gongbiPal.photoStyle, "gongbi-line");
+        const solidPal = rosePalette(false, false, 12, "ginkgo", {
+            solidSurface: true,
+        });
+        for (
+            const cfg of [
+                { embedded: true, reducedMotion: false, palette: lightPal },
+                { embedded: false, reducedMotion: true, palette: lightPal },
+                { embedded: false, reducedMotion: false, palette: solidPal },
+                { embedded: false, reducedMotion: false, palette: gongbiPal },
+            ]
+        ) {
+            const supRt = createBotanicalRuntimeState();
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene: rightGinkgo,
+                    palette: cfg.palette,
+                    timeSec: 10,
+                    dt: 0.05,
+                    reducedMotion: cfg.reducedMotion,
+                    embedded: cfg.embedded,
+                    lastDriftSpawn: 999,
+                    frameSeq: 1,
+                    runtime: supRt,
+                }),
+            );
+            assertEquals(supRt.lightMotes.length, 0);
+        }
+    }
+
+    // 4. Unidirectional drift (leftward on right-side, rightward on left-side, upward thermal lift), air wake & focus fadeout
+    {
+        const { ctx } = createMockCanvasContext();
+        for (
+            const [scene, expectedSign] of [
+                [rightGinkgo, -1],
+                [leftGinkgo, 1],
+            ] as const
+        ) {
+            const rt = createBotanicalRuntimeState();
+            rt.nextGustSec = 999;
+            rt.nextRoamSec = 999;
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    palette: darkPal,
+                    timeSec: 10,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    lastDriftSpawn: 999,
+                    frameSeq: 1,
+                    runtime: rt,
+                }),
+            );
+            assertEquals(rt.lightMotes.length, 2);
+            const first = rt.lightMotes[0];
+            const startX = first.x;
+            const startY = first.y;
+            if (scene.side === "left") {
+                assert(
+                    startX <= 1440 * 0.38,
+                    `Left-side mote x=${startX} must stay outside central search zone`,
+                );
+            }
+            // Step 3 seconds smoothly (and exercise dark-mode fireflyBoostStartSec)
+            rt.fireflyBoostStartSec = 10.5;
+            for (let f = 2; f <= 61; f++) {
+                renderBotanicalFrame(
+                    makeFrameArgs({
+                        ctx,
+                        scene,
+                        palette: darkPal,
+                        timeSec: 10 + f * 0.05,
+                        dt: 0.05,
+                        reducedMotion: false,
+                        lastDriftSpawn: 999,
+                        frameSeq: f,
+                        runtime: rt,
+                    }),
+                );
+            }
+            const dx = first.x - startX;
+            const dy = first.y - startY;
+            assert(
+                dx * expectedSign > 10,
+                `side=${scene.side}: expected clear unidirectional horizontal drift (${dx.toFixed(1)})`,
+            );
+            assert(
+                dy < -5,
+                `side=${scene.side}: expected gentle upward thermal lift (dy=${dy.toFixed(1)})`,
+            );
+
+            // Pointer air wake imparts non-zero wake velocity
+            renderBotanicalFrame(
+                makeFrameArgs({
+                    ctx,
+                    scene,
+                    palette: darkPal,
+                    timeSec: 13.1,
+                    dt: 0.05,
+                    reducedMotion: false,
+                    pointer: {
+                        x: first.x + 12,
+                        y: first.y + 8,
+                        vx: 180,
+                        vy: -90,
+                        lastT: 100,
+                        lastRustleSpawn: 999,
+                    },
+                    lastDriftSpawn: 999,
+                    frameSeq: 62,
+                    runtime: rt,
+                }),
+            );
+            assert(
+                Math.hypot(first.wakeVx, first.wakeVy) > 0.5,
+                "Moving pointer near mote must impart smooth air-wake velocity",
+            );
+
+            // Search focus drains all motes smoothly within 1.2s
+            for (let f = 1; f <= 24; f++) {
+                renderBotanicalFrame(
+                    makeFrameArgs({
+                        ctx,
+                        scene,
+                        palette: darkPal,
+                        timeSec: 13.1 + f * 0.05,
+                        dt: 0.05,
+                        reducedMotion: false,
+                        searchFocused: true,
+                        lastDriftSpawn: 999,
+                        frameSeq: 62 + f,
+                        runtime: rt,
+                    }),
+                );
+            }
+            assertEquals(
+                rt.lightMotes.length,
+                0,
+                "searchFocused=true must smoothly fade out and clear all lightMotes within 1.2s",
             );
         }
     }

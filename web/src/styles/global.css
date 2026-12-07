@@ -448,13 +448,28 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
     :root:not([data-contrast="more"]) .app-shell[data-home="true"] .wallpaper-surface__scene {
-        transition: opacity var(--motion-base) var(--ease-standard);
+        transition:
+            opacity var(--motion-base) var(--ease-standard),
+            transform var(--motion-panel) var(--ease-out-expo);
     }
 }
 
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
     :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene {
         opacity: 0.42;
+    }
+}
+
+@media (max-width: 767px) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene,
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has(.hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"])) .wallpaper-surface__scene {
+        opacity: 0.16;
+    }
+}
+
+@media (max-width: 767px) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (prefers-reduced-motion: no-preference) {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has(.hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"])) .wallpaper-surface__scene {
+        transform: scale(1.02);
     }
 }
 

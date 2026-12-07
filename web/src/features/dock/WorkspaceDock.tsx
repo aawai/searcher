@@ -107,6 +107,7 @@ import { useWindowManager } from "../windowing/window-context.tsx";
 import { preloadAskWindow } from "../windowing/DesktopCoordinator.tsx";
 import { DOCK_SYSTEM_ITEMS } from "./DockOrderList.tsx";
 import { useDock } from "./DockProvider.tsx";
+import { computeMobileSystemGroupWidth } from "./mobile-dock-layout.ts";
 import "./dock.css";
 
 const TOUCH_HOLD_MS = 250;
@@ -671,6 +672,99 @@ export function WorkspaceDock(
     }, [itemMenu, isMounted, isCollapsed, pinnedApps, visibleSystemIds]);
 
     const vertical = effectiveEdge === "left" || effectiveEdge === "right";
+    const hasError = Boolean(error);
+    useLayoutEffect(() => {
+        const systemGroup = systemGroupRef.current;
+        if (!systemGroup) return;
+        const reset = () => {
+            if (systemGroup.style.width) systemGroup.style.width = "";
+            if (systemGroup.style.flexShrink) systemGroup.style.flexShrink = "";
+        };
+        if (
+            !barPresence.mounted || !isMobile || vertical ||
+            visibleSystemIds.length === 0
+        ) {
+            reset();
+            return;
+        }
+        const bar = barPresence.ref.current;
+        const container = bar?.closest<HTMLElement>(".dock-container");
+        if (!bar || !container) {
+            reset();
+            return;
+        }
+        const syncSystemWidth = () => {
+            const containerMax = parseFloat(
+                getComputedStyle(container).maxWidth,
+            );
+            const maxBarWidth = Number.isFinite(containerMax) &&
+                    containerMax > 0
+                ? Math.floor(containerMax)
+                : Math.max(0, globalThis.innerWidth - 16);
+            const barStyle = getComputedStyle(bar);
+            const barPadding = (parseFloat(barStyle.paddingLeft) || 0) +
+                (parseFloat(barStyle.paddingRight) || 0);
+            const barGap = parseFloat(barStyle.columnGap) ||
+                parseFloat(barStyle.gap) || 0;
+            let fixedChildrenWidth = 0;
+            for (const child of bar.children) {
+                if (
+                    child === systemGroup || child === appsGroupRef.current ||
+                    !(child instanceof HTMLElement)
+                ) {
+                    continue;
+                }
+                const cs = getComputedStyle(child);
+                fixedChildrenWidth += child.offsetWidth +
+                    (parseFloat(cs.marginLeft) || 0) +
+                    (parseFloat(cs.marginRight) || 0);
+            }
+            const totalGaps = Math.max(0, bar.children.length - 1) * barGap;
+            const availableWidth = Math.floor(
+                maxBarWidth - barPadding - fixedChildrenWidth - totalGaps,
+            );
+            const firstSys = systemGroup.querySelector<HTMLElement>(
+                ".dock-item--system",
+            );
+            const itemSize = firstSys?.offsetWidth || 44;
+            const sysStyle = getComputedStyle(systemGroup);
+            const groupGap = parseFloat(sysStyle.columnGap) ||
+                parseFloat(sysStyle.gap) || 4;
+            const snapped = computeMobileSystemGroupWidth({
+                availableWidth,
+                systemCount: visibleSystemIds.length,
+                appCount: pinnedApps.length,
+                itemSize,
+                gap: groupGap,
+            });
+            const nextWidth = snapped === null ? "" : `${snapped}px`;
+            const nextShrink = snapped === null ? "" : "0";
+            if (systemGroup.style.width !== nextWidth) {
+                systemGroup.style.width = nextWidth;
+            }
+            if (systemGroup.style.flexShrink !== nextShrink) {
+                systemGroup.style.flexShrink = nextShrink;
+            }
+        };
+        syncSystemWidth();
+        const observer = typeof ResizeObserver !== "undefined"
+            ? new ResizeObserver(syncSystemWidth)
+            : null;
+        observer?.observe(container);
+        globalThis.addEventListener("resize", syncSystemWidth);
+        return () => {
+            observer?.disconnect();
+            globalThis.removeEventListener("resize", syncSystemWidth);
+            reset();
+        };
+    }, [
+        barPresence.mounted,
+        isMobile,
+        vertical,
+        visibleSystemIds.length,
+        pinnedApps.length,
+        hasError,
+    ]);
     useDockGroupOverflow(systemGroupRef, {
         enabled: barPresence.mounted,
         itemCount: visibleSystemIds.length,

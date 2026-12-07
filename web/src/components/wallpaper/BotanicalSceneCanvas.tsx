@@ -10,6 +10,7 @@ import {
     type BotanicalPalette,
     type BotanicalPointerState,
     type BotanicalScene,
+    type BotanicalSoftClearRect,
     type BotanicalSpeciesModule,
     buildBotanicalPalette,
     type ConcreteBotanicalSpecies,
@@ -20,6 +21,7 @@ import {
     invalidateBotanicalCache,
     isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
+    isCompactBotanicalViewport,
     loadBotanicalSpecies,
     nextBotanicalWakeDelayMs,
     renderBotanicalFrame,
@@ -28,6 +30,7 @@ import {
     resolveBotanicalViewport,
     resolveDiurnalWindScale,
     triggerBotanicalResonance,
+    triggerBotanicalTap,
 } from "./botanical/index.ts";
 import {
     BOTANICAL_RESONANCE_EVENT,
@@ -61,6 +64,12 @@ export function resolveEffectiveSceneSide(
 const PLAYED_STORAGE_KEY = "searcher:botanical-played";
 const GROWTH_DURATION_SEC = 2.55;
 const AMBIENT_FRAME_INTERVAL_MS = 42;
+const TOUCH_TAP_COOLDOWN_MS = 900;
+const TOUCH_TAP_MAX_MS = 260;
+const TOUCH_TAP_MAX_DIST_PX = 10;
+const COARSE_HEIGHT_JITTER_PX = 160;
+const INTERACTIVE_SELECTOR =
+    'button, a, input, textarea, select, label, [role="button"], [role="option"], [role="menuitem"], [contenteditable="true"], .search-form-wrap, .home-masthead__sheet, .home-masthead__stamp, .dock-container, .pinned-area, .dialog-panel';
 
 function readPlayedKey(): string {
     try {
@@ -78,17 +87,59 @@ function writePlayedKey(key: string): void {
     }
 }
 
-function readDockInsets(embedded: boolean): BotanicalDockInsets | undefined {
+function readDockInsets(
+    embedded: boolean,
+    surface?: HTMLElement | null,
+): BotanicalDockInsets | undefined {
     if (embedded) return undefined;
     const style = getComputedStyle(document.documentElement);
     const num = (prop: string) =>
         Number.parseFloat(style.getPropertyValue(prop)) || 0;
+    const safeBottom = surface
+        ? Number.parseFloat(
+            getComputedStyle(surface).getPropertyValue(
+                "--wallpaper-safe-bottom",
+            ),
+        ) || 0
+        : 0;
     return {
         top: num("--dock-inset-top"),
         right: num("--dock-inset-right"),
-        bottom: num("--dock-inset-bottom"),
+        bottom: Math.max(num("--dock-inset-bottom"), safeBottom),
         left: num("--dock-inset-left"),
     };
+}
+
+function isInteractiveElement(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest(INTERACTIVE_SELECTOR));
+}
+
+function measurePinnedClearRect(
+    embedded: boolean,
+    viewportWidth: number,
+): BotanicalSoftClearRect | null {
+    if (embedded || viewportWidth <= 0 || viewportWidth >= 768) return null;
+    const pinned = document.querySelector<HTMLElement>(".pinned-area");
+    if (!pinned || pinned.dataset.mastheadSheet === "open") return null;
+    const rect = pinned.getBoundingClientRect();
+    if (rect.width <= 20 || rect.height <= 20) return null;
+    return {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+    };
+}
+
+function clearRectChanged(
+    a: BotanicalSoftClearRect | null,
+    b: BotanicalSoftClearRect | null,
+): boolean {
+    if (a === b) return false;
+    if (!a || !b) return true;
+    return Math.abs(a.x - b.x) > 4 || Math.abs(a.y - b.y) > 4 ||
+        Math.abs(a.width - b.width) > 4 || Math.abs(a.height - b.height) > 4;
 }
 
 function insetsChanged(
@@ -115,6 +166,7 @@ function readThemePalette(
         backdropPolarity?: BackdropPolarity;
         backdropBands?: MastheadBands | null;
         scheme?: "light" | "dark";
+        compact?: boolean;
     },
 ): {
     hidden: boolean;
@@ -138,6 +190,7 @@ function readThemePalette(
         backdropBands: options?.backdropBands,
         fallbackPolarity: options?.backdropPolarity,
         solidSurface,
+        compact: options?.compact,
     });
     const inkPolarity: BackdropPolarity = adaptation.isDark ? "dark" : "light";
     if (overPhoto) {
@@ -161,6 +214,7 @@ function readThemePalette(
             {
                 photoSpread: adaptation.photoSpread,
                 solidSurface: adaptation.solidSurface,
+                compact: options?.compact,
             },
         ),
     };
@@ -245,7 +299,12 @@ export default function BotanicalSceneCanvas({
             return side;
         };
 
-        const loadPalette = (side: "left" | "right", hour: number) => {
+        const loadPalette = (
+            side: "left" | "right",
+            hour: number,
+            w = width || globalThis.innerWidth,
+            h = height || globalThis.innerHeight,
+        ) => {
             const cur = propsRef.current;
             return readThemePalette(
                 canvas,
@@ -257,6 +316,7 @@ export default function BotanicalSceneCanvas({
                     backdropPolarity: cur.backdropPolarity,
                     backdropBands: cur.backdropBands,
                     scheme: cur.scheme,
+                    compact: isCompactBotanicalViewport(w, h, embedded),
                 },
             );
         };
@@ -279,7 +339,18 @@ export default function BotanicalSceneCanvas({
         let prevFrameSec = 0;
         let rafId: number | null = null;
         let wakeTimerId: ReturnType<typeof setTimeout> | null = null;
-        let dockInsets = readDockInsets(embedded);
+        let focusRebuildTimerId: ReturnType<typeof setTimeout> | null = null;
+        let clearRectRafId: number | null = null;
+        let dockInsets = readDockInsets(embedded, canvas.parentElement);
+        let softClearRect: BotanicalSoftClearRect | null = null;
+        let lastTouchTapMs = -TOUCH_TAP_COOLDOWN_MS;
+        let activeTouch: {
+            id: number;
+            startX: number;
+            startY: number;
+            startMs: number;
+            isScroll: boolean;
+        } | null = null;
 
         const playSignature = `${dateKey}:${species}`;
         const shouldAnimateGrowth = !embedded && !reducedMotion &&
@@ -380,6 +451,7 @@ export default function BotanicalSceneCanvas({
                 sceneSide: effectiveSide,
                 cache: embedded ? undefined : renderCache,
                 dpr: dpr * viewport.renderScale,
+                softClearRect: embedded ? null : softClearRect,
             });
 
             if (staticMode || pageHidden) {
@@ -411,7 +483,7 @@ export default function BotanicalSceneCanvas({
             });
             const drainingAmbient = !staticMode && !embedded && !pageHidden &&
                 !propsRef.current.dormant && searchFocused &&
-                drifters.length > 0;
+                (drifters.length > 0 || runtime.lightMotes.length > 0);
             if (active) {
                 canvas.dataset.motionState = "active";
                 rafId = requestAnimationFrame(renderFrame);
@@ -446,6 +518,23 @@ export default function BotanicalSceneCanvas({
             rafId = requestAnimationFrame(renderFrame);
         };
 
+        const syncSoftClearRect = (forceRedraw = false) => {
+            const nextRect = measurePinnedClearRect(embedded, width);
+            if (!clearRectChanged(softClearRect, nextRect)) return;
+            softClearRect = nextRect;
+            if (forceRedraw && scene && rafId === null) {
+                scheduleRender();
+            }
+        };
+
+        const scheduleClearRectSync = () => {
+            if (clearRectRafId !== null) return;
+            clearRectRafId = requestAnimationFrame(() => {
+                clearRectRafId = null;
+                syncSoftClearRect(true);
+            });
+        };
+
         const measureAndRebuild = () => {
             if (!speciesModule) return;
             const host = canvas.parentElement;
@@ -456,8 +545,19 @@ export default function BotanicalSceneCanvas({
                 embedded && host ? host.clientHeight : globalThis.innerHeight,
             );
             if (nextW <= 0 || nextH <= 0) return;
+            if (!embedded && scene && nextW === width) {
+                if (searchFocused) return;
+                const isCoarse = globalThis.matchMedia("(pointer: coarse)")
+                    .matches;
+                if (
+                    isCoarse &&
+                    Math.abs(nextH - height) < COARSE_HEIGHT_JITTER_PX
+                ) {
+                    return;
+                }
+            }
             const nextDpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-            const nextInsets = readDockInsets(embedded);
+            const nextInsets = readDockInsets(embedded, canvas.parentElement);
             const nextSide = syncEffectiveSide();
             if (
                 scene && nextW === width && nextH === height &&
@@ -486,14 +586,22 @@ export default function BotanicalSceneCanvas({
                 { sceneSide: effectiveSide },
             );
             drifters.length = 0;
+            runtime.lightMotes.length = 0;
+            runtime.nextLightMoteSec = -999;
             invalidateBotanicalCache(renderCache);
-            paletteState = loadPalette(effectiveSide, new Date().getHours());
+            softClearRect = measurePinnedClearRect(embedded, width);
+            paletteState = loadPalette(
+                effectiveSide,
+                new Date().getHours(),
+                width,
+                height,
+            );
             scheduleRender();
         };
 
         const refreshTheme = () => {
             const nextSide = syncEffectiveSide();
-            const nextInsets = readDockInsets(embedded);
+            const nextInsets = readDockInsets(embedded, canvas.parentElement);
             if (
                 nextSide !== effectiveSide ||
                 insetsChanged(nextInsets, dockInsets)
@@ -517,6 +625,8 @@ export default function BotanicalSceneCanvas({
                 for (let i = drifters.length - 1; i >= 0; i--) {
                     if (drifters[i].ambient) drifters.splice(i, 1);
                 }
+                runtime.lightMotes.length = 0;
+                runtime.nextLightMoteSec = -999;
                 cancelLoop();
                 renderFrame(performance.now());
             } else if (canAnimate()) {
@@ -552,13 +662,55 @@ export default function BotanicalSceneCanvas({
             if (!pageHidden && rafId === null) scheduleRender();
         };
 
+        const onPointerDown = (e: Event) => {
+            if (!(e instanceof PointerEvent) || e.pointerType !== "touch") {
+                return;
+            }
+            if (isInteractiveElement(e.target)) {
+                activeTouch = null;
+                return;
+            }
+            const now = performance.now();
+            activeTouch = {
+                id: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                startMs: now,
+                isScroll: false,
+            };
+            pointer.x = e.clientX;
+            pointer.y = e.clientY;
+            pointer.vx = 0;
+            pointer.vy = 0;
+            pointer.lastT = now;
+        };
+
         const onPointerMove = (e: Event) => {
             if (!(e instanceof PointerEvent)) return;
             const now = performance.now();
+            let velocityScale = 1;
+            if (e.pointerType === "touch") {
+                if (!activeTouch || activeTouch.id !== e.pointerId) return;
+                const dx = e.clientX - activeTouch.startX;
+                const dy = e.clientY - activeTouch.startY;
+                if (
+                    !activeTouch.isScroll &&
+                    Math.abs(dy) > 10 &&
+                    Math.abs(dy) > Math.abs(dx) * 1.2
+                ) {
+                    activeTouch.isScroll = true;
+                }
+                if (activeTouch.isScroll) {
+                    pointer.vx = 0;
+                    pointer.vy = 0;
+                    return;
+                }
+                velocityScale = 0.75;
+            }
             const dt = Math.max(8, now - pointer.lastT) / 1000;
             if (pointer.lastT > 0) {
-                pointer.vx = (e.clientX - pointer.x) / dt;
-                pointer.vy = (e.clientY - pointer.y) / dt;
+                pointer.vx = ((e.clientX - pointer.x) / dt) * velocityScale;
+                pointer.vy = ((e.clientY - pointer.y) / dt) * velocityScale;
             }
             pointer.x = e.clientX;
             pointer.y = e.clientY;
@@ -578,6 +730,62 @@ export default function BotanicalSceneCanvas({
                 runtime.lastInteractionSec = now / 1000;
                 if (rafId === null) scheduleRender();
             }
+        };
+
+        const onPointerUp = (e: Event) => {
+            if (!(e instanceof PointerEvent) || e.pointerType !== "touch") {
+                return;
+            }
+            const touch = activeTouch;
+            activeTouch = null;
+            pointer.vx = 0;
+            pointer.vy = 0;
+            if (!touch || touch.id !== e.pointerId || touch.isScroll) return;
+            if (isInteractiveElement(e.target)) return;
+            const now = performance.now();
+            const dist = Math.hypot(
+                e.clientX - touch.startX,
+                e.clientY - touch.startY,
+            );
+            const elapsed = now - touch.startMs;
+            if (
+                dist >= TOUCH_TAP_MAX_DIST_PX ||
+                elapsed >= TOUCH_TAP_MAX_MS ||
+                now - lastTouchTapMs < TOUCH_TAP_COOLDOWN_MS ||
+                !canAnimate()
+            ) {
+                return;
+            }
+            const nowSec = now / 1000;
+            const res = triggerBotanicalTap({
+                x: e.clientX,
+                y: e.clientY,
+                timeSec: nowSec,
+                scene,
+                runtime,
+                drifters,
+                windCalm,
+                frameSeq,
+                width: viewport.sceneWidth,
+                isDark: paletteState.palette.isDark,
+                reducedMotion,
+            });
+            if (res.kind !== "none") {
+                lastTouchTapMs = now;
+                runtime.lastInteractionSec = nowSec;
+                if (rafId === null) scheduleRender();
+            }
+        };
+
+        const onPointerCancel = (e: Event) => {
+            if (!(e instanceof PointerEvent) || e.pointerType !== "touch") {
+                return;
+            }
+            if (activeTouch && activeTouch.id === e.pointerId) {
+                activeTouch = null;
+            }
+            pointer.vx = 0;
+            pointer.vy = 0;
         };
 
         const cleanups: Array<() => void> = [];
@@ -637,14 +845,81 @@ export default function BotanicalSceneCanvas({
             listen(document, "focusout", () => {
                 const wasFocused = searchFocused;
                 searchFocused = isEditableElement(document.activeElement);
-                if (
-                    wasFocused && !searchFocused && canAnimate() &&
-                    rafId === null
-                ) {
-                    scheduleRender();
+                if (wasFocused && !searchFocused) {
+                    if (width < 768 && canAnimate()) {
+                        runtime.breezeImpulseStartSec = performance.now() /
+                            1000;
+                        runtime.breezeImpulseStrength = Math.max(
+                            runtime.breezeImpulseStrength,
+                            0.28,
+                        );
+                    }
+                    if (canAnimate() && rafId === null) {
+                        scheduleRender();
+                    }
+                    if (focusRebuildTimerId !== null) {
+                        globalThis.clearTimeout(focusRebuildTimerId);
+                    }
+                    focusRebuildTimerId = globalThis.setTimeout(() => {
+                        focusRebuildTimerId = null;
+                        if (
+                            !searchFocused &&
+                            (globalThis.innerWidth !== width ||
+                                Math.abs(globalThis.innerHeight - height) >=
+                                    COARSE_HEIGHT_JITTER_PX)
+                        ) {
+                            measureAndRebuild();
+                        } else {
+                            syncSoftClearRect(true);
+                        }
+                    }, 180);
                 }
             });
+            listen(globalThis, "pointerdown", onPointerDown, { passive: true });
             listen(globalThis, "pointermove", onPointerMove, { passive: true });
+            listen(globalThis, "pointerup", onPointerUp, { passive: true });
+            listen(globalThis, "pointercancel", onPointerCancel, {
+                passive: true,
+            });
+            listen(globalThis, "scroll", scheduleClearRectSync, {
+                passive: true,
+                capture: true,
+            });
+            if (typeof ResizeObserver !== "undefined") {
+                const pinnedRo = new ResizeObserver(scheduleClearRectSync);
+                let observedPinned: Element | null = null;
+                const bindPinnedObserver = () => {
+                    const el = document.querySelector(".pinned-area");
+                    if (el !== observedPinned) {
+                        if (observedPinned) pinnedRo.unobserve(observedPinned);
+                        observedPinned = el;
+                        if (el) pinnedRo.observe(el);
+                    }
+                    scheduleClearRectSync();
+                };
+                const pinnedMo = new MutationObserver(bindPinnedObserver);
+                pinnedMo.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ["data-masthead-sheet"],
+                });
+                bindPinnedObserver();
+                cleanups.push(() => {
+                    pinnedRo.disconnect();
+                    pinnedMo.disconnect();
+                });
+            }
+            cleanups.push(() => {
+                if (focusRebuildTimerId !== null) {
+                    globalThis.clearTimeout(focusRebuildTimerId);
+                    focusRebuildTimerId = null;
+                }
+                if (clearRectRafId !== null) {
+                    cancelAnimationFrame(clearRectRafId);
+                    clearRectRafId = null;
+                }
+            });
         }
 
         void loadBotanicalSpecies(concreteSpecies).then((mod) => {

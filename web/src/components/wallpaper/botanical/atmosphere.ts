@@ -1,4 +1,4 @@
-import { clamp, easeOutCubic } from "./physics.ts";
+import { clamp, easeOutCubic, isCompactBotanicalViewport } from "./physics.ts";
 import { fillRadialWash, type GradientStop } from "./strokes.ts";
 import type { BotanicalPalette } from "./types.ts";
 
@@ -17,40 +17,40 @@ export function drawAtmosphericStage(
         (embedded ? 0.68 : 1);
     if (stageFade <= 0.01) return;
 
-    const isNarrow = !embedded && width < 720;
+    const isNarrow = isCompactBotanicalViewport(width, height, embedded);
     const sideX = (rightOffset: number) =>
         sceneSide === "left" ? rightOffset : width - rightOffset;
 
-    // 宋元折枝「计白当黑 · 无痕烘染」：去除具象远山与月轮轮廓，在生长侧与中轴外肩铺设无边气韵微晕，供毛玻璃折射温润植物玉色
+    // 宋元折枝「计白当黑 · 无痕烘染」：去除具象远山与月轮轮廓，在生长侧与天头右肩铺设温润宣纸气韵微晕
     const bokashiZones = [
         {
-            x: sideX((isNarrow ? 88 : 165) * scale),
-            y: (isNarrow ? 132 : 112) * scale,
-            rx: (isNarrow ? 190 : 420) * scale,
-            ry: (isNarrow ? 120 : 240) * scale,
-            lightInkA: 0.028,
-            darkAirA: 0.022,
-            darkSubA: 0.010,
+            x: sideX((isNarrow ? 82 : 165) * scale),
+            y: isNarrow ? height * 0.17 : 112 * scale,
+            rx: (isNarrow ? 240 : 420) * scale,
+            ry: (isNarrow ? 148 : 240) * scale,
+            lightInkA: 0.018,
+            darkAirA: 0.026,
+            darkSubA: 0.018,
             useAccentWash: false,
         },
         {
             x: sideX((isNarrow ? 96 : 190) * scale),
-            y: height - (isNarrow ? 120 : 145) * scale,
-            rx: (isNarrow ? 195 : 440) * scale,
-            ry: (isNarrow ? 125 : 250) * scale,
-            lightInkA: 0.022,
-            darkAirA: 0.016,
-            darkSubA: 0.014,
+            y: height - (isNarrow ? 135 : 145) * scale,
+            rx: (isNarrow ? 215 : 440) * scale,
+            ry: (isNarrow ? 132 : 250) * scale,
+            lightInkA: 0.014,
+            darkAirA: 0.018,
+            darkSubA: 0.016,
             useAccentWash: false,
         },
         {
-            x: sideX((isNarrow ? 148 : 455) * scale),
-            y: height * 0.41,
-            rx: (isNarrow ? 180 : 360) * scale,
-            ry: (isNarrow ? 102 : 198) * scale,
-            lightInkA: 0.012,
-            darkAirA: 0.012,
-            darkSubA: 0.018,
+            x: sideX((isNarrow ? 155 : 455) * scale),
+            y: isNarrow ? height * 0.29 : height * 0.41,
+            rx: (isNarrow ? 225 : 360) * scale,
+            ry: (isNarrow ? 138 : 198) * scale,
+            lightInkA: 0.010,
+            darkAirA: 0.016,
+            darkSubA: 0.022,
             useAccentWash: true,
         },
     ];
@@ -66,12 +66,15 @@ export function drawAtmosphericStage(
                     0,
                     pal.wash(
                         "accent",
-                        (pal.isDark ? 0.036 : 0.028) * stageFade,
+                        (pal.isDark ? 0.036 : 0.018) * stageFade,
                     ),
                 ],
                 [
                     0.52,
-                    pal.wash("sub", (pal.isDark ? 0.020 : 0.016) * stageFade),
+                    pal.wash(
+                        "sub",
+                        (pal.isDark ? 0.020 : 0.009) * stageFade,
+                    ),
                 ],
                 [1, pal.wash("sub", 0)],
             ]

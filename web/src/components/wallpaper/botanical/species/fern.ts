@@ -4,6 +4,7 @@ import {
     clamp,
     easeOutCubic,
     lerp,
+    lerpPoint,
     sampleBranch,
 } from "../physics.ts";
 import {
@@ -263,26 +264,47 @@ function populateFrondPinnae(
         readonly maxLen: number;
         readonly maxWidth: number;
         readonly ghost: boolean;
+        readonly midground?: boolean;
         readonly role: "hero" | "companion" | "ghost";
+        readonly organicMobile?: boolean;
     },
 ): void {
     const { rand, ornaments } = gen;
-    const { pairs, uStart, uEnd, maxLen, maxWidth, ghost, role } = opts;
+    const {
+        pairs,
+        uStart,
+        uEnd,
+        maxLen,
+        maxWidth,
+        ghost,
+        midground,
+        role,
+        organicMobile,
+    } = opts;
 
     for (let i = 0; i < pairs; i++) {
         const frac = pairs > 1 ? i / (pairs - 1) : 1;
-        const u = lerp(uStart, uEnd, frac);
-        // 经典蕨类梭形羽状复叶包络：中下段饱满，向梢端平滑收尖成羽梢
-        const env = Math.sin(Math.pow(frac, 0.76) * Math.PI * 0.90 + 0.16);
-        const pinnaLen = maxLen * (0.24 + 0.76 * env);
+        const u = organicMobile
+            ? lerp(uStart, uEnd, Math.pow(frac, 0.88))
+            : lerp(uStart, uEnd, frac);
+        // 经典蕨类梭形羽状复叶包络：竖屏强化长披针纺锤起伏，打破拉链感
+        const env = organicMobile
+            ? Math.pow(
+                Math.sin(Math.pow(frac, 0.72) * Math.PI * 0.94 + 0.10),
+                1.15,
+            )
+            : Math.sin(Math.pow(frac, 0.76) * Math.PI * 0.90 + 0.16);
+        const pinnaLen = maxLen *
+            (organicMobile ? (0.20 + 0.80 * env) : (0.24 + 0.76 * env));
         const pinnaW = maxWidth * (0.44 + 0.56 * env);
         const spread = lerp(1.04, 0.50, frac);
         const lIdx = branchIndex(frond, u);
         const lt = branchTime(frond, u, 0.03);
 
         for (const side of [-1, 1] as const) {
+            const staggerStep = organicMobile ? (i % 2 === 0 ? 2 : 1) : 1;
             const staggerIdx = side === 1
-                ? Math.min(frond.points.length - 2, lIdx + 1)
+                ? Math.min(frond.points.length - 2, lIdx + staggerStep)
                 : lIdx;
             // 整羽分层设色：主羽通体松烟清翠（仅最底两对背阴过渡 sub），伴羽通体静谧淡墨影羽
             const tint: TintRole = role === "ghost"
@@ -293,18 +315,32 @@ function populateFrondPinnae(
 
             pushPinna(ornaments, {
                 ghost,
+                midground,
                 branch: frond,
                 idx: staggerIdx,
                 side,
-                angleOffset: side * spread + rand(-0.04, 0.04),
-                len: pinnaLen * rand(0.95, 1.05),
-                width: pinnaW * rand(0.94, 1.06),
-                curve: side * lerp(-0.09, -0.13, frac),
-                whip: 0,
+                angleOffset: side * spread +
+                    rand(
+                        organicMobile ? -0.09 : -0.04,
+                        organicMobile ? 0.09 : 0.04,
+                    ),
+                len: pinnaLen *
+                    rand(
+                        organicMobile ? 0.86 : 0.95,
+                        organicMobile ? 1.12 : 1.05,
+                    ),
+                width: pinnaW * rand(0.92, 1.08),
+                curve: side *
+                    (organicMobile
+                        ? lerp(-0.11, -0.18, frac)
+                        : lerp(-0.09, -0.13, frac)),
+                whip: organicMobile ? side * lerp(0.04, 0.11, frac) : 0,
                 inkWeight: ghost ? 0.72 : lerp(0.92, 1.04, env),
                 feibai: false,
                 tint,
-                profile: false,
+                profile: organicMobile
+                    ? (i + (side === 1 ? 1 : 0)) % 3 === 0
+                    : false,
                 t0: lt + (side === 1 ? 0.02 : 0),
                 t1: lt + 0.30 + (side === 1 ? 0.02 : 0),
                 phase: rand(0, 6.28),
@@ -316,6 +352,7 @@ function populateFrondPinnae(
     const tipT = frond.t1 - 0.02;
     pushPinna(ornaments, {
         ghost,
+        midground,
         branch: frond,
         idx: frond.points.length - 1,
         side: 1,
@@ -349,8 +386,9 @@ export const fernSpecies: BotanicalSpeciesModule = {
             uEnd: 0.92,
             maxLen: 36 * S * echoScale,
             maxWidth: 4.6 * S * echoScale,
-            ghost: true,
-            role: "ghost",
+            ghost: echo.ghost,
+            midground: echo.midground,
+            role: echo.ghost ? "ghost" : "companion",
         });
     },
 
@@ -360,6 +398,7 @@ export const fernSpecies: BotanicalSpeciesModule = {
             h,
             S,
             isNarrow,
+            isPortraitNarrow,
             archetype,
             rng,
             rand,
@@ -367,29 +406,38 @@ export const fernSpecies: BotanicalSpeciesModule = {
             rootY,
             branches,
         } = gen;
-        const scale = isNarrow ? 0.80 : 1;
+        const scale = isPortraitNarrow ? 0.86 : isNarrow ? 0.80 : 1;
 
-        // 远景淡墨虚羽（最右侧垫底）
-        const g0 = isNarrow
+        // 远景淡墨虚羽（竖屏为临涧石壁上方悬垂虚羽；桌面/横屏为最右侧垫底）
+        const g0 = isPortraitNarrow
+            ? { x: w + 10 * S, y: h * rand(0.090, 0.100) }
+            : isNarrow
             ? { x: rootX + 8 * S, y: rootY - 10 * S }
             : { x: rootX - 4 * S, y: rootY - 22 * S };
-        const g3 = isNarrow
+        const g3 = isPortraitNarrow
+            ? { x: w * rand(0.63, 0.69), y: h * rand(0.160, 0.185) }
+            : isNarrow
             ? { x: w - rand(105, 132) * S, y: rootY - rand(168, 192) * S }
             : { x: w - rand(115, 148) * S, y: h - rand(425, 465) * S };
         const ghost = sampleBranch(
             g0,
-            {
-                x: g0.x - (isNarrow ? 6 : 10) * S,
-                y: g0.y - (isNarrow ? 105 : 215) * S,
-            },
-            {
-                x: g3.x + (isNarrow ? 28 : 44) * S,
-                y: g3.y - (isNarrow ? 8 : 14) * S,
-            },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.36, -10 * S, -10 * S)
+                : {
+                    x: g0.x - (isNarrow ? 6 : 10) * S,
+                    y: g0.y - (isNarrow ? 105 : 215) * S,
+                },
+            isPortraitNarrow
+                ? lerpPoint(g0, g3, 0.72, -5 * S, -5 * S)
+                : {
+                    x: g3.x + (isNarrow ? 28 : 44) * S,
+                    y: g3.y - (isNarrow ? 8 : 14) * S,
+                },
             g3,
             {
                 steps: 40,
-                widthStart: (isNarrow ? 0.95 : 1.15) * S,
+                widthStart: (isPortraitNarrow ? 1.5 : isNarrow ? 0.95 : 1.15) *
+                    S,
                 widthEnd: 0.34 * S,
                 t0: 0.08,
                 t1: 0.50,
@@ -405,30 +453,39 @@ export const fernSpecies: BotanicalSpeciesModule = {
             pairs: isNarrow ? 6 : 9,
             uStart: 0.28,
             uEnd: 0.94,
-            maxLen: (isNarrow ? 34 : 44) * S * scale,
+            maxLen: (isPortraitNarrow ? 32 : isNarrow ? 34 : 44) * S * scale,
             maxWidth: (isNarrow ? 4.4 : 5.2) * S * scale,
             ghost: true,
             role: "ghost",
+            organicMobile: isPortraitNarrow,
         });
 
-        // 伴羽：通体静谧淡墨影羽，清晰落于主羽右下方开阔留白中（零穿插打架）
+        // 伴羽：通体静谧淡墨影羽（竖屏从右侧下垂拱出，清晰落于主羽右下方开阔留白）
         const compH = (isNarrow ? 152 : 370) * S;
-        const c0 = isNarrow
+        const c0 = isPortraitNarrow
+            ? { x: w + 10 * S, y: h * rand(0.175, 0.195) }
+            : isNarrow
             ? { x: rootX + 6 * S, y: rootY + 10 * S }
             : { x: rootX - rand(16, 26) * S, y: rootY };
-        const c3 = isNarrow
+        const c3 = isPortraitNarrow
+            ? { x: w * rand(0.54, 0.60), y: h * rand(0.345, 0.372) }
+            : isNarrow
             ? { x: w - rand(132, 158) * S, y: rootY - compH }
             : { x: w - rand(170, 205) * S, y: h - compH };
         const companion = sampleBranch(
             c0,
-            {
-                x: c0.x - (isNarrow ? 4 : 6) * S,
-                y: c0.y - compH * 0.52,
-            },
-            {
-                x: c3.x + (isNarrow ? 24 : 38) * S,
-                y: c3.y - (isNarrow ? 8 : 14) * S,
-            },
+            isPortraitNarrow
+                ? lerpPoint(c0, c3, 0.38, -14 * S, -10 * S)
+                : {
+                    x: c0.x - (isNarrow ? 4 : 6) * S,
+                    y: c0.y - compH * 0.52,
+                },
+            isPortraitNarrow
+                ? lerpPoint(c0, c3, 0.72, -6 * S, -4 * S)
+                : {
+                    x: c3.x + (isNarrow ? 24 : 38) * S,
+                    y: c3.y - (isNarrow ? 8 : 14) * S,
+                },
             c3,
             {
                 steps: 40,
@@ -444,16 +501,40 @@ export const fernSpecies: BotanicalSpeciesModule = {
         );
         branches.push(companion);
         populateFrondPinnae(gen, companion, {
-            pairs: isNarrow ? 7 : 11,
-            uStart: 0.24,
+            pairs: isPortraitNarrow ? 9 : isNarrow ? 7 : 11,
+            uStart: isPortraitNarrow ? 0.16 : 0.24,
             uEnd: 0.94,
-            maxLen: (isNarrow ? 40 : 52) * S * scale,
+            maxLen: (isPortraitNarrow ? 36 : isNarrow ? 40 : 52) * S * scale,
             maxWidth: (isNarrow ? 4.8 : 6.0) * S * scale,
             ghost: false,
             role: "companion",
+            organicMobile: isPortraitNarrow,
         });
 
-        // 主羽：通体清润松烟翠羽，向左上方优雅大弓垂拱（与伴羽清晰分离）
+        // 竖屏伴羽基部补 1 枚极淡细嫩拳卷，点缀自然生机
+        if (isPortraitNarrow) {
+            const czIdx = branchIndex(companion, 0.20);
+            const czT = branchTime(companion, 0.20, 0.06);
+            gen.ornaments.push({
+                kind: "fernCrozier",
+                ghost: true,
+                branch: companion,
+                idx: czIdx,
+                side: -1,
+                size: 9.5 * S,
+                curlTurns: 1.25,
+                angleOffset: -0.58,
+                tint: "sub",
+                profile: false,
+                t0: czT,
+                t1: czT + 0.34,
+                phase: rand(0, 6.28),
+                push: 0,
+                vel: 0,
+            });
+        }
+
+        // 主羽：通体清润松烟翠羽（竖屏为临涧石壁垂拱翠羽，向左下方弹性抛物线探出）
         const heroH =
             (isNarrow
                 ? 204
@@ -462,10 +543,14 @@ export const fernSpecies: BotanicalSpeciesModule = {
                 : archetype === 2
                 ? 440
                 : 460) * S;
-        const h0 = isNarrow
+        const h0 = isPortraitNarrow
+            ? { x: w + 12 * S, y: h * rand(0.132, 0.150) }
+            : isNarrow
             ? { x: rootX + 4 * S, y: rootY }
             : { x: rootX - rand(68, 84) * S, y: rootY };
-        const h3 = isNarrow
+        const h3 = isPortraitNarrow
+            ? { x: w * rand(0.24, 0.30), y: h * rand(0.328, 0.356) }
+            : isNarrow
             ? { x: w - rand(238, 268) * S, y: rootY - rand(180, 202) * S }
             : {
                 x: w -
@@ -477,14 +562,24 @@ export const fernSpecies: BotanicalSpeciesModule = {
             };
         const hero = sampleBranch(
             h0,
-            {
-                x: h0.x - (isNarrow ? 30 : 58) * S,
-                y: h0.y - heroH * 0.66,
-            },
-            {
-                x: h3.x + (isNarrow ? 88 : 165) * S,
-                y: h3.y - (isNarrow ? 24 : 46) * S,
-            },
+            isPortraitNarrow
+                ? {
+                    x: lerp(h0.x, h3.x, 0.36),
+                    y: h0.y - 6 * S,
+                }
+                : {
+                    x: h0.x - (isNarrow ? 30 : 58) * S,
+                    y: h0.y - heroH * 0.66,
+                },
+            isPortraitNarrow
+                ? {
+                    x: lerp(h0.x, h3.x, 0.72),
+                    y: lerp(h0.y, h3.y, 0.72) - 8 * S,
+                }
+                : {
+                    x: h3.x + (isNarrow ? 88 : 165) * S,
+                    y: h3.y - (isNarrow ? 24 : 46) * S,
+                },
             h3,
             {
                 steps: 44,
@@ -500,13 +595,14 @@ export const fernSpecies: BotanicalSpeciesModule = {
         );
         branches.push(hero);
         populateFrondPinnae(gen, hero, {
-            pairs: isNarrow ? 9 : 14,
-            uStart: 0.22,
+            pairs: isPortraitNarrow ? 12 : isNarrow ? 9 : 14,
+            uStart: isPortraitNarrow ? 0.14 : 0.22,
             uEnd: 0.95,
-            maxLen: (isNarrow ? 50 : 68) * S * scale,
+            maxLen: (isPortraitNarrow ? 44 : isNarrow ? 50 : 68) * S * scale,
             maxWidth: (isNarrow ? 6.0 : 7.4) * S * scale,
             ghost: false,
             role: "hero",
+            organicMobile: isPortraitNarrow,
         });
     },
 
@@ -521,7 +617,8 @@ export const fernSpecies: BotanicalSpeciesModule = {
         const { S, branches, ornaments } = gen;
         const heroPinnae = ornaments.filter(
             (o): o is FernPinnaOrnament =>
-                o.kind === "fernPinna" && !o.ghost && o.side === -1,
+                o.kind === "fernPinna" && !o.ghost && !o.midground &&
+                o.side === -1,
         );
         const dewPinna = heroPinnae[Math.floor(heroPinnae.length * 0.52)] ??
             heroPinnae[0];

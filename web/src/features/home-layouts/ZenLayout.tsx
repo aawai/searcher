@@ -137,6 +137,7 @@ export function ZenLayout(props: HomeLayoutProps) {
     const dockShift = searchDock && searchRect
         ? searchDock.y - searchRect.y
         : null;
+    const isZenCanvas = !(user && appearance.showHomeApps);
 
     return (
         <>
@@ -144,6 +145,7 @@ export function ZenLayout(props: HomeLayoutProps) {
                 className="hero"
                 aria-label="搜索"
                 ref={heroRef}
+                data-home-zen={isZenCanvas ? "true" : undefined}
                 data-masthead-sheet={dockShift === null ? undefined : "open"}
                 data-inline-answer={inlineAnswer.open ? "open" : undefined}
                 style={dockShift === null ? undefined : {

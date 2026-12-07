@@ -18,6 +18,7 @@ export {
     type BotanicalScene,
     type BotanicalSceneBounds,
     type BotanicalSceneGenContext,
+    type BotanicalSoftClearRect,
     type BotanicalSpeciesModule,
     type BotanicalViewportMetrics,
     type BotanicalVisitorAnchor,
@@ -26,7 +27,9 @@ export {
     type Drifter,
     type FireflySeed,
     type GenerateBotanicalSceneOptions,
+    type LightMote,
 } from "./types.ts";
+export { evalLightShaftWeight } from "./light-motes.ts";
 export {
     type BotanicalRenderCache,
     createBotanicalRenderCache,
@@ -45,17 +48,28 @@ export {
     createBotanicalRuntimeState,
     evalBranchBendBasis,
     evalGustEnvelope,
+    evalVisitorRoamProgress,
+    type FlyingVisitorKind,
     getVisitorReturnShowSec,
     isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
+    isCompactBotanicalViewport,
     nextBotanicalWakeDelayMs,
     resolveBotanicalArchetype,
     resolveBotanicalSpecies,
     resolveBotanicalViewport,
     resolveBranchSpringParams,
+    resolveVisitorRoamDuration,
+    sampleWoodyBranch,
     stepBotanicalWindSpring,
     triggerBotanicalGust,
 } from "./physics.ts";
 export { triggerBotanicalResonance } from "./visitors.ts";
+export {
+    type BotanicalTapKind,
+    type BotanicalTapParams,
+    type BotanicalTapResult,
+    triggerBotanicalTap,
+} from "./touch.ts";
 export { generateBotanicalScene, renderBotanicalFrame } from "./renderer.ts";
 export { loadBotanicalSpecies } from "./loader.ts";

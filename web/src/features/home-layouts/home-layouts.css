@@ -58,6 +58,10 @@
 }
 
 @media (max-width: 767px) {
+    .hero[data-home-zen="true"] {
+        padding-block-start: var(--home-hero-inset-zen);
+    }
+
     .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
         padding-block-start: var(--home-hero-inset-engaged);
     }
