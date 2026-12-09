@@ -6,6 +6,7 @@ import {
     expandBounds,
     lerp,
 } from "./physics.ts";
+import type { BotanicalDryBrushProfile } from "./textures.ts";
 import type {
     BotanicalPalette,
     BotanicalRuntimeState,
@@ -304,6 +305,140 @@ export function strokeWaterline(
     ctx.restore();
 }
 
+export function evalBranchNominalHalfWidth(
+    branch: BranchData,
+    species: ConcreteBotanicalSpecies,
+    u: number,
+    wFactor = 1,
+): number {
+    const isPlum = species === "plum";
+    const isFern = species === "fern";
+    const isIronPlum = branch.brushStyle === "iron-plum";
+    const isWoodyGnarl = branch.brushStyle === "woody-gnarl";
+    const widthBoost = isPlum
+        ? (branch.ghost
+            ? 1.0
+            : branch.midground
+            ? 1.15
+            : branch.parentRef && !branch.isContinuation
+            ? 1.25
+            : 1.48)
+        : isFern
+        ? (branch.ghost ? 0.92 : branch.midground ? 1.05 : 1.18)
+        : (branch.ghost
+            ? 1.45
+            : branch.midground
+            ? 1.15
+            : branch.parentRef && !branch.isContinuation
+            ? 1.25
+            : 1.48);
+    const cadenceAmp = isPlum
+        ? (isIronPlum ? 0.30 : 0.24)
+        : isFern
+        ? 0.06
+        : isIronPlum
+        ? 0.18
+        : isWoodyGnarl
+        ? (species === "ginkgo" ? 0.23 : 0.20)
+        : 0.12;
+    const cadence = 1 +
+        cadenceAmp * Math.sin(u * Math.PI * 4.5 + branch.phase * 2.1) *
+            Math.sin(u * Math.PI);
+    const tipTaper = branch.hasContinuation
+        ? 1
+        : isPlum
+        ? (u > 0.78 ? lerp(1, 0.20, (u - 0.78) / 0.22) : 1)
+        : (u > 0.84 ? lerp(1, 0.58, (u - 0.84) / 0.16) : 1);
+    const flare = !isPlum && !isFern &&
+            branch.parentRef !== null && !branch.isContinuation && u < 0.14
+        ? 1 + 0.14 * Math.pow(1 - u / 0.14, 2)
+        : 1;
+    return Math.max(
+        isPlum ? 0.25 : 0.24,
+        lerp(branch.widthStart, branch.widthEnd, u) * widthBoost * cadence *
+            tipTaper * (isPlum ? 1 : wFactor) * flare * 0.5,
+    );
+}
+
+export function evalParentJunctionHalfWidth(
+    branch: BranchData,
+    species: ConcreteBotanicalSpecies,
+): number | null {
+    if (!branch.parentRef) return null;
+    const parent = branch.parentRef.branch;
+    const total = Math.max(1, parent.points.length - 1);
+    const parentU = clamp(branch.parentRef.idx / total, 0, 1);
+    const parentWFactor = parent.points[branch.parentRef.idx]?.wFactor ?? 1;
+    const rawParentHw = evalBranchNominalHalfWidth(
+        parent,
+        species,
+        parentU,
+        parentWFactor,
+    );
+    if (
+        species === "fern" || !parent.parentRef || parent.isContinuation
+    ) {
+        return rawParentHw;
+    }
+    const grandHw = evalParentJunctionHalfWidth(parent, species);
+    if (grandHw === null) return rawParentHw;
+    const parentStart = evalBranchNominalHalfWidth(
+        parent,
+        species,
+        0,
+        parent.points[0]?.wFactor ?? 1,
+    );
+    const parentScale = parentStart > grandHw * 0.82
+        ? (grandHw * 0.82) / parentStart
+        : 1;
+    return Math.max(species === "plum" ? 0.25 : 0.24, rawParentHw * parentScale);
+}
+
+export function evalBranchJunctionScale(
+    branch: BranchData,
+    species: ConcreteBotanicalSpecies,
+): number {
+    if (
+        species === "fern" ||
+        branch.parentRef === null ||
+        branch.isContinuation
+    ) {
+        return 1;
+    }
+    const parentHw = evalParentJunctionHalfWidth(branch, species);
+    if (parentHw === null) return 1;
+    const rawStartHw = evalBranchNominalHalfWidth(
+        branch,
+        species,
+        0,
+        branch.points[0]?.wFactor ?? 1,
+    );
+    return rawStartHw > parentHw * 0.82
+        ? (parentHw * 0.82) / rawStartHw
+        : 1;
+}
+
+export function evalBranchRenderedHalfWidth(
+    branch: BranchData,
+    species: ConcreteBotanicalSpecies,
+    u: number,
+    wFactor = 1,
+): number {
+    const raw = evalBranchNominalHalfWidth(branch, species, u, wFactor);
+    const jScale = evalBranchJunctionScale(branch, species);
+    return Math.max(species === "plum" ? 0.25 : 0.24, raw * jScale);
+}
+
+export function evalSafeBranchEmbed(
+    s0Hw: number,
+    parentHw: number | null,
+    scale: number,
+): number {
+    if (parentHw === null) return 0;
+    const maxSafeEmbed = Math.max(0, parentHw - s0Hw * 0.92);
+    return Math.min(1.4 * scale, s0Hw * 0.32, maxSafeEmbed * 0.72);
+}
+
 function drawClassicPlumBranch(
     ctx: CanvasRenderingContext2D,
     branch: BranchData,
@@ -316,6 +451,7 @@ function drawClassicPlumBranch(
     pal: BotanicalPalette,
     breezeImpulse = 0,
     runtime?: BotanicalRuntimeState,
+    suppressLegacyFeibai = false,
 ): void {
     const bp = easeOutCubic(
         clamp((rawProgress - branch.t0) / (branch.t1 - branch.t0), 0, 1),
@@ -338,27 +474,16 @@ function drawClassicPlumBranch(
     const maxIdx = Math.floor(maxFloat);
     const frac = maxFloat - maxIdx;
     const layerA = branch.ghost ? 0.15 : branch.midground ? 0.45 : 1.0;
-    const isIronPlum = branch.brushStyle === "iron-plum";
-    const widthBoost = branch.ghost
-        ? 1.0
-        : branch.midground
-        ? 1.15
-        : branch.parentRef
-        ? 1.25
-        : 1.48;
+    const parentHw = branch.parentRef !== null && !branch.isContinuation
+        ? evalParentJunctionHalfWidth(branch, "plum")
+        : null;
+    const junctionScale = evalBranchJunctionScale(branch, "plum");
 
-    const calcHalfWidth = (u: number): number => {
-        const cadenceAmp = isIronPlum ? 0.30 : 0.24;
-        const cadence = 1 +
-            cadenceAmp * Math.sin(u * Math.PI * 4.5 + branch.phase * 2.1) *
-                Math.sin(u * Math.PI);
-        const tipTaper = u > 0.78 ? lerp(1, 0.20, (u - 0.78) / 0.22) : 1;
-        return Math.max(
+    const calcHalfWidth = (u: number): number =>
+        Math.max(
             0.25,
-            lerp(branch.widthStart, branch.widthEnd, u) * widthBoost * cadence *
-                tipTaper * 0.5,
+            evalBranchNominalHalfWidth(branch, "plum", u) * junctionScale,
         );
-    };
 
     const spine: Array<
         { x: number; y: number; angle: number; hw: number; u: number }
@@ -387,6 +512,16 @@ function drawClassicPlumBranch(
         });
     }
     if (spine.length < 2) return;
+
+    // 非续接侧枝起点安全内嵌母干，数学保证绝不捅穿母干背面
+    if (branch.parentRef !== null && !branch.isContinuation) {
+        const s0 = spine[0];
+        const embed = evalSafeBranchEmbed(s0.hw, parentHw, scale);
+        if (embed > 0) {
+            s0.x -= Math.cos(s0.angle) * embed;
+            s0.y -= Math.sin(s0.angle) * embed;
+        }
+    }
 
     // Layer A: Classic wet-ink bleed on Xuan paper
     if (
@@ -448,7 +583,8 @@ function drawClassicPlumBranch(
     );
     ctx.closePath();
 
-    const allowFeibai = !branch.ghost &&
+    const allowFeibai = !suppressLegacyFeibai &&
+        !branch.ghost &&
         !branch.midground &&
         spine.length > 8 &&
         branch.widthStart > 1.65 * scale;
@@ -510,34 +646,29 @@ function drawClassicPlumBranch(
         ctx.fill();
     }
 
-    // 木本分枝「岐出顿节（上掖下托）」与腋芽苔点
-    if (branch.parentRef !== null && !branch.ghost && spine.length > 2) {
+    // 木本粗枝腋角极轻暗墨折痕（续接段与细梢严禁画黑豆焊点）
+    if (
+        branch.parentRef !== null &&
+        !branch.isContinuation &&
+        !branch.ghost &&
+        parentHw !== null &&
+        parentHw >= 2.2 * scale &&
+        spine.length > 2 &&
+        spine[0].hw >= 1.1 * scale
+    ) {
         const s0 = spine[0];
-        const nx = -Math.sin(s0.angle);
-        const ny = Math.cos(s0.angle);
-        const collarR = Math.max(1.2, s0.hw * 1.32);
         ctx.save();
         ctx.beginPath();
         ctx.ellipse(
-            s0.x,
-            s0.y,
-            collarR * 0.72,
-            collarR * 1.05,
+            s0.x + Math.cos(s0.angle) * s0.hw * 0.35,
+            s0.y + Math.sin(s0.angle) * s0.hw * 0.35,
+            Math.max(0.6, s0.hw * 0.48),
+            Math.max(0.35, s0.hw * 0.34),
             s0.angle,
             0,
             Math.PI * 2,
         );
-        ctx.fillStyle = pal.inkGrade("jiao", 0.78 * layerA);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(
-            s0.x + nx * s0.hw * 1.15,
-            s0.y + ny * s0.hw * 1.15,
-            Math.max(0.75, 1.05 * scale),
-            0,
-            Math.PI * 2,
-        );
-        ctx.fillStyle = pal.inkGrade("jiao", 0.68 * layerA);
+        ctx.fillStyle = pal.inkGrade("jiao", 0.32 * layerA);
         ctx.fill();
         ctx.restore();
     }
@@ -632,6 +763,7 @@ export function drawTaperedBranch(
     pal: BotanicalPalette,
     breezeImpulse = 0,
     runtime?: BotanicalRuntimeState,
+    suppressLegacyFeibai = false,
 ): void {
     if (species === "plum") {
         drawClassicPlumBranch(
@@ -646,6 +778,7 @@ export function drawTaperedBranch(
             pal,
             breezeImpulse,
             runtime,
+            suppressLegacyFeibai,
         );
         return;
     }
@@ -673,40 +806,18 @@ export function drawTaperedBranch(
     const isFern = species === "fern";
     const isIronPlum = branch.brushStyle === "iron-plum";
     const isWoodyGnarl = branch.brushStyle === "woody-gnarl";
-    const widthBoost = isFern
-        ? (branch.ghost ? 0.92 : branch.midground ? 1.05 : 1.18)
-        : (branch.ghost
-            ? 1.45
-            : branch.midground
-            ? 1.15
-            : branch.parentRef && !branch.isContinuation
-            ? 1.25
-            : 1.48);
+    const parentHw = !isFern && branch.parentRef !== null &&
+            !branch.isContinuation
+        ? evalParentJunctionHalfWidth(branch, species)
+        : null;
+    const junctionScale = evalBranchJunctionScale(branch, species);
 
-    const calcHalfWidth = (u: number, wFactor: number): number => {
-        const cadenceAmp = isFern
-            ? 0.06
-            : isIronPlum
-            ? 0.18
-            : isWoodyGnarl
-            ? (species === "ginkgo" ? 0.23 : 0.20)
-            : 0.12;
-        const cadence = 1 +
-            cadenceAmp * Math.sin(u * Math.PI * 4.5 + branch.phase * 2.1) *
-                Math.sin(u * Math.PI);
-        const tipTaper = branch.hasContinuation
-            ? 1
-            : (u > 0.84 ? lerp(1, 0.58, (u - 0.84) / 0.16) : 1);
-        const flare = branch.parentRef !== null && !branch.isContinuation &&
-                !isFern && u < 0.16
-            ? 1 + 0.42 * Math.pow(1 - u / 0.16, 2)
-            : 1;
-        return Math.max(
+    const calcHalfWidth = (u: number, wFactor: number): number =>
+        Math.max(
             0.24,
-            lerp(branch.widthStart, branch.widthEnd, u) * widthBoost * cadence *
-                tipTaper * wFactor * flare * 0.5,
+            evalBranchNominalHalfWidth(branch, species, u, wFactor) *
+                junctionScale,
         );
-    };
 
     const spine: Array<{
         x: number;
@@ -761,12 +872,14 @@ export function drawTaperedBranch(
         }
     }
 
-    // 非续接侧枝起点微微内嵌母干树皮，消除贴接缝隙
+    // 非续接侧枝起点安全内嵌母干树皮，数学保证绝不捅穿母干背面
     if (branch.parentRef !== null && !branch.isContinuation && !isFern) {
         const s0 = spine[0];
-        const embed = Math.min(2.2 * scale, s0.hw * 0.45);
-        s0.x -= Math.cos(s0.angle) * embed;
-        s0.y -= Math.sin(s0.angle) * embed;
+        const embed = evalSafeBranchEmbed(s0.hw, parentHw, scale);
+        if (embed > 0) {
+            s0.x -= Math.cos(s0.angle) * embed;
+            s0.y -= Math.sin(s0.angle) * embed;
+        }
     }
 
     // Layer 1: 随形渐细湿墨宣纸微渗（粗根浑厚、细梢锋利不发糊）
@@ -842,7 +955,8 @@ export function drawTaperedBranch(
         !branch.ghost &&
         !branch.midground;
     // 银杏与丹枫粗主干（>=3.8*scale）借鉴寒梅干笔飞白透白，细枝与柔茎绝不挖白
-    const allowGnarlFeibai = isWoodyHero &&
+    const allowGnarlFeibai = !suppressLegacyFeibai &&
+        isWoodyHero &&
         isWoodyGnarl &&
         branch.widthStart >= 3.8 * scale &&
         spine.length > 10;
@@ -1001,27 +1115,30 @@ export function drawTaperedBranch(
         }
     }
 
-    // Layer 4a: 侧枝腋角极轻暗墨折痕（无黑豆椭圆焊点）
+    // Layer 4a: 粗木本侧枝腋角极轻暗墨折痕（细梢与续接段严禁画黑豆焊点）
     if (
         branch.parentRef !== null &&
         !branch.isContinuation &&
         !branch.ghost &&
         !isFern &&
-        spine.length > 2
+        parentHw !== null &&
+        parentHw >= 2.0 * scale &&
+        spine.length > 2 &&
+        spine[0].hw >= 1.1 * scale
     ) {
         const s0 = spine[0];
         ctx.save();
         ctx.beginPath();
         ctx.ellipse(
-            s0.x + Math.cos(s0.angle) * s0.hw * 0.45,
-            s0.y + Math.sin(s0.angle) * s0.hw * 0.45,
-            Math.max(0.7, s0.hw * 0.52),
-            Math.max(0.4, s0.hw * 0.28),
+            s0.x + Math.cos(s0.angle) * s0.hw * 0.35,
+            s0.y + Math.sin(s0.angle) * s0.hw * 0.35,
+            Math.max(0.55, s0.hw * 0.42),
+            Math.max(0.32, s0.hw * 0.24),
             s0.angle,
             0,
             Math.PI * 2,
         );
-        ctx.fillStyle = pal.inkGrade("jiao", 0.44 * layerA);
+        ctx.fillStyle = pal.inkGrade("jiao", 0.24 * layerA);
         ctx.fill();
         ctx.restore();
     }
@@ -1117,5 +1234,239 @@ export function drawTaperedBranch(
         ctx.arc(tip.x, tip.y, 2.6, 0, Math.PI * 2);
         ctx.fillStyle = pal.stroke("accent", 0.85 * tipFade);
         ctx.fill();
+    }
+}
+
+function createFallbackDryBrushProfile(): BotanicalDryBrushProfile {
+    const tracks = 8;
+    const samples = 256;
+    const data = new Uint8Array(tracks * samples);
+    for (let t = 0; t < tracks; t++) {
+        const freqA = 3 + (t % 4) * 1.7;
+        const freqB = 9 + ((t * 3) % 5) * 2.3;
+        const phase = t * 1.37;
+        for (let i = 0; i < samples; i++) {
+            const u = i / samples;
+            const wave = 0.52 +
+                0.34 * Math.sin(u * Math.PI * 2 * freqA + phase) +
+                0.24 * Math.cos(u * Math.PI * 2 * freqB - phase * 1.4);
+            const clamped = clamp(wave, 0, 1);
+            data[t * samples + i] = Math.round(clamped * clamped * (3 - 2 * clamped) * 255);
+        }
+    }
+    return { tracks, samples, data };
+}
+
+const DEFAULT_DRY_BRUSH_PROFILE: BotanicalDryBrushProfile =
+    createFallbackDryBrushProfile();
+
+/**
+ * Applies spine-space (u, v) anchored dry-brush bark drag (source-atop) and
+ * split-bristle transparent feibai (destination-out) onto an offscreen branch scratch buffer.
+ * Never call directly on the main canvas.
+ */
+export function applyBranchDryBrushStrokes(
+    ctx: CanvasRenderingContext2D,
+    branch: BranchData,
+    species: ConcreteBotanicalSpecies,
+    rawProgress: number,
+    timeSec: number,
+    reducedMotion: boolean,
+    windCalm: number,
+    scale: number,
+    frameSeq: number,
+    pal: BotanicalPalette,
+    breezeImpulse = 0,
+    runtime?: BotanicalRuntimeState,
+    profile?: BotanicalDryBrushProfile | null,
+): void {
+    if (
+        branch.ghost ||
+        branch.midground ||
+        species === "fern" ||
+        branch.widthStart < 3.6 * scale
+    ) {
+        return;
+    }
+    const bp = easeOutCubic(
+        clamp((rawProgress - branch.t0) / (branch.t1 - branch.t0), 0, 1),
+    );
+    if (bp <= 0.12) return;
+
+    const pts = branch.points;
+    const worldPts = computeBranchWorldPoints(
+        branch,
+        timeSec,
+        reducedMotion,
+        windCalm,
+        scale,
+        frameSeq,
+        breezeImpulse,
+        runtime,
+    );
+    const totalSegs = pts.length - 1;
+    const maxIdx = Math.floor(bp * totalSegs);
+    if (maxIdx < 7) return;
+
+    const isPlum = species === "plum";
+    const isIronPlum = branch.brushStyle === "iron-plum";
+    const isWoodyGnarl = branch.brushStyle === "woody-gnarl";
+    const widthBoost = branch.parentRef && !branch.isContinuation ? 1.25 : 1.48;
+
+    const spine: Array<{ x: number; y: number; angle: number; hw: number; u: number }> = [];
+    for (let i = 0; i <= maxIdx; i++) {
+        const wp = worldPts[i];
+        const src = pts[i];
+        const u = i / totalSegs;
+        const cadenceAmp = isPlum
+            ? (isIronPlum ? 0.30 : 0.24)
+            : isIronPlum
+            ? 0.18
+            : isWoodyGnarl
+            ? (species === "ginkgo" ? 0.23 : 0.20)
+            : 0.12;
+        const cadence = 1 +
+            cadenceAmp * Math.sin(u * Math.PI * 4.5 + branch.phase * 2.1) *
+                Math.sin(u * Math.PI);
+        const tipTaper = branch.hasContinuation
+            ? 1
+            : isPlum
+            ? (u > 0.78 ? lerp(1, 0.20, (u - 0.78) / 0.22) : 1)
+            : (u > 0.84 ? lerp(1, 0.58, (u - 0.84) / 0.16) : 1);
+        const hw = Math.max(
+            0.25,
+            lerp(branch.widthStart, branch.widthEnd, u) * widthBoost * cadence *
+                tipTaper * (src.wFactor ?? 1) * 0.5,
+        );
+        spine.push({ x: wp.x, y: wp.y, angle: wp.angle, hw, u });
+    }
+    if (spine.length < 8) return;
+
+    const brush = profile ?? DEFAULT_DRY_BRUSH_PROFILE;
+    const phaseIdx = Math.abs(Math.round(branch.phase * 19));
+    const uShift = branch.isContinuation
+        ? Math.floor(((branch.phase * 37) % 1 + 1) % 1 * brush.samples)
+        : Math.floor(((branch.phase * 17) % 1 + 1) % 1 * brush.samples);
+    const photoAtten = pal.overPhoto ? 0.65 : 1.0;
+
+    const sampleProfile = (track: number, u: number): number => {
+        const t = ((track % brush.tracks) + brush.tracks) % brush.tracks;
+        const sx = (Math.floor(u * brush.samples) + uShift) % brush.samples;
+        return brush.data[t * brush.samples + sx] / 255;
+    };
+
+    const drawBristleRuns = (
+        vBias: number,
+        track: number,
+        threshold: number,
+        maxHalfWidthRatio: number,
+        minHalfWidthPx: number,
+        maxHalfWidthPx: number,
+        fillStyle: string,
+        compositeOp: GlobalCompositeOperation,
+        alpha: number,
+        respectTipTaper: boolean,
+    ): void => {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalCompositeOperation = compositeOp;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = fillStyle;
+
+        let runStart = -1;
+        const flushRun = (startIdx: number, endIdx: number) => {
+            const len = endIdx - startIdx + 1;
+            if (len < 3) return;
+            const upper: Point2D[] = [];
+            const lower: Point2D[] = [];
+            for (let k = startIdx; k <= endIdx; k++) {
+                const p = spine[k];
+                const localT = (k - startIdx) / (len - 1);
+                const segEnv = Math.sin(localT * Math.PI);
+                const strength = sampleProfile(track, p.u);
+                const nx = -Math.sin(p.angle);
+                const ny = Math.cos(p.angle);
+                const wobble = (strength - 0.5) * 0.14;
+                const cx = p.x + nx * p.hw * (vBias + wobble);
+                const cy = p.y + ny * p.hw * (vBias + wobble);
+                const rawR = lerp(minHalfWidthPx, maxHalfWidthPx, strength) *
+                    segEnv * scale;
+                const r = Math.min(p.hw * maxHalfWidthRatio, Math.max(0.16, rawR));
+                upper.push({ x: cx + nx * r, y: cy + ny * r });
+                lower.push({ x: cx - nx * r, y: cy - ny * r });
+            }
+            traceRibbon(ctx, upper, lower, true);
+            ctx.fill();
+        };
+
+        for (let i = 0; i < spine.length; i++) {
+            const p = spine[i];
+            const entryEnv = branch.isContinuation
+                ? 1
+                : clamp((p.u - 0.06) / 0.10, 0, 1);
+            const tipEnv = !respectTipTaper || branch.hasContinuation
+                ? 1
+                : clamp((0.86 - p.u) / 0.14, 0, 1);
+            const widthEnv = clamp((p.hw - 1.25 * scale) / (1.1 * scale), 0, 1);
+            const val = sampleProfile(track, p.u) * entryEnv * tipEnv * widthEnv;
+            if (val > threshold) {
+                if (runStart < 0) runStart = i;
+            } else if (runStart >= 0) {
+                flushRun(runStart, i - 1);
+                runStart = -1;
+            }
+        }
+        if (runStart >= 0) {
+            flushRun(runStart, spine.length - 1);
+        }
+        ctx.restore();
+    };
+
+    // Pass 1: Dark dry-ink bristle drag along shaded bark side (source-atop)
+    const darkAlpha = (pal.isDark ? 0.30 : 0.36) * photoAtten;
+    const darkStyle = pal.inkGrade("jiao", 1);
+    const darkTracks = [
+        { v: -0.44, t: phaseIdx + 0 },
+        { v: -0.22, t: phaseIdx + 2 },
+        { v: 0.04, t: phaseIdx + 4 },
+        { v: 0.28, t: phaseIdx + 6 },
+    ];
+    for (const dt of darkTracks) {
+        drawBristleRuns(
+            dt.v,
+            dt.t,
+            0.46,
+            0.22,
+            0.18,
+            0.48,
+            darkStyle,
+            "source-atop",
+            darkAlpha,
+            false,
+        );
+    }
+
+    // Pass 2: Split-bristle transparent feibai (destination-out on offscreen scratch only)
+    const feibaiAlpha = (pal.isDark ? 0.26 : isPlum ? 0.58 : 0.54) * photoAtten;
+    const feibaiTracks = [
+        { v: -0.42, t: phaseIdx + 1 },
+        { v: -0.18, t: phaseIdx + 3 },
+        { v: 0.08, t: phaseIdx + 5 },
+        { v: 0.32, t: phaseIdx + 7 },
+        { v: 0.48, t: phaseIdx + 2 },
+    ];
+    for (const ft of feibaiTracks) {
+        drawBristleRuns(
+            ft.v,
+            ft.t,
+            0.52,
+            0.20,
+            0.18,
+            0.46,
+            "rgba(0,0,0,1)",
+            "destination-out",
+            feibaiAlpha,
+            true,
+        );
     }
 }

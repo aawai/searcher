@@ -40,6 +40,8 @@ Deno.test("service worker: routing policy for API, non-GET/cross-origin, assets,
             "/manifest.webmanifest",
             "/icons/icon-192.png",
             "/icons",
+            "/textures/xuan-paper-light.webp",
+            "/textures",
             "/assets",
         ]
     ) {

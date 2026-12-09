@@ -36,6 +36,7 @@ function drawEucalyptusLeaf(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const stemP = easeOutCubic(clamp(p / 0.24, 0, 1));
     const washP = easeOutCubic(clamp((p - 0.14) / 0.58, 0, 1));
@@ -50,20 +51,21 @@ function drawEucalyptusLeaf(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    drawLeafStem(
-        ctx,
-        stem * 0.94,
-        pal,
-        0.56 * layerA,
-        o.ghost ? 0.45 : 0.58,
-        -stem * 0.08,
-    );
 
     if (washP <= 0.01) {
+        drawLeafStem(
+            ctx,
+            stem * 0.94,
+            pal,
+            0.56 * layerA,
+            o.ghost ? 0.45 : 0.58,
+            -stem * 0.08,
+        );
         ctx.restore();
         return;
     }
 
+    ctx.save();
     ctx.translate(o.stemLen, 0);
 
     // 宋画没骨银圆尤加利叶：正/侧姿皆为圆钝平滑心形卵叶（绝无尖头瓜子角）
@@ -192,6 +194,8 @@ function drawEucalyptusLeaf(
         ctx.restore();
     }
 
+    afterWash?.(ctx);
+
     // 5. 极细淡墨中脉与两对隐约弧脉
     if (detailP > 0.02) {
         ctx.strokeStyle = pal.stroke("ink", 0.38 * detailP * layerA);
@@ -227,6 +231,15 @@ function drawEucalyptusLeaf(
         }
     }
 
+    ctx.restore();
+    drawLeafStem(
+        ctx,
+        stem * 0.94,
+        pal,
+        0.56 * layerA,
+        o.ghost ? 0.45 : 0.58,
+        -stem * 0.08,
+    );
     ctx.restore();
 }
 
@@ -496,6 +509,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                     y: Math.max(h * 0.48, fAnc.y - fLen * 0.30),
                 };
             const ft0 = branchTime(main, fU);
+            const parentWAtU = lerp(main.widthStart, main.widthEnd, fU);
             fork = sampleBranch(
                 { x: fAnc.x, y: fAnc.y },
                 isPortraitNarrow
@@ -507,7 +521,10 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
                 fp3,
                 {
                     steps: isPortraitNarrow ? 18 : 20,
-                    widthStart: (isPortraitNarrow ? 1.45 : 1.55) * S,
+                    widthStart: Math.min(
+                        (isPortraitNarrow ? 1.45 : 1.55) * S,
+                        Math.max(0.65 * S, parentWAtU * 0.66),
+                    ),
                     widthEnd: (isPortraitNarrow ? 0.40 : 0.42) * S,
                     t0: ft0,
                     t1: ft0 + 0.24,
@@ -692,9 +709,9 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
         };
     },
 
-    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA, afterWash): void {
         if (o.kind !== "eucalyptus") return;
-        drawEucalyptusLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
+        drawEucalyptusLeaf(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
     },
 
     traceDrifterPath(ctx: CanvasRenderingContext2D, size: number): void {

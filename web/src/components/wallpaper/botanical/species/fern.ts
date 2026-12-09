@@ -36,6 +36,7 @@ function drawFernPinna(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const growP = easeOutCubic(clamp(p / 0.72, 0, 1));
     const detailP = easeOutCubic(clamp((p - 0.38) / 0.62, 0, 1));
@@ -144,6 +145,8 @@ function drawFernPinna(
         tracePinna();
         strokeGongbiOutline(ctx, o.tint, pal, growP * layerA, 0.52);
     }
+
+    afterWash?.(ctx);
 
     // 6. 一笔极细淡墨中脉
     if (detailP > 0.04 && !o.ghost) {
@@ -663,9 +666,9 @@ export const fernSpecies: BotanicalSpeciesModule = {
         };
     },
 
-    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA, afterWash): void {
         if (o.kind === "fernPinna") {
-            drawFernPinna(ctx, wx, wy, angle, o, op, pal, layerA);
+            drawFernPinna(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
         } else if (o.kind === "fernCrozier") {
             drawFernCrozier(ctx, wx, wy, angle, o, op, pal, layerA);
         }

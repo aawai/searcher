@@ -3,6 +3,7 @@ import {
     branchTime,
     clamp,
     easeOutCubic,
+    lerp,
     lerpPoint,
     sampleBranch,
     sampleWoodyBranch,
@@ -104,6 +105,7 @@ function drawMapleLeaf(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const stemP = easeOutCubic(clamp(p / 0.24, 0, 1));
     const washP = easeOutCubic(clamp((p - 0.14) / 0.58, 0, 1));
@@ -116,20 +118,21 @@ function drawMapleLeaf(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    drawLeafStem(
-        ctx,
-        stem * 0.94,
-        pal,
-        0.58 * layerA,
-        o.ghost ? 0.48 : 0.62,
-        -stem * 0.10,
-    );
 
     if (washP <= 0.01) {
+        drawLeafStem(
+            ctx,
+            stem * 0.94,
+            pal,
+            0.58 * layerA,
+            o.ghost ? 0.48 : 0.62,
+            -stem * 0.10,
+        );
         ctx.restore();
         return;
     }
 
+    ctx.save();
     ctx.translate(o.stemLen, 0);
     ctx.rotate(o.rotation);
     if (o.profile) {
@@ -275,6 +278,8 @@ function drawMapleLeaf(
         ctx.restore();
     }
 
+    afterWash?.(ctx);
+
     // 5. 极细掌状墨脉
     if (detailP > 0.02) {
         ctx.strokeStyle = pal.stroke("ink", 0.44 * detailP * layerA);
@@ -298,6 +303,15 @@ function drawMapleLeaf(
         }
     }
 
+    ctx.restore();
+    drawLeafStem(
+        ctx,
+        stem * 0.94,
+        pal,
+        0.58 * layerA,
+        o.ghost ? 0.48 : 0.62,
+        -stem * 0.10,
+    );
     ctx.restore();
 }
 
@@ -631,6 +645,8 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 ),
             };
             const ts = branchTime(host, cfg.u);
+            const parentWAtU = lerp(host.widthStart, host.widthEnd, cfg.u);
+            const baseSubW = (isNarrow ? 1.65 : cfg.flat ? 2.55 : 2.15) * S;
             const sub = isPortraitNarrow
                 ? sampleWoodyBranch(
                     [
@@ -642,7 +658,10 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     ],
                     {
                         steps: 22,
-                        widthStart: 2.2 * S,
+                        widthStart: Math.min(
+                            2.2 * S,
+                            Math.max(0.90 * S, parentWAtU * 0.64),
+                        ),
                         widthEnd: 0.88 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -668,11 +687,10 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     sp3,
                     {
                         steps: 22,
-                        widthStart: (isNarrow
-                            ? 1.65
-                            : cfg.flat
-                            ? 2.55
-                            : 2.15) * S,
+                        widthStart: Math.min(
+                            baseSubW,
+                            Math.max(0.80 * S, parentWAtU * 0.64),
+                        ),
                         widthEnd: 0.48 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -915,9 +933,9 @@ export const mapleSpecies: BotanicalSpeciesModule = {
         };
     },
 
-    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA, afterWash): void {
         if (o.kind !== "mapleLeaf") return;
-        drawMapleLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
+        drawMapleLeaf(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
     },
 
     traceDrifterPath(ctx: CanvasRenderingContext2D, size: number): void {

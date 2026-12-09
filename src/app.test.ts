@@ -183,6 +183,7 @@ Deno.test("SPA route boundary: non-GET/HEAD methods do not fall back to SPA shel
 Deno.test("PWA files: manifest, service worker and icons are served before the SPA fallback", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
         await Deno.mkdir(`${tempDir}/icons`);
+        await Deno.mkdir(`${tempDir}/textures`);
         for (
             const { path, body, mime } of [
                 {
@@ -199,6 +200,11 @@ Deno.test("PWA files: manifest, service worker and icons are served before the S
                     path: "/icons/icon.svg",
                     body: "<svg/>",
                     mime: "image/svg+xml",
+                },
+                {
+                    path: "/textures/xuan-paper-light.webp",
+                    body: "RIFF",
+                    mime: "image/webp",
                 },
             ]
         ) {
@@ -226,6 +232,9 @@ Deno.test("PWA files: missing manifest, service worker or icon return static 404
                 "/icons",
                 "/icons/",
                 "/icons/missing.png",
+                "/textures",
+                "/textures/",
+                "/textures/missing.webp",
             ]
         ) {
             await assertStatic404(app, path);

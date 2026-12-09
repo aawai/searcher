@@ -12,17 +12,20 @@ import {
     type BotanicalScene,
     type BotanicalSoftClearRect,
     type BotanicalSpeciesModule,
+    type BotanicalTexturePack,
     buildBotanicalPalette,
     type ConcreteBotanicalSpecies,
     createBotanicalRenderCache,
     createBotanicalRuntimeState,
     formatLocalDateKey,
     generateBotanicalScene,
+    getLoadedBotanicalTextures,
     invalidateBotanicalCache,
     isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
     isCompactBotanicalViewport,
     loadBotanicalSpecies,
+    loadBotanicalTextures,
     nextBotanicalWakeDelayMs,
     renderBotanicalFrame,
     resolveBotanicalBackdropAdaptation,
@@ -363,6 +366,7 @@ export default function BotanicalSceneCanvas({
             [];
         const runtime = createBotanicalRuntimeState();
         const renderCache = createBotanicalRenderCache();
+        let textures: BotanicalTexturePack | null = getLoadedBotanicalTextures();
         const pointer: BotanicalPointerState = {
             x: -9999,
             y: -9999,
@@ -450,6 +454,7 @@ export default function BotanicalSceneCanvas({
                 runtime,
                 sceneSide: effectiveSide,
                 cache: embedded ? undefined : renderCache,
+                textures: embedded ? null : textures,
                 dpr: dpr * viewport.renderScale,
                 softClearRect: embedded ? null : softClearRect,
             });
@@ -919,6 +924,15 @@ export default function BotanicalSceneCanvas({
                     cancelAnimationFrame(clearRectRafId);
                     clearRectRafId = null;
                 }
+            });
+        }
+
+        if (!embedded && !textures) {
+            void loadBotanicalTextures().then((pack) => {
+                if (cancelled || !pack) return;
+                textures = pack;
+                invalidateBotanicalCache(renderCache);
+                if (scene) scheduleRender();
             });
         }
 

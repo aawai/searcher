@@ -271,12 +271,14 @@ export function createApp(
             PWA_MANIFEST_PATH,
             SERVICE_WORKER_PATH,
             `${PWA_ICONS_PATH}/*`,
+            "/textures/*",
         ]
     ) {
         app.on(["GET", "HEAD"], path, revalidated);
         app.all(path, staticNotFound);
     }
     app.all(PWA_ICONS_PATH, staticNotFound);
+    app.all("/textures", staticNotFound);
 
     let cachedIndexHtml: Promise<{ html: string; etag: string }> | null = null;
     const loadIndexHtml = (): Promise<{ html: string; etag: string }> => {

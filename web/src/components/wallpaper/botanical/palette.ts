@@ -394,7 +394,16 @@ export function buildBotanicalPalette(
         ? "gongbi-line"
         : "silk-wash";
     const isGongbi = photoStyle === "gongbi-line";
-    const harmony = isDark && overPhoto ? 0.52 : overPhoto ? 0.86 : 1;
+    const darkPhotoHarmony = lerp(
+        0.86,
+        0.56,
+        clamp((photoSpread - 0.06) / 0.12, 0, 1),
+    );
+    const harmony = isDark && overPhoto
+        ? darkPhotoHarmony
+        : overPhoto
+        ? 0.86
+        : 1;
     const washAtten = isGongbi ? 0.30 : 1;
     const lineBoost = isGongbi ? 1.18 : 1;
 

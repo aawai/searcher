@@ -111,10 +111,16 @@
     z-index: var(--elevation-local-1);
     pointer-events: none;
     opacity: 0;
-    mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E");
+    mix-blend-mode: soft-light;
+    background-image: url("/textures/silk-grain-dark.webp");
     background-repeat: repeat;
-    background-size: 120px 120px;
+    background-size: 384px 384px;
+}
+
+:root:not([data-theme="dark"]) .wallpaper-surface__grain {
+    mix-blend-mode: multiply;
+    background-image: url("/textures/xuan-paper-light.webp");
+    background-size: 360px 360px;
 }
 
 .wallpaper-surface:is([data-wallpaper-mode="ambient"], [data-wallpaper-mode="canvas"]) .wallpaper-surface__grain {
@@ -124,6 +130,11 @@
 :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__grain {
     opacity: var(--wallpaper-scene-light-grain-opacity);
     mix-blend-mode: multiply;
+}
+
+[data-theme="dark"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__grain {
+    opacity: var(--wallpaper-scene-dark-grain-opacity);
+    mix-blend-mode: soft-light;
 }
 
 @media (forced-colors: active), (prefers-reduced-transparency: reduce) {

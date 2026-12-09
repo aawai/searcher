@@ -1,6 +1,7 @@
 import { drawAtmosphericStage } from "./atmosphere.ts";
 import { createBounds, expandBounds } from "./physics.ts";
 import { drawRockBase } from "./strokes.ts";
+import type { BotanicalTexturePack } from "./textures.ts";
 import type {
     BotanicalOrnament,
     BotanicalPalette,
@@ -30,12 +31,17 @@ export interface TightSpriteCache {
 export interface BotanicalRenderCache {
     scene: BotanicalScene | null;
     palette: BotanicalPalette | null;
+    textures: BotanicalTexturePack | null;
     width: number;
     height: number;
     dpr: number;
     sceneSide: "left" | "right";
     atmosphereCanvas: OffscreenSurface | null;
     rocksCache: TightSpriteCache | null;
+    branchScratch: OffscreenSurfaceBundle | null;
+    branchScratchPixelW: number;
+    branchScratchPixelH: number;
+    readonly tintedWashTiles: Map<string, OffscreenSurface>;
     readonly ornaments: Map<BotanicalOrnament, TightSpriteCache>;
     readonly createSurface: SurfaceFactory;
 }
@@ -86,12 +92,17 @@ export function createBotanicalRenderCache(
     return {
         scene: null,
         palette: null,
+        textures: null,
         width: 0,
         height: 0,
         dpr: 1,
         sceneSide: "right",
         atmosphereCanvas: null,
         rocksCache: null,
+        branchScratch: null,
+        branchScratchPixelW: 0,
+        branchScratchPixelH: 0,
+        tintedWashTiles: new Map(),
         ornaments: new Map(),
         createSurface,
     };
@@ -100,9 +111,36 @@ export function createBotanicalRenderCache(
 export function invalidateBotanicalCache(cache: BotanicalRenderCache): void {
     cache.scene = null;
     cache.palette = null;
+    cache.textures = null;
     cache.atmosphereCanvas = null;
     cache.rocksCache = null;
+    cache.branchScratch = null;
+    cache.branchScratchPixelW = 0;
+    cache.branchScratchPixelH = 0;
+    cache.tintedWashTiles.clear();
     cache.ornaments.clear();
+}
+
+export function acquireBranchScratch(
+    cache: BotanicalRenderCache,
+    pixelWidth: number,
+    pixelHeight: number,
+): OffscreenSurfaceBundle | null {
+    const safeW = Math.max(2, Math.ceil(pixelWidth));
+    const safeH = Math.max(2, Math.ceil(pixelHeight));
+    if (
+        cache.branchScratch &&
+        cache.branchScratchPixelW >= safeW &&
+        cache.branchScratchPixelH >= safeH
+    ) {
+        return cache.branchScratch;
+    }
+    const created = cache.createSurface(safeW, safeH);
+    if (!created) return null;
+    cache.branchScratch = created;
+    cache.branchScratchPixelW = safeW;
+    cache.branchScratchPixelH = safeH;
+    return created;
 }
 
 export function syncBotanicalCache(
@@ -113,11 +151,13 @@ export function syncBotanicalCache(
     height: number,
     dpr: number,
     sceneSide: "left" | "right",
+    textures: BotanicalTexturePack | null = null,
 ): void {
     const safeDpr = Math.max(0.5, Math.min(2, dpr));
     if (
         cache.scene !== scene ||
         cache.palette !== palette ||
+        cache.textures !== textures ||
         cache.width !== width ||
         cache.height !== height ||
         Math.abs(cache.dpr - safeDpr) > 1e-4 ||
@@ -126,11 +166,84 @@ export function syncBotanicalCache(
         invalidateBotanicalCache(cache);
         cache.scene = scene;
         cache.palette = palette;
+        cache.textures = textures;
         cache.width = width;
         cache.height = height;
         cache.dpr = safeDpr;
         cache.sceneSide = sceneSide;
     }
+}
+
+function getTintedWashTile(
+    cache: BotanicalRenderCache,
+    washMask: CanvasImageSource,
+    color: string,
+): OffscreenSurface | null {
+    const cached = cache.tintedWashTiles.get(color);
+    if (cached) return cached;
+    const tileSize = 256;
+    const surf = cache.createSurface(tileSize, tileSize);
+    if (
+        !surf ||
+        typeof surf.ctx.drawImage !== "function" ||
+        typeof surf.ctx.fillRect !== "function"
+    ) {
+        return null;
+    }
+    surf.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    surf.ctx.clearRect(0, 0, tileSize, tileSize);
+    surf.ctx.globalCompositeOperation = "source-over";
+    surf.ctx.globalAlpha = 1;
+    surf.ctx.drawImage(washMask, 0, 0, tileSize, tileSize);
+    surf.ctx.globalCompositeOperation = "source-in";
+    surf.ctx.fillStyle = color;
+    surf.ctx.fillRect(0, 0, tileSize, tileSize);
+    surf.ctx.globalCompositeOperation = "source-over";
+    cache.tintedWashTiles.set(color, surf.canvas);
+    return surf.canvas;
+}
+
+function applyPatternMask(
+    ctx: CanvasRenderingContext2D,
+    image: CanvasImageSource | null | undefined,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    alpha: number,
+    offsetX = 0,
+    offsetY = 0,
+    patternScale = 1,
+    compositeOp: GlobalCompositeOperation = "destination-out",
+): void {
+    if (
+        !image || alpha <= 0 ||
+        typeof ctx.createPattern !== "function" ||
+        typeof ctx.fillRect !== "function"
+    ) {
+        return;
+    }
+    const pattern = ctx.createPattern(image, "repeat");
+    if (!pattern) return;
+    const safeScale = Math.max(0.1, patternScale);
+    ctx.save();
+    ctx.globalCompositeOperation = compositeOp;
+    ctx.globalAlpha = alpha;
+    if (safeScale !== 1) {
+        ctx.scale(safeScale, safeScale);
+    }
+    const sx = x / safeScale;
+    const sy = y / safeScale;
+    const sw = width / safeScale;
+    const sh = height / safeScale;
+    const sox = offsetX / safeScale;
+    const soy = offsetY / safeScale;
+    if (sox !== 0 || soy !== 0) {
+        ctx.translate(-sox, -soy);
+    }
+    ctx.fillStyle = pattern;
+    ctx.fillRect(sx + sox, sy + soy, sw, sh);
+    ctx.restore();
 }
 
 export function computeOrnamentLocalBounds(o: BotanicalOrnament): {
@@ -243,6 +356,25 @@ export function drawCachedAtmosphere(
             false,
             sceneSide,
         );
+        if (
+            cache.textures?.washMask &&
+            !palette.solidSurface &&
+            palette.photoStyle !== "gongbi-line"
+        ) {
+            applyPatternMask(
+                surf.ctx,
+                cache.textures.washMask,
+                0,
+                0,
+                width,
+                height,
+                palette.isDark ? 0.10 : 0.14,
+                0,
+                0,
+                1,
+                "destination-out",
+            );
+        }
         cache.atmosphereCanvas = surf.canvas;
     }
     ctx.drawImage(cache.atmosphereCanvas, 0, 0, width, height);
@@ -277,6 +409,25 @@ export function drawCachedRocks(
                 for (const rock of scene.rocks) {
                     drawRockBase(sctx, rock, 1, scene.scale, palette);
                 }
+                if (
+                    cache.textures?.dryBrushMask &&
+                    !palette.solidSurface &&
+                    palette.photoStyle !== "gongbi-line"
+                ) {
+                    applyPatternMask(
+                        sctx,
+                        cache.textures.dryBrushMask,
+                        b.minX - pad,
+                        b.minY - pad,
+                        b.maxX - b.minX + pad * 2,
+                        b.maxY - b.minY + pad * 2,
+                        palette.isDark ? 0.12 : 0.16,
+                        0,
+                        0,
+                        1,
+                        "destination-out",
+                    );
+                }
             },
         );
         if (!cache.rocksCache) return false;
@@ -302,6 +453,75 @@ export function drawCachedOrnament(
     let sprite = cache.ornaments.get(o);
     if (!sprite) {
         const b = computeOrnamentLocalBounds(o);
+        const washMask = cache.textures?.washMask ?? null;
+        const applyWash = washMask !== null &&
+            !o.ghost &&
+            !palette.solidSurface &&
+            palette.photoStyle !== "gongbi-line";
+        const isSmallOrn = o.kind === "plumBud" ||
+            o.kind === "eucalyptusPod" ||
+            o.kind === "fernCrozier";
+        const afterWash = applyWash
+            ? (wctx: CanvasRenderingContext2D) => {
+                const ox = Math.round(((o.phase * 73) % 192 + 192) % 192);
+                const oy = Math.round(((o.phase * 131) % 192 + 192) % 192);
+                const patternScale = isSmallOrn ? 0.42 : 0.52;
+                const poolAlpha = isSmallOrn
+                    ? (palette.isDark ? 0.06 : 0.08)
+                    : (palette.isDark ? 0.10 : 0.14);
+                const liftAlpha = isSmallOrn
+                    ? (palette.isDark ? 0.055 : 0.075)
+                    : (palette.isDark ? 0.095 : 0.135);
+                const minX = Math.floor(b.minX);
+                const minY = Math.floor(b.minY);
+                const rectW = Math.max(2, Math.ceil(b.maxX - minX));
+                const rectH = Math.max(2, Math.ceil(b.maxY - minY));
+
+                wctx.save();
+                wctx.setTransform(cache.dpr, 0, 0, cache.dpr, 0, 0);
+                wctx.translate(-minX, -minY);
+
+                // Pass 1: ink pooling in Xuan-paper crevices (source-atop with tinted tile)
+                const tintedTile = getTintedWashTile(
+                    cache,
+                    washMask,
+                    palette.wash(o.tint, 1),
+                );
+                if (tintedTile) {
+                    applyPatternMask(
+                        wctx,
+                        tintedTile,
+                        minX,
+                        minY,
+                        rectW,
+                        rectH,
+                        poolAlpha,
+                        ox,
+                        oy,
+                        patternScale,
+                        "source-atop",
+                    );
+                }
+
+                // Pass 2: raised-fiber paper lift (phase-shifted destination-out)
+                applyPatternMask(
+                    wctx,
+                    washMask,
+                    minX,
+                    minY,
+                    rectW,
+                    rectH,
+                    liftAlpha,
+                    (ox + 97) % 192,
+                    (oy + 61) % 192,
+                    patternScale,
+                    "destination-out",
+                );
+
+                wctx.restore();
+            }
+            : undefined;
+
         const created = createTightSprite(
             cache,
             b.minX,
@@ -309,7 +529,17 @@ export function drawCachedOrnament(
             b.maxX,
             b.maxY,
             (sctx) => {
-                scene.module.drawOrnament(sctx, o, 0, 0, 0, 1, palette, layerA);
+                scene.module.drawOrnament(
+                    sctx,
+                    o,
+                    0,
+                    0,
+                    0,
+                    1,
+                    palette,
+                    layerA,
+                    afterWash,
+                );
             },
         );
         if (!created) return false;

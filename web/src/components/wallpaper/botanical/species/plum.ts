@@ -34,6 +34,7 @@ function drawPlumBlossom(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const washP = easeOutCubic(clamp(p / 0.65, 0, 1));
     const stP = easeOutCubic(clamp((p - 0.36) / 0.64, 0, 1));
@@ -111,6 +112,8 @@ function drawPlumBlossom(
         }
         ctx.restore();
     }
+
+    afterWash?.(ctx);
 
     if (stP > 0.04) {
         const drawCalyxLobes = (
@@ -211,6 +214,7 @@ function drawPlumBud(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const washP = easeOutCubic(clamp(p / 0.72, 0, 1));
     if (washP <= 0.02) return;
@@ -236,6 +240,8 @@ function drawPlumBud(
             [1, pal.fill(o.tint, 0)],
         ],
     );
+
+    afterWash?.(ctx);
 
     // Crisp sumi-ink calyx cup
     ctx.beginPath();
@@ -551,6 +557,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     y: anc.y + Math.sin(sp.ang) * sp.len,
                 };
                 const ts = branchTime(sp.parent, sp.u);
+                const parentWAtU = lerp(
+                    sp.parent.widthStart,
+                    sp.parent.widthEnd,
+                    sp.u,
+                );
                 const spur = sampleBranch(
                     { x: anc.x, y: anc.y },
                     lerpPoint(
@@ -570,7 +581,10 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     tp3,
                     {
                         steps: 10,
-                        widthStart: (isPortraitNarrow ? 1.05 : 1.3) * S,
+                        widthStart: Math.min(
+                            (isPortraitNarrow ? 1.05 : 1.3) * S,
+                            Math.max(0.55 * S, parentWAtU * 0.64),
+                        ),
                         widthEnd: 0.28 * S,
                         t0: ts,
                         t1: ts + 0.12,
@@ -627,6 +641,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 const tp0 = { x: anc.x, y: anc.y };
                 const tp3 = tw.end;
                 const ts = branchTime(tw.parent, tw.u);
+                const parentWAtU = lerp(
+                    tw.parent.widthStart,
+                    tw.parent.widthEnd,
+                    tw.u,
+                );
                 const twig = sampleBranch(
                     tp0,
                     lerpPoint(tp0, tp3, 0.38, (ti === 0 ? -8 : 8) * S, 6 * S),
@@ -634,7 +653,10 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     tp3,
                     {
                         steps: 20,
-                        widthStart: 1.65 * S,
+                        widthStart: Math.min(
+                            1.65 * S,
+                            Math.max(0.65 * S, parentWAtU * 0.64),
+                        ),
                         widthEnd: 0.50 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -723,6 +745,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     y: clampLower ? Math.max(435 * S, rawCp2Y) : rawCp2Y,
                 };
                 const ts = branchTime(tw.parent, tw.u);
+                const parentWAtU = lerp(
+                    tw.parent.widthStart,
+                    tw.parent.widthEnd,
+                    tw.u,
+                );
                 const twig = sampleBranch(
                     tp0,
                     tp1,
@@ -730,7 +757,10 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     tp3,
                     {
                         steps: 20,
-                        widthStart: 1.4 * S,
+                        widthStart: Math.min(
+                            1.4 * S,
+                            Math.max(0.60 * S, parentWAtU * 0.66),
+                        ),
                         widthEnd: 0.48 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -1018,11 +1048,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
         };
     },
 
-    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA, afterWash): void {
         if (o.kind === "plumBlossom") {
-            drawPlumBlossom(ctx, wx, wy, angle, o, op, pal, layerA);
+            drawPlumBlossom(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
         } else if (o.kind === "plumBud") {
-            drawPlumBud(ctx, wx, wy, angle, o, op, pal, layerA);
+            drawPlumBud(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
         }
     },
 

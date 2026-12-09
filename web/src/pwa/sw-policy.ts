@@ -32,7 +32,8 @@ export function isStaleShellCache(name: string, version: string): boolean {
 function isInstallFile(path: string): boolean {
     return path === "/assets" || path === PWA_MANIFEST_PATH ||
         path === SERVICE_WORKER_PATH || path === PWA_ICONS_PATH ||
-        path.startsWith(`${PWA_ICONS_PATH}/`);
+        path.startsWith(`${PWA_ICONS_PATH}/`) || path === "/textures" ||
+        path.startsWith("/textures/");
 }
 
 export function serviceWorkerRoute(
