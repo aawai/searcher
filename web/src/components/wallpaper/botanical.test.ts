@@ -1,4 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
+import sharp from "sharp";
 import {
     BOTANICAL_ARCHETYPE_NAMES,
     type BotanicalArchetype,
@@ -6,13 +7,18 @@ import {
     type BotanicalRuntimeState,
     type BotanicalScene,
     type BotanicalSpeciesModule,
+    type BotanicalTexturePack,
     buildBotanicalPalette,
     type ConcreteBotanicalSpecies,
     createBotanicalRenderCache,
     createBotanicalRuntimeState,
     evalBranchBendBasis,
+    evalBranchNominalHalfWidth,
+    evalBranchRenderedHalfWidth,
     evalGustEnvelope,
     evalLightShaftWeight,
+    evalParentJunctionHalfWidth,
+    evalSafeBranchEmbed,
     evalVisitorRoamProgress,
     generateBotanicalScene,
     getVisitorReturnShowSec,
@@ -1208,6 +1214,60 @@ Deno.test("phase 1+2 contract: all 5 species clear wide search zone, local band 
     assert(
         alphaOf(gongbiPal.wash("accent")) < alphaOf(silkPal.wash("accent")),
         "Expected gongbi-line to soften wash alpha over busy photos",
+    );
+
+    const calmDarkPal = buildBotanicalPalette(
+        true,
+        "#f59e0b",
+        "#f5f5f7",
+        true,
+        20,
+        "ginkgo",
+        { photoSpread: 0.04 },
+    );
+    const busyDarkPal = buildBotanicalPalette(
+        true,
+        "#f59e0b",
+        "#f5f5f7",
+        true,
+        20,
+        "ginkgo",
+        { photoSpread: 0.22 },
+    );
+    assert(
+        alphaOf(calmDarkPal.stroke("accent")) >
+            alphaOf(busyDarkPal.stroke("accent")),
+        "Calm dark wallpapers must preserve higher botanical stroke vitality than busy dark photos",
+    );
+    assert(
+        alphaOf(calmDarkPal.wash("accent")) >
+            alphaOf(busyDarkPal.wash("accent")) * 2,
+        "Calm dark silk-wash must preserve wash vitality compared to busy gongbi-line",
+    );
+    const ginkgoScene = desktopScene("ginkgo", "2026-10-20");
+    const calmDarkRec = createMockCanvasContext();
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx: calmDarkRec.ctx,
+            scene: ginkgoScene,
+            palette: calmDarkPal,
+        }),
+    );
+    assert(
+        calmDarkRec.stats.compositeOps.includes("screen"),
+        "Calm dark silk-wash wallpaper must retain gentle screen accent halo",
+    );
+    const busyDarkRec = createMockCanvasContext();
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx: busyDarkRec.ctx,
+            scene: ginkgoScene,
+            palette: busyDarkPal,
+        }),
+    );
+    assert(
+        !busyDarkRec.stats.compositeOps.includes("screen"),
+        "Busy dark gongbi-line photo must suppress screen accent halo",
     );
 
     const solidPal = rosePalette(false, false, 12, "plum", {
@@ -3912,6 +3972,438 @@ Deno.test("unified light shaft & micro-motes: dual-mode Layer 1.5 bokeh, firefly
                 0,
                 "searchFocused=true must smoothly fade out and clear all lightMotes within 1.2s",
             );
+        }
+    }
+});
+
+Deno.test("botanical textures: seamless high-dynamic-range assets exist within 90KB budget and dead rock-cun mask is removed", async () => {
+    const dir = "web/public/textures";
+    let deadExists = true;
+    try {
+        await Deno.stat(`${dir}/botanical-rock-cun-mask.webp`);
+    } catch (err) {
+        if (err instanceof Deno.errors.NotFound) deadExists = false;
+        else throw err;
+    }
+    assertEquals(
+        deadExists,
+        false,
+        "Dead asset botanical-rock-cun-mask.webp must be removed",
+    );
+
+    const files = [
+        "botanical-wash-mask.webp",
+        "botanical-dry-brush-mask.webp",
+        "xuan-paper-light.webp",
+        "silk-grain-dark.webp",
+    ];
+    let totalBytes = 0;
+    for (const f of files) {
+        const st = await Deno.stat(`${dir}/${f}`);
+        assert(st.size > 0, `Expected non-empty texture ${f}`);
+        totalBytes += st.size;
+    }
+    assert(
+        totalBytes <= 90 * 1024,
+        `Expected combined texture size <= 90KB, got ${totalBytes} bytes`,
+    );
+
+    const analyzeChannel = async (
+        path: string,
+        channel: number,
+    ) => {
+        const { data, info } = await sharp(path)
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+        const { width: w, height: h, channels } = info;
+        const n = w * h;
+        const vals = new Uint8Array(n);
+        let sum = 0;
+        for (let i = 0; i < n; i++) {
+            const v = data[i * channels + channel];
+            vals[i] = v;
+            sum += v;
+        }
+        const mean = sum / n;
+        let varSum = 0;
+        for (let i = 0; i < n; i++) {
+            const d = vals[i] - mean;
+            varSum += d * d;
+        }
+        const std = Math.sqrt(varSum / n);
+        const sorted = Uint8Array.from(vals).sort();
+        const p10 = sorted[Math.floor(n * 0.1)];
+        const p90 = sorted[Math.floor(n * 0.9)];
+        let centerV = 0;
+        for (let y = 0; y < h; y++) {
+            centerV += Math.abs(vals[y * w + (w >> 1) - 1] - vals[y * w + (w >> 1)]);
+        }
+        centerV /= h;
+        let adjH = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w - 1; x++) {
+                adjH += Math.abs(vals[y * w + x] - vals[y * w + x + 1]);
+            }
+        }
+        adjH /= h * (w - 1);
+        return { mean, std, p10, p90, centerV, adjH };
+    };
+
+    const wash = await analyzeChannel(`${dir}/botanical-wash-mask.webp`, 3);
+    assert(wash.p10 <= 25 && wash.p90 >= 215 && wash.p90 - wash.p10 >= 150, `wash-mask dynamic range too narrow: p10=${wash.p10}, p90=${wash.p90}`);
+    assert(wash.centerV <= wash.adjH * 1.45, `wash-mask has vertical center seam: ${wash.centerV} vs ${wash.adjH}`);
+
+    const brush = await analyzeChannel(`${dir}/botanical-dry-brush-mask.webp`, 3);
+    assert(brush.p90 - brush.p10 >= 160, `dry-brush-mask dynamic range too narrow: p10=${brush.p10}, p90=${brush.p90}`);
+
+    const xuan = await analyzeChannel(`${dir}/xuan-paper-light.webp`, 0);
+    assert(xuan.std >= 7 && xuan.std <= 15, `xuan-paper-light std out of range: ${xuan.std}`);
+
+    const silk = await analyzeChannel(`${dir}/silk-grain-dark.webp`, 0);
+    assert(silk.mean >= 120 && silk.mean <= 136, `silk-grain-dark mean must stay near neutral 128, got ${silk.mean}`);
+    assert(silk.std >= 10 && silk.std <= 18, `silk-grain-dark std out of range: ${silk.std}`);
+});
+
+Deno.test("botanical cache: layered wash mask, pooled woody dry-brush feibai, 0 main-canvas destination-out, and graceful degradation", () => {
+    const washImg = { tag: "wash" } as unknown as CanvasImageSource;
+    const dryBrushImg = { tag: "dryBrush" } as unknown as CanvasImageSource;
+    const mockTextures: BotanicalTexturePack = {
+        washMask: washImg,
+        dryBrushMask: dryBrushImg,
+        dryBrushProfile: null,
+    };
+
+    const makeRecordingFactory = () => {
+        const patternOps: Array<{
+            image: CanvasImageSource;
+            gco: string;
+            alpha: number;
+            surfaceW: number;
+            surfaceH: number;
+        }> = [];
+        const fillOps: Array<{
+            gco: string;
+            alpha: number;
+            surfaceW: number;
+            surfaceH: number;
+        }> = [];
+        let createdSurfaces = 0;
+        const factory: SurfaceFactory = (w, h) => {
+            createdSurfaces++;
+            const { ctx } = createMockCanvasContext();
+            let lastPatternImage: CanvasImageSource | null = null;
+            const ext = ctx as unknown as Record<string, unknown>;
+            ext.globalAlpha = 1;
+            const stateStack: Array<{ gco: string; alpha: number }> = [];
+            const origSave = ctx.save.bind(ctx);
+            const origRestore = ctx.restore.bind(ctx);
+            ext.save = () => {
+                stateStack.push({
+                    gco: ctx.globalCompositeOperation,
+                    alpha: Number(ext.globalAlpha),
+                });
+                origSave();
+            };
+            ext.restore = () => {
+                const prev = stateStack.pop();
+                if (prev) {
+                    ctx.globalCompositeOperation = prev
+                        .gco as GlobalCompositeOperation;
+                    ext.globalAlpha = prev.alpha;
+                }
+                origRestore();
+            };
+            ext.createPattern = (img: CanvasImageSource) => {
+                lastPatternImage = img;
+                return { __patternFor: img } as unknown as CanvasPattern;
+            };
+            ext.fillRect = () => {
+                if (
+                    lastPatternImage &&
+                    (ctx.globalCompositeOperation === "destination-out" ||
+                        ctx.globalCompositeOperation === "source-atop")
+                ) {
+                    patternOps.push({
+                        image: lastPatternImage,
+                        gco: ctx.globalCompositeOperation,
+                        alpha: Number(ext.globalAlpha),
+                        surfaceW: w,
+                        surfaceH: h,
+                    });
+                }
+            };
+            const origFill = ctx.fill.bind(ctx);
+            ext.fill = (...args: Parameters<CanvasRenderingContext2D["fill"]>) => {
+                if (
+                    ctx.globalCompositeOperation === "destination-out" ||
+                    ctx.globalCompositeOperation === "source-atop"
+                ) {
+                    fillOps.push({
+                        gco: ctx.globalCompositeOperation,
+                        alpha: Number(ext.globalAlpha),
+                        surfaceW: w,
+                        surfaceH: h,
+                    });
+                }
+                return origFill(...args);
+            };
+            ext.setTransform = () => {};
+            return {
+                canvas: { width: w, height: h } as unknown as HTMLCanvasElement,
+                ctx,
+            };
+        };
+        return {
+            factory,
+            patternOps,
+            fillOps,
+            getCreatedSurfaces: () => createdSurfaces,
+        };
+    };
+
+    // 1. Woody species (plum/maple/ginkgo): 0 main-canvas destination-out, offscreen branchScratch feibai + 0 new surfaces on frame 2
+    for (const species of ["plum", "maple", "ginkgo"] as const) {
+        const scene = desktopScene(species, "2026-10-25");
+        const pal = rosePalette(false, false, 20, species);
+        const { ctx: mainCtx, stats: mainStats } = createMockCanvasContext();
+        const rec = makeRecordingFactory();
+        const cache = createBotanicalRenderCache(rec.factory);
+
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                frameSeq: 1,
+            }),
+        );
+        assert(
+            !mainStats.compositeOps.includes("destination-out"),
+            `${species}: main canvas must never receive destination-out`,
+        );
+        assert(
+            rec.fillOps.some((op) => op.gco === "destination-out"),
+            `${species}: expected offscreen branchScratch destination-out feibai`,
+        );
+        assert(
+            rec.fillOps.some((op) => op.gco === "source-atop"),
+            `${species}: expected offscreen branchScratch source-atop bark drag`,
+        );
+        assert(
+            rec.patternOps.some((op) => op.gco === "destination-out" && op.image === washImg),
+            `${species}: expected washMask destination-out on ornaments/atmosphere`,
+        );
+        assert(
+            rec.patternOps.some((op) => op.gco === "source-atop"),
+            `${species}: expected tinted washMask source-atop ink pooling inside afterWash`,
+        );
+
+        const surfacesAfterFrame1 = rec.getCreatedSurfaces();
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                frameSeq: 2,
+            }),
+        );
+        assertEquals(
+            rec.getCreatedSurfaces(),
+            surfacesAfterFrame1,
+            `${species}: frame 2 must reuse cached surfaces and branchScratch with 0 new allocations`,
+        );
+    }
+
+    // 2. Fern does NOT run woody branchScratch feibai, but still gets washMask on pinnae & atmosphere
+    {
+        const fernScene = desktopScene("fern", "2026-07-12");
+        const pal = rosePalette(false, false, 10, "fern");
+        const { ctx: mainCtx } = createMockCanvasContext();
+        const rec = makeRecordingFactory();
+        const cache = createBotanicalRenderCache(rec.factory);
+
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene: fernScene,
+                palette: pal,
+                cache,
+                textures: null,
+                frameSeq: 1,
+            }),
+        );
+        assertEquals(rec.patternOps.length, 0, "No mask ops when textures is null");
+        const countBefore = rec.getCreatedSurfaces();
+
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene: fernScene,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                frameSeq: 2,
+            }),
+        );
+        assert(
+            rec.getCreatedSurfaces() > countBefore,
+            "Cache must invalidate and rebuild when textures pack arrives",
+        );
+        assertEquals(
+            rec.fillOps.length,
+            0,
+            "Fern soft rachises must not trigger woody branchScratch dry-brush feibai",
+        );
+        assert(
+            rec.patternOps.some((op) => op.image === washImg && op.gco === "destination-out"),
+            "Fern ornaments & atmosphere must receive washMask",
+        );
+    }
+
+    // 3. gongbi-line and solidSurface bypass all texture masks & offscreen dry-brush
+    const plumScene = desktopScene("plum", "2026-02-06");
+    for (
+        const pal of [
+            rosePalette(false, true, 10, "plum", { photoSpread: 0.35 }),
+            rosePalette(false, false, 10, "plum", { solidSurface: true }),
+        ]
+    ) {
+        const { ctx } = createMockCanvasContext();
+        const rec = makeRecordingFactory();
+        const cache = createBotanicalRenderCache(rec.factory);
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: plumScene,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                frameSeq: 3,
+            }),
+        );
+        assertEquals(
+            rec.patternOps.length,
+            0,
+            `Expected 0 pattern mask ops for photoStyle=${pal.photoStyle}, solidSurface=${pal.solidSurface}`,
+        );
+        assertEquals(
+            rec.fillOps.length,
+            0,
+            `Expected 0 branch dry-brush ops for photoStyle=${pal.photoStyle}, solidSurface=${pal.solidSurface}`,
+        );
+    }
+
+    // 4. Partial texture packs degrade cleanly without throwing
+    for (
+        const partial of [
+            { washMask: washImg, dryBrushMask: null, dryBrushProfile: null },
+            { washMask: null, dryBrushMask: dryBrushImg, dryBrushProfile: null },
+        ] satisfies BotanicalTexturePack[]
+    ) {
+        const { ctx } = createMockCanvasContext();
+        const rec = makeRecordingFactory();
+        const cache = createBotanicalRenderCache(rec.factory);
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx,
+                scene: plumScene,
+                palette: rosePalette(false, false, 2, "plum"),
+                cache,
+                textures: partial,
+                frameSeq: 4,
+            }),
+        );
+        if (partial.washMask) {
+            assert(rec.patternOps.length > 0, "washMask-only pack must still apply wash masks");
+            assertEquals(rec.fillOps.length, 0, "washMask-only pack must skip branch dry-brush");
+        } else {
+            assertEquals(rec.patternOps.length, 0, "dryBrush-only pack must skip wash masks");
+            assert(rec.fillOps.length > 0, "dryBrush-only pack must still apply branch dry-brush");
+        }
+    }
+});
+
+Deno.test("branch junction continuity: side branches stay narrower than host, safe embed never pokes through, and trunk continuations match width", () => {
+    const viewports = [
+        { name: "desktop", w: 1440, h: 900 },
+        { name: "tablet", w: 1024, h: 768 },
+        { name: "mobile", w: 390, h: 844 },
+    ] as const;
+    const archetypes: readonly BotanicalArchetype[] = [0, 1, 2];
+
+    for (const species of SPECIES) {
+        for (const vp of viewports) {
+            for (const arch of archetypes) {
+                const scene = generateBotanicalScene(
+                    MODULES[species],
+                    vp.w,
+                    vp.h,
+                    species === "plum" ? "2026-01-20" : "2026-10-25",
+                    false,
+                    undefined,
+                    { archetype: arch },
+                );
+                for (const b of scene.branches) {
+                    if (b.ghost || b.midground || !b.parentRef) continue;
+                    const parentHw = evalParentJunctionHalfWidth(b, species);
+                    assert(parentHw !== null, `${species} ${vp.name}: expected parentHw`);
+                    const startWFactor = b.points[0]?.wFactor ?? 1;
+                    const childStartHw = evalBranchRenderedHalfWidth(
+                        b,
+                        species,
+                        0,
+                        startWFactor,
+                    );
+
+                    if (b.isContinuation) {
+                        const parent = b.parentRef.branch;
+                        const parentEndFactor =
+                            parent.points[parent.points.length - 1]?.wFactor ??
+                                1;
+                        const parentEndHw = evalBranchNominalHalfWidth(
+                            parent,
+                            species,
+                            1,
+                            parentEndFactor,
+                        );
+                        const relDiff = Math.abs(childStartHw - parentEndHw) /
+                            Math.max(parentEndHw, 0.5);
+                        assert(
+                            relDiff <= 0.18,
+                            `${species} ${vp.name} arch=${arch}: continuation width mismatch child=${
+                                childStartHw.toFixed(2)
+                            } vs parentEnd=${parentEndHw.toFixed(2)}`,
+                        );
+                    } else if (species !== "fern") {
+                        assert(
+                            childStartHw <= parentHw * 0.88 + 1e-4,
+                            `${species} ${vp.name} arch=${arch}: side branch root (${
+                                childStartHw.toFixed(2)
+                            }) must stay <= 0.88 * parentHw (${
+                                (parentHw * 0.88).toFixed(2)
+                            })`,
+                        );
+                        const embed = evalSafeBranchEmbed(
+                            childStartHw,
+                            parentHw,
+                            scene.scale,
+                        );
+                        assert(
+                            embed + childStartHw <= parentHw + 0.25,
+                            `${species} ${vp.name} arch=${arch}: embed (${
+                                embed.toFixed(2)
+                            }) + rootHw (${
+                                childStartHw.toFixed(2)
+                            }) protrudes beyond parentHw (${parentHw.toFixed(2)})`,
+                        );
+                    }
+                }
+            }
         }
     }
 });

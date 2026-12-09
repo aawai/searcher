@@ -36,6 +36,7 @@ function drawGinkgoLeaf(
     p: number,
     pal: BotanicalPalette,
     layerA: number,
+    afterWash?: (ctx: CanvasRenderingContext2D) => void,
 ): void {
     const stemP = easeOutCubic(clamp(p / 0.24, 0, 1));
     const washP = easeOutCubic(clamp((p - 0.14) / 0.58, 0, 1));
@@ -48,19 +49,20 @@ function drawGinkgoLeaf(
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    drawLeafStem(
-        ctx,
-        stem * 0.94,
-        pal,
-        0.62 * layerA,
-        o.ghost ? 0.50 : 0.65,
-        -stem * 0.12,
-    );
 
     if (washP <= 0.01) {
+        drawLeafStem(
+            ctx,
+            stem * 0.94,
+            pal,
+            0.62 * layerA,
+            o.ghost ? 0.50 : 0.65,
+            -stem * 0.12,
+        );
         ctx.restore();
         return;
     }
+    ctx.save();
     ctx.translate(o.stemLen, 0);
 
     const spreadL = o.profile ? -0.54 : -0.92;
@@ -183,6 +185,8 @@ function drawGinkgoLeaf(
         ctx.restore();
     }
 
+    afterWash?.(ctx);
+
     // 9–11 条极细二叉放射扇脉（柔和淡墨，避免生硬直线放射）
     if (detailP > 0.02) {
         const veins = o.profile ? 6 : 10;
@@ -219,6 +223,15 @@ function drawGinkgoLeaf(
             }
         }
     }
+    ctx.restore();
+    drawLeafStem(
+        ctx,
+        stem * 0.94,
+        pal,
+        0.62 * layerA,
+        o.ghost ? 0.50 : 0.65,
+        -stem * 0.12,
+    );
     ctx.restore();
 }
 
@@ -488,6 +501,7 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                 y: anc.y + Math.sin(ang) * cfg.len - cfg.lift * 0.25,
             };
             const ts = branchTime(main, cfg.u);
+            const parentWAtU = lerp(main.widthStart, main.widthEnd, cfg.u);
             const sub = isPortraitNarrow
                 ? sampleWoodyBranch(
                     [
@@ -499,7 +513,10 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                     ],
                     {
                         steps: 24,
-                        widthStart: 2.3 * S,
+                        widthStart: Math.min(
+                            2.3 * S,
+                            Math.max(0.95 * S, parentWAtU * 0.62),
+                        ),
                         widthEnd: 0.90 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -519,7 +536,10 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                     sp3,
                     {
                         steps: 24,
-                        widthStart: (isNarrow ? 1.65 : 2.35) * S,
+                        widthStart: Math.min(
+                            (isNarrow ? 1.65 : 2.35) * S,
+                            Math.max(0.85 * S, parentWAtU * 0.62),
+                        ),
                         widthEnd: 0.52 * S,
                         t0: ts,
                         t1: ts + 0.24,
@@ -826,9 +846,9 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
         };
     },
 
-    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA): void {
+    drawOrnament(ctx, o, wx, wy, angle, op, pal, layerA, afterWash): void {
         if (o.kind !== "ginkgo") return;
-        drawGinkgoLeaf(ctx, wx, wy, angle, o, op, pal, layerA);
+        drawGinkgoLeaf(ctx, wx, wy, angle, o, op, pal, layerA, afterWash);
     },
 
     traceDrifterPath(ctx: CanvasRenderingContext2D, size: number): void {

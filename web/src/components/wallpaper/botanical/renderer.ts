@@ -1,6 +1,7 @@
 import { resolveSolarTerm } from "../solar-terms.ts";
 import { drawAtmosphericStage } from "./atmosphere.ts";
 import {
+    acquireBranchScratch,
     drawCachedAtmosphere,
     drawCachedOrnament,
     drawCachedRocks,
@@ -30,7 +31,12 @@ import {
     stepBotanicalWindSpring,
     triggerBotanicalGust,
 } from "./physics.ts";
-import { drawRockBase, drawTaperedBranch, fillRadialWash } from "./strokes.ts";
+import {
+    applyBranchDryBrushStrokes,
+    drawRockBase,
+    drawTaperedBranch,
+    fillRadialWash,
+} from "./strokes.ts";
 import type {
     BotanicalArchetype,
     BotanicalDockInsets,
@@ -564,6 +570,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         runtime,
         sceneSide = "right",
         cache,
+        textures = null,
         dpr = 1,
     } = params;
     let nextDriftSpawn = params.lastDriftSpawn;
@@ -607,6 +614,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             height,
             dpr,
             effectiveAtmosphereSide,
+            textures,
         );
     }
 
@@ -1063,8 +1071,109 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         }
     }
 
-    // Layer 2: Foreground calligraphic branches
-    drawBranchesWhere((b) => !b.ghost && !b.midground);
+    // Layer 2: Foreground calligraphic branches (pooled offscreen dry-brush feibai when textures ready)
+    const useOffscreenDryBrush = Boolean(
+        activeCache &&
+            !embedded &&
+            scene.species !== "fern" &&
+            !palette.solidSurface &&
+            palette.photoStyle !== "gongbi-line" &&
+            textures?.dryBrushMask,
+    );
+    let drewForegroundViaScratch = false;
+    if (useOffscreenDryBrush && activeCache) {
+        const fgBranches = scene.branches.filter((b) =>
+            !b.ghost && !b.midground
+        );
+        if (fgBranches.length > 0) {
+            const bBox = createBounds();
+            for (const b of fgBranches) {
+                const wpts = evalBranch(b);
+                const pad = b.widthStart * 2.5 + 16 * scene.scale;
+                for (const wp of wpts) {
+                    expandBounds(bBox, wp.x, wp.y, pad);
+                }
+            }
+            if (Number.isFinite(bBox.minX)) {
+                const dx = Math.max(0, Math.floor(bBox.minX));
+                const dy = Math.max(0, Math.floor(bBox.minY));
+                const maxX = Math.min(width, Math.ceil(bBox.maxX));
+                const maxY = Math.min(height, Math.ceil(bBox.maxY));
+                const dw = maxX - dx;
+                const dh = maxY - dy;
+                if (dw >= 2 && dh >= 2) {
+                    const scratchDpr = activeCache.dpr;
+                    const scratch = acquireBranchScratch(
+                        activeCache,
+                        Math.ceil(width * scratchDpr),
+                        Math.ceil(height * scratchDpr),
+                    );
+                    if (scratch) {
+                        const sctx = scratch.ctx;
+                        sctx.setTransform(scratchDpr, 0, 0, scratchDpr, 0, 0);
+                        sctx.clearRect(dx, dy, dw, dh);
+                        for (const b of fgBranches) {
+                            drawTaperedBranch(
+                                sctx,
+                                b,
+                                scene.species,
+                                rawProgress,
+                                timeSec,
+                                reducedMotion,
+                                windCalm,
+                                scene.scale,
+                                frameSeq,
+                                palette,
+                                breezeImpulse,
+                                runtime,
+                                true,
+                            );
+                        }
+                        const compactViewport = width < 768;
+                        for (const b of fgBranches) {
+                            if (
+                                compactViewport &&
+                                b.parentRef !== null &&
+                                !b.isContinuation
+                            ) {
+                                continue;
+                            }
+                            applyBranchDryBrushStrokes(
+                                sctx,
+                                b,
+                                scene.species,
+                                rawProgress,
+                                timeSec,
+                                reducedMotion,
+                                windCalm,
+                                scene.scale,
+                                frameSeq,
+                                palette,
+                                breezeImpulse,
+                                runtime,
+                                textures?.dryBrushProfile,
+                            );
+                        }
+                        ctx.drawImage(
+                            scratch.canvas,
+                            dx * scratchDpr,
+                            dy * scratchDpr,
+                            dw * scratchDpr,
+                            dh * scratchDpr,
+                            dx,
+                            dy,
+                            dw,
+                            dh,
+                        );
+                        drewForegroundViaScratch = true;
+                    }
+                }
+            }
+        }
+    }
+    if (!drewForegroundViaScratch) {
+        drawBranchesWhere((b) => !b.ghost && !b.midground);
+    }
 
     // Layer 3: Foreground botanical ornaments
     for (const item of activeOrns) {
@@ -1072,7 +1181,7 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
             if (
                 palette.isDark &&
                 !embedded &&
-                !palette.overPhoto &&
+                (!palette.overPhoto || palette.photoStyle === "silk-wash") &&
                 !palette.solidSurface &&
                 item.o.tint === "accent"
             ) {
@@ -1097,7 +1206,8 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                         ? 0.08
                         : orn.kind === "mapleLeaf"
                         ? 0.18
-                        : 0.24) * (compactHalo ? 0.72 : 1);
+                        : 0.24) * (compactHalo ? 0.72 : 1) *
+                        (palette.overPhoto ? 0.68 : 1);
                     ctx.save();
                     ctx.globalCompositeOperation = "screen";
                     ctx.beginPath();

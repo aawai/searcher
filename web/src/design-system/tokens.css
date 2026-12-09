@@ -338,7 +338,8 @@
     --dock-popover-light-shadow: var(--shadow-elevation-floating);
     --dock-popover-dark-shadow: var(--shadow-elevation-floating);
     --wallpaper-grain-opacity: 0;
-    --wallpaper-scene-light-grain-opacity: 0.02;
+    --wallpaper-scene-light-grain-opacity: 0.06;
+    --wallpaper-scene-dark-grain-opacity: 0;
     --surface-code-well: var(--surface-soft);
 }
 
@@ -429,7 +430,8 @@
     --masthead-direct-shadow: 0 1px 2px rgb(10 6 4 / 0.86),
         0 2px 12px rgb(10 6 4 / 0.56);
     --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 32%, transparent);
-    --wallpaper-grain-opacity: 0.04;
+    --wallpaper-grain-opacity: 0.02;
+    --wallpaper-scene-dark-grain-opacity: 0.11;
     --dock-peek-bg: rgb(255 255 255 / 0.26);
     --dock-peek-bg-hover: rgb(255 255 255 / 0.52);
     --dock-peek-edge: rgb(0 0 0 / 0.45);
@@ -674,6 +676,7 @@
     --topbar-adaptive-hover-filter: none;
     --wallpaper-grain-opacity: 0;
     --wallpaper-scene-light-grain-opacity: 0;
+    --wallpaper-scene-dark-grain-opacity: 0;
     --dock-peek-bg: var(--foreground);
     --dock-peek-bg-hover: var(--foreground);
     --dock-peek-edge: var(--background);
@@ -994,7 +997,7 @@
         );
     --wallpaper-canvas-ambient: radial-gradient(
             ellipse 70% 56% at 84% 12%,
-            rgb(220 225 240 / 0.06) 0%,
+            rgb(220 225 240 / 0.028) 0%,
             transparent 76%
         ),
         radial-gradient(
@@ -1030,7 +1033,7 @@
 [data-theme="dark"]:not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
     --wallpaper-canvas-ambient: radial-gradient(
             ellipse 70% 56% at 16% 12%,
-            rgb(220 225 240 / 0.06) 0%,
+            rgb(220 225 240 / 0.028) 0%,
             transparent 76%
         ),
         radial-gradient(

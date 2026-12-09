@@ -37,6 +37,15 @@ export {
     type SurfaceFactory,
 } from "./cache.ts";
 export {
+    BOTANICAL_DRY_BRUSH_MASK_URL,
+    BOTANICAL_WASH_MASK_URL,
+    type BotanicalDryBrushProfile,
+    type BotanicalTexturePack,
+    extractDryBrushProfile,
+    getLoadedBotanicalTextures,
+    loadBotanicalTextures,
+} from "./textures.ts";
+export {
     type BotanicalBackdropAdaptation,
     type BotanicalPaletteOptions,
     buildBotanicalPalette,
@@ -64,6 +73,12 @@ export {
     stepBotanicalWindSpring,
     triggerBotanicalGust,
 } from "./physics.ts";
+export {
+    evalBranchNominalHalfWidth,
+    evalBranchRenderedHalfWidth,
+    evalParentJunctionHalfWidth,
+    evalSafeBranchEmbed,
+} from "./strokes.ts";
 export { triggerBotanicalResonance } from "./visitors.ts";
 export {
     type BotanicalTapKind,

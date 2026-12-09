@@ -1,6 +1,7 @@
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
 import type { SolarTermInfo } from "../solar-terms.ts";
 import type { BotanicalRenderCache } from "./cache.ts";
+import type { BotanicalTexturePack } from "./textures.ts";
 
 export type ConcreteBotanicalSpecies = Exclude<BotanicalSpecies, "auto">;
 
@@ -420,6 +421,7 @@ export interface BotanicalSpeciesModule {
         op: number,
         pal: BotanicalPalette,
         layerA: number,
+        afterWash?: (ctx: CanvasRenderingContext2D) => void,
     ) => void;
     readonly traceDrifterPath: (
         ctx: CanvasRenderingContext2D,
@@ -486,6 +488,7 @@ export interface BotanicalRenderParams {
     runtime?: BotanicalRuntimeState;
     sceneSide?: "left" | "right";
     cache?: BotanicalRenderCache;
+    textures?: BotanicalTexturePack | null;
     dpr?: number;
     softClearRect?: BotanicalSoftClearRect | null;
 }
