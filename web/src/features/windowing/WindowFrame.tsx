@@ -38,10 +38,6 @@ import {
     useBackgroundTabSkip,
 } from "./background-tab-order.ts";
 import {
-    computeDockShortVector,
-    DOCK_MEASURE_DEBOUNCE_MS,
-    DOCK_VECTOR_FALLBACK,
-    findDockAnchorRect,
     prefersReducedMotion,
     runPresetFlipAnimation,
 } from "./window-motion.ts";
@@ -242,9 +238,6 @@ export function WindowFrame(
     const anchorRef = useRef(anchorTo);
     anchorRef.current = anchorTo;
     const measureRef = useRef<() => void>(() => {});
-    const dockVectorRef = useRef<
-        { tx: number; ty: number; measuredAt: number }
-    >({ ...DOCK_VECTOR_FALLBACK, measuredAt: 0 });
     const pendingFlipRef = useRef<Rect | null>(null);
     const flipAnimationRef = useRef<Animation | null>(null);
     useEffect(() => () => {
@@ -682,22 +675,6 @@ export function WindowFrame(
         pendingFlipRef.current = null;
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
-        if (rect && !prefersReducedMotion()) {
-            const now = typeof performance !== "undefined"
-                ? performance.now()
-                : Date.now();
-            if (
-                dockVectorRef.current.measuredAt === 0 ||
-                now - dockVectorRef.current.measuredAt >=
-                    DOCK_MEASURE_DEBOUNCE_MS
-            ) {
-                const dockRect = findDockAnchorRect(anchorTo ?? id, title);
-                dockVectorRef.current = {
-                    ...computeDockShortVector(rect, dockRect),
-                    measuredAt: now,
-                };
-            }
-        }
     }
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
@@ -727,11 +704,7 @@ export function WindowFrame(
         presence.ref.current = node;
     };
     const style:
-        | (CSSProperties & {
-            "--window-stack-index"?: number;
-            "--window-dock-tx"?: string;
-            "--window-dock-ty"?: string;
-        })
+        | (CSSProperties & { "--window-stack-index"?: number })
         | undefined = rect
             ? {
                 left: rect.x,
@@ -739,8 +712,6 @@ export function WindowFrame(
                 width: rect.width,
                 height: rect.height,
                 "--window-stack-index": effectiveStackOrder,
-                "--window-dock-tx": `${dockVectorRef.current.tx}px`,
-                "--window-dock-ty": `${dockVectorRef.current.ty}px`,
             }
             : undefined;
     const resizeDisabled = !geometry?.wide || maximized;
