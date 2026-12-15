@@ -2,8 +2,8 @@
 .ask-assistant-body {
     min-width: 0;
     color: var(--foreground);
-    font-size: var(--font-prose-size);
-    line-height: var(--font-prose-line-height);
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
     font-feature-settings: "palt";
 }
 

@@ -130,8 +130,8 @@
 }
 
 .inline-ai-body .ask-assistant-body {
-    font-size: 0.9375rem;
-    line-height: 1.72;
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
 }
 
 .inline-ai-body .ask-assistant-body.markdown :is(h1, h2, h3) {
@@ -142,8 +142,8 @@
 .inline-ai-pending {
     margin: 0;
     color: var(--muted);
-    font-size: 0.9375rem;
-    line-height: 1.72;
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
 }
 
 .inline-ai-notice {

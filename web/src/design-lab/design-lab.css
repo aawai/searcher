@@ -120,7 +120,7 @@
     background: var(--accent);
 }
 
-/* Type scale: 12 / 14 / 15.5 (prose) / 16 / 22 */
+/* Type scale: 12 / 14 / 16 / 22 */
 .design-lab-type {
     display: flex;
     flex-direction: column;
@@ -142,12 +142,6 @@
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);
     font-weight: var(--font-title-weight);
-}
-
-.design-lab-type-prose {
-    font-size: var(--font-prose-size);
-    line-height: var(--font-prose-line-height);
-    font-weight: var(--font-body-weight);
 }
 
 .design-lab-type-body {

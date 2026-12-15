@@ -268,6 +268,7 @@ export function SearcherUserMessage() {
     const isCollapsed = !editing && isPromptOverflowing && !promptExpanded;
     const showTextBlock = !parsed.hasReferencedNotes ||
         parsed.userText.trim().length > 0;
+    const showBubble = editing || attachmentParts.length > 0 || showTextBlock;
 
     return (
         <MessagePrimitive.Root
@@ -275,209 +276,207 @@ export function SearcherUserMessage() {
             data-message-id={rawMessage?.id}
             aria-label="用户提问"
         >
-            <div
-                className={`ask-user-msg-bubble ${editing ? "is-editing" : ""}`}
-            >
-                <div className="ask-user-msg-bubble__layout">
-                    <div className="ask-user-msg-bubble__main">
-                        {/* Collapsible referenced notes header in read mode */}
-                        {!editing && parsed.hasReferencedNotes && (
-                            <div className="ask-user-ref-notes">
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    className="ask-user-ref-notes__toggle"
-                                    aria-expanded={notesExpanded}
-                                    onClick={() =>
-                                        setNotesExpanded((prev) => !prev)}
+            {/* Collapsible referenced notes chips right-aligned above the bubble in read mode */}
+            {!editing && parsed.hasReferencedNotes && (
+                <div className="ask-user-ref-notes">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="ask-user-ref-notes__toggle"
+                        aria-expanded={notesExpanded}
+                        onClick={() => setNotesExpanded((prev) => !prev)}
+                    >
+                        <FileText
+                            size="1em"
+                            className="icon-sm ask-user-ref-notes__icon"
+                            aria-hidden="true"
+                        />
+                        <span className="ask-user-ref-notes__summary">
+                            引用了 {parsed.notes.length} 篇笔记
+                        </span>
+                        <span className="ask-user-ref-notes__titles">
+                            {parsed.notes.map((note) => (
+                                <span
+                                    key={note.id}
+                                    className="ask-user-ref-chip"
                                 >
-                                    <FileText
-                                        size="1em"
-                                        className="icon-sm ask-user-ref-notes__icon"
-                                        aria-hidden="true"
-                                    />
-                                    <span className="ask-user-ref-notes__summary">
-                                        引用了 {parsed.notes.length} 篇笔记
+                                    <span className="ask-user-ref-chip__title">
+                                        {note.title}
                                     </span>
-                                    <span className="ask-user-ref-notes__titles">
-                                        {parsed.notes.map((note) => (
-                                            <span
-                                                key={note.id}
-                                                className="ask-user-ref-chip"
-                                            >
-                                                <span className="ask-user-ref-chip__title">
-                                                    {note.title}
-                                                </span>
+                                </span>
+                            ))}
+                        </span>
+                        <ChevronDown
+                            size="1em"
+                            className={`icon-sm ask-user-ref-notes__chevron ${
+                                notesExpanded ? "is-open" : ""
+                            }`}
+                            aria-hidden="true"
+                        />
+                    </Button>
+
+                    {notesExpanded && (
+                        <div className="ask-user-ref-notes__list">
+                            {parsed.notes.map((note) => (
+                                <div
+                                    key={note.id}
+                                    className="ask-user-ref-note-preview"
+                                >
+                                    <div className="ask-user-ref-note-preview__head">
+                                        <span className="ask-user-ref-note-preview__index">
+                                            {note.index}
+                                        </span>
+                                        <span className="ask-user-ref-note-preview__title">
+                                            {note.title}
+                                        </span>
+                                        {note.truncated && (
+                                            <span className="ask-user-ref-note-preview__badge">
+                                                已截断
                                             </span>
-                                        ))}
-                                    </span>
-                                    <ChevronDown
-                                        size="1em"
-                                        className={`icon-sm ask-user-ref-notes__chevron ${
-                                            notesExpanded ? "is-open" : ""
-                                        }`}
-                                        aria-hidden="true"
-                                    />
-                                </Button>
-
-                                {notesExpanded && (
-                                    <div className="ask-user-ref-notes__list">
-                                        {parsed.notes.map((note) => (
-                                            <div
-                                                key={note.id}
-                                                className="ask-user-ref-note-preview"
-                                            >
-                                                <div className="ask-user-ref-note-preview__head">
-                                                    <span className="ask-user-ref-note-preview__index">
-                                                        {note.index}
-                                                    </span>
-                                                    <span className="ask-user-ref-note-preview__title">
-                                                        {note.title}
-                                                    </span>
-                                                    {note.truncated && (
-                                                        <span className="ask-user-ref-note-preview__badge">
-                                                            已截断
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="ask-user-ref-note-preview__body">
-                                                    {note.body}
-                                                </p>
-                                            </div>
-                                        ))}
+                                        )}
                                     </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* Render attachments preview if present */}
-                        {attachmentParts.length > 0 && (
-                            <div className="ask-user-attachments">
-                                {attachmentParts.map((part) => {
-                                    if (part.type !== "attachment") return null;
-                                    const isImg = part.mimeType.startsWith(
-                                        "image/",
-                                    );
-                                    return (
-                                        <div
-                                            key={part.id}
-                                            className="ask-user-attachment-chip"
-                                        >
-                                            {isImg && (part.data || part.url)
-                                                ? (
-                                                    <img
-                                                        src={part.data ||
-                                                            part.url}
-                                                        alt={part.name}
-                                                        width={20}
-                                                        height={20}
-                                                        className="ask-user-attachment-img"
-                                                    />
-                                                )
-                                                : (
-                                                    <FileText
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
-                                                )}
-                                            <span className="ask-user-attachment-name">
-                                                {part.name}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-
-                        {editing
-                            ? (
-                                <UserMessageEditComposer
-                                    initialNotes={parsed.notes}
-                                    initialText={parsed.userText}
-                                />
-                            )
-                            : showTextBlock && (
-                                <>
-                                    <div
-                                        ref={textRef}
-                                        className={`ask-user-text-wrap ${
-                                            isCollapsed ? "is-collapsed" : ""
-                                        }`}
-                                    >
-                                        <div className="ask-user-text">
-                                            {parsed.hasReferencedNotes
-                                                ? parsed.userText
-                                                : <MessagePrimitive.Content />}
-                                        </div>
-                                    </div>
-                                    {isPromptOverflowing && (
-                                        <div className="ask-user-expand-row">
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                className="ask-user-expand-btn"
-                                                aria-expanded={promptExpanded}
-                                                onClick={() =>
-                                                    setPromptExpanded((prev) =>
-                                                        !prev
-                                                    )}
-                                            >
-                                                {promptExpanded
-                                                    ? "收起提问"
-                                                    : "展开完整提问"}
-                                            </Button>
-                                        </div>
-                                    )}
-                                </>
-                            )}
-                    </div>
-
-                    {/* Top-right isolated user action bar & branch navigation */}
-                    {!editing && (
-                        <div className="ask-user-footer">
-                            <AskBranchPager
-                                label="提问版本切换"
-                                previousLabel="上一个提问版本"
-                                nextLabel="下一个提问版本"
-                            />
-
-                            <ActionBarPrimitive.Root className="ask-user-actions">
-                                <ActionBarPrimitive.Copy asChild>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="ask-action-icon-btn"
-                                        aria-label={copied ? "已复制" : "复制"}
-                                    >
-                                        <CopyIcon
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </ActionBarPrimitive.Copy>
-
-                                <ActionBarPrimitive.Edit asChild>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="ask-action-icon-btn"
-                                        aria-label="编辑提问"
-                                    >
-                                        <Pencil
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </ActionBarPrimitive.Edit>
-                            </ActionBarPrimitive.Root>
+                                    <p className="ask-user-ref-note-preview__body">
+                                        {note.body}
+                                    </p>
+                                </div>
+                            ))}
                         </div>
                     )}
                 </div>
+            )}
+
+            {showBubble && (
+                <div
+                    className={`ask-user-msg-bubble ${
+                        editing ? "is-editing" : ""
+                    }`}
+                >
+                    {/* Render attachments preview if present */}
+                    {attachmentParts.length > 0 && (
+                        <div className="ask-user-attachments">
+                            {attachmentParts.map((part) => {
+                                if (part.type !== "attachment") return null;
+                                const isImg = part.mimeType.startsWith(
+                                    "image/",
+                                );
+                                return (
+                                    <div
+                                        key={part.id}
+                                        className="ask-user-attachment-chip"
+                                    >
+                                        {isImg && (part.data || part.url)
+                                            ? (
+                                                <img
+                                                    src={part.data || part.url}
+                                                    alt={part.name}
+                                                    width={20}
+                                                    height={20}
+                                                    className="ask-user-attachment-img"
+                                                />
+                                            )
+                                            : (
+                                                <FileText
+                                                    size="1em"
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
+                                        <span className="ask-user-attachment-name">
+                                            {part.name}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    {editing
+                        ? (
+                            <UserMessageEditComposer
+                                initialNotes={parsed.notes}
+                                initialText={parsed.userText}
+                            />
+                        )
+                        : showTextBlock && (
+                            <>
+                                <div
+                                    ref={textRef}
+                                    className={`ask-user-text-wrap ${
+                                        isCollapsed ? "is-collapsed" : ""
+                                    }`}
+                                >
+                                    <div className="ask-user-text">
+                                        {parsed.hasReferencedNotes
+                                            ? parsed.userText
+                                            : <MessagePrimitive.Content />}
+                                    </div>
+                                </div>
+                                {isPromptOverflowing && (
+                                    <div className="ask-user-expand-row">
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="ask-user-expand-btn"
+                                            aria-expanded={promptExpanded}
+                                            onClick={() =>
+                                                setPromptExpanded((prev) =>
+                                                    !prev
+                                                )}
+                                        >
+                                            {promptExpanded
+                                                ? "收起提问"
+                                                : "展开完整提问"}
+                                        </Button>
+                                    </div>
+                                )}
+                            </>
+                        )}
+                </div>
+            )}
+
+            {/* User message action bar & branch navigation below bubble, right-aligned */}
+            <div className="ask-user-footer">
+                <AskBranchPager
+                    label="提问版本切换"
+                    previousLabel="上一个提问版本"
+                    nextLabel="下一个提问版本"
+                />
+
+                <ActionBarPrimitive.Root className="ask-user-actions">
+                    <ActionBarPrimitive.Copy asChild>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="ask-action-icon-btn"
+                            aria-label={copied ? "已复制" : "复制"}
+                        >
+                            <CopyIcon
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        </Button>
+                    </ActionBarPrimitive.Copy>
+
+                    {!editing && (
+                        <ActionBarPrimitive.Edit asChild>
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                className="ask-action-icon-btn"
+                                aria-label="编辑提问"
+                            >
+                                <Pencil
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                            </Button>
+                        </ActionBarPrimitive.Edit>
+                    )}
+                </ActionBarPrimitive.Root>
             </div>
         </MessagePrimitive.Root>
     );

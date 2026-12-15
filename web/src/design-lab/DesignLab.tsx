@@ -235,10 +235,7 @@ export function DesignLab() {
                 <div className="design-lab-type">
                     <p className="design-lab-type-page">页面标题 22</p>
                     <p className="design-lab-type-title">标题 16</p>
-                    <p className="design-lab-type-prose">
-                        AI 问答长文阅读 15.5（--font-prose-size）
-                    </p>
-                    <p className="design-lab-type-body">界面正文 14</p>
+                    <p className="design-lab-type-body">正文 14</p>
                     <p className="design-lab-type-metadata">辅助 12</p>
                 </div>
             </Section>

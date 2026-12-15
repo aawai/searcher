@@ -92,7 +92,17 @@ Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips a
         await ctx.actFlush(() => {}, 20);
 
         // Read mode: raw protocol header is stripped from question text and rendered as chips
-        const userTextEl = ctx.mustQuery(".ask-user-text", ctx.host);
+        const container = ctx.mustQuery(".ask-user-msg-container", ctx.host);
+        const refNotes = ctx.mustQuery(".ask-user-ref-notes", container);
+        const bubble = ctx.mustQuery(".ask-user-msg-bubble", container);
+        const footer = ctx.mustQuery(".ask-user-footer", container);
+        assertEquals(refNotes.parentElement, container);
+        assertEquals(bubble.parentElement, container);
+        assertEquals(footer.parentElement, container);
+        assertEquals(refNotes.nextElementSibling, bubble);
+        assertEquals(bubble.nextElementSibling, footer);
+
+        const userTextEl = ctx.mustQuery(".ask-user-text", bubble);
         assertEquals(userTextEl.textContent, "请对比这两份笔记的重点");
         assertEquals(
             userTextEl.textContent?.includes("<referenced_notes>"),
