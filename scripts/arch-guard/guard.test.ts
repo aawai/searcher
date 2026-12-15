@@ -3,6 +3,7 @@ import {
     checkCssCascadeImportOrder,
     checkFeatureRouteRegistration,
     checkNoDrizzleGet,
+    checkNoFrontendImportBackendSrc,
     checkNoHardcodedMatchMediaPx,
     checkNoModuleMutableLet,
     checkNoRawCJsonInRoutes,
@@ -192,4 +193,51 @@ Deno.test("css-cascade-import-order: enforces home-layouts -> global -> launcher
         import "./components/searcher/launcher.css";
     `;
     assertEquals(checkCssCascadeImportOrder("web/src/main.tsx", bad).length, 1);
+});
+
+Deno.test("no-frontend-import-backend-src: blocks backend src/*, @internal/*, @logger in both app and test files; allows @shared/*", () => {
+    const bad = `
+        import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+        import { openDatabase } from "../../../../src/db/database.ts";
+        import { Routes } from "@internal/hono/routes.ts";
+        import { logger } from "@logger";
+        export { foo } from "../../../../src/shared/contracts.ts";
+        const lazy = () => import("../../../../src/internal/tool/read-dir.ts");
+        type T = import("../../../../src/serve/env.ts").AppEnv;
+        export { lazy };
+        export type { T };
+    `;
+    const prodViolations = checkNoFrontendImportBackendSrc(
+        "web/src/features/ask/View.tsx",
+        bad,
+    );
+    assertEquals(prodViolations.length, 7);
+    assertEquals(
+        prodViolations.every((v) =>
+            v.rule === "no-frontend-import-backend-src"
+        ),
+        true,
+    );
+
+    // Must NOT exempt test files (zero whitelist)
+    const testViolations = checkNoFrontendImportBackendSrc(
+        "web/src/features/ask/View.test.ts",
+        bad,
+    );
+    assertEquals(testViolations.length, 7);
+
+    const good = `
+        import type { AiModelDto } from "@shared/ai/types.ts";
+        import { documentDisplayTitle } from "@shared/markdown.ts";
+        import { api } from "../../lib/api.ts";
+        export { api, documentDisplayTitle };
+        export type { AiModelDto };
+    `;
+    assertEquals(
+        checkNoFrontendImportBackendSrc(
+            "web/src/features/ask/View.tsx",
+            good,
+        ).length,
+        0,
+    );
 });

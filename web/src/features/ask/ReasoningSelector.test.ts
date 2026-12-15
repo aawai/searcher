@@ -5,7 +5,7 @@ import {
     ReasoningSelector,
     resolveEffectiveReasoningLevel,
 } from "./ReasoningSelector.tsx";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { REASONING_EFFORT_LABELS } from "./types.ts";
 
 type Effort = "none" | "auto" | "low" | "medium" | "high" | "xhigh" | "max";

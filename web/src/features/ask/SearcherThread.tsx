@@ -4,7 +4,7 @@ import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Illustration } from "../../components/illustrations/Illustration.tsx";
-import type { AiMessageDto } from "../../../../src/features/ai/types.ts";
+import type { AiMessageDto } from "@shared/ai/types.ts";
 import { SearcherUserMessage } from "./SearcherUserMessage.tsx";
 import { SearcherAssistantMessage } from "./SearcherAssistantMessage.tsx";
 import {

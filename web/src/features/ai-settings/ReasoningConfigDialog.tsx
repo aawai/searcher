@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import {
     CANONICAL_REASONING_EFFORTS,
     type ReasoningEffort,
     type ReasoningOverride,
     resolveEffectiveCapability,
-} from "../../../../src/features/ai/model-capabilities.ts";
+} from "@shared/ai/model-capabilities.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import {

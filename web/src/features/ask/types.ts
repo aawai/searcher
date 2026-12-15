@@ -10,7 +10,7 @@ import type {
     ReasoningEffort,
     SourceCitation,
     ToolsConfig,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 
 export type {
     AiCapabilitiesDto,

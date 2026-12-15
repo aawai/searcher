@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { AiProviderDto } from "../../../../src/features/ai/types.ts";
-import type { DiscoveryMode } from "../../../../src/features/ai/model-capabilities.ts";
+import type { AiProviderDto } from "@shared/ai/types.ts";
+import type { DiscoveryMode } from "@shared/ai/model-capabilities.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import { Input } from "../../components/ui/input.tsx";

@@ -5,12 +5,12 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Button } from "../components/ui/button.tsx";
-import { resolveModelSwitchGenerationConfig } from "../../../src/features/ai/reasoning.ts";
+import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import type {
     AiConversationDto,
     AiModelDto,
     AiProviderDto,
-} from "../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import { PageHeader } from "../components/searcher/PageHeader.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import {

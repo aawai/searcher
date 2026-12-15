@@ -10,7 +10,7 @@ import type {
     MessageContentPart,
     SourceCitation,
     ToolsConfig,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import type {
     AskMessageDto,
     ConversationFullData,

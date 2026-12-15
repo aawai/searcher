@@ -1,7 +1,7 @@
 import type {
     AiModelDto,
     AiProviderDto,
-} from "../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 
 /**
  * Places enabled/usable models above disabled models within a provider list,

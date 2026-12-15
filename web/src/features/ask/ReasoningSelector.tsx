@@ -3,7 +3,7 @@ import {
     RadioGroupItem,
 } from "../../components/ui/radio-group.tsx";
 import { cn } from "../../lib/utils.ts";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { REASONING_EFFORT_LABELS, type ReasoningEffort } from "./types.ts";
 
 const PROVIDER_DEFAULT = "default";

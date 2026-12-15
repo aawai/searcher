@@ -12,8 +12,8 @@ import {
     ICON_STYLE_PROMPT_MAX_LENGTH,
     type IconGenerationPreferences,
     resolveIconStyle,
-} from "../../../src/shared/icon-prompts.ts";
-import type { PreferencesDto } from "../../../src/shared/contracts.ts";
+} from "@shared/icon-prompts.ts";
+import type { PreferencesDto } from "@shared/contracts.ts";
 import { api, json } from "../lib/api.ts";
 import { errorMessage } from "./state.tsx";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";

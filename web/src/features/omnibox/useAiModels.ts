@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { api } from "../../lib/api.ts";
 
 /** A model the signed-in user can actually ask: enabled, visible, text-capable, and from an enabled provider. */

@@ -10,11 +10,14 @@
  * 6. no-unsanitized-markdown-or-innerhtml: Forbids `dangerouslySetInnerHTML` and requires `rehype-sanitize` whenever `react-markdown` is imported.
  * 7. no-hardcoded-matchmedia-px: Forbids numeric `px` literals inside `matchMedia(...)` outside `web/src/design-system/breakpoints.ts`.
  * 8. css-cascade-import-order: Verifies `web/src/main.tsx` imports `home-layouts.css`, `global.css`, and `launcher.css` in cascade order.
+ * 9. no-frontend-import-backend-src: Forbids `web/src/` (including tests) from importing backend `src/*`, `@internal/*`, or `@logger` (only `@shared/*` is permitted).
  */
 
 import ts from "typescript";
 import { walk } from "@std/fs/walk";
+import { dirname } from "@std/path/dirname";
 import { join } from "@std/path/join";
+import { normalize as normalizePosix } from "@std/path/posix/normalize";
 import { relative } from "@std/path/relative";
 
 export type ArchRuleId =
@@ -25,7 +28,8 @@ export type ArchRuleId =
     | "no-raw-c-json-in-routes"
     | "no-unsanitized-markdown-or-innerhtml"
     | "no-hardcoded-matchmedia-px"
-    | "css-cascade-import-order";
+    | "css-cascade-import-order"
+    | "no-frontend-import-backend-src";
 
 export interface ArchViolation {
     rule: ArchRuleId;
@@ -576,6 +580,85 @@ export function checkCssCascadeImportOrder(
     return [];
 }
 
+/** Rule 9: Forbid `web/src/` (including tests) from importing backend `src/*`, `@internal/*`, or `@logger`. Only `@shared/*` is allowed. */
+export function checkNoFrontendImportBackendSrc(
+    file: string,
+    content: string,
+): ArchViolation[] {
+    const norm = file.replaceAll("\\", "/");
+    if (!/\.tsx?$/.test(norm)) return [];
+    const source = parseSource(file, content);
+    const violations: ArchViolation[] = [];
+    const fileDir = dirname(norm).replaceAll("\\", "/");
+
+    const checkSpecifier = (spec: string, node: ts.Node) => {
+        let forbiddenReason: string | null = null;
+
+        if (
+            spec === "@internal" ||
+            spec.startsWith("@internal/") ||
+            spec === "@logger"
+        ) {
+            forbiddenReason =
+                `Frontend code must not import backend alias '${spec}'; move shared contracts to src/shared/ and import via '@shared/*'.`;
+        } else if (spec === "src" || spec.startsWith("src/")) {
+            forbiddenReason =
+                `Frontend code must not import '${spec}' directly; move shared contracts to src/shared/ and import via '@shared/*'.`;
+        } else if (spec.startsWith("./") || spec.startsWith("../")) {
+            const resolved = normalizePosix(`${fileDir}/${spec}`).replace(
+                /^\/+/,
+                "",
+            );
+            if (resolved === "src" || resolved.startsWith("src/")) {
+                forbiddenReason = resolved.startsWith("src/shared/")
+                    ? `Frontend code must import shared modules via '@shared/*' instead of relative path '${spec}'.`
+                    : `Frontend code must not import backend path '${resolved}' ('${spec}'); move shared contracts to src/shared/ and import via '@shared/*'.`;
+            }
+        }
+
+        if (forbiddenReason) {
+            const { line, column } = posOf(source, node);
+            violations.push({
+                rule: "no-frontend-import-backend-src",
+                file: norm,
+                line,
+                column,
+                message: forbiddenReason,
+                snippet: node.getText(source).slice(0, 100),
+            });
+        }
+    };
+
+    visitNodes(source, (node) => {
+        if (
+            (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+            node.moduleSpecifier &&
+            ts.isStringLiteral(node.moduleSpecifier)
+        ) {
+            checkSpecifier(node.moduleSpecifier.text, node);
+            return;
+        }
+        if (
+            ts.isCallExpression(node) &&
+            node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+            node.arguments.length > 0 &&
+            ts.isStringLiteral(node.arguments[0])
+        ) {
+            checkSpecifier(node.arguments[0].text, node);
+            return;
+        }
+        if (
+            ts.isImportTypeNode(node) &&
+            ts.isLiteralTypeNode(node.argument) &&
+            ts.isStringLiteral(node.argument.literal)
+        ) {
+            checkSpecifier(node.argument.literal.text, node);
+        }
+    });
+
+    return violations;
+}
+
 export async function scanArchitecture(
     rootDir = Deno.cwd(),
 ): Promise<ArchCheckResult> {
@@ -621,10 +704,14 @@ export async function scanArchitecture(
             exts: [".ts", ".tsx"],
         })
     ) {
-        if (isTestFile(entry.path)) continue;
-        totalFilesScanned++;
         const rel = relative(rootDir, entry.path).replaceAll("\\", "/");
         const content = await Deno.readTextFile(entry.path);
+        totalFilesScanned++;
+
+        // Rule 9 applies unconditionally to ALL web/src files, including tests.
+        violations.push(...checkNoFrontendImportBackendSrc(rel, content));
+
+        if (isTestFile(entry.path)) continue;
 
         violations.push(...checkNoUnsanitizedMarkdownOrInnerHtml(rel, content));
         violations.push(...checkNoHardcodedMatchMediaPx(rel, content));
@@ -650,6 +737,7 @@ export async function scanArchitecture(
         "no-unsanitized-markdown-or-innerhtml": [],
         "no-hardcoded-matchmedia-px": [],
         "css-cascade-import-order": [],
+        "no-frontend-import-backend-src": [],
     };
     for (const v of violations) {
         byRule[v.rule].push(v);

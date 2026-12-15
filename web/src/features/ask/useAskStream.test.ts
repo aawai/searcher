@@ -9,7 +9,7 @@ import {
     type StreamAccumulator,
 } from "./useAskStream.ts";
 import type { ConversationFullData, StreamMeta } from "./types.ts";
-import type { AiMessageDto } from "../../../../src/features/ai/types.ts";
+import type { AiMessageDto } from "@shared/ai/types.ts";
 import {
     convertAiMessageToThreadMessageLike,
     sanitizeFailureReason,

@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { hasUsableModel, usableModels } from "./useAiModels.ts";
 
 const model = (patch: Partial<AiModelDto>) => ({

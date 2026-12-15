@@ -25,7 +25,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "../ui/alert-dialog.tsx";
-import { WEBAPP_ICON_UPLOAD_MAX_MIB } from "../../../../src/shared/webapp-icon-limits.ts";
+import { WEBAPP_ICON_UPLOAD_MAX_MIB } from "@shared/webapp-icon-limits.ts";
 
 const ICON_SOURCE_LABELS = {
     website: "网站图标",

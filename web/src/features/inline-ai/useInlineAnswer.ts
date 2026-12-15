@@ -3,7 +3,7 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { resolveModelSwitchGenerationConfig } from "../../../../src/features/ai/reasoning.ts";
+import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";

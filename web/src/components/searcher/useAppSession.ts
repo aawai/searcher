@@ -19,7 +19,7 @@ import { useLogoSession } from "./useLogoSession.ts";
 import {
     WEBAPP_ICON_UPLOAD_MAX_BYTES,
     WEBAPP_ICON_UPLOAD_MAX_MIB,
-} from "../../../../src/shared/webapp-icon-limits.ts";
+} from "@shared/webapp-icon-limits.ts";
 
 export interface AppSessionOptions {
     sessionKey: string;

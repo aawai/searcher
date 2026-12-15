@@ -22,7 +22,7 @@ import type {
     DocumentDto,
     DocumentSettingsDto,
 } from "@shared/documents.ts";
-import { documentDisplayTitle } from "../../../../src/features/documents/markdown.ts";
+import { documentDisplayTitle } from "@shared/markdown.ts";
 import type { DocumentPagination } from "./document-pagination.ts";
 import type { DocumentEventSubscriptions } from "./document-event-subscriptions.ts";
 import type {

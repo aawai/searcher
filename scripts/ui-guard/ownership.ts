@@ -2,8 +2,8 @@
  * Searcher UI Guard - Lightweight Hygiene Checks
  *
  * Enforces 3 bug-prevention hygiene rules:
- * - undefined-css-token: Prevents referencing undefined CSS custom properties.
- * - native-destructive-confirm: Prevents calling native confirm() in UI code.
+ * - undefined-css-token: Prevents referencing undefined CSS custom properties (CSS files, TSX style/className, and Tailwind arbitrary var()).
+ * - native-destructive-confirm: Prevents calling native confirm() / alert() / prompt() in UI code.
  * - native-form-control: Prevents raw <input type="checkbox|radio|range"> outside UI primitives/markdown.
  */
 
@@ -166,48 +166,88 @@ export function checkRuleC_UndefinedCssTokens(
             true,
             ts.ScriptKind.TSX,
         );
-        visitNodes(source, (node) => {
+        const checkVarMatches = (
+            text: string,
+            lit: ts.Node,
+            contextLabel: string,
+        ) => {
+            const varRegex = /var\(\s*--([a-zA-Z0-9_-]+)/g;
+            let varMatch: RegExpExecArray | null;
+            while ((varMatch = varRegex.exec(text)) !== null) {
+                const varName = `--${varMatch[1]}`;
+                if (
+                    !allCssTokens.has(varName) &&
+                    !RUNTIME_CSS_VARIABLE_REGISTRY[varName]
+                ) {
+                    const { line, character } = source
+                        .getLineAndCharacterOfPosition(
+                            lit.getStart(source),
+                        );
+                    violations.push({
+                        rule: "undefined-css-token",
+                        file: normPath,
+                        line: line + 1,
+                        column: character + 1,
+                        message:
+                            `CSS variable '${varName}' in ${contextLabel} is not defined in tokens.css, CSS scope, or runtime-token registry.`,
+                        snippet: `var(${varName})`,
+                    });
+                }
+            }
+        };
+
+        const visitTsx = (
+            node: ts.Node,
+            attrContext: "style" | "className" | null,
+        ): void => {
+            if (ts.isJsxAttribute(node) && node.initializer) {
+                const attrName = node.name.getText(source);
+                if (attrName === "style" || attrName === "className") {
+                    visitTsx(node.initializer, attrName);
+                    return;
+                }
+            }
+
             if (
-                !ts.isJsxAttribute(node) ||
-                node.name.getText(source) !== "style" || !node.initializer
-            ) return;
-            visitNodes(node.initializer, (lit) => {
-                if (!ts.isStringLiteralLike(lit)) return;
-                const varRegex = /var\(\s*--([a-zA-Z0-9_-]+)/g;
-                let varMatch: RegExpExecArray | null;
-                while ((varMatch = varRegex.exec(lit.text)) !== null) {
-                    const varName = `--${varMatch[1]}`;
-                    if (
-                        !allCssTokens.has(varName) &&
-                        !RUNTIME_CSS_VARIABLE_REGISTRY[varName]
-                    ) {
-                        const { line, character } = source
-                            .getLineAndCharacterOfPosition(
-                                lit.getStart(source),
-                            );
-                        violations.push({
-                            rule: "undefined-css-token",
-                            file: normPath,
-                            line: line + 1,
-                            column: character + 1,
-                            message:
-                                `CSS variable '${varName}' in TSX style is not defined in tokens.css, CSS scope, or runtime-token registry.`,
-                            snippet: `var(${varName})`,
-                        });
+                ts.isStringLiteralLike(node) ||
+                ts.isTemplateHead(node) ||
+                ts.isTemplateMiddle(node) ||
+                ts.isTemplateTail(node)
+            ) {
+                if (attrContext === "style") {
+                    checkVarMatches(node.text, node, "TSX style");
+                } else if (attrContext === "className") {
+                    checkVarMatches(node.text, node, "TSX className");
+                } else {
+                    const arbitraryRegex = /\[[^\]]+\]/g;
+                    let arbMatch: RegExpExecArray | null;
+                    while ((arbMatch = arbitraryRegex.exec(node.text)) !== null) {
+                        checkVarMatches(
+                            arbMatch[0],
+                            node,
+                            "TSX Tailwind arbitrary class",
+                        );
                     }
                 }
-            });
-        });
+                return;
+            }
+
+            ts.forEachChild(node, (child) => visitTsx(child, attrContext));
+        };
+
+        visitTsx(source, null);
     }
 
     return violations;
 }
 
+const NATIVE_DIALOG_FUNCTIONS = new Set(["confirm", "alert", "prompt"]);
+
 /**
  * Rule: native-destructive-confirm
  *
- * Native confirm(...) / globalThis.confirm(...) / window.confirm(...)
- * is forbidden in UI code; use accessible AlertDialog instead.
+ * Native confirm(...) / alert(...) / prompt(...) (including window.* / globalThis.*)
+ * is forbidden in UI code; use accessible AlertDialog / Dialog instead.
  */
 export function checkRuleD_NativeConfirm(
     file: string,
@@ -226,8 +266,13 @@ export function checkRuleD_NativeConfirm(
         if (!ts.isCallExpression(node)) return;
         const callee = node.expression;
         let name: string | undefined;
-        if (ts.isIdentifier(callee) && callee.text === "confirm") {
-            name = "confirm";
+        let dialogFn: string | undefined;
+        if (
+            ts.isIdentifier(callee) &&
+            NATIVE_DIALOG_FUNCTIONS.has(callee.text)
+        ) {
+            name = callee.text;
+            dialogFn = callee.text;
         }
         if (
             ts.isPropertyAccessExpression(callee) ||
@@ -243,10 +288,14 @@ export function checkRuleD_NativeConfirm(
             if (
                 ts.isIdentifier(target) &&
                 ["window", "globalThis"].includes(target.text) &&
-                property === "confirm"
-            ) name = target.text + ".confirm";
+                property &&
+                NATIVE_DIALOG_FUNCTIONS.has(property)
+            ) {
+                name = `${target.text}.${property}`;
+                dialogFn = property;
+            }
         }
-        if (!name) return;
+        if (!name || !dialogFn) return;
         const { line, character } = source.getLineAndCharacterOfPosition(
             node.getStart(source),
         );
@@ -256,7 +305,7 @@ export function checkRuleD_NativeConfirm(
             line: line + 1,
             column: character + 1,
             message:
-                "Native confirm is forbidden; use the canonical AlertDialog.",
+                `Native ${dialogFn}() is forbidden; use the canonical AlertDialog or Dialog.`,
             snippet: name + "(...)",
         });
     });

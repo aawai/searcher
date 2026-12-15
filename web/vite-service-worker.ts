@@ -2,10 +2,13 @@ import type { Plugin } from "vite";
 import { rolldown } from "rolldown";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { shellAssetPaths } from "./src/pwa/sw-policy.ts";
-import { SERVICE_WORKER_PATH } from "../src/shared/pwa.ts";
+import {
+    SERVICE_WORKER_PATH,
+    shellAssetPaths,
+} from "../src/shared/pwa.ts";
 
 const entry = fileURLToPath(new URL("./src/pwa/sw.ts", import.meta.url));
+const sharedDir = fileURLToPath(new URL("../src/shared", import.meta.url));
 
 /**
  * Emits `/sw.js` for the shell HTML this build produced: the worker precaches
@@ -39,6 +42,11 @@ export function serviceWorkerPlugin(): Plugin {
                 .slice(0, 16);
             const worker = await rolldown({
                 input: entry,
+                resolve: {
+                    alias: {
+                        "@shared": sharedDir,
+                    },
+                },
                 transform: {
                     target: "es2022",
                     define: {

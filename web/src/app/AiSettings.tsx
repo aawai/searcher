@@ -3,8 +3,8 @@ import { Plus } from "lucide-react";
 import type {
     AiModelDto,
     AiProviderDto,
-} from "../../../src/features/ai/types.ts";
-import type { ReasoningOverride } from "../../../src/features/ai/model-capabilities.ts";
+} from "@shared/ai/types.ts";
+import type { ReasoningOverride } from "@shared/ai/model-capabilities.ts";
 import type { PageHost } from "./page-host.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {

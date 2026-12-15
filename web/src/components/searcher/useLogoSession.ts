@@ -4,7 +4,7 @@ import type {
     AiProviderDto,
     ImageProtocol,
     LogoStyle,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import {
     buildIconPrompt,
     BUILTIN_ICON_STYLES,
@@ -12,8 +12,8 @@ import {
     ICON_CANDIDATE_COUNT_DEFAULT,
     type IconGenerationPreferences,
     resolveIconStyle,
-} from "../../../../src/shared/icon-prompts.ts";
-import type { PreferencesDto } from "../../../../src/shared/contracts.ts";
+} from "@shared/icon-prompts.ts";
+import type { PreferencesDto } from "@shared/contracts.ts";
 import { type api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 

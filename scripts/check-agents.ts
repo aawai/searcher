@@ -8,6 +8,10 @@ import { join } from "@std/path/join";
 import {
     checkGuide,
     checkLinks,
+    extractEnvNamesFromDenoTasks,
+    extractEnvNamesFromDockerfile,
+    extractEnvNamesFromDotEnv,
+    extractEnvNamesFromSource,
     isActiveDocPath,
     parseMarkdown,
     pinnedDenoVersions,
@@ -64,24 +68,35 @@ async function loadFacts(root: string): Promise<RepoFacts> {
         await Deno.readTextFile(join(root, "deno.jsonc")),
     );
     const tasks = new Set<string>();
+    const envNames = new Set<string>();
     if (config && typeof config === "object" && !Array.isArray(config)) {
         const declared = config.tasks;
-        if (declared && typeof declared === "object") {
+        if (declared && typeof declared === "object" && !Array.isArray(declared)) {
             Object.keys(declared).forEach((task) => tasks.add(task));
+            for (
+                const name of extractEnvNamesFromDenoTasks(
+                    declared as Record<string, unknown>,
+                )
+            ) {
+                envNames.add(name);
+            }
         }
     }
 
-    const envNames = new Set<string>();
     const example = await readOrNull(join(root, ".env.example")) ?? "";
-    for (const m of example.matchAll(/^#?\s*([A-Z][A-Z0-9_]*)=/gm)) {
-        envNames.add(m[1]);
+    for (const name of extractEnvNamesFromDotEnv(example)) {
+        envNames.add(name);
     }
+
     const sources = (await listFiles(root, ["*.ts", "*.tsx"]))
-        .filter((file) => !file.startsWith("scripts/agents-guard/"));
+        .filter((file) =>
+            !file.startsWith("scripts/agents-guard/") &&
+            !/\.(test|spec)\.tsx?$/.test(file)
+        );
     for (const file of sources) {
         const text = await readOrNull(join(root, file)) ?? "";
-        for (const m of text.matchAll(/["'`]([A-Z][A-Z0-9_]+)["'`]/g)) {
-            envNames.add(m[1]);
+        for (const name of extractEnvNamesFromSource(text)) {
+            envNames.add(name);
         }
     }
 
@@ -94,6 +109,11 @@ async function loadFacts(root: string): Promise<RepoFacts> {
     ) {
         const text = await readOrNull(join(root, file)) ?? "";
         pinnedDeno.push(...pinnedDenoVersions(file, text));
+        if (file.startsWith("Dockerfile")) {
+            for (const name of extractEnvNamesFromDockerfile(text)) {
+                envNames.add(name);
+            }
+        }
     }
 
     return {

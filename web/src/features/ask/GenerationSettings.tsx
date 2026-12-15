@@ -3,7 +3,7 @@ import { ChevronDown, Settings2 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { Slider } from "../../components/ui/slider.tsx";
 import type { UserGenerationConfig } from "@shared/contracts.ts";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import type { GenerationConfig } from "./types.ts";
 
 export type { UserGenerationConfig };

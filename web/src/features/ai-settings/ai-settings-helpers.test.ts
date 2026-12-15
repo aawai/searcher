@@ -2,7 +2,7 @@ import { assertEquals } from "@std/assert";
 import type {
     AiModelDto,
     AiProviderDto,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import {
     buildModelCapabilitySummary,
     buildReasoningOverride,

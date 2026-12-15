@@ -3,7 +3,7 @@ import {
     assertEquals,
     assertStringIncludes,
 } from "@std/assert";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import {
     EscapeLayerProvider,
     useEscapeLayerActive,
