@@ -252,10 +252,11 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 JSON.stringify(box),
             );
 
-            const empty = panel.getByRole("navigation", {
+            const sidebarNav = panel.getByRole("navigation", {
                 name: "笔记侧栏",
                 exact: true,
-            }).locator(".empty-state");
+            });
+            const empty = sidebarNav.locator(".empty-state");
             await empty.waitFor();
             assertStringIncludes(
                 await empty.textContent() ?? "",
@@ -266,7 +267,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 level: 3,
                 exact: true,
             }).waitFor();
-            await btn(panel, "新建笔记").waitFor();
+            await btn(sidebarNav, "新建笔记").waitFor();
 
             await createDocument({
                 title: "Alpha Search Document",
@@ -458,7 +459,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
         async () => {
             await reopenDocuments();
             const title = "UI Created Document";
-            const newNoteBtn = btn(panel, "新建笔记");
+            const newNoteBtn = btn(
+                panel.getByRole("navigation", {
+                    name: "笔记侧栏",
+                    exact: true,
+                }),
+                "新建笔记",
+            );
 
             let creates = 0;
             const onRequest = (req: Request) => {
@@ -546,7 +553,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await visit("/");
             await openNotes(page);
             await ensureSidebarOpen(page);
-            const create = btn(panel, "新建笔记");
+            const create = btn(
+                panel.getByRole("navigation", {
+                    name: "笔记侧栏",
+                    exact: true,
+                }),
+                "新建笔记",
+            );
             const tree = panel.getByRole("tree", {
                 name: "笔记本",
                 exact: true,
@@ -581,7 +594,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
         "New note composition waits for IME commit before creating",
         async () => {
             await reopenDocuments();
-            await btn(panel, "新建笔记").click();
+            await btn(
+                panel.getByRole("navigation", {
+                    name: "笔记侧栏",
+                    exact: true,
+                }),
+                "新建笔记",
+            ).click();
             await titleBox.dispatchEvent("compositionstart", { data: "" });
             await titleBox.fill("组合输入");
             await assertRejects(
@@ -607,7 +626,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
         "Failed first creation retains content and guards switching notes",
         async () => {
             await reopenDocuments();
-            await btn(panel, "新建笔记").click();
+            await btn(
+                panel.getByRole("navigation", {
+                    name: "笔记侧栏",
+                    exact: true,
+                }),
+                "新建笔记",
+            ).click();
             await page.route(
                 "**/api/documents",
                 (route) =>

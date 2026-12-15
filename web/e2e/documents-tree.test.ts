@@ -44,9 +44,13 @@ async function seed(page: Page) {
 
 function sidebar(page: Page) {
     const frame = libraryWindow(page, "notes");
+    const nav = frame.getByRole("navigation", {
+        name: "笔记侧栏",
+        exact: true,
+    });
     const tree = frame.getByRole("tree", { name: "笔记本", exact: true });
     const button = (name: string | RegExp) =>
-        frame.getByRole(
+        nav.getByRole(
             "button",
             typeof name === "string" ? { name, exact: true } : { name },
         );

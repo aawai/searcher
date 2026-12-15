@@ -21,7 +21,11 @@ import {
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { api, json } from "../lib/api.ts";
-import { errorMessage, useAppState } from "./state.tsx";
+import {
+    errorMessage,
+    extractGuestRegistrationPreferences,
+    useAppState,
+} from "./state.tsx";
 import { authDestination, routes } from "./routes.ts";
 import "./narrow-form.css";
 import "./auth.css";
@@ -39,7 +43,7 @@ const pageTitles: Record<AuthKind, string> = {
 export function AuthPage({ kind }: { kind: AuthKind }) {
     const navigate = useNavigate();
     const location = useLocation();
-    const { login, user, ready } = useAppState();
+    const { login, user, ready, appearance } = useAppState();
     const [username, setUsername] = useState("");
     const [displayName, setDisplayName] = useState("");
     const [password, setPassword] = useState("");
@@ -176,15 +180,21 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
             const path = kind === "login"
                 ? "/api/auth/login"
                 : "/api/auth/register";
+            const initialPreferences = kind === "register"
+                ? extractGuestRegistrationPreferences(appearance)
+                : undefined;
             const body = kind === "login"
                 ? { username, password }
-                : { username, displayName, password };
+                : { username, displayName, password, initialPreferences };
             const result = await api<{ user: UserDto }>(
                 path,
                 json("POST", body),
             );
             // The `ready && user` effect then leaves for the destination, once.
-            login(result.user);
+            login(
+                result.user,
+                initialPreferences ? { initialPreferences } : undefined,
+            );
         } catch (err) {
             setError(errorMessage(err));
         } finally {

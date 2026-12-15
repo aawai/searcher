@@ -997,6 +997,10 @@
     margin: 0;
     min-width: 0;
     flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: var(--space-1);
     font-family: var(--font-serif);
     font-size: var(--font-masthead-entry-size);
     line-height: var(--font-masthead-entry-line-height);
@@ -1006,19 +1010,26 @@
     transition: transform var(--motion-fast) var(--ease-standard);
 }
 
+.home-masthead__entry-title::after {
+    content: "↗";
+    font-family: var(--font-sans);
+    font-size: var(--font-body-size);
+    line-height: 1;
+    color: var(--accent);
+    opacity: 0;
+    transform: translate(-3px, 2px);
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        transform var(--motion-fast) var(--ease-standard);
+    pointer-events: none;
+}
+
 .home-masthead__entry:focus-within .home-masthead__entry-title {
     transform: translateX(3px);
 }
 
 .home-masthead__entry:focus-within .home-masthead__entry-title::after {
-    content: "↗";
-    display: inline-block;
-    margin-inline-start: 0.25em;
-    font-family: var(--font-sans);
-    font-size: var(--font-body-size);
-    line-height: 0;
-    vertical-align: baseline;
-    color: var(--accent);
+    opacity: 1;
+    transform: translate(0, 0);
 }
 
 .home-masthead__entry-actions {
@@ -1365,14 +1376,8 @@
     }
 
     .home-masthead__entry:hover .home-masthead__entry-title::after {
-        content: "↗";
-        display: inline-block;
-        margin-inline-start: 0.25em;
-        font-family: var(--font-sans);
-        font-size: var(--font-body-size);
-        line-height: 0;
-        vertical-align: baseline;
-        color: var(--accent);
+        opacity: 1;
+        transform: translate(0, 0);
     }
 
     .home-masthead__entry:hover .home-masthead__entry-actions {
@@ -1651,12 +1656,14 @@
 
 @media (prefers-reduced-motion: reduce) {
     .home-masthead__entry-title,
+    .home-masthead__entry-title::after,
     .home-masthead__stamp-chevron,
     .home-masthead__stamp-toggle svg,
     .hero .search-form-wrap {
         transition: none;
     }
 
+    .home-masthead__entry-title::after,
     .home-masthead__entry:is(:hover, :focus-within) .home-masthead__entry-title,
     .home-masthead__stamp:is(:hover, :focus-visible) .home-masthead__stamp-chevron,
     .home-masthead__stamp-header:is(:hover, :focus-visible) .home-masthead__stamp-toggle svg {

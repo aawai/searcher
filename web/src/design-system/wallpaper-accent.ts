@@ -90,16 +90,16 @@ type Rgb = readonly [number, number, number];
  */
 const SURFACES = {
     light: {
-        background: [0xf4, 0xf4, 0xf5],
+        background: [0xf4, 0xf4, 0xf6],
         surface: [0xff, 0xff, 0xff],
-        surfaceSoft: [0xeb, 0xeb, 0xee],
+        surfaceSoft: [0xec, 0xec, 0xef],
         softMix: 0.09,
     },
     dark: {
-        background: [0x07, 0x08, 0x0c],
-        surface: [0x1a, 0x1a, 0x1f],
-        surfaceSoft: [0x25, 0x25, 0x2b],
-        softMix: 0.12,
+        background: [0x0b, 0x0c, 0x10],
+        surface: [0x16, 0x17, 0x1d],
+        surfaceSoft: [0x22, 0x23, 0x2b],
+        softMix: 0.13,
     },
 } as const satisfies Record<
     "light" | "dark",

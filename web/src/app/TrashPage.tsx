@@ -419,7 +419,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                             variant="default"
                             render={<Link to={authPath("login", location)} />}
                         >
-                            前往登录
+                            登录
                         </Button>
                     }
                 />

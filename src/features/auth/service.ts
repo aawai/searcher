@@ -1,6 +1,10 @@
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
-import { avatarDisplayUrl, type UserDto } from "@shared/contracts.ts";
+import {
+    avatarDisplayUrl,
+    type RegistrationInitialPreferences,
+    type UserDto,
+} from "@shared/contracts.ts";
 import { and, eq, ne } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { preferences, sessions, userAvatars, users } from "../../db/schema.ts";
@@ -322,6 +326,7 @@ export class AuthService {
             SystemSettingsDto,
             "defaultEngine" | "defaultTheme" | "defaultSearchTarget"
         >;
+        initialPreferences?: RegistrationInitialPreferences;
         now?: number;
     }): Promise<
         | { conflict: true; reason: "用户名已存在" | "邮箱已被注册" }
@@ -389,11 +394,44 @@ export class AuthService {
                     updatedAt: currentTime,
                 });
 
+                const initialPrefs = input.initialPreferences;
                 await tx.insert(preferences).values({
                     userId,
-                    defaultEngine: input.settings.defaultEngine,
-                    theme: input.settings.defaultTheme,
-                    searchTarget: input.settings.defaultSearchTarget,
+                    defaultEngine: initialPrefs?.defaultEngine ??
+                        input.settings.defaultEngine,
+                    theme: initialPrefs?.theme ?? input.settings.defaultTheme,
+                    searchTarget: initialPrefs?.searchTarget ??
+                        input.settings.defaultSearchTarget,
+                    ...(initialPrefs?.accent !== undefined
+                        ? { accent: initialPrefs.accent }
+                        : {}),
+                    ...(initialPrefs?.searchShape !== undefined
+                        ? { searchShape: initialPrefs.searchShape }
+                        : {}),
+                    ...(initialPrefs?.glassIntensity !== undefined
+                        ? { glassIntensity: initialPrefs.glassIntensity }
+                        : {}),
+                    ...(initialPrefs?.tabIcon !== undefined
+                        ? { tabIcon: initialPrefs.tabIcon }
+                        : {}),
+                    ...(initialPrefs?.darkWallpaperMode !== undefined
+                        ? { darkWallpaperMode: initialPrefs.darkWallpaperMode }
+                        : {}),
+                    ...(initialPrefs?.botanicalScene !== undefined
+                        ? { botanicalScene: initialPrefs.botanicalScene }
+                        : {}),
+                    ...(initialPrefs?.showHomeDate !== undefined
+                        ? { showHomeDate: initialPrefs.showHomeDate }
+                        : {}),
+                    ...(initialPrefs?.showHomeTime !== undefined
+                        ? { showHomeTime: initialPrefs.showHomeTime }
+                        : {}),
+                    ...(initialPrefs?.homeMastheadCollapsed !== undefined
+                        ? {
+                            homeMastheadCollapsed:
+                                initialPrefs.homeMastheadCollapsed,
+                        }
+                        : {}),
                 });
 
                 return {

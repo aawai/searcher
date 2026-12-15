@@ -224,7 +224,7 @@ export function createApp(
     registerAuthRoutes(routes, sharedDeps);
     registerAvatarRoutes(routes, sharedDeps);
     registerUserRoutes(routes, sharedDeps);
-    registerBookmarksRoutes(routes, deps);
+    registerBookmarksRoutes(routes, sharedDeps);
     registerDocumentsRoutes(routes, deps);
     registerPreferencesRoutes(routes, sharedDeps);
     registerHomeRoutes(routes, sharedDeps);

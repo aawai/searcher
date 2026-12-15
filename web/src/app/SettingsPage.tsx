@@ -1,4 +1,8 @@
-import type { DarkWallpaperMode, GlassIntensity } from "@shared/contracts.ts";
+import type {
+    DarkWallpaperMode,
+    GlassIntensity,
+    TabIcon,
+} from "@shared/contracts.ts";
 import { type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import {
     type BotanicalSpecies,
@@ -973,17 +977,43 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 onValueChange={(v) => set("accent", v)}
                             />
                         </SettingsRow>
-                        <Choices
+                        <SettingsRow
                             title="标签图标"
                             description="仅作用于浏览器标签页"
-                            control="segmented"
-                            value={appearance.tabIcon}
-                            values={[
-                                ["editorial", "刊头 s."],
-                                ["keycap", "键帽 /"],
-                            ] as const}
-                            select={(v) => set("tabIcon", v)}
-                        />
+                        >
+                            <div className="settings-tab-icon-control">
+                                <span
+                                    className="settings-tab-icon-preview"
+                                    aria-hidden="true"
+                                    data-tab-icon={appearance.tabIcon}
+                                >
+                                    <img
+                                        src={`/icons/favicon-${appearance.tabIcon}.svg`}
+                                        alt=""
+                                        width={14}
+                                        height={14}
+                                        className="settings-tab-icon-preview__img"
+                                    />
+                                    <span className="settings-tab-icon-preview__label">
+                                        Searcher
+                                    </span>
+                                </span>
+                                <RadioGroup
+                                    variant="segmented"
+                                    value={appearance.tabIcon}
+                                    onValueChange={(next) =>
+                                        set("tabIcon", next as TabIcon)}
+                                    aria-label="标签图标"
+                                >
+                                    <RadioGroupItem value="editorial">
+                                        刊头 s.
+                                    </RadioGroupItem>
+                                    <RadioGroupItem value="keycap">
+                                        键帽 /
+                                    </RadioGroupItem>
+                                </RadioGroup>
+                            </div>
+                        </SettingsRow>
                         <Choices
                             title="控件形状"
                             control="segmented"
@@ -1045,14 +1075,14 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         {user && (
                             <SwitchRow
                                 title="显示“继续”"
-                                description="最近笔记、AI 对话与待办"
+                                description="上次编辑的笔记或 AI 对话"
                                 checked={appearance.showHomeContinue}
                                 onCheckedChange={(v) =>
                                     set("showHomeContinue", v)}
                             />
                         )}
                         <SwitchRow
-                            title="窄屏默认收起今日概览"
+                            title="小屏默认收起今日概览"
                             checked={appearance.homeMastheadCollapsed}
                             onCheckedChange={(v) =>
                                 set("homeMastheadCollapsed", v)}

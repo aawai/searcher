@@ -395,7 +395,7 @@
 .document-continuous-editor .ProseMirror pre code {
     background: transparent;
     padding: 0;
-    font-size: var(--font-inline-code-size);
+    font-size: inherit;
 }
 
 .document-continuous-editor .ProseMirror table {

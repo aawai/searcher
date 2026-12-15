@@ -27,7 +27,8 @@ async function box(page: Page, selector: string) {
 async function createNote(page: Page, title: string) {
     await ensureSidebarOpen(page);
     const frame = windowFrame(page, "notes");
-    await frame.getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
+    await frame.getByRole("navigation", { name: "笔记侧栏", exact: true })
+        .getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
     const created = page.waitForResponse((response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/documents" && response.ok()

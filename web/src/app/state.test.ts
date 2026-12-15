@@ -3,6 +3,8 @@ import type { UserDto } from "@shared/contracts.ts";
 import { ApiError } from "../lib/api.ts";
 import {
     type Appearance,
+    appearanceFromInitialPreferences,
+    extractGuestRegistrationPreferences,
     handleAuthCheckResult,
     normalizeAppearance,
 } from "./state.tsx";
@@ -604,4 +606,76 @@ Deno.test("Appearance: anonymous guests default to rose accent and plum botanica
     });
     await rehydrated.hydrate();
     assertEquals(rehydrated.current().botanicalScene, null);
+});
+
+Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields including guest defaults and botanical off while excluding wallpapers", () => {
+    const guestDefault = normalizeAppearance({}, { guest: true });
+    assertEquals(extractGuestRegistrationPreferences(guestDefault), {
+        defaultEngine: "bing",
+        theme: "system",
+        accent: "rose",
+        searchShape: "rounded",
+        glassIntensity: "regular",
+        tabIcon: "editorial",
+        darkWallpaperMode: "follow",
+        botanicalScene: "plum",
+        searchTarget: "same",
+        showHomeDate: true,
+        showHomeTime: false,
+        homeMastheadCollapsed: true,
+    });
+
+    const customized = normalizeAppearance({
+        theme: "dark",
+        accent: "emerald",
+        shape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        engine: "google",
+        target: "new_tab",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+        wallpaper: "data:image/png;base64,AAAA",
+        darkWallpaper: "data:image/png;base64,BBBB",
+        showHomeApps: true,
+        showHomeContinue: false,
+    }, { guest: true });
+
+    const extracted = extractGuestRegistrationPreferences(customized);
+    assertEquals(extracted, {
+        defaultEngine: "google",
+        theme: "dark",
+        accent: "emerald",
+        searchShape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        searchTarget: "new",
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+    });
+    assertEquals("wallpaper" in extracted, false);
+    assertEquals("backgroundImage" in extracted, false);
+    assertEquals("darkBackgroundImage" in extracted, false);
+    assertEquals("showHomeApps" in extracted, false);
+
+    assertEquals(appearanceFromInitialPreferences(extracted), {
+        engine: "google",
+        theme: "dark",
+        accent: "emerald",
+        shape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        target: "new_tab",
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+    });
 });

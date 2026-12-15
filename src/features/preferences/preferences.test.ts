@@ -2,8 +2,10 @@ import { DEFAULT_ACCENT, type PreferencesDto } from "@shared/contracts.ts";
 import { assertEquals, assertObjectMatch } from "@std/assert";
 import { preferences } from "../../db/schema.ts";
 import {
+    extractCookie,
     insertTestUser,
     PNG_HEADER,
+    TEST_PASSWORD,
     type TestAppContext,
     withTempDir,
     withTestApp,
@@ -446,5 +448,114 @@ Deno.test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate
                 { darkBackgroundImage: null, darkWallpaperMode: "custom" },
             );
         }, { wallpaper });
+    });
+});
+
+Deno.test("preferences: registration inherits guest scalar preferences, respects botanical off, strips wallpapers, and login never overwrites", async () => {
+    await withTestApp(async (ctx) => {
+        // 1. New registration inherits guest scalar appearance (including default botanical scene)
+        //    and ignores anonymous wallpaper fields.
+        const regRes = await ctx.request("/api/auth/register", {
+            method: "POST",
+            body: {
+                username: "guest_inherit_user",
+                displayName: "Guest Inherit",
+                password: TEST_PASSWORD,
+                initialPreferences: {
+                    theme: "dark",
+                    accent: "rose",
+                    glassIntensity: "clear",
+                    botanicalScene: "plum",
+                    defaultEngine: "google",
+                    searchShape: "pill",
+                    tabIcon: "keycap",
+                    darkWallpaperMode: "ambient",
+                    searchTarget: "new",
+                    showHomeDate: false,
+                    showHomeTime: true,
+                    homeMastheadCollapsed: false,
+                    backgroundImage: "data:image/png;base64,AAAA",
+                    darkBackgroundImage: "https://example.com/ignored.jpg",
+                },
+            },
+        });
+        assertEquals(regRes.status, 200);
+        const inheritToken = extractCookie(regRes)!;
+        assertObjectMatch(await getPrefs(ctx, inheritToken), {
+            theme: "dark",
+            accent: "rose",
+            glassIntensity: "clear",
+            botanicalScene: "plum",
+            defaultEngine: "google",
+            searchShape: "pill",
+            tabIcon: "keycap",
+            darkWallpaperMode: "ambient",
+            searchTarget: "new",
+            showHomeDate: false,
+            showHomeTime: true,
+            homeMastheadCollapsed: false,
+            backgroundImage: null,
+            darkBackgroundImage: null,
+        });
+
+        // 2. Guest who explicitly turned off botanical ink stays null on registration.
+        const offRes = await ctx.request("/api/auth/register", {
+            method: "POST",
+            body: {
+                username: "guest_botanical_off",
+                displayName: "Guest Off",
+                password: TEST_PASSWORD,
+                initialPreferences: {
+                    accent: "emerald",
+                    botanicalScene: null,
+                },
+            },
+        });
+        assertEquals(offRes.status, 200);
+        const offToken = extractCookie(offRes)!;
+        assertObjectMatch(await getPrefs(ctx, offToken), {
+            accent: "emerald",
+            botanicalScene: null,
+        });
+
+        // 3. Regular login never overwrites an existing account's cloud preferences.
+        const existing = await ctx.registerUser("existing_cloud_user");
+        await patchPrefs(ctx, existing.token, {
+            theme: "dark",
+            accent: "violet",
+            glassIntensity: "soft",
+            botanicalScene: "ginkgo",
+            defaultEngine: "baidu",
+            searchShape: "pill",
+            tabIcon: "keycap",
+        });
+
+        const loginRes = await ctx.request("/api/auth/login", {
+            method: "POST",
+            body: {
+                username: "existing_cloud_user",
+                password: TEST_PASSWORD,
+                initialPreferences: {
+                    theme: "light",
+                    accent: "rose",
+                    glassIntensity: "clear",
+                    botanicalScene: null,
+                    defaultEngine: "bing",
+                    searchShape: "rounded",
+                    tabIcon: "editorial",
+                },
+            },
+        });
+        assertEquals(loginRes.status, 200);
+        const loginToken = extractCookie(loginRes)!;
+        assertObjectMatch(await getPrefs(ctx, loginToken), {
+            theme: "dark",
+            accent: "violet",
+            glassIntensity: "soft",
+            botanicalScene: "ginkgo",
+            defaultEngine: "baidu",
+            searchShape: "pill",
+            tabIcon: "keycap",
+        });
     });
 });

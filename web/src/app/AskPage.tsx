@@ -707,7 +707,7 @@ function AskWorkspaceContent(
                                     <Link to={authPath("login", location)} />
                                 }
                             >
-                                去登录
+                                登录
                             </Button>
                         }
                     />
