@@ -560,8 +560,7 @@
     transition: background var(--motion-fast) var(--ease-standard);
 }
 
-.theme-celestial-icon,
-.appearance-picker-icon {
+.theme-celestial-icon {
     width: var(--icon-lg);
     height: var(--icon-lg);
     display: block;
@@ -569,12 +568,45 @@
     transition: transform var(--motion-fast) var(--ease-standard);
 }
 
-.app-shell[data-home][data-wallpaper-image="true"] :is(.theme-celestial-icon, .appearance-picker-icon) {
+.app-shell[data-home][data-wallpaper-image="true"] .theme-celestial-icon {
     filter: var(--wallpaper-glyph-shadow);
 }
 
 .appearance-picker-trigger[data-open] {
     background: var(--surface-soft);
+}
+
+.appearance-picker-chip {
+    display: grid;
+    grid-template-columns: repeat(2, calc(var(--icon-lg) / 4));
+    place-content: center;
+    gap: calc(var(--icon-lg) / 10);
+    width: var(--icon-lg);
+    height: var(--icon-lg);
+    border-radius: var(--radius-sm);
+    background: var(--appearance-chip-surface);
+    box-shadow: inset 0 0 0 var(--space-hairline) var(--field-border);
+}
+
+.appearance-picker-chip-dot {
+    aspect-ratio: 1;
+    border-radius: var(--radius-pill);
+}
+
+.appearance-picker-chip-dot[data-tone="accent"] {
+    background: var(--accent);
+}
+
+.appearance-picker-chip-dot[data-tone="accent-active"] {
+    background: var(--accent-active);
+}
+
+.appearance-picker-chip-dot[data-tone="foreground"] {
+    background: var(--foreground);
+}
+
+.appearance-picker-chip-dot[data-tone="muted"] {
+    background: var(--muted);
 }
 
 [data-slot="popover-content"].appearance-picker {
@@ -1245,8 +1277,7 @@
         border-color: var(--border-control);
     }
 
-    .appearance-toggle:hover .theme-celestial-icon,
-    .appearance-picker-trigger:hover .appearance-picker-icon {
+    .appearance-toggle:hover .theme-celestial-icon {
         transform: scale(1.06);
     }
 
@@ -1403,6 +1434,7 @@
 @media (forced-colors: active) {
     .theme-choice-preview,
     .accent-swatch-color,
+    .appearance-picker-chip-dot,
     .botanical-choice-preview,
     .appearance-picker-wallpaper-item {
         forced-color-adjust: none;
@@ -1415,7 +1447,7 @@
         outline-offset: 2px;
     }
 
-    .app-shell[data-home][data-wallpaper-image="true"] :is(.theme-celestial-icon, .appearance-picker-icon) {
+    .app-shell[data-home][data-wallpaper-image="true"] .theme-celestial-icon {
         filter: none;
     }
 
@@ -1438,14 +1470,12 @@
 @media (prefers-reduced-motion: reduce) {
     .theme-choice-preview,
     .theme-celestial-icon,
-    .appearance-picker-icon,
     .botanical-choice-preview,
     .appearance-picker-wallpaper-item {
         transition: none;
     }
 
-    .appearance-toggle:hover .theme-celestial-icon,
-    .appearance-picker-trigger:hover .appearance-picker-icon {
+    .appearance-toggle:hover .theme-celestial-icon {
         transform: none;
     }
 

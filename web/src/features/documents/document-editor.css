@@ -307,8 +307,6 @@
 }
 
 .document-continuous-editor:not([data-mode="page"]) .ProseMirror {
-    font-size: var(--font-prose-size);
-    line-height: var(--font-prose-line-height);
     font-feature-settings: "palt";
 }
 

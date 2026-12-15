@@ -20,7 +20,7 @@
     min-height: 0;
     background: var(--surface-l3);
     color: var(--foreground);
-    border: 0;
+    border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-l3);
     opacity: 1;
@@ -49,7 +49,7 @@
 }
 
 .window-frame[data-active="false"] {
-    box-shadow: var(--shadow-surface-top-edge), var(--shadow-l2);
+    box-shadow: var(--shadow-l2-framed);
 }
 
 .window-frame[data-active="false"] .window-frame__title {
@@ -70,8 +70,8 @@
     min-height: var(--control-touch-target);
     padding-inline: var(--space-4) var(--space-2);
     background: var(--surface-titlebar);
-    border-start-start-radius: var(--radius-lg);
-    border-start-end-radius: var(--radius-lg);
+    border-start-start-radius: calc(var(--radius-lg) - 1px);
+    border-start-end-radius: calc(var(--radius-lg) - 1px);
     border-bottom: var(--space-hairline) solid var(--border);
     user-select: none;
     touch-action: none;
@@ -189,8 +189,8 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
-    border-end-start-radius: var(--radius-lg);
-    border-end-end-radius: var(--radius-lg);
+    border-end-start-radius: calc(var(--radius-lg) - 1px);
+    border-end-end-radius: calc(var(--radius-lg) - 1px);
 }
 
 .window-frame[data-window-id="ai"] .window-frame__content {
@@ -317,23 +317,13 @@
 
 @media (max-width: 767px) {
     .window-frame {
-        box-shadow: var(--shadow-surface-top-edge), var(--shadow-l2);
+        box-shadow: var(--shadow-l2-framed);
     }
 }
 
 @media (forced-colors: none) {
     [data-contrast="more"] .window-frame {
-        border: 1px solid var(--border-control);
-    }
-
-    [data-contrast="more"] .window-frame__titlebar {
-        border-start-start-radius: calc(var(--radius-lg) - 1px);
-        border-start-end-radius: calc(var(--radius-lg) - 1px);
-    }
-
-    [data-contrast="more"] .window-frame__content {
-        border-end-start-radius: calc(var(--radius-lg) - 1px);
-        border-end-end-radius: calc(var(--radius-lg) - 1px);
+        border-color: var(--border-control);
     }
 }
 

@@ -6,8 +6,8 @@
     font-family: "Noto Serif SC";
     font-style: normal;
     font-display: swap;
-    font-weight: 500;
-    src: url("@fontsource/noto-serif-sc/files/noto-serif-sc-latin-500-normal.woff2")
+    font-weight: 400;
+    src: url("@fontsource/noto-serif-sc/files/noto-serif-sc-latin-400-normal.woff2")
         format("woff2");
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6,
         U+02DA,
@@ -446,10 +446,9 @@
     font-family: var(--font-serif);
     font-size: var(--font-masthead-day-size);
     line-height: var(--font-masthead-day-line-height);
-    font-weight: var(--font-label-weight);
-    letter-spacing: -0.045em;
+    font-weight: var(--font-body-weight);
+    letter-spacing: -0.05em;
     font-variant-numeric: tabular-nums;
-    font-synthesis-weight: none;
 }
 
 .home-masthead__date-side {
@@ -470,13 +469,6 @@
     font-size: var(--font-masthead-month-size);
     line-height: var(--font-masthead-month-line-height);
     font-weight: var(--font-label-weight);
-    letter-spacing: 0.04em;
-    color: color-mix(in oklab, var(--foreground) 86%, transparent);
-    font-synthesis-weight: none;
-}
-
-[data-contrast="more"] .home-masthead__month {
-    color: var(--foreground);
 }
 
 .home-masthead__time {
@@ -834,20 +826,11 @@
 
 .home-masthead__section-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: var(--space-2);
-    font-weight: var(--font-label-weight);
-    letter-spacing: 0.18em;
-    color: var(--muted);
-}
-
-.home-masthead__section-head::before {
-    content: "";
-    flex: none;
-    width: 4px;
-    height: 4px;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
+    font-weight: var(--font-title-weight);
+    letter-spacing: 0.16em;
+    color: var(--accent);
 }
 
 .home-masthead__section-head::after {
@@ -855,6 +838,7 @@
     flex: 1;
     height: 1px;
     background: var(--masthead-divider);
+    transform: translateY(-4px);
 }
 
 .home-masthead__section-count {
@@ -1672,7 +1656,6 @@
         display: none;
     }
 
-    .home-masthead__section-head::before,
     .home-masthead__entry:is(:hover, :focus-within)::before {
         background: Highlight;
     }

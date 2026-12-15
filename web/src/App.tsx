@@ -199,11 +199,7 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                 }
             >
                 <span className="topbar-icon-chip" aria-hidden="true">
-                    <Sparkles
-                        size="1em"
-                        strokeWidth={1.5}
-                        className="icon-lg"
-                    />
+                    <Sparkles size="1em" className="icon-sm" />
                 </span>
             </TooltipTrigger>
             <TooltipContent>AI 问答</TooltipContent>
@@ -440,8 +436,7 @@ function Layout() {
                                     >
                                         <Settings
                                             size="1em"
-                                            strokeWidth={1.5}
-                                            className="icon-lg"
+                                            className="icon-sm"
                                         />
                                     </span>
                                 </TooltipTrigger>
@@ -570,7 +565,6 @@ function Layout() {
                                 >
                                     <LogIn
                                         size="1em"
-                                        strokeWidth={1.5}
                                         className="icon-lg"
                                         aria-hidden="true"
                                     />

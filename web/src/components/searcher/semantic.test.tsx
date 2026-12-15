@@ -172,17 +172,12 @@ Deno.test("EmptyState: renders illustration for default/compact and hides it for
     );
 });
 
-Deno.test("ThemeCelestialIcon: renders monochrome 1.5px linear hidden svg for all theme ids", () => {
+Deno.test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", () => {
     for (const theme of THEME_IDS) {
-        assertHtml(
-            <ThemeCelestialIcon theme={theme} />,
-            [
-                'class="theme-celestial-icon"',
-                'aria-hidden="true"',
-                'stroke="currentColor"',
-                'stroke-width="1.5"',
-            ],
-            ["var(--accent)"],
-        );
+        assertHtml(<ThemeCelestialIcon theme={theme} />, [
+            'class="theme-celestial-icon"',
+            'aria-hidden="true"',
+            "var(--accent)",
+        ]);
     }
 });

@@ -14,6 +14,7 @@ const LazyAppearancePickerBody = lazy(() =>
 );
 
 const PREFERS_DARK_QUERY = "(prefers-color-scheme: dark)";
+const CHIP_TONES = ["accent", "foreground", "accent-active", "muted"] as const;
 
 /** The system light / dark preference, live; 跟随系统 resolves against it. */
 function usePrefersDark(): boolean {
@@ -73,9 +74,9 @@ export type AppearancePickerProps = Omit<
 >;
 
 /**
- * Top-bar appearance entry: a monochrome 1.5px linear palette icon that opens
- * the theme tiles, accent swatches, botanical illustration toggle, and quick
- * wallpaper switcher.
+ * Top-bar appearance entry: a palette chip (accent, its pressed shade,
+ * foreground and muted ink) that opens the theme tiles, accent swatches,
+ * botanical illustration toggle, and quick wallpaper switcher.
  */
 export function AppearancePicker(props: AppearancePickerProps) {
     const [open, setOpen] = useState(false);
@@ -108,39 +109,20 @@ export function AppearancePicker(props: AppearancePickerProps) {
                         />
                     }
                 >
-                    <svg
-                        viewBox="0 0 20 20"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                    <span
+                        className="appearance-picker-chip"
+                        data-theme={props.resolvedScheme}
+                        data-accent={props.accent}
                         aria-hidden="true"
-                        className="appearance-picker-icon"
                     >
-                        <path d="M10 3.25a6.75 6.75 0 1 0 0 13.5h.85a1.55 1.55 0 0 0 1.45-2.08 1.4 1.4 0 0 1 1.32-1.92h1.23A1.9 1.9 0 0 0 16.75 10.85 6.75 6.75 0 0 0 10 3.25Z" />
-                        <circle
-                            cx="6.8"
-                            cy="9.2"
-                            r="0.75"
-                            fill="currentColor"
-                            stroke="none"
-                        />
-                        <circle
-                            cx="9.6"
-                            cy="6.8"
-                            r="0.75"
-                            fill="currentColor"
-                            stroke="none"
-                        />
-                        <circle
-                            cx="12.9"
-                            cy="8.2"
-                            r="0.75"
-                            fill="currentColor"
-                            stroke="none"
-                        />
-                    </svg>
+                        {CHIP_TONES.map((tone) => (
+                            <span
+                                key={tone}
+                                className="appearance-picker-chip-dot"
+                                data-tone={tone}
+                            />
+                        ))}
+                    </span>
                 </TooltipTrigger>
                 <TooltipContent>{label}</TooltipContent>
             </Tooltip>

@@ -64,16 +64,16 @@
     /* Layers: canvas, content, floating, overlay. */
     --surface-l0: var(--background);
     --surface-l3: var(--surface-solid);
-    /* Single-pixel crisp optical contour (0.5px only on >=2dppx) and cool top highlight blade. */
+    /* Single-pixel crisp optical contour (0.5px only on >=2dppx) for borderless surfaces, and dark top highlight blade. */
     --surface-edge-width: 1px;
-    --surface-edge-outline: rgb(15 23 42 / 0.085);
-    --surface-edge-top: rgb(255 255 255 / 0.85);
+    --surface-edge-top: transparent;
     --shadow-surface-top-edge: inset 0 1px 0 var(--surface-edge-top);
     /* Canvas behind grouped lists inside an Overlay: groups (`--surface`) read crisply against it. */
     --surface-grouped-canvas: var(--background);
     --surface-scrim: rgb(0 0 0 / 0.34);
     --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.065), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --shadow-l3: 0 0 0 var(--surface-edge-width) var(--surface-edge-outline), var(--shadow-surface-top-edge), 0 20px 48px -12px rgb(15 23 42 / 0.20), 0 4px 12px -4px rgb(15 23 42 / 0.07);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 20px 48px -12px rgb(15 23 42 / 0.20), 0 4px 12px -4px rgb(15 23 42 / 0.07);
     --opacity-disabled: 0.48;
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
     --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
@@ -387,8 +387,7 @@
     --surface-ink-1: #FAFAFB;
     --surface-ink-2: #FFFFFF;
     --surface-ink-3: #ECECEF;
-    --surface-edge-outline: rgb(15 23 42 / 0.085);
-    --surface-edge-top: rgb(255 255 255 / 0.85);
+    --surface-edge-top: transparent;
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
     --masthead-clear-muted: #222226;
@@ -426,7 +425,6 @@
     --surface-ink-1: #121318;
     --surface-ink-2: #16171D;
     --surface-ink-3: #22232B;
-    --surface-edge-outline: rgb(255 255 255 / 0.10);
     --surface-edge-top: rgb(255 255 255 / 0.09);
     --muted: #9D9DA8;
     --ink-faint: #6E717D;
@@ -452,7 +450,8 @@
     --accent-mono-border-mix: 28%;
     --surface-scrim: rgb(0 0 0 / 0.56);
     --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.085), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
-    --shadow-l3: 0 0 0 var(--surface-edge-width) var(--surface-edge-outline), var(--shadow-surface-top-edge), 0 24px 60px -12px rgb(0 0 0 / 0.74), 0 6px 16px -4px rgb(0 0 0 / 0.44);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 24px 60px -12px rgb(0 0 0 / 0.74), 0 6px 16px -4px rgb(0 0 0 / 0.44);
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
     --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
     --shadow-button-subtle: none;
@@ -689,7 +688,6 @@
     --surface-ink-2: #FFFFFF;
     --surface-ink-3: #EDEDED;
     --surface-edge-width: 1px;
-    --surface-edge-outline: var(--border-control);
     --surface-edge-top: transparent;
     --material-obsidian-muted: var(--muted);
     --masthead-textured-muted: var(--muted);
@@ -713,7 +711,8 @@
     --surface-scrim: rgb(0 0 0 / 0.5);
     --shadow-frame: 0 0 0 1px var(--border-control);
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.2);
-    --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.3);
+    --shadow-l2-framed: 0 4px 12px -6px rgb(0 0 0 / 0.2);
+    --shadow-l3: 0 12px 28px -12px rgb(0 0 0 / 0.3);
     --shadow-control-thumb: 0 0 0 1px var(--border-control);
     --shadow-switch-thumb: none;
     --shadow-button-subtle: none;
@@ -764,7 +763,6 @@
     --surface-ink-2: #000000;
     --surface-ink-3: #1F1F1F;
     --surface-edge-width: 1px;
-    --surface-edge-outline: var(--border-control);
     --surface-edge-top: transparent;
     --material-obsidian-muted: var(--muted);
     --masthead-textured-muted: var(--muted);
@@ -787,7 +785,8 @@
     --accent-subtle-mix: 24%;
     --surface-scrim: rgb(0 0 0 / 0.7);
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.6);
-    --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.7);
+    --shadow-l2-framed: 0 4px 12px -6px rgb(0 0 0 / 0.6);
+    --shadow-l3: 0 12px 28px -12px rgb(0 0 0 / 0.7);
     --glyph-edge: rgb(255 255 255 / 0.6);
 }
 
