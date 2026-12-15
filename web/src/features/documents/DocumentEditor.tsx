@@ -90,6 +90,7 @@ import {
     createDocumentExtensions,
     insertDocumentPageBreak,
     MAX_DOCUMENT_ASSET_BYTES,
+    replaceSelectionWithMarkdown,
     uploadAndInsertDocumentImage,
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
@@ -1264,13 +1265,14 @@ export function DocumentEditor({
     const handleAiReplaceSelection = (text: string) => {
         const range = aiAssistSelectionRef.current;
         if (range?.mode === "rich" && richMode && editorHandleRef.current) {
-            const { view } = editorHandleRef.current;
             if (
-                range.from < range.to && range.to <= view.state.doc.content.size
+                replaceSelectionWithMarkdown(
+                    editorHandleRef.current,
+                    range.from,
+                    range.to,
+                    text,
+                )
             ) {
-                view.dispatch(
-                    view.state.tr.insertText(text, range.from, range.to),
-                );
                 editorHandleRef.current.focus();
                 return;
             }

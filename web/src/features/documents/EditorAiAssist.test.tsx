@@ -1,4 +1,8 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import {
+    assert,
+    assertEquals,
+    assertStringIncludes,
+} from "@std/assert";
 import type { AiModelDto } from "../../../../src/features/ai/types.ts";
 import {
     EscapeLayerProvider,
@@ -234,3 +238,96 @@ Deno.test("EditorAiAssistPanel: registers and releases overlay Escape layer", ()
         );
         assertEquals(readActive(), "false");
     }));
+
+Deno.test("EditorAiAssistPanel: auto-focuses custom input on open, closes on outside press when idle, and guards while streaming", () => {
+    const streamHold = Promise.withResolvers<Response>();
+    const fetchFn: StreamFetchFn = (input, init) => {
+        if (String(input) === "/api/ai/chat/stream") {
+            return new Promise<Response>((resolve, reject) => {
+                init?.signal?.addEventListener(
+                    "abort",
+                    () => reject(new DOMException("Aborted", "AbortError")),
+                    { once: true },
+                );
+                streamHold.promise.then(resolve, reject);
+            });
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    return withMounted(async ({ document, host, render, actFlush, mustQuery }) => {
+        let closedCount = 0;
+
+        await render(
+            <EscapeLayerProvider>
+                <div>
+                    <button type="button" data-outside>
+                        外部区域
+                    </button>
+                    <EditorAiAssistPanel
+                        open
+                        onClose={() => {
+                            closedCount += 1;
+                        }}
+                        context={{
+                            selectedText: "",
+                            noteTitle: "测试笔记",
+                            noteBody: "正文内容",
+                        }}
+                        modelsOverride={[makeModel()]}
+                        fetchFn={fetchFn}
+                        onAppendToEnd={() => {}}
+                        onReplaceSelection={() => {}}
+                    />
+                </div>
+            </EscapeLayerProvider>,
+            20,
+        );
+
+        const customInput = mustQuery<HTMLInputElement>(
+            ".editor-ai-assist__custom-input",
+            host,
+        );
+        assert(
+            document.activeElement === customInput,
+            "Opening AI assist panel should auto-focus the custom instruction input",
+        );
+
+        // Idle state: outside pointerdown closes gracefully.
+        const outsideBtn = mustQuery<HTMLButtonElement>(
+            "button[data-outside]",
+            host,
+        );
+        await actFlush(() => {
+            outsideBtn.dispatchEvent(
+                new PointerEvent("pointerdown", {
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+        }, 10);
+        assertEquals(closedCount, 1);
+
+        // Start streaming: outside pointerdown must NOT close the panel.
+        closedCount = 0;
+        const summarizeBtn = Array.from(
+            host.querySelectorAll<HTMLButtonElement>("button"),
+        ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
+        assertEquals(summarizeBtn !== undefined, true);
+        await actFlush(() => summarizeBtn!.click(), 10);
+
+        await actFlush(() => {
+            outsideBtn.dispatchEvent(
+                new PointerEvent("pointerdown", {
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+        }, 10);
+        assertEquals(closedCount, 0);
+
+        // Resolve stream cleanly so no pending promise leaks.
+        streamHold.resolve(sseResponse([{ event: "done", data: {} }]));
+        await actFlush(() => {}, 20);
+    });
+});

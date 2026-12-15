@@ -212,6 +212,24 @@ Deno.test("library windows contracts", async (t) => {
         assertEquals(await title.inputValue(), "窗口内的笔记");
         assertEquals(await editor.textContent(), "最小化后仍在编辑");
 
+        // ProseMirror 正文编辑态：第 1 下 Esc 仅 blur 退出编辑焦点，第 2 下再最小化
+        await editor.click();
+        await page.waitForFunction(() =>
+            document.activeElement?.closest(".ProseMirror") !== null
+        );
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() =>
+            document.activeElement?.closest(".ProseMirror") === null
+        );
+        assert(await frame.isVisible());
+        assertEquals(page.url(), `${origin}/?view=notes`);
+        await page.keyboard.press("Escape");
+        await frame.waitFor({ state: "hidden" });
+        await page.waitForURL(`${origin}/`);
+
+        // 标题框 / 非正文焦点：沿用原契约，第 1 下 Esc 直接最小化
+        await icon.click();
+        await frame.waitFor({ state: "visible" });
         await title.focus();
         await page.keyboard.press("Escape");
         await frame.waitFor({ state: "hidden" });

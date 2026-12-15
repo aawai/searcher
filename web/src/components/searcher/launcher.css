@@ -677,6 +677,7 @@
     color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
+    font-variant-numeric: tabular-nums;
 }
 .launcher-popup-actions {
     display: flex;

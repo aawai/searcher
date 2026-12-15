@@ -17,6 +17,7 @@ import {
     EXACT_PAGEBREAK,
     insertDocumentPageBreak,
     MAX_DOCUMENT_ASSET_BYTES,
+    replaceSelectionWithMarkdown,
     resolveDocumentImageSrc,
     uploadAndInsertDocumentImage,
 } from "./editor-extensions.ts";
@@ -333,5 +334,122 @@ Deno.test("editor-extensions: programmatic uploadAndInsertDocumentImage works cl
                 editor.getMarkdown(),
                 "![toolbar-image](asset://asset-prog-777)",
             );
+        },
+    ));
+
+Deno.test("replaceSelectionWithMarkdown: inline replacement preserves paragraph and Mod+Z undoes in one step", () =>
+    withExtensionEditor(
+        "前文 原始文本 后文",
+        {},
+        (editor) => {
+            const fullText = editor.view.state.doc.textBetween(
+                1,
+                editor.view.state.doc.content.size - 1,
+            );
+            const offset = fullText.indexOf("原始文本");
+            assert(offset >= 0);
+            const from = 1 + offset;
+            const to = from + "原始文本".length;
+
+            assertEquals(
+                replaceSelectionWithMarkdown(
+                    editor,
+                    from,
+                    to,
+                    "**润色后**的 `代码`",
+                ),
+                true,
+            );
+            assertEquals(editor.view.state.doc.childCount, 1);
+            assertEquals(
+                editor.view.state.doc.firstChild?.type.name,
+                "paragraph",
+            );
+            assertStringIncludes(editor.getMarkdown(), "**润色后**");
+            assertStringIncludes(editor.getMarkdown(), "`代码`");
+            assertStringIncludes(editor.getMarkdown(), "前文");
+            assertStringIncludes(editor.getMarkdown(), "后文");
+
+            assertEquals(editor.undo(), true);
+            assertEquals(editor.getMarkdown().trim(), "前文 原始文本 后文");
+        },
+    ));
+
+Deno.test("replaceSelectionWithMarkdown: multi-block replacement builds block nodes and undoes in one step", () =>
+    withExtensionEditor(
+        "第一段内容\n\n第二段内容",
+        {},
+        (editor) => {
+            const from = 1;
+            const to = editor.view.state.doc.content.size - 1;
+
+            assertEquals(
+                replaceSelectionWithMarkdown(
+                    editor,
+                    from,
+                    to,
+                    "## 新标题\n\n- 要点一\n- 要点二",
+                ),
+                true,
+            );
+            assertEquals(
+                editor.view.state.doc.firstChild?.type.name,
+                "heading",
+            );
+            assertStringIncludes(editor.getMarkdown(), "## 新标题");
+            assertStringIncludes(editor.getMarkdown(), "- 要点一");
+            assertStringIncludes(editor.getMarkdown(), "- 要点二");
+
+            assertEquals(editor.undo(), true);
+            assertEquals(
+                editor.getMarkdown().trim(),
+                "第一段内容\n\n第二段内容",
+            );
+        },
+    ));
+
+Deno.test("replaceSelectionWithMarkdown: handles unclosed fenced code block and parser error fallback with single-step undo", () =>
+    withExtensionEditor(
+        "需要替换的代码段",
+        {},
+        (editor) => {
+            const unclosedFence = "```ts\nconst answer = 42;";
+            const from = 1;
+            const to = editor.view.state.doc.content.size - 1;
+
+            assertEquals(
+                replaceSelectionWithMarkdown(editor, from, to, unclosedFence),
+                true,
+            );
+            assertEquals(
+                editor.view.state.doc.firstChild?.type.name,
+                "code_block",
+            );
+            assertStringIncludes(editor.getMarkdown(), "const answer = 42;");
+
+            assertEquals(editor.undo(), true);
+            assertEquals(editor.getMarkdown().trim(), "需要替换的代码段");
+
+            // Simulate parser exception -> falls back to tr.insertText cleanly in one transaction.
+            const throwingHandle: MarkdownEditorHandle = {
+                ...editor,
+                parseMarkdown: () => {
+                    throw new Error("synthetic parser failure");
+                },
+            };
+            const to2 = editor.view.state.doc.content.size - 1;
+            assertEquals(
+                replaceSelectionWithMarkdown(
+                    throwingHandle,
+                    1,
+                    to2,
+                    "回退纯文本内容",
+                ),
+                true,
+            );
+            assertEquals(editor.getMarkdown().trim(), "回退纯文本内容");
+
+            assertEquals(editor.undo(), true);
+            assertEquals(editor.getMarkdown().trim(), "需要替换的代码段");
         },
     ));

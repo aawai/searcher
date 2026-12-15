@@ -1477,6 +1477,16 @@ export function DesktopHost(
         wasLibraryOpen.current = libraryOpen;
     }, [libraryOpen]);
     useEscapeLayer(libraryOpen, () => {
+        if (activeLibrary === "notes") {
+            const active = document.activeElement;
+            if (
+                active instanceof HTMLElement &&
+                active.closest(".document-continuous-editor .ProseMirror")
+            ) {
+                active.blur();
+                return;
+            }
+        }
         if (noteFullScreen) setNoteFullScreen(false);
         else minimizeLibrary();
     }, "host");

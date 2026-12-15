@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -84,7 +85,12 @@ export function ConflictDialog({
         ConflictChoice | null
     >(null);
     const [confirming, setConfirming] = useState<ConfirmKind | null>(null);
+    const [mergeExpanded, setMergeExpanded] = useState(false);
     const [error, setError] = useState("");
+
+    useEffect(() => {
+        if (!open) setMergeExpanded(false);
+    }, [open]);
 
     const handleChoice = async (choice: ConflictChoice | "merge") => {
         setError("");
@@ -124,39 +130,83 @@ export function ConflictDialog({
 
                 <div className="conflict-body">
                     <Tabs defaultValue="local" className="conflict-tabs">
-                        <TabsList>
+                        <TabsList className="conflict-tabs-list">
                             <TabsTrigger value="local">本地修改</TabsTrigger>
                             <TabsTrigger value="server">云端版本</TabsTrigger>
                         </TabsList>
 
-                        <TabsContent value="local" className="conflict-panel">
-                            <ConflictSnapshot
-                                title={localTitle}
-                                body={localBody}
-                            />
-                        </TabsContent>
+                        <div className="conflict-compare-grid">
+                            <TabsContent
+                                value="local"
+                                keepMounted
+                                className="conflict-panel conflict-panel--local"
+                            >
+                                <div className="conflict-panel-heading">
+                                    本地修改
+                                </div>
+                                <ConflictSnapshot
+                                    title={localTitle}
+                                    body={localBody}
+                                />
+                            </TabsContent>
 
-                        <TabsContent value="server" className="conflict-panel">
-                            <ConflictSnapshot
-                                version={serverVersion?.version ?? "?"}
-                                title={serverVersion?.title}
-                                body={serverVersion?.body}
-                            />
-                        </TabsContent>
+                            <TabsContent
+                                value="server"
+                                keepMounted
+                                className="conflict-panel conflict-panel--server"
+                            >
+                                <div className="conflict-panel-heading">
+                                    云端版本
+                                </div>
+                                <ConflictSnapshot
+                                    version={serverVersion?.version ?? "?"}
+                                    title={serverVersion?.title}
+                                    body={serverVersion?.body}
+                                />
+                            </TabsContent>
+                        </div>
                     </Tabs>
                     {mergeContent && (
-                        <div className="conflict-merge">
-                            {mergeContent}
-                            {onMerge && (
-                                <div className="conflict-merge-actions">
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        disabled={busy}
-                                        onClick={() => setConfirming("merge")}
-                                    >
-                                        保存合并内容
-                                    </Button>
+                        <div
+                            className="conflict-merge"
+                            data-expanded={String(mergeExpanded)}
+                        >
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="conflict-merge-toggle"
+                                aria-expanded={mergeExpanded}
+                                onClick={() =>
+                                    setMergeExpanded((prev) => !prev)}
+                            >
+                                <span>
+                                    {mergeExpanded
+                                        ? "收起手动合并"
+                                        : "手动合并"}
+                                </span>
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm conflict-merge-chevron"
+                                    aria-hidden="true"
+                                />
+                            </Button>
+                            {mergeExpanded && (
+                                <div className="conflict-merge-body">
+                                    {mergeContent}
+                                    {onMerge && (
+                                        <div className="conflict-merge-actions">
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                disabled={busy}
+                                                onClick={() =>
+                                                    setConfirming("merge")}
+                                            >
+                                                保存合并内容
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -199,10 +249,13 @@ export function ConflictDialog({
                     <Button
                         type="button"
                         variant="default"
+                        className="conflict-action-primary"
                         disabled={busy}
                         onClick={() => void handleChoice("new")}
                     >
-                        {submittingChoice === "new" ? "创建中…" : "另存副本"}
+                        {submittingChoice === "new"
+                            ? "创建中…"
+                            : "保留两份（另存副本）"}
                     </Button>
                 </DialogFooter>
             </DialogContent>

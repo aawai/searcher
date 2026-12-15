@@ -241,6 +241,7 @@ export function EditorAiAssistPanel({
     const [activeLabel, setActiveLabel] = useState<string | null>(null);
 
     const inputId = useId();
+    const customInputRef = useRef<HTMLInputElement | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     const tempLeaseRef = useRef<
         { conversationId: string; leaseId?: string } | null
@@ -275,6 +276,19 @@ export function EditorAiAssistPanel({
     }, [stopStream, cleanupTempConversation, onClose]);
 
     useEscapeLayer(open, handleClose, "overlay");
+
+    useEffect(() => {
+        if (!open || !activeModel) return;
+        const focusInput = () => {
+            const input = customInputRef.current;
+            if (input && document.activeElement !== input) {
+                input.focus();
+            }
+        };
+        focusInput();
+        const timer = setTimeout(focusInput, 0);
+        return () => clearTimeout(timer);
+    }, [open, activeModel]);
 
     useEffect(() => () => {
         abortRef.current?.abort();
@@ -419,6 +433,8 @@ export function EditorAiAssistPanel({
         handleClose();
     };
 
+    const getInitialFocus = useCallback(() => customInputRef.current, []);
+
     if (!activeModel) return null;
 
     const CopyIcon = copied ? Check : Copy;
@@ -429,12 +445,23 @@ export function EditorAiAssistPanel({
             modal={false}
             onOpenChange={(nextOpen, details) => {
                 if (nextOpen) return;
-                if (
-                    details.reason === "outside-press" ||
-                    details.reason === "focus-out"
-                ) {
+                if (details.reason === "focus-out") {
                     details.cancel();
                     return;
+                }
+                if (details.reason === "outside-press") {
+                    if (isStreaming) {
+                        details.cancel();
+                        return;
+                    }
+                    const target = (details as { event?: Event }).event?.target;
+                    if (
+                        target instanceof Node &&
+                        anchorRef?.current?.contains(target)
+                    ) {
+                        details.cancel();
+                        return;
+                    }
                 }
                 handleClose();
             }}
@@ -446,7 +473,7 @@ export function EditorAiAssistPanel({
                 sideOffset={8}
                 collisionPadding={12}
                 className="editor-ai-assist__panel"
-                initialFocus="none"
+                initialFocus={getInitialFocus}
                 finalFocus="none"
                 aria-label="AI 写作辅助"
                 data-document-editor-owner={editorOwner}
@@ -510,6 +537,7 @@ export function EditorAiAssistPanel({
                         自定义 AI 指令
                     </label>
                     <Input
+                        ref={customInputRef}
                         id={inputId}
                         type="text"
                         value={customInstruction}

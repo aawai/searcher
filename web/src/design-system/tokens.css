@@ -96,9 +96,15 @@
     --glass-sheen-bottom-peak: 10%;
 
     /* Documents paper and achromatic print. */
+    --surface-document-desk: #EAECEF;
     --surface-document-paper: var(--surface-solid);
-    --space-document-page-gap: var(--space-section-gap);
-    --shadow-document-paper: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 8px -2px rgb(0 0 0 / 0.06);
+    --space-document-page-gap: var(--space-7);
+    --shadow-document-desk-top: inset 0 6px 10px -8px rgb(15 23 42 / 0.14);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.08),
+        0 1px 2px rgb(15 23 42 / 0.06),
+        0 10px 28px -8px rgb(15 23 42 / 0.12);
+    --shadow-kbd: inset 0 -1px 0 rgb(15 23 42 / 0.14),
+        0 1px 1px rgb(15 23 42 / 0.06);
     --surface-document-print: #ffffff;
     --foreground-document-print: #111111;
     --border-document-print: #cccccc;
@@ -149,6 +155,8 @@
     --font-metadata-line-height: 1.0625rem;
     --font-body-size: 0.875rem;
     --font-body-line-height: 1.375rem;
+    --font-prose-size: 0.96875rem;
+    --font-prose-line-height: 1.75;
     --font-title-size: 1rem;
     --font-title-line-height: 1.4375rem;
     --font-page-title-size: 1.375rem;
@@ -447,7 +455,14 @@
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
     --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
     --shadow-button-subtle: none;
-    --shadow-document-paper: 0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+    --surface-document-desk: #0A0B0F;
+    --shadow-document-desk-top: inset 0 8px 14px -8px rgb(0 0 0 / 0.55);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.07),
+        inset 0 1px 0 rgb(255 255 255 / 0.06),
+        0 14px 36px -10px rgb(0 0 0 / 0.68);
+    --shadow-kbd: inset 0 -1px 0 rgb(0 0 0 / 0.45),
+        inset 0 1px 0 rgb(255 255 255 / 0.08),
+        0 1px 1px rgb(0 0 0 / 0.3);
     --material-solid: var(--material-dark-base);
     --material-obsidian-muted: #C6C6D0;
     --glass-edge-top: rgb(255 255 255 / 0.12);
@@ -701,7 +716,10 @@
     --shadow-control-thumb: 0 0 0 1px var(--border-control);
     --shadow-switch-thumb: none;
     --shadow-button-subtle: none;
+    --surface-document-desk: var(--surface-grouped-canvas);
+    --shadow-document-desk-top: none;
     --shadow-document-paper: 0 0 0 1px var(--border);
+    --shadow-kbd: none;
     --material-solid: var(--surface-solid);
     --glass-edge-top: transparent;
     --glass-edge-ring: transparent;

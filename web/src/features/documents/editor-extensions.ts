@@ -9,7 +9,7 @@ import {
     type Transaction,
 } from "@milkdown/prose/state";
 import type { EditorView, NodeView } from "@milkdown/prose/view";
-import type { Node as ProseNode } from "@milkdown/prose/model";
+import { type Node as ProseNode, Slice } from "@milkdown/prose/model";
 
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
 import { originMetaKey } from "../markdown-editor/runtime.ts";
@@ -454,6 +454,53 @@ export async function uploadAndInsertDocumentImage(
     if (!handle?.view || isEditorDead(handle.view)) return false;
     const { from, to } = handle.view.state.selection;
     return await uploadAndInsertFile(handle.view, file, from, to, options);
+}
+
+/**
+ * Replaces `[from, to]` in a rich Milkdown editor with parsed Markdown nodes in a
+ * single ProseMirror transaction so Mod+Z reverts the entire AI replacement at once.
+ * Uses `Slice.maxOpen` for single-paragraph inline replacements and a closed block
+ * slice for multi-block / non-paragraph replacements, falling back to plain text on
+ * any parse or transaction error.
+ */
+export function replaceSelectionWithMarkdown(
+    handle: MarkdownEditorHandle,
+    from: number,
+    to: number,
+    markdown: string,
+): boolean {
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { view } = handle;
+    const docSize = view.state.doc.content.size;
+    if (from < 0 || from >= to || to > docSize) return false;
+
+    try {
+        const parsedDoc = handle.parseMarkdown(markdown);
+        if (parsedDoc && parsedDoc.content.size > 0) {
+            const isSingleParagraph = parsedDoc.childCount === 1 &&
+                parsedDoc.firstChild?.type.name === "paragraph";
+            const hasContent = parsedDoc.textContent.length > 0 ||
+                !isSingleParagraph ||
+                (parsedDoc.firstChild?.childCount ?? 0) > 0;
+            if (hasContent || markdown.length === 0) {
+                const slice = isSingleParagraph
+                    ? Slice.maxOpen(parsedDoc.content)
+                    : new Slice(parsedDoc.content, 0, 0);
+                const tr = view.state.tr
+                    .replaceRange(from, to, slice)
+                    .scrollIntoView();
+                view.dispatch(tr);
+                return true;
+            }
+        }
+    } catch {
+        // Fall through to plain-text replacement in a single transaction.
+    }
+
+    view.dispatch(
+        view.state.tr.insertText(markdown, from, to).scrollIntoView(),
+    );
+    return true;
 }
 
 /** Inserts an atomic PageBreak block at current selection and ensures a trailing editable paragraph. */
