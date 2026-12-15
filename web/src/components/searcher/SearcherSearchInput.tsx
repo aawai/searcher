@@ -22,6 +22,7 @@ import { defaultPortalContainer } from "../ui/portal-container.ts";
 import { usePresence } from "../ui/presence.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
+import { emitQuickCaptureFeedback } from "./quick-capture-feedback.ts";
 import { getLocal, setLocal } from "../../lib/local.ts";
 import { useAppState } from "../../app/state.tsx";
 import {
@@ -156,6 +157,7 @@ export function SearcherSearchInput(
     const [copiedCalc, setCopiedCalc] = useState<
         (OmniboxCopiedCalculation & { formatted: string }) | null
     >(null);
+    const [captureSweepKey, setCaptureSweepKey] = useState(0);
     const listboxId = useId();
     const ownField = useRef<HTMLInputElement>(null);
     const field = inputRef ?? ownField;
@@ -170,6 +172,9 @@ export function SearcherSearchInput(
     const pointerFocusUntilRef = useRef(0);
     const deferredOpenRafRef = useRef<number | null>(null);
     const copiedCalcTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+    const captureSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null,
     );
 
@@ -193,6 +198,10 @@ export function SearcherSearchInput(
         if (copiedCalcTimerRef.current !== null) {
             clearTimeout(copiedCalcTimerRef.current);
             copiedCalcTimerRef.current = null;
+        }
+        if (captureSweepTimerRef.current !== null) {
+            clearTimeout(captureSweepTimerRef.current);
+            captureSweepTimerRef.current = null;
         }
     }, []);
 
@@ -504,6 +513,18 @@ export function SearcherSearchInput(
         );
     }
 
+    function triggerCaptureFeedback() {
+        if (captureSweepTimerRef.current !== null) {
+            clearTimeout(captureSweepTimerRef.current);
+        }
+        setCaptureSweepKey((prev) => prev + 1);
+        captureSweepTimerRef.current = setTimeout(() => {
+            captureSweepTimerRef.current = null;
+            setCaptureSweepKey(0);
+        }, 360);
+        emitQuickCaptureFeedback();
+    }
+
     async function capture() {
         const text = query.trim();
         if (!onCapture || !text || capturingRef.current || disabled) return;
@@ -513,6 +534,7 @@ export function SearcherSearchInput(
                 submittedQueryRef.current = null;
                 setQuery("");
                 finish();
+                triggerCaptureFeedback();
             }
         } finally {
             capturingRef.current = false;
@@ -737,6 +759,25 @@ export function SearcherSearchInput(
                                 </TooltipTrigger>
                                 <TooltipContent>搜索</TooltipContent>
                             </Tooltip>
+                            {captureSweepKey > 0 && (
+                                <span
+                                    key={captureSweepKey}
+                                    className="search-frame__capture-sweep"
+                                    aria-hidden="true"
+                                    onAnimationEnd={() => {
+                                        if (
+                                            captureSweepTimerRef.current !==
+                                                null
+                                        ) {
+                                            clearTimeout(
+                                                captureSweepTimerRef.current,
+                                            );
+                                            captureSweepTimerRef.current = null;
+                                        }
+                                        setCaptureSweepKey(0);
+                                    }}
+                                />
+                            )}
                         </div>
                     </form>
                 </search>

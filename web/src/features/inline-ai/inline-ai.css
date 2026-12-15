@@ -16,7 +16,9 @@
     box-shadow: inset 0 1px 0 var(--inline-ai-top-edge),
         var(--shadow-elevation-floating);
     color: var(--foreground);
-    transition: opacity var(--motion-fast) var(--ease-standard);
+    transform-origin: top center;
+    transition: opacity var(--motion-base) var(--ease-out-expo),
+        transform var(--motion-base) var(--ease-out-expo);
 }
 
 [data-theme="dark"] .inline-ai-card {
@@ -37,11 +39,20 @@
 @starting-style {
     .inline-ai-card {
         opacity: 0;
+        transform: translateY(-6px) scale(0.99);
     }
 }
 
 .inline-ai-card[data-ending-style] {
     opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+}
+
+.inline-ai-handoff {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 /* Minimalist top masthead: question title + quiet streaming dot + close button. */
@@ -243,14 +254,103 @@
     }
 }
 
+/* InlineAnswerCard -> /ask shared anchor handoff (scoped here, never in global.css). */
+@keyframes ask-handoff-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes ask-handoff-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+
+:root.shared-element-transition::view-transition-group(ask-handoff-body) {
+    animation-duration: var(--motion-panel);
+    animation-timing-function: var(--ease-out-expo);
+}
+
+:root.shared-element-transition::view-transition-old(ask-handoff-body),
+:root.shared-element-transition::view-transition-new(ask-handoff-body) {
+    height: 100%;
+    overflow: clip;
+    object-fit: none;
+    object-position: top left;
+}
+
+:root.shared-element-transition::view-transition-old(ask-handoff-body) {
+    animation: ask-handoff-fade-out var(--motion-panel) var(--ease-out-expo)
+        both;
+}
+
+:root.shared-element-transition::view-transition-new(ask-handoff-body) {
+    animation: ask-handoff-fade-in var(--motion-panel) var(--ease-out-expo)
+        both;
+}
+
+/* Guardrail fallback when destination view does not mount ask-handoff-body: 160ms pure fade. */
+:root.shared-element-fallback::view-transition-group(ask-handoff-body),
+:root.shared-element-fallback::view-transition-image-pair(ask-handoff-body),
+:root.shared-element-fallback::view-transition-group(root) {
+    animation: none;
+}
+
+:root.shared-element-fallback::view-transition-old(ask-handoff-body),
+:root.shared-element-fallback::view-transition-old(root) {
+    animation: ask-handoff-fade-out 160ms var(--ease-standard) both;
+}
+
+:root.shared-element-fallback::view-transition-new(ask-handoff-body),
+:root.shared-element-fallback::view-transition-new(root) {
+    animation: ask-handoff-fade-in 160ms var(--ease-standard) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .inline-ai-card,
+    .inline-ai-card {
+        transition: opacity var(--motion-fast) var(--ease-standard);
+    }
+
+    @starting-style {
+        .inline-ai-card {
+            opacity: 0;
+            transform: none;
+        }
+    }
+
+    .inline-ai-card[data-ending-style] {
+        opacity: 0;
+        transform: none;
+    }
+
     [data-slot="button"].inline-ai-source {
         transition: none;
     }
 
     .inline-ai-status-dot {
         animation: none;
+    }
+
+    :root.shared-element-transition::view-transition-group(ask-handoff-body),
+    :root.shared-element-transition::view-transition-image-pair(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-group(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-image-pair(ask-handoff-body) {
+        animation: none;
+    }
+
+    :root.shared-element-transition::view-transition-old(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-old(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-old(root) {
+        animation: ask-handoff-fade-out var(--motion-fast) var(--ease-standard)
+            both;
+    }
+
+    :root.shared-element-transition::view-transition-new(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-new(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-new(root) {
+        animation: ask-handoff-fade-in var(--motion-fast) var(--ease-standard)
+            both;
     }
 }
 

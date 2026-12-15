@@ -13,8 +13,10 @@ import {
 } from "./SearcherComposer.tsx";
 import { routes } from "../../app/routes.ts";
 import { shouldUseVisualViewportHeight } from "./ask-ui-helpers.ts";
+import { ASK_HANDOFF_BODY_NAME } from "./shared-target.ts";
 
 export interface SearcherThreadProps extends SearcherComposerProps {
+    handoffConversationId?: string | null;
     isStreaming: boolean;
     isAwaitingMeta?: boolean;
     streamingTextLength: number;
@@ -40,6 +42,7 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
 }
 
 export function SearcherThread({
+    handoffConversationId = null,
     isStreaming,
     isAwaitingMeta = false,
     streamingTextLength,
@@ -173,7 +176,14 @@ export function SearcherThread({
             {/* Populated state: assistant-ui Viewport & Messages */}
             <ThreadPrimitive.If empty={false}>
                 <ThreadPrimitive.Viewport className="ask-thread__viewport">
-                    <div className="ask-thread__messages-inner">
+                    <div
+                        className="ask-thread__messages-inner"
+                        data-shared-target={handoffConversationId
+                            ? ASK_HANDOFF_BODY_NAME
+                            : undefined}
+                        data-handoff-conversation-id={handoffConversationId ??
+                            undefined}
+                    >
                         <ThreadPrimitive.Messages
                             components={{
                                 UserMessage: SearcherUserMessage,

@@ -18,7 +18,7 @@ import {
 import { usePresence } from "../../components/ui/presence.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import { runSharedElementTransition } from "../../lib/shared-element.ts";
-import { ASK_SHARED_TARGET } from "../ask/shared-target.ts";
+import { ASK_HANDOFF_BODY_NAME } from "../ask/shared-target.ts";
 import { SaveToNoteDialog } from "../ask/SaveToNoteDialog.tsx";
 import type { ConversationFullData } from "../ask/types.ts";
 import {
@@ -46,6 +46,22 @@ const STATUS_LABEL = {
     failed: "回答失败",
 } as const;
 
+function warmAskPageChunk(): void {
+    void import("../../app/AskPage.tsx").catch(() => {});
+}
+
+function findAskHandoffTarget(conversationId: string): HTMLElement | null {
+    const candidates = document.querySelectorAll<HTMLElement>(
+        `[data-shared-target="${ASK_HANDOFF_BODY_NAME}"]`,
+    );
+    for (const candidate of candidates) {
+        if (candidate.dataset.handoffConversationId === conversationId) {
+            return candidate;
+        }
+    }
+    return null;
+}
+
 export function InlineAnswerCard(
     { view, conversation, onClose, onOpenDocument }: {
         /** null while the card is closed. */
@@ -57,6 +73,7 @@ export function InlineAnswerCard(
 ) {
     const { navigate } = usePageHost();
     const presence = usePresence<HTMLElement>(view !== null);
+    const handoffRef = useRef<HTMLDivElement>(null);
     const lastView = useRef(view);
     if (view) lastView.current = view;
     const [expanding, setExpanding] = useState(false);
@@ -113,21 +130,22 @@ export function InlineAnswerCard(
     }
 
     async function expand() {
-        const object = presence.ref.current;
+        const object = handoffRef.current ?? presence.ref.current;
         if (!object || !target || !conversation) return;
         setExpanding(true);
         try {
             await runSharedElementTransition({
                 source: object,
+                name: ASK_HANDOFF_BODY_NAME,
+                fallbackOnMissingTarget: true,
+                isTargetViewSettled: () =>
+                    document.querySelector(".ask-page-shell") !== null,
                 update: () =>
                     navigate(routes.askConversation(target), {
                         flushSync: true,
                         state: { conversation } satisfies ExpandedAnswerState,
                     }),
-                findTarget: () =>
-                    document.querySelector<HTMLElement>(
-                        `[data-shared-target="${ASK_SHARED_TARGET}"]`,
-                    ),
+                findTarget: () => findAskHandoffTarget(target),
             });
         } finally {
             setExpanding(false);
@@ -144,36 +162,6 @@ export function InlineAnswerCard(
             data-ending-style={presence.ending ? "" : undefined}
             inert={presence.ending}
         >
-            <header className="inline-ai-header">
-                <p className="inline-ai-question" title={shown.question}>
-                    {shown.question}
-                </p>
-                <div className="inline-ai-header-end">
-                    {!settled && (
-                        <span
-                            className="inline-ai-status-dot"
-                            aria-hidden="true"
-                        />
-                    )}
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="inline-ai-close"
-                                    aria-label="关闭回答"
-                                    onClick={onClose}
-                                />
-                            }
-                        >
-                            <X size="1em" className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>关闭回答（Esc）</TooltipContent>
-                    </Tooltip>
-                </div>
-            </header>
             <p className="sr-only" role="status">
                 {copyState === "copied"
                     ? "已复制回答"
@@ -181,97 +169,135 @@ export function InlineAnswerCard(
                     ? "复制失败，请手动选中复制"
                     : STATUS_LABEL[shown.status]}
             </p>
-            <div className="inline-ai-content">
-                <div className="inline-ai-body">
-                    {shown.status === "pending"
-                        ? (
-                            <p className="inline-ai-pending">
-                                {STATUS_LABEL.pending}…
-                            </p>
-                        )
-                        : (
-                            <Suspense
-                                fallback={
-                                    <p className="inline-ai-pending">
-                                        {shown.answer}
-                                    </p>
+            <div ref={handoffRef} className="inline-ai-handoff">
+                <header className="inline-ai-header">
+                    <p className="inline-ai-question" title={shown.question}>
+                        {shown.question}
+                    </p>
+                    <div className="inline-ai-header-end">
+                        {!settled && (
+                            <span
+                                className="inline-ai-status-dot"
+                                aria-hidden="true"
+                            />
+                        )}
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="inline-ai-close"
+                                        aria-label="关闭回答"
+                                        onClick={onClose}
+                                    />
                                 }
                             >
-                                <AssistantMarkdown text={shown.answer} />
-                            </Suspense>
+                                <X size="1em" className="icon-md" />
+                            </TooltipTrigger>
+                            <TooltipContent>关闭回答（Esc）</TooltipContent>
+                        </Tooltip>
+                    </div>
+                </header>
+                <div className="inline-ai-content">
+                    <div className="inline-ai-body">
+                        {shown.status === "pending"
+                            ? (
+                                <p className="inline-ai-pending">
+                                    {STATUS_LABEL.pending}…
+                                </p>
+                            )
+                            : (
+                                <Suspense
+                                    fallback={
+                                        <p className="inline-ai-pending">
+                                            {shown.answer}
+                                        </p>
+                                    }
+                                >
+                                    <AssistantMarkdown text={shown.answer} />
+                                </Suspense>
+                            )}
+                        {shown.status === "failed" && (
+                            <p
+                                className="inline-ai-notice is-failed"
+                                role="alert"
+                            >
+                                {shown.failureReason}
+                            </p>
                         )}
-                    {shown.status === "failed" && (
-                        <p className="inline-ai-notice is-failed" role="alert">
-                            {shown.failureReason}
-                        </p>
-                    )}
-                    {shown.status === "interrupted" && (
-                        <p className="inline-ai-notice">
-                            已保留当前内容，展开后可继续生成。
-                        </p>
+                        {shown.status === "interrupted" && (
+                            <p className="inline-ai-notice">
+                                已保留当前内容，展开后可继续生成。
+                            </p>
+                        )}
+                    </div>
+                    {shown.sources.length > 0 && (
+                        <section
+                            className="inline-ai-sources"
+                            aria-label="参考来源"
+                        >
+                            <h2 className="inline-ai-sources-title">
+                                参考来源
+                            </h2>
+                            <ul>
+                                {shown.sources.map((source) => (
+                                    <li
+                                        key={source.type === "document"
+                                            ? `document:${source.documentId}`
+                                            : `web:${source.url}`}
+                                    >
+                                        {source.type === "document"
+                                            ? (
+                                                <Button
+                                                    type="button"
+                                                    variant="content"
+                                                    className="inline-ai-source"
+                                                    onClick={() =>
+                                                        onOpenDocument(
+                                                            source.documentId,
+                                                        )}
+                                                >
+                                                    <span className="inline-ai-source-kind">
+                                                        笔记
+                                                    </span>
+                                                    <span className="inline-ai-source-title">
+                                                        {source.title}
+                                                    </span>
+                                                </Button>
+                                            )
+                                            : (
+                                                <Button
+                                                    variant="content"
+                                                    className="inline-ai-source"
+                                                    render={
+                                                        <a
+                                                            href={source.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                        />
+                                                    }
+                                                >
+                                                    <span className="inline-ai-source-kind">
+                                                        网页
+                                                    </span>
+                                                    <span className="inline-ai-source-title">
+                                                        {source.title ||
+                                                            source.url}
+                                                    </span>
+                                                    <ExternalLink
+                                                        size="1em"
+                                                        className="icon-sm"
+                                                    />
+                                                </Button>
+                                            )}
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
                     )}
                 </div>
-                {shown.sources.length > 0 && (
-                    <section
-                        className="inline-ai-sources"
-                        aria-label="参考来源"
-                    >
-                        <h2 className="inline-ai-sources-title">参考来源</h2>
-                        <ul>
-                            {shown.sources.map((source) => (
-                                <li
-                                    key={source.type === "document"
-                                        ? `document:${source.documentId}`
-                                        : `web:${source.url}`}
-                                >
-                                    {source.type === "document"
-                                        ? (
-                                            <Button
-                                                type="button"
-                                                variant="content"
-                                                className="inline-ai-source"
-                                                onClick={() =>
-                                                    onOpenDocument(
-                                                        source.documentId,
-                                                    )}
-                                            >
-                                                <span className="inline-ai-source-kind">
-                                                    笔记
-                                                </span>
-                                                <span className="inline-ai-source-title">
-                                                    {source.title}
-                                                </span>
-                                            </Button>
-                                        )
-                                        : (
-                                            <Button
-                                                variant="content"
-                                                className="inline-ai-source"
-                                                render={
-                                                    <a
-                                                        href={source.url}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                    />
-                                                }
-                                            >
-                                                <span className="inline-ai-source-kind">
-                                                    网页
-                                                </span>
-                                                <span className="inline-ai-source-title">
-                                                    {source.title || source.url}
-                                                </span>
-                                                <ExternalLink
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                />
-                                            </Button>
-                                        )}
-                                </li>
-                            ))}
-                        </ul>
-                    </section>
-                )}
             </div>
             <footer className="inline-ai-footer">
                 <div className="inline-ai-actions">
@@ -314,6 +340,8 @@ export function InlineAnswerCard(
                     size="sm"
                     className="inline-ai-action inline-ai-expand"
                     disabled={!canExpand}
+                    onPointerEnter={warmAskPageChunk}
+                    onFocus={warmAskPageChunk}
                     onClick={() => void expand()}
                 >
                     <Maximize2 size="1em" className="icon-sm" />

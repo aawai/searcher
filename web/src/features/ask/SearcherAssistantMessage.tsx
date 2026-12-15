@@ -33,6 +33,7 @@ import type { AskMessageDto } from "./types.ts";
 import { orderSources } from "../inline-ai/inline-answer.ts";
 import { routes } from "../../app/routes.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
+import { useStreamingCadence } from "./streaming-cadence.ts";
 
 const TOOL_LABELS: Record<string, string> = {
     webSearch: "联网搜索",
@@ -132,7 +133,22 @@ export function SearcherAssistantMessage() {
     );
     const isInterrupted = rawMessage?.status === "interrupted";
     const isFailed = rawMessage?.status === "failed";
-    const canSaveToNote = !isStreamingMessage && contentText.trim().length > 0;
+    const hasContent = contentText.trim().length > 0;
+    const isThinking = isStreamingMessage && !hasContent;
+    const thinkingLabel = hasPendingTool ? "正在调用工具…" : "正在思考…";
+    const canSaveToNote = !isStreamingMessage && hasContent;
+
+    const {
+        exitingThinkingLabel,
+        bodyArriving,
+        streamCaretState,
+        justSettled,
+    } = useStreamingCadence({
+        messageId: rawMessage?.id ?? null,
+        isStreaming: isStreamingMessage,
+        hasContent,
+        thinkingLabel,
+    });
 
     return (
         <MessagePrimitive.Root
@@ -237,19 +253,42 @@ export function SearcherAssistantMessage() {
                 </div>
             )}
 
-            {isStreamingMessage && contentText.trim().length === 0
-                ? (
-                    <div className="ask-thinking-indicator" aria-hidden="true">
+            <div className="ask-assistant-body-stage">
+                {exitingThinkingLabel && (
+                    <div
+                        className="ask-thinking-indicator is-exiting"
+                        aria-hidden="true"
+                    >
                         <span
                             className="ask-thinking-indicator__pulse"
                             aria-hidden="true"
                         />
-                        <span>
-                            {hasPendingTool ? "正在调用工具…" : "正在思考…"}
-                        </span>
+                        <span>{exitingThinkingLabel}</span>
                     </div>
-                )
-                : <AssistantMarkdown text={contentText} />}
+                )}
+                {isThinking
+                    ? (
+                        <div
+                            className="ask-thinking-indicator"
+                            aria-hidden="true"
+                        >
+                            <span
+                                className="ask-thinking-indicator__pulse"
+                                aria-hidden="true"
+                            />
+                            <span>{thinkingLabel}</span>
+                        </div>
+                    )
+                    : (
+                        <div
+                            className="ask-assistant-body-wrap"
+                            data-arriving={bodyArriving ? "true" : undefined}
+                            data-stream-caret={streamCaretState}
+                        >
+                            <AssistantMarkdown text={contentText} />
+                        </div>
+                    )}
+            </div>
 
             {/* Footnote-style sources bar */}
             {allSources.length > 0 && (
@@ -393,7 +432,11 @@ export function SearcherAssistantMessage() {
             )}
 
             {/* Action Bar & Variant Switcher using Assistant-UI primitives */}
-            <div className="ask-assistant-footer">
+            <div
+                className="ask-assistant-footer"
+                data-streaming={isStreamingMessage ? "true" : undefined}
+                data-just-settled={justSettled ? "true" : undefined}
+            >
                 <AskBranchPager
                     label="回答版本切换"
                     previousLabel="上一个回答版本"

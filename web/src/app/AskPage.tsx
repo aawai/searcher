@@ -171,6 +171,9 @@ function AskWorkspaceContent(
     >(() =>
         handedOver && handedOver.conversation.id === routeId ? handedOver : null
     );
+    const [syncedHandedOver, setSyncedHandedOver] = useState<
+        ConversationFullData | undefined
+    >(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
     const modelsLoaded = usesSharedModels
         ? (sharedAiModelsLoaded ?? true)
@@ -181,6 +184,13 @@ function AskWorkspaceContent(
     const userEditedConfigRef = useRef(false);
     const handedOverRef = useRef(Boolean(conversation));
     const openedRouteRef = useRef<string | null>(null);
+    if (handedOver && handedOver !== syncedHandedOver) {
+        setSyncedHandedOver(handedOver);
+        if (handedOver.conversation.id === routeId) {
+            handedOverRef.current = true;
+            setConversation(handedOver);
+        }
+    }
     const [capabilities, setCapabilities] = useState<AiCapabilitiesDto | null>(
         null,
     );
@@ -828,6 +838,8 @@ function AskWorkspaceContent(
                     : (
                         <ConversationWorkspace
                             conversation={conversation?.conversation ?? null}
+                            handoffConversationId={conversation?.conversation
+                                .id ?? null}
                             allMessages={conversation?.messages ?? []}
                             isStreaming={isStreaming || handedOverStreaming}
                             draftCommand={draftCommand}

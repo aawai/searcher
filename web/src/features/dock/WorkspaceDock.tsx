@@ -65,6 +65,7 @@ import {
     SettingsRow,
 } from "../../components/searcher/semantic.tsx";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
+import { QUICK_CAPTURE_EVENT } from "../../components/searcher/quick-capture-feedback.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Dialog,
@@ -328,6 +329,7 @@ function SortableDockItem({
         "data-dock-app-id"?: string;
         "data-active"?: string;
         "data-window-status"?: "visible" | "minimized";
+        "data-capture-pulse"?: "a" | "b";
     };
     children: ReactNode;
 }) {
@@ -375,6 +377,7 @@ function SortableSystemItem({
     windowStatus,
     aiDisabled,
     tooltipSide,
+    capturePulse,
     onClick,
     onContextMenu,
 }: {
@@ -383,6 +386,7 @@ function SortableSystemItem({
     windowStatus?: "visible" | "minimized";
     aiDisabled: boolean;
     tooltipSide: DockEdge;
+    capturePulse?: "a" | "b";
     onClick: () => void;
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
@@ -409,6 +413,7 @@ function SortableSystemItem({
                 "data-dock-id": id,
                 "data-active": isActive ? "true" : undefined,
                 "data-window-status": windowStatus,
+                "data-capture-pulse": capturePulse,
                 "aria-current": isActive ? "page" : undefined,
                 "aria-label": windowStatus ? tooltipText : label,
                 onPointerEnter: id === "ai" ? preloadAskWindow : undefined,
@@ -487,6 +492,10 @@ export function WorkspaceDock(
     const [itemMenu, setItemMenu] = useState<DockItemMenu | null>(null);
     const [ballMenuOpen, setBallMenuOpen] = useState(false);
     const [autoHidden, setAutoHidden] = useState(false);
+    const [notesCapturePulse, setNotesCapturePulse] = useState(0);
+    const notesCaptureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
     const optionsRef = useRef<HTMLButtonElement | null>(null);
     const dockHoveredRef = useRef(false);
     const dockFocusedRef = useRef(false);
@@ -642,6 +651,30 @@ export function WorkspaceDock(
     ]);
 
     useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+
+    useEffect(() => {
+        const handleQuickCapture = () => {
+            if (notesCaptureTimerRef.current !== null) {
+                clearTimeout(notesCaptureTimerRef.current);
+            }
+            setNotesCapturePulse((prev) => prev + 1);
+            notesCaptureTimerRef.current = setTimeout(() => {
+                notesCaptureTimerRef.current = null;
+                setNotesCapturePulse(0);
+            }, 340);
+        };
+        globalThis.addEventListener(QUICK_CAPTURE_EVENT, handleQuickCapture);
+        return () => {
+            globalThis.removeEventListener(
+                QUICK_CAPTURE_EVENT,
+                handleQuickCapture,
+            );
+            if (notesCaptureTimerRef.current !== null) {
+                clearTimeout(notesCaptureTimerRef.current);
+                notesCaptureTimerRef.current = null;
+            }
+        };
+    }, []);
 
     // Visible system items in configured order
     const visibleSystemIds = useMemo(
@@ -1292,6 +1325,12 @@ export function WorkspaceDock(
         </DropdownMenu>
     );
 
+    const notesCapturePhase: "a" | "b" | undefined = notesCapturePulse === 0
+        ? undefined
+        : notesCapturePulse % 2 === 1
+        ? "a"
+        : "b";
+
     const dockSystemGroup = visibleSystemIds.length > 0 && (
         <div ref={systemGroupRef} className="dock-group dock-group--system">
             <SortableContext
@@ -1311,6 +1350,9 @@ export function WorkspaceDock(
                             : undefined}
                         aiDisabled={id === "ai" && !aiAvailable}
                         tooltipSide={menuSide}
+                        capturePulse={id === "notes"
+                            ? notesCapturePhase
+                            : undefined}
                         onClick={() =>
                             handleSystemNavigate(id)}
                         onContextMenu={(event) =>

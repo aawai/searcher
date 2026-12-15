@@ -2,6 +2,7 @@ import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import {
     runSharedElementTransition,
     SHARED_ELEMENT_CLASS,
+    SHARED_ELEMENT_FALLBACK_CLASS,
     type SharedElementEnv,
 } from "./shared-element.ts";
 
@@ -150,5 +151,63 @@ Deno.test("shared element: a failed update still cleans up and rejects", async (
     }
     assert(failure instanceof Error);
     assertEquals(source.style.viewTransitionName, "");
+    assertEquals(classes.size, 0);
+});
+
+Deno.test("shared element: explicit name hands off ask-handoff-body when target mounts", async () => {
+    const { env, classes, finish } = fakeEnv(true);
+    const source = element();
+    const target = element();
+    const seenSourceNames: string[] = [];
+    const run = runSharedElementTransition({
+        source,
+        name: "ask-handoff-body",
+        fallbackOnMissingTarget: true,
+        update: () => {
+            seenSourceNames.push(source.style.viewTransitionName);
+            assert(classes.has(SHARED_ELEMENT_CLASS));
+        },
+        findTarget: () => target,
+    }, env);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assertEquals(seenSourceNames, ["ask-handoff-body"]);
+    assertEquals(source.style.viewTransitionName, "");
+    assertEquals(target.style.viewTransitionName, "ask-handoff-body");
+    assert(classes.has(SHARED_ELEMENT_CLASS));
+    assert(!classes.has(SHARED_ELEMENT_FALLBACK_CLASS));
+    finish();
+    assertEquals(await run, "morph");
+    assertEquals(target.style.viewTransitionName, "");
+    assertEquals(classes.size, 0);
+});
+
+Deno.test("shared element: missing target with guardrail falls back to pure fade and cleans up", async () => {
+    const { env, classes, finish } = fakeEnv(true);
+    const source = element();
+    let settledCheckPassed = false;
+    const customEnv: SharedElementEnv = {
+        ...env,
+        waitForElement: (find, options) => {
+            settledCheckPassed = Boolean(options?.isSettled?.());
+            return Promise.resolve(find());
+        },
+    };
+    const run = runSharedElementTransition({
+        source,
+        name: "ask-handoff-body",
+        fallbackOnMissingTarget: true,
+        isTargetViewSettled: () => true,
+        update: () => {
+            assertEquals(source.style.viewTransitionName, "ask-handoff-body");
+        },
+        findTarget: () => null,
+    }, customEnv);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert(settledCheckPassed);
+    assertEquals(source.style.viewTransitionName, "");
+    assert(!classes.has(SHARED_ELEMENT_CLASS));
+    assert(classes.has(SHARED_ELEMENT_FALLBACK_CLASS));
+    finish();
+    assertEquals(await run, "fade");
     assertEquals(classes.size, 0);
 });
