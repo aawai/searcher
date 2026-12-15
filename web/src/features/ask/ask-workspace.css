@@ -849,6 +849,11 @@
     border-top: 1px solid var(--border);
 }
 
+/* Desktop keeps reasoning effort on the toolbar; narrow viewports move it here. */
+.ask-composer__section.ask-composer__popover-reasoning {
+    display: none;
+}
+
 .ask-composer__section-title,
 .ask-composer__tools-panel h3 {
     margin: 0;
@@ -1746,5 +1751,9 @@
 
     .ask-composer-surface .ask-composer__reasoning-trigger {
         display: none;
+    }
+
+    .ask-composer__section.ask-composer__popover-reasoning {
+        display: flex;
     }
 }

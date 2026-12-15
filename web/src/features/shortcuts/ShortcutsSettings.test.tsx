@@ -16,7 +16,7 @@ Deno.test("routes: shortcuts settings tab routes and resolution contract", () =>
     assertEquals(settingsTab("/settings/unknown"), null);
 });
 
-Deno.test("ShortcutsSettings: renders catalog, deduplicates focus-search, formats macOS keycaps & sr-only, and mounts bookmarklet", () => {
+Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+K for command-palette, formats macOS keycaps & sr-only, and mounts bookmarklet", () => {
     const otherHtml = ReactDOMServer.renderToString(
         <ShortcutsSettings platform="other" />,
     );
@@ -41,7 +41,6 @@ Deno.test("ShortcutsSettings: renders catalog, deduplicates focus-search, format
         const expected of [
             ">/<",
             ">Ctrl + K<",
-            ">或<",
             "仅“展开并聚焦任务栏”需要登录；其余快捷键访客可用。",
             "网页剪藏书签",
             "复制脚本",
@@ -49,6 +48,11 @@ Deno.test("ShortcutsSettings: renders catalog, deduplicates focus-search, format
     ) {
         assertStringIncludes(otherHtml, expected);
     }
+    assertEquals(otherHtml.includes(">或<"), false);
+    assertEquals(
+        (otherHtml.match(/<kbd[^>]*>Ctrl \+ K<\/kbd>/g) ?? []).length,
+        2,
+    );
     assertEquals(
         otherHtml.includes("首页非可编辑区域 · 全局，需要登录"),
         false,

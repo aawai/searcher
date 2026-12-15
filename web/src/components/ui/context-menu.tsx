@@ -7,7 +7,7 @@ import {
     useContext,
     useRef,
 } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import {
     Menu as MenuPrimitive,
     MenuContent as MenuContentPrimitive,
@@ -17,6 +17,9 @@ import {
     MenuRadioGroup as MenuRadioGroupPrimitive,
     MenuRadioItem as MenuRadioItemPrimitive,
     MenuSeparator as MenuSeparatorPrimitive,
+    MenuSub,
+    MenuSubContent as MenuSubContentPrimitive,
+    MenuSubTrigger as MenuSubTriggerPrimitive,
 } from "@ui-sdk/react/menu";
 import { useEscapeLayerForOpenState } from "./escape-layer-stack.tsx";
 import { adaptFinalFocus, type CompatFinalFocus } from "./focus-target.ts";
@@ -278,6 +281,57 @@ function ContextMenuRadioItem({
     );
 }
 
+type ContextMenuSubTriggerProps =
+    & Omit<
+        ComponentProps<typeof MenuSubTriggerPrimitive>,
+        "className" | "children"
+    >
+    & {
+        className?: string;
+        children?: ReactNode;
+    };
+
+function ContextMenuSubTrigger({
+    className,
+    children,
+    ...props
+}: ContextMenuSubTriggerProps) {
+    return (
+        <MenuSubTriggerPrimitive
+            className={cn("menu-item", className)}
+            {...props}
+        >
+            {children}
+            <ChevronRight
+                size="1em"
+                className="menu-item-indicator icon-sm"
+                aria-hidden="true"
+            />
+        </MenuSubTriggerPrimitive>
+    );
+}
+
+type ContextMenuSubContentProps =
+    & Omit<ComponentProps<typeof MenuSubContentPrimitive>, "className">
+    & { className?: string };
+
+function ContextMenuSubContent({
+    children,
+    className,
+    sideOffset = 4,
+    ...props
+}: ContextMenuSubContentProps) {
+    return (
+        <MenuSubContentPrimitive
+            sideOffset={sideOffset}
+            className={cn("menu-popup", className)}
+            {...props}
+        >
+            {children}
+        </MenuSubContentPrimitive>
+    );
+}
+
 export {
     ContextMenu,
     ContextMenuContent,
@@ -286,5 +340,8 @@ export {
     ContextMenuRadioGroup,
     ContextMenuRadioItem,
     ContextMenuSeparator,
+    ContextMenuSubContent,
+    ContextMenuSubTrigger,
     ContextMenuTrigger,
+    MenuSub as ContextMenuSub,
 };

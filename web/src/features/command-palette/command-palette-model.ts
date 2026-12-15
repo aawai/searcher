@@ -301,6 +301,14 @@ function filterConversations(
         }));
 }
 
+const EMPTY_STATE_WINDOW_DUPLICATE_COMMAND_IDS = new Set([
+    "notes",
+    "apps",
+    "ai",
+    "settings",
+    "trash",
+]);
+
 function filterCommands(input: CommandPaletteInput): CommandPaletteItem[] {
     const query = input.query.trim().toLowerCase();
     const withoutSlash = query.startsWith("/") ? query.slice(1) : query;
@@ -311,7 +319,11 @@ function filterCommands(input: CommandPaletteInput): CommandPaletteItem[] {
                 return false;
             }
             if (command.requiresUser && !input.signedIn) return false;
-            if (!query) return true;
+            if (!query) {
+                return !EMPTY_STATE_WINDOW_DUPLICATE_COMMAND_IDS.has(
+                    command.id,
+                );
+            }
             if (query.startsWith("/")) {
                 return command.prefix.startsWith(query) ||
                     (withoutSlash.length > 0 &&

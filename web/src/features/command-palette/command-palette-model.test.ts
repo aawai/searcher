@@ -159,12 +159,16 @@ Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calcu
         (guestGroups.find((g) => g.id === "command")?.items ?? []).map((i) =>
             i.kind === "command" ? i.command.id : ""
         );
-    for (const absent of ["notes", "apps", "trash", "ai"]) {
+    for (const absent of ["notes", "apps", "trash", "ai", "settings"]) {
         assertEquals(guestCmdIds.includes(absent), false);
     }
     assertEquals(
-        [guestCmdIds.includes("theme-dark"), guestCmdIds.includes("settings")],
-        [true, true],
+        [
+            guestCmdIds.includes("theme-dark"),
+            guestCmdIds.includes("wallpaper"),
+            guestCmdIds.includes("shortcuts"),
+        ],
+        [true, true, true],
     );
 
     const signedInGroups = buildGroups({
@@ -182,6 +186,22 @@ Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calcu
         "conversation",
         "command",
     ]);
+    const signedInEmptyCmdIds =
+        (signedInGroups.find((g) => g.id === "command")?.items ?? []).map((i) =>
+            i.kind === "command" ? i.command.id : ""
+        );
+    for (const duplicate of ["notes", "apps", "ai", "settings", "trash"]) {
+        assertEquals(signedInEmptyCmdIds.includes(duplicate), false);
+    }
+    assertEquals(
+        [
+            signedInEmptyCmdIds.includes("google"),
+            signedInEmptyCmdIds.includes("theme-dark"),
+            signedInEmptyCmdIds.includes("wallpaper"),
+            signedInEmptyCmdIds.includes("shortcuts"),
+        ],
+        [true, true, true, true],
+    );
     assertEquals(
         signedInGroups.find((g) => g.id === "conversation")?.items.map((i) =>
             i.kind === "conversation" ? i.conversation.id : ""
@@ -220,11 +240,18 @@ Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calcu
         ["conv-1"],
     );
 
-    const cmdIdsFor = (query: string) =>
-        (buildGroups({ query }).find((g) => g.id === "command")?.items ?? [])
-            .map((i) => i.kind === "command" ? i.command.id : "");
+    const cmdIdsFor = (
+        query: string,
+        extra: Partial<Parameters<typeof buildCommandPaletteGroups>[0]> = {},
+    ) => (buildGroups({ query, ...extra }).find((g) => g.id === "command")
+        ?.items ?? []).map((i) => i.kind === "command" ? i.command.id : "");
     assertEquals(cmdIdsFor("/dark"), ["theme-dark"]);
     assertEquals(cmdIdsFor("壁纸"), ["wallpaper"]);
+    assertEquals(cmdIdsFor("/notes"), ["notes"]);
+    assertEquals(cmdIdsFor("/apps"), ["apps"]);
+    assertEquals(cmdIdsFor("/settings"), ["settings"]);
+    assertEquals(cmdIdsFor("/trash"), ["trash"]);
+    assertEquals(cmdIdsFor("/ai", { aiAvailable: true }), ["ai"]);
     assertEquals(
         buildGroups({ query: "/ai" }).find((g) => g.id === "command"),
         undefined,

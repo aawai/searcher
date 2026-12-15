@@ -23,9 +23,27 @@ Deno.test("catalog invariants, platform formatting, and shortcut matching", () =
         assertEquals(/^\/\S+$/u.test(entry.prefix), true);
     }
 
-    assertEquals(formatShortcut(SHORTCUTS.focusSearch.binding, "mac"), "⌘ K");
+    assertEquals("focusSearch" in SHORTCUTS, false);
     assertEquals(
-        formatShortcut(SHORTCUTS.focusSearch.binding, "other"),
+        KEYBOARD_SHORTCUTS.some((e) => e.id === "focus-search"),
+        false,
+    );
+    assertEquals(
+        KEYBOARD_SHORTCUTS.filter(
+            (e) =>
+                e.section === "global" &&
+                e.binding.key.toLowerCase() === "k" &&
+                Boolean(e.binding.modifiers?.includes("mod")),
+        ).map((e) => e.id),
+        ["command-palette"],
+    );
+
+    assertEquals(
+        formatShortcut(SHORTCUTS.commandPalette.binding, "mac"),
+        "⌘ K",
+    );
+    assertEquals(
+        formatShortcut(SHORTCUTS.commandPalette.binding, "other"),
         "Ctrl + K",
     );
     assertEquals(formatShortcut(SHORTCUTS.noteStrike.binding, "mac"), "⌘ ⇧ X");
@@ -56,7 +74,6 @@ Deno.test("catalog invariants, platform formatting, and shortcut matching", () =
         shiftKey: false,
         altKey: false,
     };
-    assertEquals(matchesShortcut(event, SHORTCUTS.focusSearch.binding), true);
     assertEquals(
         matchesShortcut(event, SHORTCUTS.commandPalette.binding),
         true,
@@ -81,7 +98,7 @@ Deno.test("catalog invariants, platform formatting, and shortcut matching", () =
         assertEquals(
             matchesShortcut(
                 { ...event, ...extra },
-                SHORTCUTS.focusSearch.binding,
+                SHORTCUTS.commandPalette.binding,
             ),
             false,
         );

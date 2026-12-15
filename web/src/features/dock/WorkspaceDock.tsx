@@ -59,7 +59,6 @@ import {
     type DockEdge,
     type DockSystemId,
 } from "@shared/dock.ts";
-import { routes } from "../../app/routes.ts";
 import { openWebAppUrl, useAppState } from "../../app/state.tsx";
 import {
     SettingsGroup,
@@ -107,6 +106,10 @@ import { useWindowManager } from "../windowing/window-context.tsx";
 import { preloadAskWindow } from "../windowing/DesktopCoordinator.tsx";
 import { DOCK_SYSTEM_ITEMS } from "./DockOrderList.tsx";
 import { useDock } from "./DockProvider.tsx";
+import {
+    canTriggerDockFocusShortcut,
+    resolveDockRouteFlags,
+} from "./dock-shortcut.ts";
 import { computeMobileSystemGroupWidth } from "./mobile-dock-layout.ts";
 import "./dock.css";
 
@@ -565,15 +568,11 @@ export function WorkspaceDock(
         };
     }, [isMobile]);
 
-    const isHomePage = location.pathname === "/" ||
-        location.pathname === routes.home;
-    const isAiPage = location.pathname.startsWith(routes.ask);
-    const isWindowPage = location.pathname === routes.account ||
-        location.pathname === routes.trash ||
-        location.pathname === routes.settings() ||
-        location.pathname.startsWith(`${routes.settings()}/`);
+    const { isHomePage, isAiPage, isDockRoute } = resolveDockRouteFlags(
+        location.pathname,
+    );
     const isMounted = Boolean(user) &&
-        (isHomePage || isAiPage || isWindowPage) &&
+        isDockRoute &&
         !suppressed &&
         !keyboardOpen &&
         ready;
@@ -841,9 +840,16 @@ export function WorkspaceDock(
             if (e.isComposing) return;
             if (!((e.metaKey || e.ctrlKey) && e.key === ".")) return;
 
-            // Guard: must be signed in on home/ai, not suppressed, not in modal
-            if (!user || (!isHomePage && !isAiPage)) return;
-            if (suppressed || modalActive) return;
+            if (
+                !canTriggerDockFocusShortcut({
+                    hasUser: Boolean(user),
+                    isDockRoute,
+                    suppressed,
+                    modalActive,
+                    keyboardOpen,
+                    ready,
+                })
+            ) return;
 
             // Guard: not editing inside form controls or contenteditable
             const activeEl = document.activeElement as HTMLElement | null;
@@ -884,10 +890,11 @@ export function WorkspaceDock(
         return () => globalThis.removeEventListener("keydown", handleKeyDown);
     }, [
         user,
-        isHomePage,
-        isAiPage,
+        isDockRoute,
         suppressed,
         modalActive,
+        keyboardOpen,
+        ready,
         layout.collapsed,
         setLayout,
         revealDock,

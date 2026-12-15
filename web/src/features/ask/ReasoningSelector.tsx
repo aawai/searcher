@@ -1,4 +1,8 @@
-import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group.tsx";
+import {
+    RadioGroup,
+    RadioGroupItem,
+} from "../../components/ui/radio-group.tsx";
+import { cn } from "../../lib/utils.ts";
 import type { AiModelDto } from "../../../../src/features/ai/types.ts";
 import { REASONING_EFFORT_LABELS, type ReasoningEffort } from "./types.ts";
 
@@ -8,12 +12,14 @@ interface ReasoningSelectorProps {
     model: AiModelDto | undefined;
     value: ReasoningEffort | undefined;
     onChange: (level: ReasoningEffort | undefined) => void;
+    className?: string;
 }
 
 export function ReasoningSelector({
     model,
     value,
     onChange,
+    className,
 }: ReasoningSelectorProps) {
     if (!model || !model.supportsReasoning) {
         return null;
@@ -26,7 +32,7 @@ export function ReasoningSelector({
     }
 
     return (
-        <section className="ask-composer__section">
+        <section className={cn("ask-composer__section", className)}>
             <h3 className="ask-composer__section-title">推理强度</h3>
             <RadioGroup
                 variant="segmented"

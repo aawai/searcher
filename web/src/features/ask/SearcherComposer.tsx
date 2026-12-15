@@ -604,6 +604,7 @@ export function SearcherComposer({
                                 </section>
 
                                 <ReasoningSelector
+                                    className="ask-composer__popover-reasoning"
                                     model={activeModel}
                                     value={generationConfig.reasoningEffort}
                                     onChange={(reasoningEffort) =>

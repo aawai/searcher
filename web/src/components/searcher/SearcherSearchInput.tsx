@@ -354,15 +354,12 @@ export function SearcherSearchInput(
             ?.scrollIntoView({ block: "nearest" });
     }, [isOpen, selectedIndex, listboxId]);
 
-    // Global keyboard shortcut focus (/ and Cmd/Ctrl+K)
+    // Global keyboard shortcut focus (/)
     useEffect(() => {
         if (!active) return;
         const focus = (event: KeyboardEvent) => {
             if (isEditableShortcutTarget(event.target)) return;
-            if (
-                matchesShortcut(event, SHORTCUTS.focusSearchSlash.binding) ||
-                matchesShortcut(event, SHORTCUTS.focusSearch.binding)
-            ) {
+            if (matchesShortcut(event, SHORTCUTS.focusSearchSlash.binding)) {
                 event.preventDefault();
                 field.current?.focus();
             }
