@@ -1,9 +1,30 @@
 import { flushSync } from "react-dom";
 
 export const THEME_IRIS_CLASS = "theme-iris-transition";
+export const THEME_SWITCHING_ATTR = "data-theme-switching";
 export const THEME_SYNC_EVENT = "searcher:theme-sync";
-const IRIS_DURATION_MS = 360;
-const IRIS_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+export const IRIS_DURATION_MIN_MS = 280;
+export const IRIS_DURATION_MAX_MS = 380;
+const IRIS_DURATION_BASE_RADIUS = 600;
+const IRIS_DURATION_RADIUS_SPAN = 1800;
+const IRIS_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
+
+/**
+ * Scales the iris reveal duration smoothly between 280ms (compact viewports)
+ * and 380ms (wide/4K viewports) according to the radial travel distance.
+ */
+export function resolveThemeIrisDuration(endRadius: number): number {
+    if (!Number.isFinite(endRadius) || endRadius <= 0) {
+        return IRIS_DURATION_MIN_MS;
+    }
+    const progress = (endRadius - IRIS_DURATION_BASE_RADIUS) /
+        IRIS_DURATION_RADIUS_SPAN;
+    const clamped = Math.max(0, Math.min(1, progress));
+    return Math.round(
+        IRIS_DURATION_MIN_MS +
+            clamped * (IRIS_DURATION_MAX_MS - IRIS_DURATION_MIN_MS),
+    );
+}
 
 export interface ThemeViewTransition {
     ready: Promise<unknown>;
@@ -95,7 +116,10 @@ export async function runThemeIrisTransition(
         Math.max(y, env.viewportHeight - y),
     );
 
+    const duration = resolveThemeIrisDuration(endRadius);
+
     env.root.classList.add(THEME_IRIS_CLASS);
+    env.root.setAttribute?.(THEME_SWITCHING_ATTR, "");
     let transition: ThemeViewTransition;
     try {
         transition = env.startViewTransition(() => {
@@ -104,6 +128,7 @@ export async function runThemeIrisTransition(
         });
     } catch {
         if (activeTransitionToken === token) {
+            env.root.removeAttribute?.(THEME_SWITCHING_ATTR);
             env.root.classList.remove(THEME_IRIS_CLASS);
         }
         applyTheme();
@@ -114,13 +139,16 @@ export async function runThemeIrisTransition(
     try {
         await transition.ready;
         if (activeTransitionToken === token) {
+            // Remove the snapshot transition freeze immediately once the new
+            // snapshot is captured so hover feedback stays alive during the iris sweep.
+            env.root.removeAttribute?.(THEME_SWITCHING_ATTR);
             env.animateRoot(
                 [
                     { clipPath: `circle(0px at ${x}px ${y}px)` },
                     { clipPath: `circle(${endRadius}px at ${x}px ${y}px)` },
                 ],
                 {
-                    duration: IRIS_DURATION_MS,
+                    duration,
                     easing: IRIS_EASING,
                     pseudoElement: "::view-transition-new(root)",
                 },
@@ -133,6 +161,7 @@ export async function runThemeIrisTransition(
         return "instant";
     } finally {
         if (activeTransitionToken === token) {
+            env.root.removeAttribute?.(THEME_SWITCHING_ATTR);
             env.root.classList.remove(THEME_IRIS_CLASS);
         }
     }

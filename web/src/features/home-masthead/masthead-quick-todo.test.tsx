@@ -305,3 +305,89 @@ Deno.test("MastheadSections quick-todo: rolls back optimistic task, restores inp
             assertEquals(input.value, "会失败的待办");
         },
     ));
+
+Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label & SVG stroke path on last task check", () =>
+    withMounted(
+        async ({ document, render, actFlush, mustQuery }) => {
+            const [{ EscapeLayerProvider }, { MastheadSections }] =
+                await Promise.all([
+                    import("../../components/ui/escape-layer-stack.tsx"),
+                    import("./MastheadSections.tsx"),
+                ]);
+
+            let currentNote = makeNote();
+            let clearedCalls = 0;
+
+            const renderSections = () =>
+                render(
+                    <EscapeLayerProvider>
+                        <MastheadSections
+                            notes={[currentNote]}
+                            now={new Date(2026, 10, 3, 10, 0)}
+                            onOpenNote={() => {}}
+                            onToggleTask={(_note, _index, checked) => {
+                                currentNote = makeNote({
+                                    body: checked
+                                        ? "- [x] 已完成事项\n- [x] 现有待办"
+                                        : "- [x] 已完成事项\n- [ ] 现有待办",
+                                });
+                            }}
+                            onUnpin={() => {}}
+                            onDelete={async () => {}}
+                            onReorder={async () => {}}
+                            onTasksCleared={() => {
+                                clearedCalls += 1;
+                            }}
+                        />
+                    </EscapeLayerProvider>,
+                );
+
+            await renderSections();
+
+            assertEquals(
+                document.querySelectorAll(".home-masthead__task-label").length,
+                2,
+            );
+            assertEquals(
+                document.querySelectorAll(".checkbox-check-path").length,
+                1,
+            );
+            assertEquals(
+                mustQuery(".home-masthead__section-count").getAttribute(
+                    "data-cleared-pulse",
+                ),
+                null,
+            );
+
+            const checkboxes = Array.from(
+                document.querySelectorAll<HTMLButtonElement>(
+                    '[data-slot="checkbox"]',
+                ),
+            );
+            const dispatchedKinds: string[] = [];
+            const originalDispatch = globalThis.dispatchEvent;
+            globalThis.dispatchEvent = ((event: Event) => {
+                const detail = (event as CustomEvent<{ kind?: string }>).detail;
+                if (detail?.kind) dispatchedKinds.push(detail.kind);
+                return true;
+            }) as typeof globalThis.dispatchEvent;
+            try {
+                await actFlush(() => {
+                    checkboxes[1].click();
+                });
+                await renderSections();
+            } finally {
+                globalThis.dispatchEvent = originalDispatch;
+            }
+
+            assertEquals(dispatchedKinds, ["tasks-cleared"]);
+            assertEquals(clearedCalls, 1);
+            const counter = mustQuery(".home-masthead__section-count");
+            assertEquals(counter.getAttribute("data-cleared-pulse"), "true");
+            assertEquals(counter.textContent, "今日已清零 · 2 / 2");
+            assertEquals(
+                document.querySelectorAll(".checkbox-check-path").length,
+                2,
+            );
+        },
+    ));

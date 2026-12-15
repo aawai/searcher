@@ -272,6 +272,7 @@
     --motion-fast: 110ms;
     --motion-base: 180ms;
     --motion-panel: 220ms;
+    --motion-iris: 340ms;
     --ease-standard: cubic-bezier(.2, 0, 0, 1);
     --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
 

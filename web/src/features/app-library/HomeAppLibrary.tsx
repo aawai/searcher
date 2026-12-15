@@ -18,7 +18,10 @@ import {
     ContextMenuContent,
     ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
-import { runSharedElementTransition } from "../../lib/shared-element.ts";
+import {
+    runSharedElementTransition,
+    supportsSharedElementTransition,
+} from "../../lib/shared-element.ts";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import {
     ActionGroup,
@@ -277,6 +280,9 @@ export const HomeAppLibrary = forwardRef<
     );
 
     const [layers, setLayers] = useState<Layer[]>([]);
+    const [morphingFolderId, setMorphingFolderId] = useState<string | null>(
+        null,
+    );
     const [renaming, setRenaming] = useState<LauncherGroup | null>(null);
     const [deleting, setDeleting] = useState<LauncherGroup | null>(null);
     const [creatingFolder, setCreatingFolder] = useState(false);
@@ -308,8 +314,12 @@ export const HomeAppLibrary = forwardRef<
                     origin,
             top: layers[0]?.top ?? top,
         };
+        const useMorph = Boolean(source && supportsSharedElementTransition());
         const update = () =>
-            flushSync(() => setLayers((current) => [...current, next]));
+            flushSync(() => {
+                if (useMorph) setMorphingFolderId(layer.id);
+                setLayers((current) => [...current, next]);
+            });
         if (!source) {
             update();
             return;
@@ -322,6 +332,9 @@ export const HomeAppLibrary = forwardRef<
         opening.current = transition;
         void transition.finally(() => {
             if (opening.current === transition) opening.current = null;
+            setMorphingFolderId((current) =>
+                current === layer.id ? null : current
+            );
             if (!closePending.current) {
                 popupObject()?.querySelector<HTMLElement>(
                     "button:not([disabled])",
@@ -459,6 +472,7 @@ export const HomeAppLibrary = forwardRef<
                     key={`${layer.type}:${layer.id}`}
                     layer={layer}
                     group={group}
+                    morphing={morphingFolderId === layer.id}
                     members={apps.filter((app) => app.groupId === group.id)
                         .sort((a, b) =>
                             (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
@@ -612,6 +626,7 @@ export const HomeAppLibrary = forwardRef<
 function FolderLayer({
     layer,
     group,
+    morphing,
     members,
     groups,
     managing,
@@ -624,6 +639,7 @@ function FolderLayer({
 }: {
     layer: Layer;
     group: LauncherGroup;
+    morphing: boolean;
     members: LauncherApp[];
     groups: LauncherGroup[];
     managing: boolean;
@@ -659,35 +675,42 @@ function FolderLayer({
                 </Button>
             }
         >
-            {members.length === 0
-                ? <p className="launcher-empty">暂无应用</p>
-                : (
-                    <WebAppLauncher
-                        plan={plan}
-                        groups={groups}
-                        managing={managing}
-                        actions={actions}
-                        variant="popup"
-                        label={`文件夹：${group.name}`}
-                        gridRef={gridRef}
-                        onDropOnFolder={onDropOnFolder}
-                        onReorder={(activeId, overId) => {
-                            const from = ids.indexOf(activeId);
-                            const to = ids.indexOf(overId);
-                            if (from < 0 || to < 0) return;
-                            onReorderFolder(arrayMove(ids, from, to));
-                        }}
-                        onMoveByKey={(id, direction) =>
-                            onReorderFolder(
-                                moveInVisualOrder(
-                                    ids,
-                                    plan.visible.map((item) => item.tile.id),
-                                    id,
-                                    direction,
-                                ),
-                            )}
-                    />
-                )}
+            <div
+                className="launcher-popup-grid-stage"
+                data-morphing={morphing ? "true" : undefined}
+            >
+                {members.length === 0
+                    ? <p className="launcher-empty">暂无应用</p>
+                    : (
+                        <WebAppLauncher
+                            plan={plan}
+                            groups={groups}
+                            managing={managing}
+                            actions={actions}
+                            variant="popup"
+                            label={`文件夹：${group.name}`}
+                            gridRef={gridRef}
+                            onDropOnFolder={onDropOnFolder}
+                            onReorder={(activeId, overId) => {
+                                const from = ids.indexOf(activeId);
+                                const to = ids.indexOf(overId);
+                                if (from < 0 || to < 0) return;
+                                onReorderFolder(arrayMove(ids, from, to));
+                            }}
+                            onMoveByKey={(id, direction) =>
+                                onReorderFolder(
+                                    moveInVisualOrder(
+                                        ids,
+                                        plan.visible.map((item) =>
+                                            item.tile.id
+                                        ),
+                                        id,
+                                        direction,
+                                    ),
+                                )}
+                        />
+                    )}
+            </div>
             {children}
         </LibraryPopup>
     );

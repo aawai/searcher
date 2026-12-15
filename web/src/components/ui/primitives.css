@@ -860,6 +860,27 @@
 }
 
 /* Checkbox */
+@keyframes checkbox-check-draw {
+    from {
+        stroke-dashoffset: 1;
+    }
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+
+@keyframes checkbox-check-rebound {
+    0% {
+        transform: scale(0.9);
+    }
+    55% {
+        transform: scale(1.05);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
 [data-slot="checkbox"] {
     position: relative;
     --touch-target-size: var(--space-6);
@@ -876,7 +897,12 @@
     color: var(--accent-foreground);
     cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard),
-        border-color var(--motion-fast) var(--ease-standard);
+        border-color var(--motion-fast) var(--ease-standard),
+        transform var(--motion-fast) var(--ease-out-expo);
+}
+
+[data-slot="checkbox"]:active:not(:disabled, [data-disabled]) {
+    transform: scale(0.92);
 }
 
 [data-slot="checkbox-indicator"] {
@@ -885,9 +911,21 @@
     justify-content: center;
 }
 
+.checkbox-check-svg {
+    display: block;
+    overflow: visible;
+}
+
+.checkbox-check-path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    animation: checkbox-check-draw 140ms var(--ease-out-expo) both;
+}
+
 [data-slot="checkbox"][data-checked] {
     border-color: var(--accent);
     background: var(--accent);
+    animation: checkbox-check-rebound var(--motion-base) var(--ease-out-expo);
 }
 
 /* Dialog / AlertDialog */
@@ -940,7 +978,8 @@
     --dialog-max-height: 720px;
     --dialog-top: max(var(--space-4), calc((100dvh - var(--dialog-max-height)) / 2));
     top: var(--dialog-top);
-    transform: translateX(-50%);
+    transform: translate(-50%, 0) scale(1);
+    transform-origin: top center;
     max-height: calc(100dvh - 2 * var(--dialog-top));
 }
 
@@ -973,7 +1012,11 @@
     transform: translate(-50%, calc(-50% + var(--space-2)));
 }
 
-.dialog-panel:is([data-placement="top"], [data-placement="anchored"]):is([data-starting-style], [data-ending-style]) {
+.dialog-panel[data-placement="top"]:is([data-starting-style], [data-ending-style]) {
+    transform: translate(-50%, -6px) scale(0.985);
+}
+
+.dialog-panel[data-placement="anchored"]:is([data-starting-style], [data-ending-style]) {
     transform: translate(-50%, var(--space-2));
 }
 
@@ -1388,8 +1431,18 @@
     .cn-input,
     .cn-textarea,
     [data-slot="native-select"],
-    [data-slot="select-trigger"] {
+    [data-slot="select-trigger"],
+    [data-slot="checkbox"] {
         transition: none;
+    }
+
+    [data-slot="checkbox"][data-checked],
+    .checkbox-check-path {
+        animation: none;
+    }
+
+    [data-slot="checkbox"]:active:not(:disabled, [data-disabled]) {
+        transform: none;
     }
 
     .button:active:not(:disabled, [data-disabled], .button--link, .button--content) {
@@ -1398,6 +1451,13 @@
 
     :is(.menu-popup, [data-slot="popover-content"], .tooltip-content):is([data-starting-style], [data-ending-style]) {
         transform: none;
+    }
+
+    .dialog-backdrop,
+    [data-slot="alert-dialog-backdrop"],
+    .dialog-panel,
+    [data-slot="alert-dialog-content"] {
+        transition-duration: var(--motion-fast);
     }
 
     .sheet:is([data-starting-style], [data-ending-style]) {
@@ -1409,7 +1469,7 @@
     }
 
     .dialog-panel[data-placement="top"]:is([data-starting-style], [data-ending-style]) {
-        transform: translateX(-50%);
+        transform: translate(-50%, 0);
     }
 
     .dialog-panel[data-placement="anchored"]:is([data-starting-style], [data-ending-style]) {

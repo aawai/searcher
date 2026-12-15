@@ -37,6 +37,14 @@ import {
     backgroundLayer,
     useBackgroundTabSkip,
 } from "./background-tab-order.ts";
+import {
+    computeDockShortVector,
+    DOCK_MEASURE_DEBOUNCE_MS,
+    DOCK_VECTOR_FALLBACK,
+    findDockAnchorRect,
+    prefersReducedMotion,
+    runPresetFlipAnimation,
+} from "./window-motion.ts";
 import { WindowFrameMenu } from "./WindowFrameMenu.tsx";
 import "./window-frame.css";
 
@@ -234,6 +242,15 @@ export function WindowFrame(
     const anchorRef = useRef(anchorTo);
     anchorRef.current = anchorTo;
     const measureRef = useRef<() => void>(() => {});
+    const dockVectorRef = useRef<
+        { tx: number; ty: number; measuredAt: number }
+    >({ ...DOCK_VECTOR_FALLBACK, measuredAt: 0 });
+    const pendingFlipRef = useRef<Rect | null>(null);
+    const flipAnimationRef = useRef<Animation | null>(null);
+    useEffect(() => () => {
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
+    }, []);
 
     useLayoutEffect(() => {
         const measure = () => {
@@ -599,6 +616,9 @@ export function WindowFrame(
             !event.isPrimary || drag.current
         ) return;
         event.preventDefault();
+        pendingFlipRef.current = null;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
         // Pin the rectangle the user sees before the first move, so the frame
         // never falls back to its initial placement between press and move.
         setBounds((previous) => previous ?? rect);
@@ -629,8 +649,13 @@ export function WindowFrame(
             }：拖动标题栏或按方向键调整，Shift 微调，Enter 确认，Esc 取消`,
         );
     };
+    const visible = open && !minimized && Boolean(rect) &&
+        (Boolean(geometry?.wide) || active);
     /** Maximizing keeps the normal rectangle so restoring returns to it. */
     const toggleMaximize = () => {
+        if (rect && visible && !prefersReducedMotion()) {
+            pendingFlipRef.current = rect;
+        }
         if (!maximized && rect) setBounds((previous) => previous ?? rect);
         setMaximized((value) => !value);
     };
@@ -640,6 +665,9 @@ export function WindowFrame(
      */
     const applyPreset = (preset: WindowPreset, announcement: string) => {
         if (!geometry?.wide || !area || !initial) return;
+        if (rect && visible && !prefersReducedMotion()) {
+            pendingFlipRef.current = rect;
+        }
         setBounds(
             presetRect(preset, project(bounds ?? initial, area), geometry),
         );
@@ -648,8 +676,41 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    const visible = open && !minimized && Boolean(rect) &&
-        (Boolean(geometry?.wide) || active);
+    const prevVisibleRef = useRef(false);
+    if (visible !== prevVisibleRef.current) {
+        prevVisibleRef.current = visible;
+        pendingFlipRef.current = null;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
+        if (rect && !prefersReducedMotion()) {
+            const now = typeof performance !== "undefined"
+                ? performance.now()
+                : Date.now();
+            if (
+                dockVectorRef.current.measuredAt === 0 ||
+                now - dockVectorRef.current.measuredAt >=
+                    DOCK_MEASURE_DEBOUNCE_MS
+            ) {
+                const dockRect = findDockAnchorRect(anchorTo ?? id, title);
+                dockVectorRef.current = {
+                    ...computeDockShortVector(rect, dockRect),
+                    measuredAt: now,
+                };
+            }
+        }
+    }
+    useLayoutEffect(() => {
+        const from = pendingFlipRef.current;
+        if (!from || !rect || !visible || drag.current) {
+            pendingFlipRef.current = null;
+            return;
+        }
+        pendingFlipRef.current = null;
+        const node = frame.current;
+        if (!node) return;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
+    }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
     const presence = usePresence<HTMLElement>(visible);
     const prevOpenRef = useRef(open);
     const sessionKeyRef = useRef(0);
@@ -666,7 +727,11 @@ export function WindowFrame(
         presence.ref.current = node;
     };
     const style:
-        | (CSSProperties & { "--window-stack-index"?: number })
+        | (CSSProperties & {
+            "--window-stack-index"?: number;
+            "--window-dock-tx"?: string;
+            "--window-dock-ty"?: string;
+        })
         | undefined = rect
             ? {
                 left: rect.x,
@@ -674,6 +739,8 @@ export function WindowFrame(
                 width: rect.width,
                 height: rect.height,
                 "--window-stack-index": effectiveStackOrder,
+                "--window-dock-tx": `${dockVectorRef.current.tx}px`,
+                "--window-dock-ty": `${dockVectorRef.current.ty}px`,
             }
             : undefined;
     const resizeDisabled = !geometry?.wide || maximized;

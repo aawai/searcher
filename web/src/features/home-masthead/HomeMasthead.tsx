@@ -197,6 +197,38 @@ export function HomeMasthead({
     }, [placement.mode, sideCollapsed]);
 
     const [openTaskCount, setOpenTaskCount] = useState(0);
+    const [tasksClearedNotice, setTasksClearedNotice] = useState(false);
+    const tasksClearedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+    const handleTasksCleared = useCallback(() => {
+        if (tasksClearedTimerRef.current !== null) {
+            globalThis.clearTimeout(tasksClearedTimerRef.current);
+        }
+        setTasksClearedNotice(true);
+        tasksClearedTimerRef.current = globalThis.setTimeout(() => {
+            tasksClearedTimerRef.current = null;
+            setTasksClearedNotice(false);
+        }, 2800);
+    }, []);
+    const prevOpenTaskCountRef = useRef(openTaskCount);
+    useEffect(() => {
+        const increased = openTaskCount > prevOpenTaskCountRef.current;
+        prevOpenTaskCountRef.current = openTaskCount;
+        if (increased && tasksClearedNotice) {
+            if (tasksClearedTimerRef.current !== null) {
+                globalThis.clearTimeout(tasksClearedTimerRef.current);
+                tasksClearedTimerRef.current = null;
+            }
+            setTasksClearedNotice(false);
+        }
+    }, [openTaskCount, tasksClearedNotice]);
+    useEffect(() => () => {
+        if (tasksClearedTimerRef.current !== null) {
+            globalThis.clearTimeout(tasksClearedTimerRef.current);
+            tasksClearedTimerRef.current = null;
+        }
+    }, []);
     useEffect(() => {
         if (!user || notes.length === 0) {
             setOpenTaskCount(0);
@@ -663,10 +695,19 @@ export function HomeMasthead({
                     <div className="home-masthead__dek-row">
                         {continueNav}
                         {hasNotes && (
-                            <span className="home-masthead__dek-status">
-                                {openTaskCount > 0 &&
-                                    `${openTaskCount} 项待办 · `}
-                                {notes.length} 篇固定笔记
+                            <span
+                                className="home-masthead__dek-status"
+                                data-cleared-pulse={tasksClearedNotice
+                                    ? "true"
+                                    : undefined}
+                            >
+                                {tasksClearedNotice
+                                    ? `今日已清零 · ${notes.length} 篇固定笔记`
+                                    : `${
+                                        openTaskCount > 0
+                                            ? `${openTaskCount} 项待办 · `
+                                            : ""
+                                    }${notes.length} 篇固定笔记`}
                             </span>
                         )}
                         {!hasHeader && sideCollapseButton}
@@ -686,6 +727,7 @@ export function HomeMasthead({
                         onDelete={onDelete}
                         onReorder={onReorder}
                         onOpenTaskCountChange={setOpenTaskCount}
+                        onTasksCleared={handleTasksCleared}
                     />
                 </Suspense>
             )}
@@ -810,8 +852,10 @@ export function HomeMasthead({
                     tabIndex={-1}
                     className="home-masthead__column"
                     data-ink-polarity={sideInkPolarity}
-                    data-animate={!effectiveSideCollapsed && sideMotion
-                        ? (hasHeader ? "body" : "true")
+                    data-animate={sideMotion
+                        ? (effectiveSideCollapsed
+                            ? "collapse"
+                            : (hasHeader ? "body" : "true"))
                         : undefined}
                     style={sideColumnStyle}
                 >
@@ -918,11 +962,9 @@ export function HomeMasthead({
                     left: placement.sheet.x,
                     top: placement.sheet.y,
                     width: placement.sheet.width,
-                    height: effectiveCollapsed ? peekHeight : "auto",
-                    maxHeight: effectiveCollapsed
-                        ? undefined
-                        : placement.sheet.height,
-                }}
+                    maxHeight: placement.sheet.height,
+                    "--masthead-peek-height": `${peekHeight}px`,
+                } as CSSProperties}
             >
                 {scrollArea}
                 {!isGuest && (

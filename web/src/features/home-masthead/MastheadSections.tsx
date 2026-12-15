@@ -80,7 +80,10 @@ export interface MastheadSectionsProps {
     onDelete: (note: HomeNoteItem) => Promise<void>;
     onReorder: (ids: string[]) => Promise<void>;
     onOpenTaskCountChange?: (openCount: number) => void;
+    onTasksCleared?: () => void;
 }
+
+const TASKS_CLEARED_NOTICE_MS = 2800;
 
 export function MastheadSections({
     notes,
@@ -92,8 +95,11 @@ export function MastheadSections({
     onDelete,
     onReorder,
     onOpenTaskCountChange,
+    onTasksCleared,
 }: MastheadSectionsProps) {
     const [copyTick, setCopyTick] = useState(0);
+    const [tasksClearedPulse, setTasksClearedPulse] = useState(false);
+    const clearedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [quickTodoText, setQuickTodoText] = useState("");
     const [quickTodoError, setQuickTodoError] = useState<
         { message: string; conflict?: boolean } | null
@@ -109,6 +115,10 @@ export function MastheadSections({
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            if (clearedTimerRef.current !== null) {
+                globalThis.clearTimeout(clearedTimerRef.current);
+                clearedTimerRef.current = null;
+            }
         };
     }, []);
     useEffect(() => {
@@ -210,9 +220,31 @@ export function MastheadSections({
         return keys;
     }, [tasksModel.items, pendingCountsByNoteId]);
 
+    const prevOpenCountRef = useRef(tasksModel.open);
     useEffect(() => {
         onOpenTaskCountChange?.(tasksModel.open);
-    }, [onOpenTaskCountChange, tasksModel.open]);
+        const increased = tasksModel.open > prevOpenCountRef.current;
+        prevOpenCountRef.current = tasksModel.open;
+        if (increased && tasksClearedPulse) {
+            if (clearedTimerRef.current !== null) {
+                globalThis.clearTimeout(clearedTimerRef.current);
+                clearedTimerRef.current = null;
+            }
+            setTasksClearedPulse(false);
+        }
+    }, [onOpenTaskCountChange, tasksModel.open, tasksClearedPulse]);
+
+    const triggerTasksClearedPulse = () => {
+        if (clearedTimerRef.current !== null) {
+            globalThis.clearTimeout(clearedTimerRef.current);
+        }
+        setTasksClearedPulse(true);
+        onTasksCleared?.();
+        clearedTimerRef.current = globalThis.setTimeout(() => {
+            clearedTimerRef.current = null;
+            if (mountedRef.current) setTasksClearedPulse(false);
+        }, TASKS_CLEARED_NOTICE_MS);
+    };
 
     const summaries = useMemo(
         () =>
@@ -264,8 +296,22 @@ export function MastheadSections({
             <div className="home-masthead__section-head">
                 <span className="home-masthead__section-title">待办</span>
                 {tasksModel.total > 0 && (
-                    <span className="home-masthead__section-count">
-                        {tasksModel.done} / {tasksModel.total}
+                    <span
+                        className="home-masthead__section-count"
+                        data-cleared-pulse={tasksClearedPulse
+                            ? "true"
+                            : undefined}
+                        role={tasksClearedPulse ? "status" : undefined}
+                        aria-live={tasksClearedPulse ? "polite" : undefined}
+                    >
+                        <span
+                            key={tasksClearedPulse ? "cleared" : "ratio"}
+                            className="home-masthead__section-count-value"
+                        >
+                            {tasksClearedPulse
+                                ? `今日已清零 · ${tasksModel.done} / ${tasksModel.total}`
+                                : `${tasksModel.done} / ${tasksModel.total}`}
+                        </span>
                     </span>
                 )}
             </div>
@@ -294,11 +340,16 @@ export function MastheadSections({
                                                 nextChecked,
                                             );
                                             if (!task.checked && checked) {
+                                                const clearingLast =
+                                                    tasksModel.open === 1;
                                                 emitBotanicalResonance(
-                                                    tasksModel.open === 1
+                                                    clearingLast
                                                         ? "tasks-cleared"
                                                         : "task-completed",
                                                 );
+                                                if (clearingLast) {
+                                                    triggerTasksClearedPulse();
+                                                }
                                             }
                                             onToggleTask(
                                                 task.note,
@@ -309,7 +360,9 @@ export function MastheadSections({
                                     />
                                 </span>
                                 <span className="home-masthead__task-text">
-                                    {task.text}
+                                    <span className="home-masthead__task-label">
+                                        {task.text}
+                                    </span>
                                 </span>
                                 <span className="home-masthead__task-source">
                                     {task.noteTitle}

@@ -650,6 +650,26 @@
     opacity: 1;
     transform: translate(-50%, 0);
 }
+@keyframes launcher-popup-grid-enter {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+/* Delay the inner app grid reveal by 50ms and mask it during the shared-element
+   morph snapshot to prevent stretched mini-icon ghosting. */
+.launcher-popup-grid-stage {
+    opacity: 1;
+    animation: launcher-popup-grid-enter var(--motion-base)
+        var(--ease-out-expo) 50ms backwards;
+}
+.launcher-popup-grid-stage[data-morphing="true"],
+:root.shared-element-transition .launcher-popup-grid-stage {
+    opacity: 0;
+    animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
     .launcher-tile.is-folder-drop-target .launcher-folder-surface {
         transform: none;
@@ -657,6 +677,14 @@
     .dialog-panel.launcher-popup[data-anchored][data-starting-style],
     .dialog-panel.launcher-popup[data-anchored][data-ending-style] {
         transform: translate(-50%, 0);
+    }
+    .launcher-popup-grid-stage {
+        animation: launcher-popup-grid-enter var(--motion-fast) linear both;
+    }
+    .launcher-popup-grid-stage[data-morphing="true"],
+    :root.shared-element-transition .launcher-popup-grid-stage {
+        opacity: 1;
+        animation: none;
     }
 }
 .launcher-popup-header {
