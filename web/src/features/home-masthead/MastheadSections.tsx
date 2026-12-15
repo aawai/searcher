@@ -29,8 +29,10 @@ import {
     type MouseEvent as ReactMouseEvent,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from "react";
+import type { DocumentDto } from "@shared/documents.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { pointerDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -51,12 +53,18 @@ import {
     type MastheadEntrySummary,
     summarizeMastheadEntry,
 } from "./masthead-notes.ts";
+import {
+    applyOptimisticQuickTodos,
+    normalizeQuickTodoText,
+    type OptimisticQuickTodoEntry,
+    pruneReconciledQuickTodos,
+} from "./masthead-quick-todo.ts";
 
 const INTERACTIVE_SELECTOR =
     "a, button, input, label, [role='menuitem'], [data-slot='dropdown-menu-trigger']";
 
 export type QuickAddTaskResult =
-    | { ok: true }
+    | { ok: true; document?: DocumentDto }
     | { ok: false; conflict?: boolean; message: string };
 
 export interface MastheadSectionsProps {
@@ -87,23 +95,81 @@ export function MastheadSections({
 }: MastheadSectionsProps) {
     const [copyTick, setCopyTick] = useState(0);
     const [quickTodoText, setQuickTodoText] = useState("");
-    const [quickTodoSaving, setQuickTodoSaving] = useState(false);
     const [quickTodoError, setQuickTodoError] = useState<
         { message: string; conflict?: boolean } | null
     >(null);
-    const targetTodoNote = notes[0] ?? null;
+    const [optimisticTodos, setOptimisticTodos] = useState<
+        OptimisticQuickTodoEntry[]
+    >([]);
+    const quickTodoSeqRef = useRef(0);
+    const notesRef = useRef(notes);
+    notesRef.current = notes;
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    useEffect(() => {
+        setOptimisticTodos((prev) => pruneReconciledQuickTodos(notes, prev));
+    }, [notes]);
+
+    const { notes: effectiveNotes, pendingCountsByNoteId } = useMemo(
+        () => applyOptimisticQuickTodos(notes, optimisticTodos),
+        [notes, optimisticTodos],
+    );
+    const targetTodoNote = effectiveNotes[0] ?? null;
 
     const handleQuickTodoSubmit = async () => {
-        if (!onQuickAddTask || !targetTodoNote || quickTodoSaving) return;
-        const trimmed = quickTodoText.trim();
-        if (!trimmed) return;
-        setQuickTodoSaving(true);
+        if (!onQuickAddTask || !targetTodoNote) return;
+        const clean = normalizeQuickTodoText(quickTodoText);
+        if (!clean) return;
+        const entryId = `quick-todo-${++quickTodoSeqRef.current}`;
+        const entry: OptimisticQuickTodoEntry = {
+            id: entryId,
+            noteId: targetTodoNote.id,
+            text: clean,
+            baseVersion: targetTodoNote.version,
+            baseBody: targetTodoNote.body,
+            status: "pending",
+        };
+        setQuickTodoText("");
         setQuickTodoError(null);
-        const result = await onQuickAddTask(targetTodoNote.id, trimmed);
-        setQuickTodoSaving(false);
+        setOptimisticTodos((prev) => [...prev, entry]);
+
+        let result: QuickAddTaskResult;
+        try {
+            result = await onQuickAddTask(targetTodoNote.id, clean);
+        } catch (cause: unknown) {
+            result = {
+                ok: false,
+                message: cause instanceof Error
+                    ? cause.message
+                    : "添加待办失败",
+            };
+        }
+        if (!mountedRef.current) return;
         if (result.ok) {
-            setQuickTodoText("");
+            setOptimisticTodos((prev) =>
+                pruneReconciledQuickTodos(
+                    notesRef.current,
+                    prev.map((item) =>
+                        item.id === entryId
+                            ? {
+                                ...item,
+                                status: "settled",
+                                savedDocument: result.document,
+                            }
+                            : item
+                    ),
+                )
+            );
         } else {
+            setOptimisticTodos((prev) =>
+                prev.filter((item) => item.id !== entryId)
+            );
+            setQuickTodoText((current) => current.trim() ? current : clean);
             setQuickTodoError({
                 message: result.message,
                 conflict: result.conflict,
@@ -120,9 +186,29 @@ export function MastheadSections({
     }, [copyTick]);
 
     const tasksModel = useMemo(
-        () => aggregateMastheadTasks(notes),
-        [notes],
+        () => aggregateMastheadTasks(effectiveNotes),
+        [effectiveNotes],
     );
+
+    const pendingTaskKeys = useMemo(() => {
+        const keys = new Set<string>();
+        if (pendingCountsByNoteId.size === 0) return keys;
+        const totalsByNote = new Map<string, number>();
+        for (const item of tasksModel.items) {
+            totalsByNote.set(
+                item.noteId,
+                (totalsByNote.get(item.noteId) ?? 0) + 1,
+            );
+        }
+        for (const item of tasksModel.items) {
+            const pendingCount = pendingCountsByNoteId.get(item.noteId) ?? 0;
+            const total = totalsByNote.get(item.noteId) ?? 0;
+            if (pendingCount > 0 && item.index >= total - pendingCount) {
+                keys.add(item.key);
+            }
+        }
+        return keys;
+    }, [tasksModel.items, pendingCountsByNoteId]);
 
     useEffect(() => {
         onOpenTaskCountChange?.(tasksModel.open);
@@ -131,9 +217,12 @@ export function MastheadSections({
     const summaries = useMemo(
         () =>
             new Map<string, MastheadEntrySummary>(
-                notes.map((note) => [note.id, summarizeMastheadEntry(note)]),
+                effectiveNotes.map((note) => [
+                    note.id,
+                    summarizeMastheadEntry(note),
+                ]),
             ),
-        [notes],
+        [effectiveNotes],
     );
 
     const sensors = useSensors(
@@ -182,43 +271,52 @@ export function MastheadSections({
             </div>
             {tasksModel.total > 0 && (
                 <ul className="home-masthead__tasks" aria-label="待办">
-                    {tasksModel.items.map((task) => (
-                        <li
-                            key={task.key}
-                            className="home-masthead__task"
-                            data-note-id={task.noteId}
-                            data-task-index={task.index}
-                            data-checked={task.checked ? "true" : undefined}
-                        >
-                            <span className="home-masthead__task-check-hit">
-                                <Checkbox
-                                    checked={task.checked}
-                                    aria-label={task.text}
-                                    onCheckedChange={(nextChecked) => {
-                                        const checked = Boolean(nextChecked);
-                                        if (!task.checked && checked) {
-                                            emitBotanicalResonance(
-                                                tasksModel.open === 1
-                                                    ? "tasks-cleared"
-                                                    : "task-completed",
+                    {tasksModel.items.map((task) => {
+                        const isOptimistic = pendingTaskKeys.has(task.key);
+                        return (
+                            <li
+                                key={task.key}
+                                className="home-masthead__task"
+                                data-note-id={task.noteId}
+                                data-task-index={task.index}
+                                data-checked={task.checked ? "true" : undefined}
+                                data-optimistic={isOptimistic
+                                    ? "true"
+                                    : undefined}
+                            >
+                                <span className="home-masthead__task-check-hit">
+                                    <Checkbox
+                                        checked={task.checked}
+                                        disabled={isOptimistic}
+                                        aria-label={task.text}
+                                        onCheckedChange={(nextChecked) => {
+                                            const checked = Boolean(
+                                                nextChecked,
                                             );
-                                        }
-                                        onToggleTask(
-                                            task.note,
-                                            task.index,
-                                            checked,
-                                        );
-                                    }}
-                                />
-                            </span>
-                            <span className="home-masthead__task-text">
-                                {task.text}
-                            </span>
-                            <span className="home-masthead__task-source">
-                                {task.noteTitle}
-                            </span>
-                        </li>
-                    ))}
+                                            if (!task.checked && checked) {
+                                                emitBotanicalResonance(
+                                                    tasksModel.open === 1
+                                                        ? "tasks-cleared"
+                                                        : "task-completed",
+                                                );
+                                            }
+                                            onToggleTask(
+                                                task.note,
+                                                task.index,
+                                                checked,
+                                            );
+                                        }}
+                                    />
+                                </span>
+                                <span className="home-masthead__task-text">
+                                    {task.text}
+                                </span>
+                                <span className="home-masthead__task-source">
+                                    {task.noteTitle}
+                                </span>
+                            </li>
+                        );
+                    })}
                 </ul>
             )}
             {onQuickAddTask && targetTodoNote && (
@@ -232,7 +330,6 @@ export function MastheadSections({
                         type="text"
                         className="home-masthead__quick-todo-input"
                         value={quickTodoText}
-                        disabled={quickTodoSaving}
                         placeholder={`快速添加待办到「${targetTodoNote.displayTitle}」`}
                         aria-label="快速添加待办"
                         onChange={(event) => {

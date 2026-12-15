@@ -218,51 +218,83 @@ export function HomeMasthead({
         };
     }, [user, notes, placement.mode, sideCollapsed]);
 
+    const quickAddQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+
     const handleQuickAddTask = useCallback(
-        async (
+        (
             targetNoteId: string,
             rawText: string,
         ): Promise<
-            | { ok: true }
+            | { ok: true; document: DocumentDto }
             | { ok: false; conflict?: boolean; message: string }
         > => {
             const target = notes.find((item) => item.id === targetNoteId) ??
                 notes[0];
-            if (!target) return { ok: false, message: "暂无首页置顶笔记" };
-            if (!appendTaskToMarkdown("", rawText)) {
-                return { ok: false, message: "请输入待办内容" };
+            if (!target) {
+                return Promise.resolve({
+                    ok: false,
+                    message: "暂无首页置顶笔记",
+                });
             }
-            try {
-                const latest = await api<DocumentDto>(
-                    `/api/documents/${encodeURIComponent(target.id)}`,
-                );
-                const nextBody = appendTaskToMarkdown(latest.body, rawText);
-                if (nextBody === null) {
-                    return { ok: false, message: "请输入待办内容" };
-                }
-                await patchNote(
-                    { id: latest.id, version: latest.version },
-                    { body: nextBody, origin: "manual" },
-                );
-                return { ok: true };
-            } catch (cause: unknown) {
-                if (cause instanceof ApiError && cause.code === 409) {
+            if (!appendTaskToMarkdown("", rawText)) {
+                return Promise.resolve({
+                    ok: false,
+                    message: "请输入待办内容",
+                });
+            }
+
+            const run = async (): Promise<
+                | { ok: true; document: DocumentDto }
+                | { ok: false; conflict?: boolean; message: string }
+            > => {
+                try {
+                    const latest = await api<DocumentDto>(
+                        `/api/documents/${encodeURIComponent(target.id)}`,
+                    );
+                    const nextBody = appendTaskToMarkdown(latest.body, rawText);
+                    if (nextBody === null) {
+                        return { ok: false, message: "请输入待办内容" };
+                    }
+                    const updated = await patchNote(
+                        { id: latest.id, version: latest.version },
+                        { body: nextBody, origin: "manual" },
+                    );
+                    return { ok: true, document: updated };
+                } catch (cause: unknown) {
+                    if (cause instanceof ApiError && cause.code === 409) {
+                        return {
+                            ok: false,
+                            conflict: true,
+                            message: "笔记已在别处修改，请重试或打开笔记",
+                        };
+                    }
+                    if (cause instanceof ApiError && cause.code === 404) {
+                        return {
+                            ok: false,
+                            message: "目标笔记不存在或已删除",
+                        };
+                    }
                     return {
                         ok: false,
-                        conflict: true,
-                        message: "笔记已在别处修改，请重试或打开笔记",
+                        message: cause instanceof Error
+                            ? cause.message
+                            : "添加待办失败",
                     };
                 }
-                if (cause instanceof ApiError && cause.code === 404) {
-                    return { ok: false, message: "目标笔记不存在或已删除" };
+            };
+
+            // Serialize quick-add mutations per note so rapid consecutive Enters
+            // never race on the same document version.
+            const prev = quickAddQueueRef.current.get(target.id) ??
+                Promise.resolve();
+            const current = prev.catch(() => {}).then(run);
+            quickAddQueueRef.current.set(target.id, current);
+            void current.finally(() => {
+                if (quickAddQueueRef.current.get(target.id) === current) {
+                    quickAddQueueRef.current.delete(target.id);
                 }
-                return {
-                    ok: false,
-                    message: cause instanceof Error
-                        ? cause.message
-                        : "添加待办失败",
-                };
-            }
+            });
+            return current;
         },
         [notes],
     );

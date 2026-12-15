@@ -621,6 +621,7 @@ Deno.test("masthead layout constants and frameless ambient cushion tokens mirror
         new URL("../../design-system/tokens.css", import.meta.url),
     );
     const vw = Math.round(MASTHEAD_VW_RATIO * 100);
+    assertEquals(MASTHEAD_DEFAULT_SEARCH_HEIGHT, 50);
     assertEquals(MASTHEAD_PEEK_FADE_MAX, 16);
 
     for (

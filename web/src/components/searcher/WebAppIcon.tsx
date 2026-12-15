@@ -26,6 +26,7 @@ export function WebAppGlyph({ app, className = "" }: {
     return (
         <span
             className={`webapp-glyph ${className}`}
+            data-fallback={effective ? undefined : "true"}
             style={effective ? undefined : iconFallback(app.url)}
             aria-hidden="true"
         >

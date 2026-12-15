@@ -6,8 +6,8 @@
     font-family: "Noto Serif SC";
     font-style: normal;
     font-display: swap;
-    font-weight: 400;
-    src: url("@fontsource/noto-serif-sc/files/noto-serif-sc-latin-400-normal.woff2")
+    font-weight: 500;
+    src: url("@fontsource/noto-serif-sc/files/noto-serif-sc-latin-500-normal.woff2")
         format("woff2");
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6,
         U+02DA,
@@ -30,9 +30,9 @@
     );
     --masthead-dek-rule-dark: linear-gradient(
         90deg,
-        color-mix(in oklab, var(--accent) 42%, #f7f5ef) 0%,
-        rgb(240 237 230 / 0.18) 32%,
-        rgb(240 237 230 / 0.08) 68%,
+        color-mix(in oklab, var(--accent) 42%, var(--foreground)) 0%,
+        color-mix(in oklab, var(--foreground) 18%, transparent) 32%,
+        color-mix(in oklab, var(--foreground) 8%, transparent) 68%,
         transparent 100%
     );
     color: var(--foreground);
@@ -176,8 +176,8 @@
         margin-inline-end: -0.08em;
         background: linear-gradient(
             180deg var(--masthead-in-oklab),
-            #FAF8F3 14%,
-            #E6E2D8 100%
+            #F8F9FB 14%,
+            #CFD4DF 100%
         );
         -webkit-background-clip: text;
         background-clip: text;
@@ -220,8 +220,8 @@
         margin-inline-end: -0.08em;
         background: linear-gradient(
             180deg var(--masthead-in-oklab),
-            #FAF8F3 14%,
-            #E6E2D8 100%
+            #F8F9FB 14%,
+            #CFD4DF 100%
         );
         -webkit-background-clip: text;
         background-clip: text;
@@ -445,9 +445,10 @@
     font-family: var(--font-serif);
     font-size: var(--font-masthead-day-size);
     line-height: var(--font-masthead-day-line-height);
-    font-weight: var(--font-body-weight);
-    letter-spacing: -0.05em;
+    font-weight: var(--font-label-weight);
+    letter-spacing: -0.045em;
     font-variant-numeric: tabular-nums;
+    font-synthesis-weight: none;
 }
 
 .home-masthead__date-side {
@@ -468,6 +469,13 @@
     font-size: var(--font-masthead-month-size);
     line-height: var(--font-masthead-month-line-height);
     font-weight: var(--font-label-weight);
+    letter-spacing: 0.04em;
+    color: color-mix(in oklab, var(--foreground) 86%, transparent);
+    font-synthesis-weight: none;
+}
+
+[data-contrast="more"] .home-masthead__month {
+    color: var(--foreground);
 }
 
 .home-masthead__time {
@@ -782,11 +790,20 @@
 
 .home-masthead__section-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
-    font-weight: var(--font-title-weight);
-    letter-spacing: 0.16em;
-    color: var(--accent);
+    font-weight: var(--font-label-weight);
+    letter-spacing: 0.18em;
+    color: var(--muted);
+}
+
+.home-masthead__section-head::before {
+    content: "";
+    flex: none;
+    width: 4px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
 }
 
 .home-masthead__section-head::after {
@@ -794,7 +811,6 @@
     flex: 1;
     height: 1px;
     background: var(--masthead-divider);
-    transform: translateY(-4px);
 }
 
 .home-masthead__section-count {
@@ -822,6 +838,11 @@
     min-height: calc(var(--font-body-line-height) + var(--space-2));
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
+    transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.home-masthead__task[data-optimistic="true"] {
+    opacity: 0.72;
 }
 
 .home-masthead__task-check-hit {
@@ -975,7 +996,7 @@
     font-family: var(--font-serif);
     font-size: var(--font-metadata-size);
     line-height: 1.25rem;
-    font-weight: var(--font-body-weight);
+    font-weight: var(--font-label-weight);
     font-variant-numeric: tabular-nums;
     color: color-mix(in oklab, var(--accent) 72%, var(--muted));
 }
@@ -1559,6 +1580,7 @@
         display: none;
     }
 
+    .home-masthead__section-head::before,
     .home-masthead__entry:is(:hover, :focus-within)::before {
         background: Highlight;
     }
@@ -1655,6 +1677,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .home-masthead__task,
     .home-masthead__entry-title,
     .home-masthead__entry-title::after,
     .home-masthead__stamp-chevron,

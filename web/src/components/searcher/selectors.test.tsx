@@ -133,7 +133,9 @@ Deno.test("EngineSelector: differentiates reachability failure beyond color and 
         );
 
         const trigger = mustQuery<HTMLButtonElement>(".search-engine");
+        assertEquals(trigger.getAttribute("data-menu-open"), null);
         await actFlush(() => trigger.click(), 20);
+        assertEquals(trigger.getAttribute("data-menu-open"), "true");
 
         // Failed status uses a distinct non-dot error indicator (svg icon), while online keeps status-dot.
         const failedIndicator = mustQuery(".engine-status--failed");
