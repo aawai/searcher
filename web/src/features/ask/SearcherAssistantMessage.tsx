@@ -140,96 +140,6 @@ export function SearcherAssistantMessage() {
             data-message-id={rawMessage?.id}
             aria-label="AI 回复"
         >
-            {/* Sources / Citations list */}
-            {allSources.length > 0 && (
-                <div className="ask-sources-section">
-                    <div className="ask-sources-section__label">
-                        <Search size="1em" className="icon-sm" />
-                        <span>参考来源（{allSources.length}）</span>
-                    </div>
-                    <div className="ask-sources-grid">
-                        {allSources.map((source, idx) => {
-                            const key = source.type === "document"
-                                ? `document:${source.documentId}`
-                                : source.url || `source-${idx}`;
-                            const title = source.type === "document"
-                                ? source.title
-                                : source.title || source.url;
-                            const content = (
-                                <>
-                                    <div className="ask-source-card__title">
-                                        <span>{title}</span>
-                                        {source.type === "document"
-                                            ? (
-                                                <>
-                                                    <span className="ask-source-card__kind">
-                                                        笔记
-                                                    </span>
-                                                    <ArrowRight
-                                                        size="1em"
-                                                        className="icon-sm ask-source-card__icon"
-                                                    />
-                                                </>
-                                            )
-                                            : (
-                                                <ExternalLink
-                                                    size="1em"
-                                                    className="icon-sm ask-source-card__icon"
-                                                />
-                                            )}
-                                    </div>
-                                    {source.snippet && (
-                                        <p className="ask-source-card__snippet">
-                                            {source.snippet}
-                                        </p>
-                                    )}
-                                </>
-                            );
-
-                            if (source.type === "document") {
-                                return (
-                                    <Button
-                                        key={key}
-                                        type="button"
-                                        variant="content"
-                                        className="ask-source-card"
-                                        title={source.title}
-                                        aria-label={`打开笔记：${source.title}`}
-                                        onClick={() =>
-                                            navigate(routes.home, {
-                                                state: {
-                                                    openDocumentId:
-                                                        source.documentId,
-                                                },
-                                            })}
-                                    >
-                                        {content}
-                                    </Button>
-                                );
-                            }
-
-                            return (
-                                <Button
-                                    key={key}
-                                    variant="content"
-                                    className="ask-source-card"
-                                    title={source.title}
-                                    render={
-                                        <a
-                                            href={source.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                        />
-                                    }
-                                >
-                                    {content}
-                                </Button>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
-
             {/* Tool Calls & Results inspection block */}
             {hasTools && (
                 <div className="ask-tools-card">
@@ -330,17 +240,116 @@ export function SearcherAssistantMessage() {
             {isStreamingMessage && contentText.trim().length === 0
                 ? (
                     <div className="ask-thinking-indicator" aria-hidden="true">
-                        <span className="ask-thinking-indicator__dots">
-                            <span />
-                            <span />
-                            <span />
-                        </span>
+                        <span
+                            className="ask-thinking-indicator__pulse"
+                            aria-hidden="true"
+                        />
                         <span>
                             {hasPendingTool ? "正在调用工具…" : "正在思考…"}
                         </span>
                     </div>
                 )
                 : <AssistantMarkdown text={contentText} />}
+
+            {/* Footnote-style sources bar */}
+            {allSources.length > 0 && (
+                <div className="ask-sources-section">
+                    <div className="ask-sources-section__label">
+                        <Search
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>参考来源（{allSources.length}）</span>
+                    </div>
+                    <div className="ask-sources-grid">
+                        {allSources.map((source, idx) => {
+                            const key = source.type === "document"
+                                ? `document:${source.documentId}`
+                                : source.url || `source-${idx}`;
+                            const title = source.type === "document"
+                                ? source.title
+                                : source.title || source.url;
+                            const tooltipTitle = source.snippet
+                                ? `${title} — ${source.snippet}`
+                                : title;
+                            const content = (
+                                <>
+                                    <span
+                                        className="ask-source-card__index"
+                                        aria-hidden="true"
+                                    >
+                                        {idx + 1}
+                                    </span>
+                                    <span className="ask-source-card__title-text">
+                                        {title}
+                                    </span>
+                                    {source.type === "document"
+                                        ? (
+                                            <>
+                                                <span className="ask-source-card__kind">
+                                                    笔记
+                                                </span>
+                                                <ArrowRight
+                                                    size="1em"
+                                                    className="icon-sm ask-source-card__icon"
+                                                    aria-hidden="true"
+                                                />
+                                            </>
+                                        )
+                                        : (
+                                            <ExternalLink
+                                                size="1em"
+                                                className="icon-sm ask-source-card__icon"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                </>
+                            );
+
+                            if (source.type === "document") {
+                                return (
+                                    <Button
+                                        key={key}
+                                        type="button"
+                                        variant="content"
+                                        className="ask-source-card"
+                                        title={tooltipTitle}
+                                        aria-label={`打开笔记：${source.title}`}
+                                        onClick={() =>
+                                            navigate(routes.home, {
+                                                state: {
+                                                    openDocumentId:
+                                                        source.documentId,
+                                                },
+                                            })}
+                                    >
+                                        {content}
+                                    </Button>
+                                );
+                            }
+
+                            return (
+                                <Button
+                                    key={key}
+                                    variant="content"
+                                    className="ask-source-card"
+                                    title={tooltipTitle}
+                                    render={
+                                        <a
+                                            href={source.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                        />
+                                    }
+                                >
+                                    {content}
+                                </Button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             {(isInterrupted || isFailed) && (
                 <div

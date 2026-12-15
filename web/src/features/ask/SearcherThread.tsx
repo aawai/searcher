@@ -30,11 +30,10 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
             }`}
             aria-hidden={empty ? "true" : undefined}
         >
-            <span className="ask-thinking-indicator__dots">
-                <span />
-                <span />
-                <span />
-            </span>
+            <span
+                className="ask-thinking-indicator__pulse"
+                aria-hidden="true"
+            />
             <span>正在连接模型…</span>
         </div>
     );

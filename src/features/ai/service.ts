@@ -17,6 +17,7 @@ import {
     prepareReferenceImageForAi,
     type ReferenceImageInput,
 } from "./images.ts";
+import type { AiStreamDonePayload } from "@shared/contracts.ts";
 import {
     DEFAULT_ICON_STYLE_ID,
     type IconGenerationPreferences,
@@ -1498,16 +1499,19 @@ export class AiService {
             model: typeof aiModels.$inferSelect;
         },
     ): AsyncGenerator<
-        {
+        | {
             event:
                 | "meta"
                 | "token"
                 | "tool-call"
                 | "tool-result"
                 | "sources"
-                | "done"
                 | "error";
             data: unknown;
+        }
+        | {
+            event: "done";
+            data: AiStreamDonePayload;
         },
         void,
         unknown
@@ -2183,18 +2187,31 @@ export class AiService {
 
                 // NOW emit done event AFTER persistence is committed!
                 if (finalStatus === "complete") {
+                    const finalInputTokens = totalInputTokens > 0
+                        ? totalInputTokens
+                        : null;
+                    const finalOutputTokens = totalOutputTokens > 0
+                        ? totalOutputTokens
+                        : null;
+                    const donePayload: AiStreamDonePayload = {
+                        conversationId: convId!,
+                        assistantMessageId: assistantMsgId,
+                        status: "complete",
+                        providerId: provider.id,
+                        modelId: model.modelId,
+                        variantGroupId,
+                        inputTokens: finalInputTokens,
+                        outputTokens: finalOutputTokens,
+                        usage: {
+                            inputTokens: finalInputTokens,
+                            outputTokens: finalOutputTokens,
+                        },
+                        updatedAt: finishedNow,
+                        activeLeafMessageId: assistantMsgId,
+                    };
                     yield {
                         event: "done",
-                        data: {
-                            assistantMessageId: assistantMsgId,
-                            status: finalStatus,
-                            inputTokens: totalInputTokens > 0
-                                ? totalInputTokens
-                                : null,
-                            outputTokens: totalOutputTokens > 0
-                                ? totalOutputTokens
-                                : null,
-                        },
+                        data: donePayload,
                     };
                 }
             }

@@ -188,10 +188,30 @@ Deno.test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without le
                 ).join(""),
                 "Streaming response!",
             );
-            assertEquals(
-                (events[3].data as { status: string }).status,
-                "complete",
-            );
+            const donePayload = events[3].data as {
+                conversationId: string;
+                assistantMessageId: string;
+                status: string;
+                modelId: string;
+                inputTokens: number | null;
+                outputTokens: number | null;
+                usage: {
+                    inputTokens: number | null;
+                    outputTokens: number | null;
+                };
+                updatedAt: number;
+                activeLeafMessageId: string;
+            };
+            assertEquals(donePayload.status, "complete");
+            assertEquals(donePayload.conversationId, meta.conversationId);
+            assertEquals(donePayload.assistantMessageId, meta.messageId);
+            assertEquals(donePayload.activeLeafMessageId, meta.messageId);
+            assertEquals(donePayload.modelId, "sse-model");
+            assertEquals(donePayload.usage, {
+                inputTokens: donePayload.inputTokens,
+                outputTokens: donePayload.outputTokens,
+            });
+            assertEquals(typeof donePayload.updatedAt, "number");
             assertEquals(text.includes("sk-user-secret-99999"), false);
 
             const conv = await expectOk<{

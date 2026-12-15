@@ -1,3 +1,4 @@
+import type { AiStreamDonePayload } from "@shared/contracts.ts";
 import { STATUS_CODE } from "@std/http";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
@@ -576,10 +577,21 @@ export function registerAiRoutes(
                             // Drain the service so interrupted output is persisted,
                             // but never write to a cancelled response stream.
                             if (abortController.signal.aborted) continue;
+                            const payload: unknown = chunk.event === "done"
+                                ? ({
+                                    ...chunk.data,
+                                    usage: chunk.data.usage ?? {
+                                        inputTokens: chunk.data.inputTokens ??
+                                            null,
+                                        outputTokens: chunk.data.outputTokens ??
+                                            null,
+                                    },
+                                } satisfies AiStreamDonePayload)
+                                : chunk.data;
                             controller.enqueue(
                                 textEncoder.encode(
                                     `event: ${chunk.event}\ndata: ${
-                                        JSON.stringify(chunk.data)
+                                        JSON.stringify(payload)
                                     }\n\n`,
                                 ),
                             );
