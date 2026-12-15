@@ -22,10 +22,28 @@ interface BundleBudget {
     baselineInitialGzipBytes: number;
     maxInitialRawBytes: number;
     maxInitialGzipBytes: number;
+    maxInitialRequests?: number;
     maxEntryChunkRawBytes?: number;
     maxEntryChunkGzipBytes?: number;
     minGzipReductionRatio?: number;
     maxSharedEditorGzipBytes: number;
+}
+
+/** Shared inline-AI streaming helpers legitimately used by home InlineAnswer. */
+export const ALLOWED_INITIAL_ASK_MODULES: ReadonlySet<string> = new Set([
+    "web/src/features/ask/useAskStream.ts",
+    "web/src/features/ask/assistant-message-adapter.ts",
+    "web/src/features/ask/tree-utils.ts",
+]);
+
+function countIndexHtmlJsTags(html: string): number {
+    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="\/assets\/[^"]+"/g)];
+    const preloads = [
+        ...html.matchAll(
+            /<link\b[^>]*\brel="modulepreload"[^>]*\bhref="\/assets\/[^"]+"/g,
+        ),
+    ];
+    return scripts.length + preloads.length;
 }
 
 interface FileMetric {
@@ -230,6 +248,29 @@ export function checkBundle(rootDir = Deno.cwd()): {
     ) as Record<string, {
         modules: Array<{ id: string; renderedLength: number }>;
     }>;
+    // Also inspect real module IDs in bundle-report.json so merged/renamed
+    // chunks cannot smuggle forbidden route modules into the initial graph.
+    for (const file of initialJsFiles) {
+        const chunkReport = buildReport[file];
+        if (!chunkReport) continue;
+        for (const module of chunkReport.modules) {
+            if (!module.renderedLength) continue;
+            const normId = module.id.replaceAll("\\", "/");
+            if (ALLOWED_INITIAL_ASK_MODULES.has(normId)) continue;
+            for (const pattern of forbiddenPatterns) {
+                if (normId.includes(pattern)) {
+                    errors.push(
+                        `Forbidden initial module '${normId}' found inside initial chunk '${file}' (matches '${pattern}').`,
+                    );
+                }
+            }
+        }
+    }
+    const indexHtml = readFileSync(resolve(distDir, "index.html"), "utf-8");
+    const indexHtmlJsTags = countIndexHtmlJsTags(indexHtml);
+    console.log(
+        `Index HTML initial JS tags (<script src> + modulepreload): ${indexHtmlJsTags}`,
+    );
     const appEntryFile = Object.entries(buildReport).find(([, chunk]) =>
         chunk.modules.some((module) => module.id.endsWith("/src/main.tsx"))
     )?.[0];
@@ -572,10 +613,27 @@ export function checkBundle(rootDir = Deno.cwd()): {
         );
     }
 
-    // Gate 4: Forbidden dependencies
+    // Gate 4: Initial request count ceiling
+    if (typeof budget.maxInitialRequests === "number") {
+        const maxObserved = Math.max(initialRequestCount, indexHtmlJsTags);
+        const reqPass = maxObserved <= budget.maxInitialRequests;
+        console.log(
+            `[Gate 4] Initial JS Requests <= ${budget.maxInitialRequests}: ` +
+                (reqPass
+                    ? `PASS (${initialRequestCount} chunks / ${indexHtmlJsTags} HTML tags)`
+                    : `FAIL (${initialRequestCount} chunks / ${indexHtmlJsTags} HTML tags)`),
+        );
+        if (!reqPass) {
+            errors.push(
+                `Initial JS request count (${initialRequestCount} chunks, ${indexHtmlJsTags} HTML tags) exceeded budget limit (${budget.maxInitialRequests}).`,
+            );
+        }
+    }
+
+    // Gate 5: Forbidden dependencies
     const forbiddenPass = errors.length === 0;
     console.log(
-        `[Gate 4] Forbidden Dependencies Check: ` +
+        `[Gate 5] Forbidden Dependencies Check: ` +
             (forbiddenPass ? "PASS (clean static entry)" : "FAIL"),
     );
 

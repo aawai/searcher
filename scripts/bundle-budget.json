@@ -2,9 +2,10 @@
     "baselineSha": "1d30c92b61676f5447d06e9e0cdbfb0f033399d9",
     "baselineInitialRawBytes": 1463817,
     "baselineInitialGzipBytes": 439373,
-    "maxInitialRawBytes": 2048000,
-    "maxInitialGzipBytes": 614400,
-    "maxEntryChunkRawBytes": 700000,
-    "maxEntryChunkGzipBytes": 204800,
-    "maxSharedEditorGzipBytes": 256000
+    "maxInitialRawBytes": 1125000,
+    "maxInitialGzipBytes": 372000,
+    "maxInitialRequests": 12,
+    "maxEntryChunkRawBytes": 420000,
+    "maxEntryChunkGzipBytes": 140000,
+    "maxSharedEditorGzipBytes": 200000
 }
