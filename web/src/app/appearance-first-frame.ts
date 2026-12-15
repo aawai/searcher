@@ -12,8 +12,26 @@ import {
     type ThemeId,
 } from "@shared/contracts.ts";
 import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
+import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import { syncThemeColor } from "../pwa/theme-color.ts";
 import { appearanceStorageKey } from "./appearance-sync.ts";
+
+/**
+ * 首帧壁纸派生色的精简快照（约 220B JSON），供 `<head>` 内联脚本在首次绘制前
+ * 直接写入 `--wallpaper-accent*` 与 `--wallpaper-ambient-*`，消除刷新“先蓝后变色”。
+ */
+export type FirstFrameWallpaperAccent = {
+    /** `[accent, hover, active, foreground, masthead]` (light). */
+    l: readonly [string, string, string, string, string];
+    /** `[accent, hover, active, foreground, masthead]` (dark). */
+    d: readonly [string, string, string, string, string];
+    /** `[accent, hover, active]` (high-contrast light). */
+    hl: readonly [string, string, string];
+    /** `[accent, hover, active]` (high-contrast dark). */
+    hd: readonly [string, string, string];
+    /** `[ambientPrimary, ambientSecondary]` (dark ambient glaze). */
+    a?: readonly [string, string];
+};
 
 /**
  * 首帧外观：页面绘制前就要呈现在 `<html>` 与标签图标上的外观字段。
@@ -30,25 +48,112 @@ export type FirstFrameAppearance = {
     shape: SearchShape;
     glassIntensity: GlassIntensity;
     tabIcon: TabIcon;
+    wallpaperAccent?: FirstFrameWallpaperAccent;
 };
 
 const OWNER_KEY = "first-frame:owner";
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const WALLPAPER_ACCENT_PREFIX = "--wallpaper-accent";
+const WALLPAPER_AMBIENT_PREFIX = "--wallpaper-ambient-";
+const WALLPAPER_ACCENT_SLOTS = [
+    "",
+    "-hover",
+    "-active",
+    "-foreground",
+    "-masthead",
+] as const;
+const WALLPAPER_HC_SLOTS = ["-hc", "-hc-hover", "-hc-active"] as const;
+const WALLPAPER_AMBIENT_SLOTS = ["primary", "secondary"] as const;
 
 function snapshotKey(userId: string | null): string {
     return "first-frame:" + appearanceStorageKey(userId);
+}
+
+function hexTuple(value: unknown, length: number): string[] | undefined {
+    if (
+        !Array.isArray(value) || value.length !== length ||
+        !value.every((item) =>
+            typeof item === "string" && HEX_COLOR_RE.test(item)
+        )
+    ) return undefined;
+    return value.slice();
+}
+
+export function normalizeFirstFrameWallpaperAccent(
+    raw: unknown,
+): FirstFrameWallpaperAccent | undefined {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return undefined;
+    }
+    const r = raw as Record<string, unknown>;
+    const l = hexTuple(r.l, 5);
+    const d = hexTuple(r.d, 5);
+    const hl = hexTuple(r.hl, 3);
+    const hd = hexTuple(r.hd, 3);
+    if (!l || !d || !hl || !hd) return undefined;
+    const result: FirstFrameWallpaperAccent = {
+        l: l as unknown as FirstFrameWallpaperAccent["l"],
+        d: d as unknown as FirstFrameWallpaperAccent["d"],
+        hl: hl as unknown as FirstFrameWallpaperAccent["hl"],
+        hd: hd as unknown as FirstFrameWallpaperAccent["hd"],
+    };
+    const a = hexTuple(r.a, 2);
+    if (a) result.a = a as unknown as FirstFrameWallpaperAccent["a"];
+    return result;
+}
+
+export function compactWallpaperAccent(
+    accent: WallpaperAccent | null,
+): FirstFrameWallpaperAccent | null {
+    if (!accent) return null;
+    return normalizeFirstFrameWallpaperAccent({
+        l: [
+            accent.light.accent,
+            accent.light.hover,
+            accent.light.active,
+            accent.light.foreground,
+            accent.light.masthead,
+        ],
+        d: [
+            accent.dark.accent,
+            accent.dark.hover,
+            accent.dark.active,
+            accent.dark.foreground,
+            accent.dark.masthead,
+        ],
+        hl: [
+            accent.highContrast.light.accent,
+            accent.highContrast.light.hover,
+            accent.highContrast.light.active,
+        ],
+        hd: [
+            accent.highContrast.dark.accent,
+            accent.highContrast.dark.hover,
+            accent.highContrast.dark.active,
+        ],
+        a: [
+            accent.darkTone.ambientPrimary,
+            accent.darkTone.ambientSecondary,
+        ],
+    }) ?? null;
 }
 
 export function normalizeFirstFrame(
     saved: Record<string, unknown>,
     defaultAccent: AccentPreference = DEFAULT_ACCENT,
 ): FirstFrameAppearance {
-    return {
+    const result: FirstFrameAppearance = {
         theme: normalizeTheme(saved.theme),
         accent: normalizeAccent(saved.accent, defaultAccent),
         shape: saved.shape === "pill" ? "pill" : "rounded",
         glassIntensity: normalizeGlassIntensity(saved.glassIntensity),
         tabIcon: normalizeTabIcon(saved.tabIcon),
     };
+    const wallpaperAccent = normalizeFirstFrameWallpaperAccent(
+        saved.wallpaperAccent,
+    );
+    if (wallpaperAccent) result.wallpaperAccent = wallpaperAccent;
+    return result;
 }
 
 /** 隐私模式或禁用存储时访问 `localStorage` 本身会抛错；此时首帧使用默认外观。 */
@@ -93,23 +198,51 @@ export function readFirstFrame(
     );
 }
 
-/** 只写首帧字段；壁纸等其余外观留在 IndexedDB。 */
+/** 只写首帧字段；壁纸等其余外观留在 IndexedDB。未显式传入 `wallpaperAccent` 时保留已有派生色。 */
 export function writeFirstFrame(
     storage: Storage | null,
     userId: string | null,
-    appearance: FirstFrameAppearance,
+    appearance: Omit<FirstFrameAppearance, "wallpaperAccent"> & {
+        wallpaperAccent?: FirstFrameWallpaperAccent | null;
+    },
 ): void {
-    writeJson(
-        storage,
-        snapshotKey(userId),
-        {
-            theme: appearance.theme,
-            accent: appearance.accent,
-            shape: appearance.shape,
-            glassIntensity: appearance.glassIntensity,
-            tabIcon: appearance.tabIcon,
-        } satisfies FirstFrameAppearance,
-    );
+    const key = snapshotKey(userId);
+    const payload: FirstFrameAppearance = {
+        theme: appearance.theme,
+        accent: appearance.accent,
+        shape: appearance.shape,
+        glassIntensity: appearance.glassIntensity,
+        tabIcon: appearance.tabIcon,
+    };
+    if (appearance.wallpaperAccent === undefined) {
+        const existing = readJson(storage, key);
+        const preserved = existing && typeof existing === "object" &&
+                !Array.isArray(existing)
+            ? normalizeFirstFrameWallpaperAccent(
+                (existing as Record<string, unknown>).wallpaperAccent,
+            )
+            : undefined;
+        if (preserved) payload.wallpaperAccent = preserved;
+    } else if (appearance.wallpaperAccent !== null) {
+        const normalized = normalizeFirstFrameWallpaperAccent(
+            appearance.wallpaperAccent,
+        );
+        if (normalized) payload.wallpaperAccent = normalized;
+    }
+    writeJson(storage, key, payload);
+}
+
+/** 更新指定 owner 首帧快照中的壁纸派生色；传 `null` 清除。 */
+export function writeFirstFrameWallpaperAccent(
+    storage: Storage | null,
+    userId: string | null,
+    accent: FirstFrameWallpaperAccent | null,
+): void {
+    const current = readFirstFrame(storage, userId);
+    writeFirstFrame(storage, userId, {
+        ...current,
+        wallpaperAccent: accent,
+    });
 }
 
 /** 最近一次由登录、退出或会话检查确定的 owner；未知时为匿名。 */
@@ -146,6 +279,32 @@ export function applyStyleAttributes(
     root.dataset.glass = appearance.glassIntensity;
 }
 
+export function applyFirstFrameWallpaperAccent(
+    root: HTMLElement,
+    accent: FirstFrameWallpaperAccent | null | undefined,
+): void {
+    const s = root.style;
+    const set = (name: string, value: string | undefined) =>
+        value ? s.setProperty(name, value) : s.removeProperty(name);
+    for (let i = 0; i < WALLPAPER_ACCENT_SLOTS.length; i++) {
+        const prop = WALLPAPER_ACCENT_PREFIX + WALLPAPER_ACCENT_SLOTS[i];
+        const l = accent?.l[i];
+        const d = accent?.d[i];
+        set(prop, l && d ? `light-dark(${l}, ${d})` : undefined);
+        set(prop + "-light", l);
+        set(prop + "-dark", d);
+    }
+    for (let i = 0; i < WALLPAPER_HC_SLOTS.length; i++) {
+        const prop = WALLPAPER_ACCENT_PREFIX + WALLPAPER_HC_SLOTS[i];
+        const l = accent?.hl[i];
+        const d = accent?.hd[i];
+        set(prop, l && d ? `light-dark(${l}, ${d})` : undefined);
+    }
+    for (let i = 0; i < WALLPAPER_AMBIENT_SLOTS.length; i++) {
+        set(WALLPAPER_AMBIENT_PREFIX + WALLPAPER_AMBIENT_SLOTS[i], accent?.a?.[i]);
+    }
+}
+
 export function applyTabIcon(doc: Document, tabIcon: TabIcon): void {
     const link = doc.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (link) link.href = `/icons/favicon-${tabIcon}.svg`;
@@ -162,5 +321,8 @@ export function applyStoredFirstFrame(doc: Document): void {
         matchMedia("(prefers-color-scheme: dark)").matches,
     );
     applyStyleAttributes(root, appearance);
+    if (appearance.wallpaperAccent) {
+        applyFirstFrameWallpaperAccent(root, appearance.wallpaperAccent);
+    }
     applyTabIcon(doc, appearance.tabIcon);
 }

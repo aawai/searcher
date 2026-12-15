@@ -281,7 +281,7 @@ Deno.test("production navigation contracts", async (t) => {
         "register after a guest CTA retains destination through auth mode switching",
         async () => {
             await visit("/trash?filter=documents");
-            await link(page, "前往登录").click();
+            await link(page.locator("main"), "登录").click();
             for (const label of ["注册", "登录", "注册"]) {
                 await link(page, label).click();
             }
@@ -345,15 +345,15 @@ Deno.test("production navigation contracts", async (t) => {
     await t.step(
         "login restores ask, trash and account queries; direct and external next return home",
         async () => {
-            const guarded: ReadonlyArray<[string, string]> = [
-                ["/ask?q=foo", "去登录"],
-                ["/trash?filter=documents", "前往登录"],
-                ["/account?section=password", "前往登录"],
+            const guarded: ReadonlyArray<string> = [
+                "/ask?q=foo",
+                "/trash?filter=documents",
+                "/account?section=password",
             ];
-            for (const [path, label] of guarded) {
+            for (const path of guarded) {
                 await context.clearCookies();
                 await visit(path);
-                await link(page, label).click();
+                await link(page.locator("main"), "登录").click();
                 await submitAuth(page, username);
                 await at(path);
             }
@@ -489,7 +489,7 @@ Deno.test("production navigation contracts", async (t) => {
                 assertEquals(await entries(guest), withAccount.slice(1));
                 await visit("/account", guest);
                 await heading1(guest, "账户与安全").waitFor();
-                await link(guest, "前往登录").waitFor();
+                await link(guest.locator("main"), "登录").waitFor();
                 assertEquals(await entries(guest), withAccount.slice(1));
             });
         },

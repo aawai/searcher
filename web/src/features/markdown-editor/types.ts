@@ -1,4 +1,5 @@
 import type { MilkdownPlugin } from "@milkdown/ctx";
+import type { Node as ProseMirrorNode } from "@milkdown/prose/model";
 import type { EditorView } from "@milkdown/prose/view";
 
 /**
@@ -60,6 +61,7 @@ export interface MarkdownEditorCommandParams {
 }
 export interface MarkdownEditorHandle {
     getMarkdown(): string;
+    parseMarkdown(markdown: string): ProseMirrorNode | null;
     replaceMarkdown(markdown: string): void;
     focus(): void;
     undo(): boolean;

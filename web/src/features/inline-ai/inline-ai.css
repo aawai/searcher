@@ -1,20 +1,32 @@
-/* Home answer card: a floating material under the search box, same family as
-   the suggestion list. The answer text and code blocks come from ask-answer.css. */
+/* Home answer card: a floating optical material directly below the search box,
+   aligned with the search/suggestions radius family and 8px spacing. */
 .inline-ai-card {
+    --inline-ai-top-edge: rgb(255 255 255 / 0.88);
     width: 100%;
     max-width: var(--layout-home-search-max);
-    margin-top: var(--space-3);
-    padding: var(--space-3) var(--space-4) var(--space-4);
+    margin-top: var(--space-2);
+    border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    overflow: hidden;
     background: var(--material-thick-sheen), var(--material-thick);
     -webkit-backdrop-filter: var(--material-thick-filter);
     backdrop-filter: var(--material-thick-filter);
-    border-radius: var(--radius-sheet);
-    box-shadow: var(--shadow-elevation-floating);
+    border-radius: var(--shape-suggestions-radius);
+    box-shadow: inset 0 1px 0 var(--inline-ai-top-edge),
+        var(--shadow-elevation-floating);
     color: var(--foreground);
-    transition: opacity var(--motion-fast) var(--ease-standard);
+    transform-origin: top center;
+    transition: opacity var(--motion-base) var(--ease-out-expo),
+        transform var(--motion-base) var(--ease-out-expo);
+}
+
+[data-theme="dark"] .inline-ai-card {
+    --inline-ai-top-edge: rgb(226 232 240 / 0.14);
+}
+
+[data-contrast="more"] .inline-ai-card {
+    --inline-ai-top-edge: transparent;
 }
 
 /* Forced colours drop the shadow that edges the card (A7). */
@@ -27,18 +39,55 @@
 @starting-style {
     .inline-ai-card {
         opacity: 0;
+        transform: translateY(-6px) scale(0.99);
     }
 }
 
 .inline-ai-card[data-ending-style] {
     opacity: 0;
+    transform: translateY(-6px) scale(0.99);
 }
 
+.inline-ai-handoff {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* Minimalist top masthead: question title + quiet streaming dot + close button. */
 .inline-ai-header {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.inline-ai-header-end {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    flex-shrink: 0;
+}
+
+.inline-ai-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: inline-ai-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes inline-ai-pulse {
+    0%, 100% {
+        opacity: 0.35;
+    }
+    50% {
+        opacity: 0.9;
+    }
 }
 
 .inline-ai-question,
@@ -61,19 +110,33 @@
 
 .inline-ai-question {
     margin: 0;
+    font-weight: var(--font-label-weight);
 }
 
-.inline-ai-actions {
+/* Independently scrollable answer content region. */
+.inline-ai-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: min(48dvh, 360px);
+    overflow-y: auto;
+    padding: var(--space-3) var(--space-4);
     display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--space-1);
+    flex-direction: column;
+    gap: var(--space-3);
 }
 
 .inline-ai-body {
-    max-height: min(50dvh, 360px);
-    overflow-y: auto;
     overflow-wrap: anywhere;
+}
+
+.inline-ai-body .ask-assistant-body {
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+}
+
+.inline-ai-body .ask-assistant-body.markdown :is(h1, h2, h3) {
+    font-family: var(--font-serif);
+    letter-spacing: -0.01em;
 }
 
 .inline-ai-pending {
@@ -94,7 +157,7 @@
 /* Sources are rows under a hairline, not tiles: the card is already the container. */
 .inline-ai-sources {
     padding-top: var(--space-2);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-subtle);
 }
 
 .inline-ai-sources-title {
@@ -142,10 +205,152 @@
     font-weight: var(--font-label-weight);
 }
 
+/* Fixed bottom colophon action bar pinned to the card bottom edge. */
+.inline-ai-footer {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+    padding: var(--space-2) var(--space-3);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.inline-ai-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+[data-slot="button"].inline-ai-action {
+    color: var(--muted);
+}
+
+[data-slot="button"].inline-ai-action.is-copied {
+    color: var(--success);
+}
+
+[data-slot="button"].inline-ai-action.is-failed {
+    color: var(--danger);
+}
+
+[data-slot="button"].inline-ai-expand {
+    color: var(--foreground);
+}
+
+@media (hover: hover) {
+    [data-slot="button"].inline-ai-action:not(:disabled):hover {
+        color: var(--foreground);
+    }
+
+    [data-slot="button"].inline-ai-action.is-copied:not(:disabled):hover {
+        color: var(--success);
+    }
+
+    [data-slot="button"].inline-ai-action.is-failed:not(:disabled):hover {
+        color: var(--danger);
+    }
+}
+
+/* InlineAnswerCard -> /ask shared anchor handoff (scoped here, never in global.css). */
+@keyframes ask-handoff-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes ask-handoff-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+
+:root.shared-element-transition::view-transition-group(ask-handoff-body) {
+    animation-duration: var(--motion-panel);
+    animation-timing-function: var(--ease-out-expo);
+}
+
+:root.shared-element-transition::view-transition-old(ask-handoff-body),
+:root.shared-element-transition::view-transition-new(ask-handoff-body) {
+    height: 100%;
+    overflow: clip;
+    object-fit: none;
+    object-position: top left;
+}
+
+:root.shared-element-transition::view-transition-old(ask-handoff-body) {
+    animation: ask-handoff-fade-out var(--motion-panel) var(--ease-out-expo)
+        both;
+}
+
+:root.shared-element-transition::view-transition-new(ask-handoff-body) {
+    animation: ask-handoff-fade-in var(--motion-panel) var(--ease-out-expo)
+        both;
+}
+
+/* Guardrail fallback when destination view does not mount ask-handoff-body: 160ms pure fade. */
+:root.shared-element-fallback::view-transition-group(ask-handoff-body),
+:root.shared-element-fallback::view-transition-image-pair(ask-handoff-body),
+:root.shared-element-fallback::view-transition-group(root) {
+    animation: none;
+}
+
+:root.shared-element-fallback::view-transition-old(ask-handoff-body),
+:root.shared-element-fallback::view-transition-old(root) {
+    animation: ask-handoff-fade-out 160ms var(--ease-standard) both;
+}
+
+:root.shared-element-fallback::view-transition-new(ask-handoff-body),
+:root.shared-element-fallback::view-transition-new(root) {
+    animation: ask-handoff-fade-in 160ms var(--ease-standard) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .inline-ai-card,
+    .inline-ai-card {
+        transition: opacity var(--motion-fast) var(--ease-standard);
+    }
+
+    @starting-style {
+        .inline-ai-card {
+            opacity: 0;
+            transform: none;
+        }
+    }
+
+    .inline-ai-card[data-ending-style] {
+        opacity: 0;
+        transform: none;
+    }
+
     [data-slot="button"].inline-ai-source {
         transition: none;
+    }
+
+    .inline-ai-status-dot {
+        animation: none;
+    }
+
+    :root.shared-element-transition::view-transition-group(ask-handoff-body),
+    :root.shared-element-transition::view-transition-image-pair(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-group(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-image-pair(ask-handoff-body) {
+        animation: none;
+    }
+
+    :root.shared-element-transition::view-transition-old(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-old(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-old(root) {
+        animation: ask-handoff-fade-out var(--motion-fast) var(--ease-standard)
+            both;
+    }
+
+    :root.shared-element-transition::view-transition-new(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-new(ask-handoff-body),
+    :root.shared-element-fallback::view-transition-new(root) {
+        animation: ask-handoff-fade-in var(--motion-fast) var(--ease-standard)
+            both;
     }
 }
 

@@ -23,8 +23,8 @@ async function loadSelectors() {
     };
 }
 
-Deno.test("ConflictDialog: deduplicates copy-draft action and keeps 4 footer actions", () =>
-    withMounted(async ({ document, render }) => {
+Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by default, and primary copy CTA", () =>
+    withMounted(async ({ document, render, actFlush, mustQuery }) => {
         const { ConflictDialog, EscapeLayerProvider, Textarea } =
             await loadSelectors();
 
@@ -62,9 +62,28 @@ Deno.test("ConflictDialog: deduplicates copy-draft action and keeps 4 footer act
             "暂不处理",
             "用云端版本",
             "用本地修改",
-            "另存副本",
+            "保留两份（另存副本）",
         ]);
         assertEquals(document.body.textContent?.includes("复制草稿"), false);
+
+        // Both comparison panels are mounted for wide-screen side-by-side view.
+        assertEquals(
+            document.querySelectorAll(".conflict-compare-grid .conflict-panel")
+                .length,
+            2,
+        );
+
+        // Manual merge area is collapsed by default and opens on click.
+        assertEquals(
+            document.body.textContent?.includes("保存合并内容"),
+            false,
+        );
+        const mergeToggle = mustQuery<HTMLButtonElement>(
+            ".conflict-merge-toggle",
+        );
+        assertEquals(mergeToggle.getAttribute("aria-expanded"), "false");
+        await actFlush(() => mergeToggle.click());
+        assertEquals(mergeToggle.getAttribute("aria-expanded"), "true");
         assertEquals(
             document.body.textContent?.includes("保存合并内容"),
             true,
@@ -133,7 +152,9 @@ Deno.test("EngineSelector: differentiates reachability failure beyond color and 
         );
 
         const trigger = mustQuery<HTMLButtonElement>(".search-engine");
+        assertEquals(trigger.getAttribute("data-menu-open"), null);
         await actFlush(() => trigger.click(), 20);
+        assertEquals(trigger.getAttribute("data-menu-open"), "true");
 
         // Failed status uses a distinct non-dot error indicator (svg icon), while online keeps status-dot.
         const failedIndicator = mustQuery(".engine-status--failed");

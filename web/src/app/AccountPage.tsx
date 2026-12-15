@@ -67,7 +67,7 @@ export function AccountContent(
                             variant: "default",
                         })}
                     >
-                        前往登录
+                        登录
                     </Link>
                 }
             />

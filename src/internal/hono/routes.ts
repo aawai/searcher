@@ -1,6 +1,3 @@
-import { cyan, yellow } from "@std/fmt/colors";
-import { fromFileUrl, toFileUrl } from "@std/path";
-import { getFilesByWalk } from "../tool/read-dir.ts";
 import { Hono } from "hono";
 import type { Env, MiddlewareHandler } from "hono";
 import { isValidator } from "@internal/validator/hono.ts";
@@ -144,22 +141,6 @@ export class Routes<E extends Env = DefaultVariables>
             "public",
             () => state.isMounted,
         );
-    }
-
-    async discover(
-        dir: string,
-        ext: `.${string}.${"ts" | "js"}` = ".route.ts",
-    ): Promise<void> {
-        const directory = dir.startsWith("file://") ? fromFileUrl(dir) : dir;
-        const entries = await getFilesByWalk(directory, ext);
-
-        for (const { path, name } of entries) {
-            // 路由文件由目录扫描在运行时决定，静态 import 无法替代。
-            await import(toFileUrl(path).href);
-            console.log(
-                `${cyan("Routing initialization successful:")} ${yellow(name)}`,
-            );
-        }
     }
 
     mount(app: Hono<E>, authMiddleware?: MiddlewareHandler<E>[]): void {

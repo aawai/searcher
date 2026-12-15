@@ -141,7 +141,7 @@ function BotanicalCanvasWorkbench({
         const accentCss =
             (stageHost ? getComputedStyle(stageHost).color : "") ||
             getComputedStyle(root).getPropertyValue("--accent");
-        const fgCss = isDark ? "#F5F5F7" : "#1D1D1F";
+        const fgCss = isDark ? "#F4F4F6" : "#18181B";
         const palette = buildBotanicalPalette(
             isDark,
             accentCss,
@@ -465,11 +465,11 @@ function BotanicalCanvasWorkbench({
                     border: "1px solid var(--border)",
                     background: surfaceMode === "light" ||
                             surfaceMode === "solidLight"
-                        ? "#F4F4F5"
+                        ? "#F4F4F6"
                         : surfaceMode === "overPhotoSilk" ||
                                 surfaceMode === "overPhotoGongbi"
                         ? "linear-gradient(135deg, #1b2232 0%, #2c2538 52%, #141922 100%)"
-                        : "#07080C",
+                        : "#0B0C10",
                     color: "var(--accent)",
                 }}
             >
@@ -494,9 +494,9 @@ function BotanicalCanvasWorkbench({
                             style={{
                                 position: "absolute",
                                 left: "50%",
-                                top: "38%",
+                                top: "36%",
                                 width: "41%",
-                                height: "5.8%",
+                                height: "5.56%",
                                 transform: "translate(-50%, -50%)",
                                 borderRadius: "var(--radius-lg)",
                                 border:
@@ -725,7 +725,7 @@ export default function IllustrationLab() {
                                 data-illustration-stage=""
                                 style={{
                                     background: "var(--background)",
-                                    borderRadius: "var(--radius-control)",
+                                    borderRadius: "var(--control-radius)",
                                     padding: "var(--space-3)",
                                     display: "flex",
                                     flexDirection: "column",

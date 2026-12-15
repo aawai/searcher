@@ -1,9 +1,17 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
+import { Window } from "happy-dom";
+import { deriveWallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import {
+    applyFirstFrameWallpaperAccent,
+    applyStoredFirstFrame,
+    compactWallpaperAccent,
+    type FirstFrameWallpaperAccent,
+    normalizeFirstFrameWallpaperAccent,
     readFirstFrame,
     readFirstFrameOwner,
     writeFirstFrame,
     writeFirstFrameOwner,
+    writeFirstFrameWallpaperAccent,
 } from "./appearance-first-frame.ts";
 import { normalizeAppearance } from "./state.tsx";
 
@@ -104,4 +112,186 @@ Deno.test("First frame: corrupt, missing or unwritable storage falls back to the
     writeFirstFrame(storage, null, normalizeAppearance({ theme: "dark" }));
     writeFirstFrameOwner(storage, "user-a");
     assertEquals(readFirstFrameOwner(storage), null);
+});
+
+Deno.test("First frame: compact wallpaper accent persists per owner (<350B), survives unrelated updates, and clears cleanly", () => {
+    const storage = new MemoryStorage();
+    const pixels = {
+        width: 4,
+        height: 4,
+        data: new Uint8ClampedArray(
+            Array.from({ length: 16 }, () => [210, 48, 86, 255]).flat(),
+        ),
+    };
+    const derived = deriveWallpaperAccent(pixels);
+    const compact = compactWallpaperAccent(derived);
+    assert(compact !== null, "Expected valid compact wallpaper accent");
+    const serializedBytes = new TextEncoder().encode(
+        JSON.stringify(compact),
+    ).length;
+    assert(
+        serializedBytes <= 350,
+        `Expected compact wallpaper accent <= 350B, got ${serializedBytes}B`,
+    );
+
+    writeFirstFrame(
+        storage,
+        "user-a",
+        normalizeAppearance({
+            theme: "dark",
+            accent: "wallpaper",
+            shape: "rounded",
+        }),
+    );
+    writeFirstFrameWallpaperAccent(storage, "user-a", compact);
+
+    // Updating an unrelated field (shape) preserves the owner's wallpaper accent.
+    writeFirstFrame(
+        storage,
+        "user-a",
+        normalizeAppearance({
+            theme: "dark",
+            accent: "wallpaper",
+            shape: "pill",
+        }),
+    );
+    const saved = readFirstFrame(storage, "user-a");
+    assertEquals(saved.shape, "pill");
+    assertEquals(saved.wallpaperAccent, compact);
+
+    // Owner isolation: other owners do not inherit user-a's wallpaper accent.
+    assertEquals(readFirstFrame(storage, "user-b").wallpaperAccent, undefined);
+    assertEquals(readFirstFrame(storage, null).wallpaperAccent, undefined);
+
+    // Clearing the wallpaper removes wallpaperAccent cleanly.
+    writeFirstFrameWallpaperAccent(storage, "user-a", null);
+    assertEquals(readFirstFrame(storage, "user-a").wallpaperAccent, undefined);
+});
+
+Deno.test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronously before first frame and ignores legacy/invalid caches", () => {
+    const storage = new MemoryStorage();
+    const sample: FirstFrameWallpaperAccent = {
+        l: ["#a61c46", "#8c1539", "#720e2c", "#ffffff", "#660d28"],
+        d: ["#fb7185", "#fda4af", "#fecdd3", "#2f0510", "#fc9caa"],
+        hl: ["#7f0024", "#63001b", "#470011"],
+        hd: ["#ffaeb5", "#ffd0d4", "#fff1f2"],
+        a: ["#4f2030", "#1c2d4a"],
+    };
+
+    writeFirstFrameOwner(storage, "user-rose");
+    writeFirstFrame(storage, "user-rose", {
+        theme: "dark",
+        accent: "wallpaper",
+        shape: "rounded",
+        glassIntensity: "regular",
+        tabIcon: "editorial",
+        wallpaperAccent: sample,
+    });
+
+    const prevStorage = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "localStorage",
+    );
+    const prevMatchMedia = globalThis.matchMedia;
+    const prevGetComputedStyle = globalThis.getComputedStyle;
+    const win = new Window();
+    try {
+        Object.defineProperty(globalThis, "localStorage", {
+            configurable: true,
+            value: storage,
+        });
+        globalThis.matchMedia = (() => ({
+            matches: false,
+        })) as unknown as typeof globalThis.matchMedia;
+        globalThis.getComputedStyle = (() => ({
+            getPropertyValue: () => "",
+        })) as unknown as typeof globalThis.getComputedStyle;
+
+        const doc = win.document as unknown as Document;
+        applyStoredFirstFrame(doc);
+        const root = doc.documentElement;
+        assertEquals(root.dataset.accent, "wallpaper");
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-accent"),
+            "light-dark(#a61c46, #fb7185)",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-accent-light"),
+            "#a61c46",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-accent-dark"),
+            "#fb7185",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-accent-masthead"),
+            "light-dark(#660d28, #fc9caa)",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-accent-hc"),
+            "light-dark(#7f0024, #ffaeb5)",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-ambient-primary"),
+            "#4f2030",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-ambient-secondary"),
+            "#1c2d4a",
+        );
+
+        // Clearing removes all inline --wallpaper-* overrides.
+        applyFirstFrameWallpaperAccent(root, null);
+        assertEquals(root.style.getPropertyValue("--wallpaper-accent"), "");
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-ambient-primary"),
+            "",
+        );
+
+        // Legacy cache missing wallpaperAccent falls back cleanly without writing inline overrides.
+        storage.items.set(
+            "first-frame:appearance:user-legacy",
+            JSON.stringify({
+                theme: "light",
+                accent: "wallpaper",
+                shape: "rounded",
+                glassIntensity: "regular",
+                tabIcon: "editorial",
+            }),
+        );
+        writeFirstFrameOwner(storage, "user-legacy");
+        applyStoredFirstFrame(doc);
+        assertEquals(root.dataset.accent, "wallpaper");
+        assertEquals(root.style.getPropertyValue("--wallpaper-accent"), "");
+
+        // Corrupted / non-hex injection values are rejected cleanly.
+        assertEquals(
+            normalizeFirstFrameWallpaperAccent({
+                l: [
+                    "#a61c46; color: red",
+                    "#8c1539",
+                    "#720e2c",
+                    "#ffffff",
+                    "#660d28",
+                ],
+                d: sample.d,
+                hl: sample.hl,
+                hd: sample.hd,
+            }),
+            undefined,
+        );
+        assertEquals(
+            normalizeFirstFrameWallpaperAccent({ l: ["#ffffff"] }),
+            undefined,
+        );
+    } finally {
+        win.close();
+        if (prevStorage) {
+            Object.defineProperty(globalThis, "localStorage", prevStorage);
+        } else {
+            delete (globalThis as Record<string, unknown>).localStorage;
+        }
+        globalThis.matchMedia = prevMatchMedia;
+        globalThis.getComputedStyle = prevGetComputedStyle;
+    }
 });

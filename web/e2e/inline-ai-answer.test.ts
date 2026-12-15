@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
@@ -330,9 +330,9 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         );
                         assertEquals(
                             await answer.getByRole("button", { name: "展开" })
-                                .isDisabled(),
+                                .isEnabled(),
                             true,
-                            "expanding waits for a complete conversation",
+                            "expanding is enabled as soon as meta provides a conversationId",
                         );
                         const sources = answer.locator(".inline-ai-source");
                         await sources.nth(1).waitFor();
@@ -556,7 +556,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     const [record] = await transitionsOf(page);
                     assertEquals(record.before.length, 1);
                     assertEquals(record.after, record.before);
-                    assert(record.before[0].startsWith("shared-"));
+                    assertEquals(record.before[0], "ask-handoff-body");
                     sharedNames.push(record.before[0]);
                     await page.waitForFunction(() =>
                         (window as unknown as {
@@ -591,13 +591,13 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
             );
 
             await t.step(
-                "a second expansion uses a new name; the logo link also returns to home",
+                "a second expansion reuses ask-handoff-body cleanly; the logo link also returns to home",
                 async () => {
                     await askWithAltEnter(page, "再问一次路线图");
                     await expandCard(page);
                     const latest = (await transitionsOf(page)).at(-1)!;
-                    assertEquals(latest.before.length, 1);
-                    assertNotEquals(latest.before[0], sharedNames[0]);
+                    assertEquals(latest.before, ["ask-handoff-body"]);
+                    assertEquals(latest.after, ["ask-handoff-body"]);
                     await page.getByRole("link", { name: "Searcher 首页" })
                         .click();
                     await searchBox(page).waitFor({ state: "visible" });
@@ -704,7 +704,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         assert(fades.length === 2, "old and new cross-fade");
                         for (const fade of fades) {
                             assertEquals(fade.properties, ["opacity"]);
-                            assertEquals(fade.duration, 220);
+                            assertEquals(fade.duration, reduced ? 110 : 220);
                         }
                         if (reduced) {
                             assertEquals(

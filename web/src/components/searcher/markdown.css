@@ -10,6 +10,7 @@
 
 .markdown :is(h1, h2, h3) {
     color: var(--foreground);
+    font-family: var(--font-serif);
 }
 
 .markdown h1 {

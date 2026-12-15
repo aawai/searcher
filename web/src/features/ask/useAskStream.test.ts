@@ -2,13 +2,14 @@ import { assertEquals, assertNotEquals } from "@std/assert";
 import {
     applySseEvent,
     createOptimisticStreamSnapshot,
+    createTokenFrameBatcher,
     mergeCanonicalConversation,
     parseSseBlock,
     shouldApplyCanonicalConversation,
     type StreamAccumulator,
 } from "./useAskStream.ts";
 import type { ConversationFullData, StreamMeta } from "./types.ts";
-import type { AiMessageDto } from "../../../../src/features/ai/types.ts";
+import type { AiMessageDto } from "@shared/ai/types.ts";
 import {
     convertAiMessageToThreadMessageLike,
     sanitizeFailureReason,
@@ -526,4 +527,183 @@ Deno.test("useAskStream: failure reasons remove controls, stay bounded, and surv
         reason: "error",
         error: "Provider failure Please retry",
     });
+});
+
+Deno.test("useAskStream: M4.4 done payload populates terminal complete status and usage without abort misreporting", () => {
+    const acc: StreamAccumulator = {
+        meta: null,
+        liveText: "",
+        liveParts: [],
+        receivedDone: false,
+        streamFailed: false,
+    };
+
+    applySseEvent(acc, "meta", {
+        conversationId: "conv-done",
+        userMessageId: "u-done",
+        assistantMessageId: "a-done",
+        title: "Done test",
+    });
+    applySseEvent(acc, "token", "Final answer");
+    applySseEvent(acc, "done", {
+        conversationId: "conv-done",
+        assistantMessageId: "a-done",
+        status: "complete",
+        providerId: "p-final",
+        modelId: "m-final",
+        variantGroupId: "vg-1",
+        inputTokens: 120,
+        outputTokens: 45,
+        usage: { inputTokens: 120, outputTokens: 45 },
+        updatedAt: 9999,
+        activeLeafMessageId: "a-done",
+    });
+
+    assertEquals(acc.receivedDone, true);
+    assertEquals(acc.donePayload, {
+        assistantMessageId: "a-done",
+        providerId: "p-final",
+        modelId: "m-final",
+        variantGroupId: "vg-1",
+        inputTokens: 120,
+        outputTokens: 45,
+        updatedAt: 9999,
+        activeLeafMessageId: "a-done",
+    });
+
+    const completed = makeSnapshot({
+        meta: acc.meta!,
+        liveText: acc.liveText,
+        isAborted: false,
+        isFailed: false,
+        isDone: true,
+        inputTokens: acc.donePayload?.inputTokens,
+        outputTokens: acc.donePayload?.outputTokens,
+        updatedAt: acc.donePayload?.updatedAt,
+        variantGroupId: acc.donePayload?.variantGroupId,
+    });
+    const asst = completed.messages.find((m) => m.id === "a-done")!;
+    assertEquals(asst.status, "complete");
+    assertEquals(asst.inputTokens, 120);
+    assertEquals(asst.outputTokens, 45);
+    assertEquals(asst.variantGroupId, "vg-1");
+    assertEquals(completed.conversation.updatedAt, 9999);
+    assertEquals(convertAiMessageToThreadMessageLike(asst).status, {
+        type: "complete",
+        reason: "stop",
+    });
+
+    // If aborted or failed even after isDone=true, terminal status must never be overridden to complete
+    const abortedAfterDone = makeSnapshot({
+        isAborted: true,
+        isDone: true,
+        inputTokens: 10,
+        outputTokens: 20,
+    }).messages.find((m) => m.id === "a-1")!;
+    assertEquals(abortedAfterDone.status, "interrupted");
+    assertEquals(abortedAfterDone.inputTokens, null);
+
+    const failedAfterDone = makeSnapshot({
+        isAborted: false,
+        isFailed: true,
+        isDone: true,
+        failureReason: "boom",
+    }).messages.find((m) => m.id === "a-1")!;
+    assertEquals(failedAfterDone.status, "failed");
+
+    // Nested usage-only payload also works
+    const nestedAcc: StreamAccumulator = {
+        meta: null,
+        liveText: "",
+        liveParts: [],
+        receivedDone: false,
+        streamFailed: false,
+    };
+    applySseEvent(nestedAcc, "done", {
+        usage: { inputTokens: 11, outputTokens: 22 },
+    });
+    assertEquals(nestedAcc.donePayload, {
+        inputTokens: 11,
+        outputTokens: 22,
+    });
+});
+
+Deno.test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on control frames, and degrades synchronously when hidden or without rAF", () => {
+    // 1. Visible browser with rAF: coalesces multiple read batches into 1 animation frame
+    let flushes = 0;
+    let nextId = 1;
+    const queued = new Map<number, FrameRequestCallback>();
+    const cancelled: number[] = [];
+
+    let visibility: DocumentVisibilityState = "visible";
+    const batcher = createTokenFrameBatcher(() => {
+        flushes += 1;
+    }, {
+        requestAnimationFrame: (cb) => {
+            const id = nextId++;
+            queued.set(id, cb);
+            return id;
+        },
+        cancelAnimationFrame: (id) => {
+            cancelled.push(id);
+            queued.delete(id);
+        },
+        getVisibilityState: () => visibility,
+    });
+
+    batcher.markDirty();
+    batcher.commitReadBatch();
+    batcher.markDirty();
+    batcher.commitReadBatch();
+    assertEquals(flushes, 0);
+    assertEquals(queued.size, 1);
+    assertEquals(batcher.hasPending(), true);
+
+    // Fire the scheduled animation frame
+    const [[firstId, firstCb]] = [...queued.entries()];
+    queued.delete(firstId);
+    firstCb(16.7);
+    assertEquals(flushes, 1);
+    assertEquals(batcher.hasPending(), false);
+
+    // 2. Control frame cancels queued rAF without double flush
+    batcher.markDirty();
+    batcher.commitReadBatch();
+    assertEquals(queued.size, 1);
+    batcher.cancel();
+    assertEquals(queued.size, 0);
+    assertEquals(cancelled.length, 1);
+    assertEquals(batcher.hasPending(), false);
+    assertEquals(flushes, 1);
+
+    // 3. Loop-exit flush() cancels queued rAF and flushes synchronously
+    batcher.markDirty();
+    batcher.commitReadBatch();
+    assertEquals(queued.size, 1);
+    batcher.flush();
+    assertEquals(queued.size, 0);
+    assertEquals(flushes, 2);
+    assertEquals(batcher.hasPending(), false);
+
+    // 4. Hidden tab degrades to synchronous flush per read batch
+    visibility = "hidden";
+    batcher.markDirty();
+    batcher.commitReadBatch();
+    assertEquals(queued.size, 0);
+    assertEquals(flushes, 3);
+    assertEquals(batcher.hasPending(), false);
+
+    // 5. No-rAF environment (Deno tests) degrades to synchronous flush per read batch
+    let noRafFlushes = 0;
+    const noRafBatcher = createTokenFrameBatcher(() => {
+        noRafFlushes += 1;
+    }, {
+        requestAnimationFrame: undefined,
+        cancelAnimationFrame: undefined,
+        getVisibilityState: () => "visible",
+    });
+    noRafBatcher.markDirty();
+    noRafBatcher.commitReadBatch();
+    assertEquals(noRafFlushes, 1);
+    assertEquals(noRafBatcher.hasPending(), false);
 });

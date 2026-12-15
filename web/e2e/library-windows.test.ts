@@ -27,7 +27,8 @@ async function box(page: Page, selector: string) {
 async function createNote(page: Page, title: string) {
     await ensureSidebarOpen(page);
     const frame = windowFrame(page, "notes");
-    await frame.getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
+    await frame.getByRole("navigation", { name: "笔记侧栏", exact: true })
+        .getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
     const created = page.waitForResponse((response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/documents" && response.ok()
@@ -211,6 +212,24 @@ Deno.test("library windows contracts", async (t) => {
         assertEquals(await title.inputValue(), "窗口内的笔记");
         assertEquals(await editor.textContent(), "最小化后仍在编辑");
 
+        // ProseMirror 正文编辑态：第 1 下 Esc 仅 blur 退出编辑焦点，第 2 下再最小化
+        await editor.click();
+        await page.waitForFunction(() =>
+            document.activeElement?.closest(".ProseMirror") !== null
+        );
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() =>
+            document.activeElement?.closest(".ProseMirror") === null
+        );
+        assert(await frame.isVisible());
+        assertEquals(page.url(), `${origin}/?view=notes`);
+        await page.keyboard.press("Escape");
+        await frame.waitFor({ state: "hidden" });
+        await page.waitForURL(`${origin}/`);
+
+        // 标题框 / 非正文焦点：沿用原契约，第 1 下 Esc 直接最小化
+        await icon.click();
+        await frame.waitFor({ state: "visible" });
         await title.focus();
         await page.keyboard.press("Escape");
         await frame.waitFor({ state: "hidden" });
@@ -287,6 +306,10 @@ Deno.test("library windows contracts", async (t) => {
 
         const resizeLeftEdge = async (key: "ArrowLeft" | "ArrowRight") => {
             await frame.getByRole("button", { name: "笔记窗口菜单" }).click();
+            await page.getByRole("menuitem", {
+                name: "键盘移动与缩放",
+                exact: true,
+            }).click();
             await page.getByRole("menuitem", { name: "调整左边" }).click();
             for (let i = 0; i < 18; i++) await page.keyboard.press(key);
             await page.keyboard.press("Enter");

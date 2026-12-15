@@ -7,6 +7,9 @@ import {
 } from "@ui-sdk/react/autocomplete";
 import {
     AppWindow,
+    Calculator,
+    Check,
+    Copy,
     FileText,
     Folder,
     History,
@@ -40,12 +43,18 @@ export interface OmniboxSelection {
     source: "keyboard" | "pointer";
 }
 
+export interface OmniboxCopiedCalculation {
+    expression: string;
+    status: "copied" | "failed";
+}
+
 export interface OmniboxListboxView {
     groups: readonly OmniboxGroup[];
     selection: OmniboxSelection | null;
     matchingQuery: string;
     onlineUnavailable: boolean;
     engine: EngineId;
+    copiedCalculation?: OmniboxCopiedCalculation | null;
 }
 
 const COMMAND_ID_ICONS: Record<string, typeof Settings> = {
@@ -80,6 +89,7 @@ export function QuickCommandIcon({
 }
 
 const SIMPLE_ITEM_ICONS = {
+    calculator: Calculator,
     ai: Sparkles,
     document: FileText,
     folder: Folder,
@@ -105,6 +115,8 @@ function ItemIcon({ item }: { item: OmniboxItem }) {
 
 function itemLabel(item: OmniboxItem): string {
     switch (item.kind) {
+        case "calculator":
+            return `= ${item.result.formatted}`;
         case "ai":
             return `问 AI：${item.query}`;
         case "document":
@@ -132,6 +144,8 @@ const COMMAND_BADGES: Record<SearchQuickCommand["target"]["type"], string> = {
 
 function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
     switch (item.kind) {
+        case "calculator":
+            return null;
         case "ai":
             return formatShortcut(SHORTCUTS.searchAskAi.binding);
         case "document":
@@ -218,6 +232,11 @@ export function OmniboxListbox(
                         const optionIndex = index++;
                         const selected = key === view.selection?.key;
                         const badge = itemBadge(item, view.engine);
+                        const calcStatus = item.kind === "calculator" &&
+                                view.copiedCalculation?.expression ===
+                                    item.result.expression
+                            ? view.copiedCalculation.status
+                            : null;
                         return (
                             <AutocompleteItem
                                 key={key}
@@ -227,8 +246,10 @@ export function OmniboxListbox(
                                     ? view.selection?.source
                                     : undefined}
                                 className={`suggestion-item${
-                                    selected ? " active" : ""
-                                }`}
+                                    item.kind === "calculator"
+                                        ? " suggestion-item--calculator"
+                                        : ""
+                                }${selected ? " active" : ""}`}
                                 onPointerDown={(event) => {
                                     event.preventDefault();
                                     pressedKeyRef.current = key;
@@ -254,30 +275,80 @@ export function OmniboxListbox(
                             >
                                 <div className="suggestion-item-main">
                                     <ItemIcon item={item} />
-                                    <span className="suggestion-text">
-                                        {item.kind === "ai"
-                                            ? itemLabel(item)
-                                            : splitSuggestionLabel(
-                                                itemLabel(item),
-                                                view.matchingQuery,
-                                            ).map((segment, i) => (
-                                                <span
-                                                    key={i}
-                                                    className={segment.kind ===
-                                                            "plain"
-                                                        ? undefined
-                                                        : `suggestion-${segment.kind}`}
-                                                >
-                                                    {segment.text}
+                                    {item.kind === "calculator"
+                                        ? (
+                                            <span className="suggestion-calc-main">
+                                                <span className="suggestion-calc-value">
+                                                    = {item.result.formatted}
                                                 </span>
-                                            ))}
-                                    </span>
+                                                <span className="suggestion-calc-expr">
+                                                    {item.result.expression}
+                                                </span>
+                                            </span>
+                                        )
+                                        : (
+                                            <span className="suggestion-text">
+                                                {item.kind === "ai"
+                                                    ? itemLabel(item)
+                                                    : splitSuggestionLabel(
+                                                        itemLabel(item),
+                                                        view.matchingQuery,
+                                                    ).map((segment, i) => (
+                                                        <span
+                                                            key={i}
+                                                            className={segment
+                                                                    .kind ===
+                                                                    "plain"
+                                                                ? undefined
+                                                                : `suggestion-${segment.kind}`}
+                                                        >
+                                                            {segment.text}
+                                                        </span>
+                                                    ))}
+                                            </span>
+                                        )}
                                 </div>
-                                {badge && (
-                                    <span className="suggestion-badge">
-                                        {badge}
-                                    </span>
-                                )}
+                                {item.kind === "calculator"
+                                    ? (
+                                        <span
+                                            className={`suggestion-badge suggestion-calc-badge${
+                                                calcStatus === "copied"
+                                                    ? " is-copied"
+                                                    : calcStatus === "failed"
+                                                    ? " is-failed"
+                                                    : ""
+                                            }`}
+                                        >
+                                            {calcStatus === "copied"
+                                                ? (
+                                                    <>
+                                                        <Check
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        已复制
+                                                    </>
+                                                )
+                                                : calcStatus === "failed"
+                                                ? "复制失败"
+                                                : (
+                                                    <>
+                                                        <Copy
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        复制
+                                                    </>
+                                                )}
+                                        </span>
+                                    )
+                                    : badge && (
+                                        <span className="suggestion-badge">
+                                            {badge}
+                                        </span>
+                                    )}
                             </AutocompleteItem>
                         );
                     })}

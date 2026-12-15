@@ -10,7 +10,7 @@ import type {
     MessageContentPart,
     SourceCitation,
     ToolsConfig,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import type {
     AskMessageDto,
     ConversationFullData,
@@ -29,13 +29,120 @@ export type SseParseResult =
     | { ok: false; error: "invalid_json" }
     | null;
 
+export interface StreamDoneState {
+    assistantMessageId?: string;
+    providerId?: string;
+    modelId?: string;
+    variantGroupId?: string | null;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    updatedAt?: number;
+    activeLeafMessageId?: string;
+}
+
 export interface StreamAccumulator {
     meta: StreamMeta | null;
     liveText: string;
     liveParts: MessageContentPart[];
     receivedDone: boolean;
+    donePayload?: StreamDoneState;
     streamFailed: boolean;
     errorMessage?: string;
+}
+
+export interface TokenFrameBatcherEnv {
+    requestAnimationFrame?: (callback: FrameRequestCallback) => number;
+    cancelAnimationFrame?: (handle: number) => void;
+    getVisibilityState?: () => DocumentVisibilityState | undefined;
+}
+
+export interface TokenFrameBatcher {
+    markDirty: () => void;
+    commitReadBatch: () => void;
+    flush: () => void;
+    cancel: () => void;
+    hasPending: () => boolean;
+}
+
+/**
+ * Coalesces consecutive SSE `token` events into at most one render per animation frame.
+ * Control frames and stream termination cancel any queued frame and flush synchronously.
+ * Hidden tabs or environments without `requestAnimationFrame` (e.g. Deno unit tests)
+ * flush synchronously per read batch.
+ */
+export function createTokenFrameBatcher(
+    onFlush: () => void,
+    env: TokenFrameBatcherEnv = {},
+): TokenFrameBatcher {
+    let dirty = false;
+    let rafId: number | null = null;
+
+    const getRaf = () =>
+        "requestAnimationFrame" in env
+            ? env.requestAnimationFrame
+            : typeof globalThis.requestAnimationFrame === "function"
+            ? globalThis.requestAnimationFrame.bind(globalThis)
+            : undefined;
+
+    const getCaf = () =>
+        "cancelAnimationFrame" in env
+            ? env.cancelAnimationFrame
+            : typeof globalThis.cancelAnimationFrame === "function"
+            ? globalThis.cancelAnimationFrame.bind(globalThis)
+            : undefined;
+
+    const getVisibility = () =>
+        "getVisibilityState" in env
+            ? env.getVisibilityState?.()
+            : typeof document !== "undefined"
+            ? document.visibilityState
+            : undefined;
+
+    const cancelFrame = () => {
+        if (rafId !== null) {
+            getCaf()?.(rafId);
+            rafId = null;
+        }
+    };
+
+    return {
+        markDirty() {
+            dirty = true;
+        },
+        commitReadBatch() {
+            if (!dirty) return;
+            const raf = getRaf();
+            const caf = getCaf();
+            const hidden = getVisibility() === "hidden";
+            if (hidden || !raf || !caf) {
+                cancelFrame();
+                dirty = false;
+                onFlush();
+                return;
+            }
+            if (rafId === null) {
+                rafId = raf(() => {
+                    rafId = null;
+                    if (!dirty) return;
+                    dirty = false;
+                    onFlush();
+                });
+            }
+        },
+        flush() {
+            cancelFrame();
+            if (!dirty) return;
+            dirty = false;
+            onFlush();
+        },
+        cancel() {
+            cancelFrame();
+            dirty = false;
+        },
+        hasPending() {
+            return dirty || rafId !== null;
+        },
+    };
 }
 
 export interface UseAskStreamOptions {
@@ -136,9 +243,56 @@ export function applySseEvent(
         case "token":
             if (typeof data === "string") acc.liveText += data;
             return;
-        case "done":
+        case "done": {
             acc.receivedDone = true;
+            if (isRecord(data)) {
+                const usage = isRecord(data.usage) ? data.usage : null;
+                const readNullableNumber = (
+                    primary: unknown,
+                    fallback: unknown,
+                ): number | null | undefined => {
+                    if (typeof primary === "number" || primary === null) {
+                        return primary;
+                    }
+                    if (typeof fallback === "number" || fallback === null) {
+                        return fallback;
+                    }
+                    return undefined;
+                };
+                const inputTokens = readNullableNumber(
+                    data.inputTokens,
+                    usage?.inputTokens,
+                );
+                const outputTokens = readNullableNumber(
+                    data.outputTokens,
+                    usage?.outputTokens,
+                );
+                acc.donePayload = {
+                    ...(typeof data.assistantMessageId === "string"
+                        ? { assistantMessageId: data.assistantMessageId }
+                        : {}),
+                    ...(typeof data.providerId === "string"
+                        ? { providerId: data.providerId }
+                        : {}),
+                    ...(typeof data.modelId === "string"
+                        ? { modelId: data.modelId }
+                        : {}),
+                    ...(typeof data.variantGroupId === "string" ||
+                            data.variantGroupId === null
+                        ? { variantGroupId: data.variantGroupId }
+                        : {}),
+                    ...(inputTokens !== undefined ? { inputTokens } : {}),
+                    ...(outputTokens !== undefined ? { outputTokens } : {}),
+                    ...(typeof data.updatedAt === "number"
+                        ? { updatedAt: data.updatedAt }
+                        : {}),
+                    ...(typeof data.activeLeafMessageId === "string"
+                        ? { activeLeafMessageId: data.activeLeafMessageId }
+                        : {}),
+                };
+            }
             return;
+        }
         case "tool-call":
             if (isRecord(data)) {
                 const call = data as {
@@ -208,6 +362,11 @@ export function createOptimisticStreamSnapshot(params: {
     modelId: string;
     isAborted: boolean;
     isFailed?: boolean;
+    isDone?: boolean;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    updatedAt?: number;
+    variantGroupId?: string | null;
     failureReason?: string;
     timestamp: number;
     effectiveHistoryEnabled: boolean;
@@ -226,6 +385,11 @@ export function createOptimisticStreamSnapshot(params: {
         modelId,
         isAborted,
         isFailed,
+        isDone,
+        inputTokens,
+        outputTokens,
+        updatedAt,
+        variantGroupId,
         failureReason,
         timestamp,
         effectiveHistoryEnabled,
@@ -271,6 +435,7 @@ export function createOptimisticStreamSnapshot(params: {
         createdAt: timestamp,
     };
 
+    const terminalComplete = Boolean(isDone) && !isAborted && !isFailed;
     const assistantMessage: AskMessageDto = {
         id: assistantMessageId,
         conversationId: meta.conversationId,
@@ -280,13 +445,21 @@ export function createOptimisticStreamSnapshot(params: {
         parts: [{ type: "text", text: liveText }, ...liveParts],
         providerId,
         modelId,
-        status: isAborted ? "interrupted" : isFailed ? "failed" : "streaming",
+        status: isAborted
+            ? "interrupted"
+            : isFailed
+            ? "failed"
+            : terminalComplete
+            ? "complete"
+            : "streaming",
         ...(isFailed && failureReason
             ? { failureReason: sanitizeFailureReason(failureReason) }
             : {}),
-        variantGroupId: options?.regenerateMessageId ?? null,
-        inputTokens: null,
-        outputTokens: null,
+        variantGroupId: variantGroupId !== undefined
+            ? variantGroupId
+            : (options?.regenerateMessageId ?? null),
+        inputTokens: terminalComplete ? (inputTokens ?? null) : null,
+        outputTokens: terminalComplete ? (outputTokens ?? null) : null,
         createdAt: timestamp + 1,
     };
 
@@ -301,6 +474,9 @@ export function createOptimisticStreamSnapshot(params: {
                 createdAt: timestamp,
                 updatedAt: timestamp,
             }),
+            ...(terminalComplete && typeof updatedAt === "number"
+                ? { updatedAt }
+                : {}),
             activeLeafMessageId: assistantMessageId,
         },
         messages: [
@@ -460,19 +636,32 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             function publishStream() {
                 if (!acc.meta || currentEpoch !== epochRef.current) return;
                 const meta = acc.meta;
+                const donePayload = acc.donePayload;
                 latestRef.current.setConversation((previous) =>
                     createOptimisticStreamSnapshot({
                         previous,
-                        meta,
+                        meta: donePayload?.assistantMessageId
+                            ? {
+                                ...meta,
+                                assistantMessageId:
+                                    donePayload.assistantMessageId,
+                            }
+                            : meta,
                         userId: currentUser.id,
                         submittedText,
                         attachments: atts,
                         liveText: acc.liveText,
                         liveParts: acc.liveParts,
-                        providerId: model!.providerId,
-                        modelId: model!.modelId,
+                        providerId: donePayload?.providerId ??
+                            model!.providerId,
+                        modelId: donePayload?.modelId ?? model!.modelId,
                         isAborted: controller.signal.aborted,
                         isFailed: acc.streamFailed,
+                        isDone: acc.receivedDone,
+                        inputTokens: donePayload?.inputTokens,
+                        outputTokens: donePayload?.outputTokens,
+                        updatedAt: donePayload?.updatedAt,
+                        variantGroupId: donePayload?.variantGroupId,
                         failureReason: acc.errorMessage,
                         timestamp: now,
                         effectiveHistoryEnabled,
@@ -482,10 +671,19 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 );
             }
 
+            const tokenBatcher = createTokenFrameBatcher(publishStream);
+            const handleAbortSignal = () => {
+                tokenBatcher.cancel();
+            };
+            controller.signal.addEventListener("abort", handleAbortSignal, {
+                once: true,
+            });
+
             const handleBlock = (block: string) => {
                 const parseResult = parseSseBlock(block);
                 if (!parseResult) return;
                 if (!parseResult.ok) {
+                    tokenBatcher.cancel();
                     acc.streamFailed = true;
                     acc.errorMessage = "返回数据异常，生成未完成。";
                     latestRef.current.setError(acc.errorMessage);
@@ -493,6 +691,13 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     return;
                 }
                 applySseEvent(acc, parseResult.event, parseResult.data);
+                if (parseResult.event === "token") {
+                    tokenBatcher.markDirty();
+                    return;
+                }
+                // Any control frame cancels pending rAF and synchronously flushes
+                // accumulated tokens alongside the control state.
+                tokenBatcher.cancel();
                 if (parseResult.event === "meta" && acc.meta?.temporaryLease) {
                     latestRef.current.onTemporaryLease?.(
                         acc.meta.conversationId,
@@ -562,8 +767,10 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     const blocks = buffer.split(/\r?\n\r?\n/);
                     buffer = blocks.pop() ?? "";
                     for (const b of blocks) handleBlock(b);
+                    tokenBatcher.commitReadBatch();
                 }
                 if (buffer.trim()) handleBlock(buffer);
+                tokenBatcher.flush();
 
                 if (
                     !controller.signal.aborted &&
@@ -578,6 +785,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     );
                 }
             } catch (e) {
+                tokenBatcher.cancel();
                 if (!controller.signal.aborted) {
                     acc.streamFailed = true;
                     const failureReason = e instanceof Error
@@ -588,6 +796,11 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     publishStream();
                 }
             } finally {
+                controller.signal.removeEventListener(
+                    "abort",
+                    handleAbortSignal,
+                );
+                tokenBatcher.cancel();
                 if (controller.signal.aborted) publishStream();
 
                 // Restore input on any stream failure
@@ -598,58 +811,93 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     latestRef.current.setInput?.(submittedText);
                 }
 
-                // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
-                if (acc.meta && currentEpoch === epochRef.current) {
-                    const convId = acc.meta.conversationId;
-                    try {
-                        const [currentConv, items] = await Promise.all([
-                            api<ConversationFullData>(
-                                `/api/ai/conversations/${
-                                    encodeURIComponent(convId)
-                                }`,
-                            ),
-                            api<AiConversationDto[]>("/api/ai/conversations"),
-                        ]);
-                        if (currentEpoch === epochRef.current) {
-                            // Abort returns before the server finishes persisting its partial answer.
-                            // Keep the observed stream snapshot until canonical data is terminal.
-                            if (
-                                shouldApplyCanonicalConversation({
-                                    isAborted: controller.signal.aborted,
-                                    isFailed: acc.streamFailed,
-                                    canonicalMessages: currentConv.messages,
-                                    assistantMessageId:
-                                        acc.meta.assistantMessageId,
-                                })
-                            ) {
-                                const assistantMessageId =
-                                    acc.meta.assistantMessageId;
-                                const currentFailure = acc.streamFailed &&
-                                        acc.errorMessage && assistantMessageId
-                                    ? {
-                                        assistantMessageId,
-                                        reason: acc.errorMessage,
-                                    }
-                                    : undefined;
-                                latestRef.current.setConversation(
-                                    mergeCanonicalConversation({
-                                        canonical: currentConv,
-                                        previous: currentConversation,
-                                        currentFailure,
-                                    }),
-                                );
+                const completedNormally = acc.receivedDone &&
+                    !controller.signal.aborted && !acc.streamFailed;
+
+                if (completedNormally) {
+                    // Terminal optimistic state (`status: "complete"` + usage) has already
+                    // been committed on `done`; release streaming immediately with zero tail latency.
+                    if (abortRef.current === controller) {
+                        abortRef.current = null;
+                    }
+                    if (currentEpoch === epochRef.current) {
+                        setIsStreaming(false);
+                    }
+                    if (acc.meta && currentEpoch === epochRef.current) {
+                        void api<AiConversationDto[]>("/api/ai/conversations")
+                            .then((items) => {
+                                if (
+                                    latestRef.current.user?.id ===
+                                        currentUser.id
+                                ) {
+                                    latestRef.current.setHistory(items);
+                                }
+                            })
+                            .catch(() => {
+                                // Non-blocking sidebar refresh should not surface an error after completion.
+                            });
+                    }
+                } else {
+                    // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
+                    if (acc.meta && currentEpoch === epochRef.current) {
+                        const convId = acc.meta.conversationId;
+                        try {
+                            const [currentConv, items] = await Promise.all([
+                                api<ConversationFullData>(
+                                    `/api/ai/conversations/${
+                                        encodeURIComponent(convId)
+                                    }`,
+                                ),
+                                api<AiConversationDto[]>(
+                                    "/api/ai/conversations",
+                                ),
+                            ]);
+                            if (currentEpoch === epochRef.current) {
+                                // Abort returns before the server finishes persisting its partial answer.
+                                // Keep the observed stream snapshot until canonical data is terminal.
+                                if (
+                                    shouldApplyCanonicalConversation({
+                                        isAborted: controller.signal.aborted,
+                                        isFailed: acc.streamFailed,
+                                        canonicalMessages: currentConv.messages,
+                                        assistantMessageId:
+                                            acc.meta.assistantMessageId,
+                                    })
+                                ) {
+                                    const assistantMessageId =
+                                        acc.meta.assistantMessageId;
+                                    const currentFailure = acc.streamFailed &&
+                                            acc.errorMessage &&
+                                            assistantMessageId
+                                        ? {
+                                            assistantMessageId,
+                                            reason: acc.errorMessage,
+                                        }
+                                        : undefined;
+                                    latestRef.current.setConversation(
+                                        mergeCanonicalConversation({
+                                            canonical: currentConv,
+                                            previous: currentConversation,
+                                            currentFailure,
+                                        }),
+                                    );
+                                }
+                                latestRef.current.setHistory(items);
                             }
-                            latestRef.current.setHistory(items);
-                        }
-                    } catch (e) {
-                        if (currentEpoch === epochRef.current) {
-                            latestRef.current.setError(errorMessage(e));
+                        } catch (e) {
+                            if (currentEpoch === epochRef.current) {
+                                latestRef.current.setError(errorMessage(e));
+                            }
                         }
                     }
-                }
 
-                if (abortRef.current === controller) abortRef.current = null;
-                if (currentEpoch === epochRef.current) setIsStreaming(false);
+                    if (abortRef.current === controller) {
+                        abortRef.current = null;
+                    }
+                    if (currentEpoch === epochRef.current) {
+                        setIsStreaming(false);
+                    }
+                }
             }
 
             return currentEpoch !== epochRef.current || !acc.streamFailed;

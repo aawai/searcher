@@ -22,7 +22,7 @@ import type {
     DocumentDto,
     DocumentSettingsDto,
 } from "@shared/documents.ts";
-import { documentDisplayTitle } from "../../../../src/features/documents/markdown.ts";
+import { documentDisplayTitle } from "@shared/markdown.ts";
 import type { DocumentPagination } from "./document-pagination.ts";
 import type { DocumentEventSubscriptions } from "./document-event-subscriptions.ts";
 import type {
@@ -38,7 +38,10 @@ import {
 } from "./DocumentModeSwitch.tsx";
 import { api, ApiError } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
-import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
+import {
+    useEscapeLayer,
+    useOptionalEscapeLayerStack,
+} from "../../components/ui/escape-layer-stack.tsx";
 import {
     Tooltip,
     TooltipContent,
@@ -90,6 +93,7 @@ import {
     createDocumentExtensions,
     insertDocumentPageBreak,
     MAX_DOCUMENT_ASSET_BYTES,
+    replaceSelectionWithMarkdown,
     uploadAndInsertDocumentImage,
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
@@ -513,9 +517,107 @@ export function DocumentEditor({
         return saved === "source" || saved === "page" ? saved : "continuous";
     });
     const richMode = viewMode !== "source";
+    const pendingModeAnchorRef = useRef<
+        {
+            targetMode: "continuous" | "page";
+            pos: number;
+            viewportOffset: number;
+            scrollRatio: number;
+        } | null
+    >(null);
+
+    const captureModeScrollAnchor = (targetMode: "continuous" | "page") => {
+        const scrollArea = paginationViewportRef.current?.closest<HTMLElement>(
+            ".document-editor-scroll-area",
+        );
+        if (!scrollArea) return;
+        const areaRect = scrollArea.getBoundingClientRect();
+        const maxScroll = Math.max(
+            0,
+            scrollArea.scrollHeight - scrollArea.clientHeight,
+        );
+        const scrollRatio = maxScroll > 0
+            ? scrollArea.scrollTop / maxScroll
+            : 0;
+        let pos = 0;
+        let viewportOffset = areaRect.height * 0.28;
+        const view = editorHandleRef.current?.view;
+        if (view) {
+            pos = view.state.selection.from;
+            try {
+                const coords = view.coordsAtPos(pos);
+                const offset = coords.top - areaRect.top;
+                if (offset >= 0 && offset <= areaRect.height) {
+                    viewportOffset = offset;
+                }
+            } catch {
+                // Headless DOMs may not expose selection coordinates.
+            }
+        }
+        pendingModeAnchorRef.current = {
+            targetMode,
+            pos,
+            viewportOffset,
+            scrollRatio,
+        };
+    };
+
+    const restoreModeScrollAnchor = useCallback(
+        (settledMode: "continuous" | "page") => {
+            const anchor = pendingModeAnchorRef.current;
+            if (!anchor || anchor.targetMode !== settledMode) return;
+            pendingModeAnchorRef.current = null;
+            const scrollArea = paginationViewportRef.current?.closest<
+                HTMLElement
+            >(".document-editor-scroll-area");
+            if (!scrollArea) return;
+            const prevBehavior = scrollArea.style.scrollBehavior;
+            scrollArea.style.scrollBehavior = "auto";
+            try {
+                const view = editorHandleRef.current?.view;
+                if (view && anchor.pos > 0) {
+                    const pos = Math.min(
+                        anchor.pos,
+                        view.state.doc.content.size,
+                    );
+                    const areaRect = scrollArea.getBoundingClientRect();
+                    const coords = view.coordsAtPos(pos);
+                    const targetOffset = Math.max(
+                        24,
+                        Math.min(
+                            Math.max(24, areaRect.height - 24),
+                            anchor.viewportOffset,
+                        ),
+                    );
+                    scrollArea.scrollTop = Math.max(
+                        0,
+                        scrollArea.scrollTop +
+                            (coords.top - areaRect.top - targetOffset),
+                    );
+                    return;
+                }
+            } catch {
+                // Fall back to proportional scroll ratio below.
+            } finally {
+                scrollArea.style.scrollBehavior = prevBehavior;
+            }
+            const maxScroll = Math.max(
+                0,
+                scrollArea.scrollHeight - scrollArea.clientHeight,
+            );
+            scrollArea.scrollTop = Math.round(anchor.scrollRatio * maxScroll);
+        },
+        [],
+    );
 
     const handleViewChange = (nextMode: DocumentViewMode) => {
         if (nextMode === viewMode) return;
+        if (
+            (viewMode === "continuous" && nextMode === "page") ||
+            (viewMode === "page" && nextMode === "continuous")
+        ) {
+            captureModeScrollAnchor(nextMode);
+        }
         void session.save("autosave");
         setViewMode(nextMode);
         try {
@@ -631,6 +733,7 @@ export function DocumentEditor({
             outlineButtonRef.current?.focus();
         }
     };
+    const escapeStack = useOptionalEscapeLayerStack();
     useEscapeLayer(
         !narrow && showOutline && !outlineFits && outlineHasFocus && richMode,
         closeOutline,
@@ -996,7 +1099,10 @@ export function DocumentEditor({
                             scrollViewport:
                                 paginationViewportRef.current.parentElement ??
                                     undefined,
-                            onLayout: (layout) => setPageCount(layout.pages),
+                            onLayout: (layout) => {
+                                setPageCount(layout.pages);
+                                restoreModeScrollAnchor(layout.mode);
+                            },
                         },
                     );
                     paginationRef.current = pagination;
@@ -1070,7 +1176,13 @@ export function DocumentEditor({
     useEffect(() => {
         if (paperSettings) paginationRef.current?.setPaper(paperSettings);
         if (richMode) paginationRef.current?.setMode(viewMode);
-    }, [paperSettings, richMode, viewMode, editorReady]);
+        if (viewMode === "continuous" && !paginationRef.current) {
+            const raf = requestAnimationFrame(() =>
+                restoreModeScrollAnchor("continuous")
+            );
+            return () => cancelAnimationFrame(raf);
+        }
+    }, [paperSettings, richMode, viewMode, editorReady, restoreModeScrollAnchor]);
 
     useEffect(() => {
         if (
@@ -1264,13 +1376,14 @@ export function DocumentEditor({
     const handleAiReplaceSelection = (text: string) => {
         const range = aiAssistSelectionRef.current;
         if (range?.mode === "rich" && richMode && editorHandleRef.current) {
-            const { view } = editorHandleRef.current;
             if (
-                range.from < range.to && range.to <= view.state.doc.content.size
+                replaceSelectionWithMarkdown(
+                    editorHandleRef.current,
+                    range.from,
+                    range.to,
+                    text,
+                )
             ) {
-                view.dispatch(
-                    view.state.tr.insertText(text, range.from, range.to),
-                );
                 editorHandleRef.current.focus();
                 return;
             }
@@ -1737,6 +1850,24 @@ export function DocumentEditor({
                             className={`document-continuous-editor ${
                                 richMode ? "block" : "hidden"
                             }`}
+                            onKeyDown={(event) => {
+                                if (
+                                    event.key !== "Escape" ||
+                                    event.isComposing ||
+                                    escapeStack?.hasLayer("overlay") ||
+                                    escapeStack?.hasLayer("window-overlay")
+                                ) {
+                                    return;
+                                }
+                                const active = document.activeElement;
+                                if (
+                                    active instanceof HTMLElement &&
+                                    active.closest(".ProseMirror")
+                                ) {
+                                    event.preventDefault();
+                                    active.blur();
+                                }
+                            }}
                         />
                         {viewMode === "source" && (
                             <div className="document-source-editor">

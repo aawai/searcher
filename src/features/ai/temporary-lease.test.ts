@@ -2,17 +2,19 @@ import { assertEquals, assertMatch, assertRejects } from "@std/assert";
 import { Hono, type MiddlewareHandler } from "hono";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
-import { openDatabase } from "../../../../src/db/database.ts";
-import { migrateDatabase } from "../../../../src/db/migrate.ts";
-import { aiConversations } from "../../../../src/db/ai-schema.ts";
-import { users } from "../../../../src/db/schema.ts";
-import { registerAiRoutes } from "../../../../src/features/ai/ai.route.ts";
+import { openDatabase } from "../../db/database.ts";
+import { migrateDatabase } from "../../db/migrate.ts";
+import { aiConversations, aiModels, aiProviders } from "../../db/ai-schema.ts";
+import { encryptApiKey } from "./crypto.ts";
+import { SSE_DONE, sseContent } from "./test-helpers.ts";
+import { users } from "../../db/schema.ts";
+import { registerAiRoutes } from "./ai.route.ts";
 import {
     AiService,
     AiServiceError,
-} from "../../../../src/features/ai/service.ts";
-import type { AppDeps, AppEnv } from "../../../../src/serve/env.ts";
-import { TemporaryLeaseOwner } from "./temporary-lease.ts";
+} from "./service.ts";
+import type { AppDeps, AppEnv } from "../../serve/env.ts";
+import { TemporaryLeaseOwner } from "../../../web/src/features/ask/temporary-lease.ts";
 
 async function withLeaseFixture(
     fn: (fx: {
@@ -231,4 +233,133 @@ Deno.test("offline lease renewal warns and preserves the session after reconnect
             globalThis.clearTimeout = origClear;
         }
     }, () => now);
+});
+
+Deno.test("shared ActiveStreamTracker protects an actively streaming temporary conversation from expiry and purges after completion", async () => {
+    let now = 1_700_000_000_000;
+    const store = openDatabase(":memory:");
+    await migrateDatabase(store);
+    const encryptionKey = "test-encryption-key-for-lease-stream";
+    const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
+
+    await store.run(async (db) => {
+        await db.insert(users).values({
+            id: "user",
+            username: "stream_lease_user",
+            displayName: "Stream Lease User",
+            passwordHash: "unused",
+            role: "user",
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiProviders).values({
+            id: "prov-1",
+            ownerUserId: "user",
+            scope: "user",
+            name: "Test Provider",
+            baseUrl: "https://api.example.com/v1",
+            encryptedApiKey,
+            discoveryMode: "auto",
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiModels).values({
+            id: "model-pk-1",
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            displayName: "GPT Test",
+            enabled: true,
+            visibleToUsers: true,
+            isDefault: true,
+            supportsText: true,
+            supportsVision: false,
+            supportsTools: false,
+            supportsStreaming: true,
+            updatedAt: now,
+        }).run();
+    });
+
+    const streamStarted = Promise.withResolvers<void>();
+    const releaseStream = Promise.withResolvers<void>();
+
+    const fetchFn: typeof fetch = () => {
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+            async start(controller) {
+                controller.enqueue(encoder.encode(sseContent("hello")));
+                streamStarted.resolve();
+                await releaseStream.promise;
+                controller.enqueue(encoder.encode(SSE_DONE));
+                controller.close();
+            },
+        });
+        return Promise.resolve(
+            new Response(body, {
+                status: 200,
+                headers: { "Content-Type": "text/event-stream" },
+            }),
+        );
+    };
+
+    const service = new AiService({
+        store,
+        now: () => now,
+        encryptionKey,
+        fetchFn,
+    });
+
+    try {
+        const gen = service.streamChat("user", {
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            message: "hold open",
+            historyEnabled: false,
+        });
+
+        const first = await gen.next();
+        assertEquals(first.done, false);
+        assertEquals(first.value?.event, "meta");
+        const meta = first.value?.data as {
+            conversationId: string;
+            temporaryLease: { id: string; expiresAt: number };
+        };
+
+        // Wait until the first token chunk is emitted (stream is actively in-flight)
+        const second = await gen.next();
+        assertEquals(second.done, false);
+        assertEquals(second.value?.event, "token");
+        await streamStarted.promise;
+
+        // Release lease AND advance time past TTL while stream is active
+        await service.purgeTemporaryConversation(
+            "user",
+            meta.conversationId,
+            meta.temporaryLease.id,
+        );
+        now += 60 * 60_000;
+
+        // Background expiry sweep must NOT delete while stream is active
+        assertEquals(await service.purgeExpiredTemporaryConversations(), 0);
+        assertEquals(
+            (await service.getConversation("user", meta.conversationId))
+                .conversation.id,
+            meta.conversationId,
+        );
+
+        // Allow stream to finish; deferred delete must execute via shared tracker
+        releaseStream.resolve();
+        while (!(await gen.next()).done) {
+            // drain remaining events
+        }
+
+        const err = await assertRejects(
+            () => service.getConversation("user", meta.conversationId),
+            AiServiceError,
+        );
+        assertEquals(err.statusCode, 404);
+    } finally {
+        releaseStream.resolve();
+        await store.close();
+    }
 });

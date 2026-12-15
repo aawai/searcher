@@ -2,6 +2,10 @@ import { assertEquals } from "@std/assert";
 import {
     checkGuide,
     checkLinks,
+    extractEnvNamesFromDenoTasks,
+    extractEnvNamesFromDockerfile,
+    extractEnvNamesFromDotEnv,
+    extractEnvNamesFromSource,
     isActiveDocPath,
     parseMarkdown,
     type RepoFacts,
@@ -166,5 +170,54 @@ Deno.test("checkLinks catches broken anchor between active docs", async () => {
             line: 1,
             message: "anchor not found: design/VISUAL_LANGUAGE.md#一底线",
         }],
+    );
+});
+
+Deno.test("env extraction recognizes Deno.env / process.env, .env.example, Dockerfile ENV, and deno.jsonc tasks while ignoring business constants", () => {
+    const source = `
+        const AUDIT_ACTION = "USER_LOGIN_SUCCESS";
+        const MODE = "OPENAI_COMPATIBLE";
+        const origin = Deno.env.get("APP_ORIGIN");
+        const hasKey = Deno.env.has('ENCRYPTION_KEY');
+        const nodeEnv = process.env.NODE_ENV;
+        const searx = process.env["SEARXNG_URL"];
+    `;
+    assertEquals(
+        extractEnvNamesFromSource(source).sort(),
+        ["APP_ORIGIN", "ENCRYPTION_KEY", "NODE_ENV", "SEARXNG_URL"],
+    );
+
+    const dotEnv = `
+        # APP_ORIGIN=http://localhost:34567
+        DATABASE_PATH=./data/searcher.sqlite
+        export PORT=34567
+        # just a comment with RANDOM_CONSTANT
+    `;
+    assertEquals(
+        extractEnvNamesFromDotEnv(dotEnv).sort(),
+        ["APP_ORIGIN", "DATABASE_PATH", "PORT"],
+    );
+
+    const dockerfile = `
+        FROM denoland/deno:alpine-2.9.7 AS runtime
+        ENV NODE_ENV=production \\
+            PORT=34567 \\
+            DATABASE_PATH=/app/data/searcher.sqlite
+        ENV LEGACY_FLAG enabled
+        RUN echo NOT_AN_ENV=1
+    `;
+    assertEquals(
+        extractEnvNamesFromDockerfile(dockerfile).sort(),
+        ["DATABASE_PATH", "LEGACY_FLAG", "NODE_ENV", "PORT"],
+    );
+
+    const denoTasks = {
+        "dev:api": "ENCRYPTION_KEY=abc NODE_ENV=development deno run -A src/main.ts",
+        "build": { command: "CI=true deno run -A npm:vite build" },
+        "test": "deno test -A src",
+    };
+    assertEquals(
+        extractEnvNamesFromDenoTasks(denoTasks).sort(),
+        ["CI", "ENCRYPTION_KEY", "NODE_ENV"],
     );
 });

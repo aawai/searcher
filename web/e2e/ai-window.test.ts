@@ -433,7 +433,24 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await page.getByRole("button", { name: "AI 问答窗口菜单" })
                     .focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "移动窗口");
+                await highlightMenuItem(page, "键盘移动与缩放");
+                await page.keyboard.press("ArrowRight");
+                const subMenu = page.getByRole("menu", {
+                    name: "键盘移动与缩放",
+                });
+                const moveItem = subMenu.getByRole("menuitem", {
+                    name: "移动窗口",
+                    exact: true,
+                });
+                await moveItem.waitFor({ state: "visible" });
+                for (let step = 0; step < 12; step++) {
+                    const current = await subMenu.evaluate((el) =>
+                        el.querySelector('[role="menuitem"][data-highlighted]')
+                            ?.textContent?.trim() ?? null
+                    );
+                    if (current === "移动窗口") break;
+                    await page.keyboard.press("ArrowDown");
+                }
                 await page.keyboard.press("Enter");
                 await page.waitForFunction(() =>
                     !document.querySelector(

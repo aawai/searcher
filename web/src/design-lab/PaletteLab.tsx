@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type AccentPreference, ACCENTS } from "@shared/contracts.ts";
-import { type Appearance, useAppState } from "../app/state.tsx";
+import { type Appearance, useAppearance } from "../app/state.tsx";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 import { PageHeader } from "../components/searcher/PageHeader.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
@@ -104,7 +104,7 @@ function Surface({ name, kind, revision, children }: {
 }
 
 export default function PaletteLab() {
-    const { appearance: saved } = useAppState();
+    const { appearance: saved } = useAppearance();
     const [theme, setTheme] = useState<Appearance["theme"]>(saved.theme);
     const [accent, setAccent] = useState<AccentPreference>(saved.accent);
     const [mapping, setMapping] = useState("neutral");
@@ -170,44 +170,47 @@ export default function PaletteLab() {
             </Section>
             <Section title="4.1 中性色色温 · 无壁纸">
                 <div className="palette-columns">
-                    {[["neutral", "现行纯中性"], ["warm", "暖调纸白候选"]].map((
-                        [scale, label],
-                    ) => (
-                        <article
-                            key={scale}
-                            className="palette-candidate"
-                            data-scale={scale}
-                            ref={scale === "warm" ? candidateColors : undefined}
-                        >
-                            <h3>{label}</h3>
-                            <p>
-                                {scale === "warm"
-                                    ? "浅色：画布 #F5F1EA，内容 #FFFCF7，柔和 #ECE7DF；深色：#151310 / #211E1A / #302B25。高对比保持现行。"
-                                    : "使用当前主题的背景、内容与柔和表面。"}
-                            </p>
-                            <Surface
-                                name="默认画布 / --background"
-                                kind="canvas"
-                                revision={revision}
-                            />
-                            <Surface
-                                name="内容层 / --surface-solid"
-                                kind="content"
-                                revision={revision}
-                            />
-                            <Surface
-                                name="柔和表面 / --surface-soft"
-                                kind="soft"
-                                revision={revision}
-                            />
-                        </article>
-                    ))}
+                    {[["neutral", "现行纯冷中性"], ["warm", "暖调纸白候选"]]
+                        .map((
+                            [scale, label],
+                        ) => (
+                            <article
+                                key={scale}
+                                className="palette-candidate"
+                                data-scale={scale}
+                                ref={scale === "warm"
+                                    ? candidateColors
+                                    : undefined}
+                            >
+                                <h3>{label}</h3>
+                                <p>
+                                    {scale === "warm"
+                                        ? "浅色：画布 #F5F1EA，内容 #FFFCF7，柔和 #ECE7DF；深色：#151310 / #211E1A / #302B25。高对比保持现行。"
+                                        : "浅色：画布 #F4F4F6，内容 #FFFFFF，柔和 #ECECEF；深色：#0B0C10 / #16171D / #22232B。"}
+                                </p>
+                                <Surface
+                                    name="默认画布 / --background"
+                                    kind="canvas"
+                                    revision={revision}
+                                />
+                                <Surface
+                                    name="内容层 / --surface-solid"
+                                    kind="content"
+                                    revision={revision}
+                                />
+                                <Surface
+                                    name="柔和表面 / --surface-soft"
+                                    kind="soft"
+                                    revision={revision}
+                                />
+                            </article>
+                        ))}
                 </div>
             </Section>
             <Section title="4.2 壁纸派生范围">
                 <p>
                     示例壁纸色 #8C7463；标题栏候选混入 6%，派生画布使用现有
-                    --canvas-derived（浅 94% / 深 84%，高对比
+                    --canvas-derived（浅 94% / 深 86%，高对比
                     100%）。下方内容层保持实色。
                 </p>
                 <div className="palette-columns" ref={candidateColors}>

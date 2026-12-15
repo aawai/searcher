@@ -3,8 +3,11 @@ import type { UserDto } from "@shared/contracts.ts";
 import { ApiError } from "../lib/api.ts";
 import {
     type Appearance,
+    appearanceFromInitialPreferences,
+    extractGuestRegistrationPreferences,
     handleAuthCheckResult,
     normalizeAppearance,
+    startAppearancePrefetch,
 } from "./state.tsx";
 import {
     type AppearanceSyncQueue,
@@ -604,4 +607,214 @@ Deno.test("Appearance: anonymous guests default to rose accent and plum botanica
     });
     await rehydrated.hydrate();
     assertEquals(rehydrated.current().botanicalScene, null);
+});
+
+Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields including guest defaults and botanical off while excluding wallpapers", () => {
+    const guestDefault = normalizeAppearance({}, { guest: true });
+    assertEquals(extractGuestRegistrationPreferences(guestDefault), {
+        defaultEngine: "bing",
+        theme: "system",
+        accent: "rose",
+        searchShape: "rounded",
+        glassIntensity: "regular",
+        tabIcon: "editorial",
+        darkWallpaperMode: "follow",
+        botanicalScene: "plum",
+        searchTarget: "same",
+        showHomeDate: true,
+        showHomeTime: false,
+        homeMastheadCollapsed: true,
+    });
+
+    const customized = normalizeAppearance({
+        theme: "dark",
+        accent: "emerald",
+        shape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        engine: "google",
+        target: "new_tab",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+        wallpaper: "data:image/png;base64,AAAA",
+        darkWallpaper: "data:image/png;base64,BBBB",
+        showHomeApps: true,
+        showHomeContinue: false,
+    }, { guest: true });
+
+    const extracted = extractGuestRegistrationPreferences(customized);
+    assertEquals(extracted, {
+        defaultEngine: "google",
+        theme: "dark",
+        accent: "emerald",
+        searchShape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        searchTarget: "new",
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+    });
+    assertEquals("wallpaper" in extracted, false);
+    assertEquals("backgroundImage" in extracted, false);
+    assertEquals("darkBackgroundImage" in extracted, false);
+    assertEquals("showHomeApps" in extracted, false);
+
+    assertEquals(appearanceFromInitialPreferences(extracted), {
+        engine: "google",
+        theme: "dark",
+        accent: "emerald",
+        shape: "pill",
+        glassIntensity: "clear",
+        tabIcon: "keycap",
+        darkWallpaperMode: "ambient",
+        botanicalScene: null,
+        target: "new_tab",
+        showHomeDate: false,
+        showHomeTime: true,
+        homeMastheadCollapsed: false,
+    });
+});
+
+Deno.test("M5.1 parallel hydrate: prefetches predicted owner in parallel with auth and hits without duplicate IDB read", async () => {
+    const aliceWallpaper = "https://example.com/alice-private.png";
+    const readCalls: string[] = [];
+    const idbGate = Promise.withResolvers<unknown>();
+    const authGate = Promise.withResolvers<UserDto | null>();
+
+    const readLocal = (key: string) => {
+        readCalls.push(key);
+        if (key === "appearance:user-alice") return idbGate.promise;
+        return Promise.resolve(undefined);
+    };
+
+    // Mount: start IDB prefetch and auth check in parallel.
+    const prefetch = startAppearancePrefetch("user-alice", readLocal);
+    let authReady = false;
+    let hydrated = false;
+    const isReady = () => authReady && hydrated;
+    const changes: Appearance[] = [];
+
+    // IDB prefetch has already started before /api/auth/session responds.
+    assertEquals(readCalls, ["appearance:user-alice"]);
+
+    // Even if IDB finishes before auth resolves, nothing is rendered and ready stays false.
+    idbGate.resolve({ theme: "dark", wallpaper: aliceWallpaper });
+    await Promise.resolve();
+    assertEquals(changes.length, 0);
+    assertEquals(isReady(), false);
+
+    // Auth resolves with matching userId ("user-alice").
+    const authPromise = authGate.promise.then((confirmedUser) => {
+        authReady = true;
+        return confirmedUser?.id ?? null;
+    });
+    authGate.resolve({
+        id: "user-alice",
+        username: "alice",
+        displayName: "Alice",
+        role: "user",
+    });
+    const confirmedOwner = await authPromise;
+    assertEquals(confirmedOwner, "user-alice");
+
+    // Store hydrates by consuming the already-resolved prefetch without a second IDB read.
+    const store = makeStore({
+        userId: confirmedOwner,
+        readLocal: (key) =>
+            prefetch.consume(confirmedOwner, () => readLocal(key)),
+        onChange: (next) => changes.push(next),
+        onHydrated: () => {
+            hydrated = true;
+        },
+    });
+    await store.hydrate();
+
+    assertEquals(readCalls, ["appearance:user-alice"]);
+    assertEquals(isReady(), true);
+    assertEquals(store.current().theme, "dark");
+    assertEquals(store.current().wallpaper, aliceWallpaper);
+    assertEquals(changes.length, 1);
+
+    // Prefetch is strictly one-shot: a later read goes directly to fallbackRead.
+    await prefetch.consume("user-alice", readLocal);
+    assertEquals(readCalls, ["appearance:user-alice", "appearance:user-alice"]);
+});
+
+Deno.test("M5.1 parallel hydrate: discards prefetched private data when auth userId mismatches or falls back to anonymous", async () => {
+    for (
+        const confirmedOwner of ["user-bob", null] as const
+    ) {
+        const aliceSecret = "https://example.com/alice-secret.png";
+        const bobWallpaper = "https://example.com/bob.png";
+        const readCalls: string[] = [];
+        const db = new Map<string, unknown>([
+            [
+                "appearance:user-alice",
+                { theme: "dark", wallpaper: aliceSecret },
+            ],
+            [
+                "appearance:user-bob",
+                { theme: "light", wallpaper: bobWallpaper },
+            ],
+            [
+                "appearance:anonymous",
+                { theme: "light", accent: "rose", wallpaper: "" },
+            ],
+        ]);
+        const readLocal = (key: string) => {
+            readCalls.push(key);
+            return Promise.resolve(db.get(key));
+        };
+
+        // Predicted owner from first-frame is Alice, but session confirms Bob or anonymous.
+        const prefetch = startAppearancePrefetch("user-alice", readLocal);
+        assertEquals(readCalls, ["appearance:user-alice"]);
+
+        let hydrated = false;
+        const observedWallpapers: string[] = [];
+        const store = makeStore({
+            userId: confirmedOwner,
+            normalize: (raw) =>
+                normalizeAppearance(raw, { guest: confirmedOwner === null }),
+            readLocal: (key) =>
+                prefetch.consume(confirmedOwner, () => readLocal(key)),
+            onChange: (next) => observedWallpapers.push(next.wallpaper),
+            onHydrated: () => {
+                hydrated = true;
+            },
+        });
+
+        await store.hydrate();
+
+        assertEquals(hydrated, true);
+        assertEquals(readCalls, [
+            "appearance:user-alice",
+            confirmedOwner
+                ? `appearance:${confirmedOwner}`
+                : "appearance:anonymous",
+        ]);
+        // Alice's private wallpaper must never appear in state or onChange.
+        assertEquals(observedWallpapers.includes(aliceSecret), false);
+        assertEquals(
+            store.current().wallpaper,
+            confirmedOwner === "user-bob" ? bobWallpaper : "",
+        );
+    }
+
+    // Rejected prefetch read is safely absorbed even when discarded on mismatch.
+    const failingPrefetch = startAppearancePrefetch(
+        "user-alice",
+        () => Promise.reject(new Error("IDB unavailable")),
+    );
+    const fallbackResult = await failingPrefetch.consume(
+        null,
+        () => Promise.resolve({ theme: "dark" }),
+    );
+    assertEquals(fallbackResult, { theme: "dark" });
 });

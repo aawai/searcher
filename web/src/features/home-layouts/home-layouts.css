@@ -57,13 +57,30 @@
     color: var(--foreground);
 }
 
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .home:has(.hero .search-form-wrap:focus-within) .pinned-area:not([data-masthead-sheet="open"]):not(:hover):not(:focus-within) {
+        opacity: 0.85;
+    }
+}
+
 @media (max-width: 767px) {
-    .hero[data-home-zen="true"] {
-        padding-block-start: var(--home-hero-inset-zen);
+    .hero {
+        --hero-rest-inset: var(--home-hero-inset);
+        --hero-engaged-shift: min(
+            0px,
+            calc(var(--home-hero-inset-engaged) - var(--hero-rest-inset))
+        );
+        padding-block-start: var(--hero-rest-inset);
+        transform: translate3d(0, 0, 0);
+        transition: transform var(--motion-panel) var(--ease-out-expo);
     }
 
-    .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
-        padding-block-start: var(--home-hero-inset-engaged);
+    .hero[data-home-zen="true"] {
+        --hero-rest-inset: var(--home-hero-inset-zen);
+    }
+
+    .hero:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
+        transform: translate3d(0, var(--hero-engaged-shift), 0);
     }
 
     .pinned-area {
@@ -72,8 +89,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .pinned-area {
+    .hero {
         transition: none;
+    }
+
+    .pinned-area {
+        transition: opacity var(--motion-fast) linear;
     }
 }
 

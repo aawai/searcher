@@ -10,9 +10,15 @@ import { getClientIp, InMemoryRateLimiter } from "./security.ts";
 import { resolveOptionalSessionUser } from "./middleware.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import {
+    ACCENT_PREFERENCES,
     AUTH_CREDENTIAL_RULES,
     AUTH_USERNAME_PATTERN,
     avatarDisplayUrl,
+    BOTANICAL_SPECIES,
+    DARK_WALLPAPER_MODES,
+    GLASS_INTENSITIES,
+    TAB_ICONS,
+    THEME_IDS,
 } from "@shared/contracts.ts";
 
 const usernameRules = AUTH_CREDENTIAL_RULES.username;
@@ -75,6 +81,24 @@ const loginPasswordSchema = v.string("密码必须是字符串");
 const rememberMeSchema = v.optional(
     v.boolean("保持登录选项格式无效"),
     false,
+);
+const initialPreferencesSchema = v.optional(
+    v.object({
+        defaultEngine: v.optional(
+            v.picklist(["google", "bing", "baidu", "duckduckgo"]),
+        ),
+        theme: v.optional(v.picklist(THEME_IDS)),
+        accent: v.optional(v.picklist(ACCENT_PREFERENCES)),
+        searchShape: v.optional(v.picklist(["rounded", "pill"])),
+        glassIntensity: v.optional(v.picklist(GLASS_INTENSITIES)),
+        tabIcon: v.optional(v.picklist(TAB_ICONS)),
+        darkWallpaperMode: v.optional(v.picklist(DARK_WALLPAPER_MODES)),
+        botanicalScene: v.optional(v.nullable(v.picklist(BOTANICAL_SPECIES))),
+        searchTarget: v.optional(v.picklist(["same", "new"])),
+        showHomeDate: v.optional(v.boolean()),
+        showHomeTime: v.optional(v.boolean()),
+        homeMastheadCollapsed: v.optional(v.boolean()),
+    }),
 );
 
 function checkRateLimit(
@@ -150,6 +174,7 @@ export function registerAuthRoutes(
             email: emailSchema,
             displayName: displayNameSchema,
             password: passwordSchema,
+            initialPreferences: initialPreferencesSchema,
         })),
         async (c, data) => {
             const ip = getClientIp(c);

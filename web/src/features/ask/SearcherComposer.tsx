@@ -40,7 +40,7 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import { Button } from "../../components/ui/button.tsx";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import {
     type AiCapabilitiesDto,
     type GenerationConfig,
@@ -604,6 +604,7 @@ export function SearcherComposer({
                                 </section>
 
                                 <ReasoningSelector
+                                    className="ask-composer__popover-reasoning"
                                     model={activeModel}
                                     value={generationConfig.reasoningEffort}
                                     onChange={(reasoningEffort) =>

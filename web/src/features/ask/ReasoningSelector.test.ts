@@ -1,6 +1,11 @@
-import { assertEquals } from "@std/assert";
-import { resolveEffectiveReasoningLevel } from "./ReasoningSelector.tsx";
-import type { AiModelDto } from "../../../../src/features/ai/types.ts";
+import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
+import ReactDOMServer from "react-dom/server";
+import { createElement } from "react";
+import {
+    ReasoningSelector,
+    resolveEffectiveReasoningLevel,
+} from "./ReasoningSelector.tsx";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { REASONING_EFFORT_LABELS } from "./types.ts";
 
 type Effort = "none" | "auto" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -51,4 +56,49 @@ Deno.test("ReasoningSelector: resolves effort with capability, user preference, 
     }
     assertEquals(REASONING_EFFORT_LABELS.xhigh, "极高");
     assertEquals(REASONING_EFFORT_LABELS.max, "最高");
+});
+
+Deno.test("ReasoningSelector: desktop hides popover duplicate while mobile narrow breakpoint keeps it visible", async () => {
+    const html = ReactDOMServer.renderToString(
+        createElement(ReasoningSelector, {
+            model: makeModel(true, ["low", "medium", "high"]),
+            value: "medium",
+            onChange: () => {},
+            className: "ask-composer__popover-reasoning",
+        }),
+    );
+    assertStringIncludes(
+        html,
+        'class="ask-composer__section ask-composer__popover-reasoning"',
+    );
+    assertStringIncludes(html, "推理强度");
+
+    const composerSource = await Deno.readTextFile(
+        new URL("./SearcherComposer.tsx", import.meta.url),
+    );
+    assertStringIncludes(composerSource, "<ReasoningSelector");
+    assertStringIncludes(composerSource, "ask-composer__popover-reasoning");
+
+    const css = await Deno.readTextFile(
+        new URL("./ask-workspace.css", import.meta.url),
+    );
+    // Desktop hides duplicate popover ReasoningSelector by default
+    assertMatch(
+        css,
+        /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{[^}]*display:\s*none;/,
+    );
+    // Same @media (max-width: 520px) breakpoint hides toolbar trigger and shows popover ReasoningSelector
+    const narrowBlockMatch = css.match(
+        /@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*)\}\s*$/,
+    );
+    assertEquals(narrowBlockMatch !== null, true);
+    const narrowBlock = narrowBlockMatch![1];
+    assertMatch(
+        narrowBlock,
+        /\.ask-composer-surface\s+\.ask-composer__reasoning-trigger\s*\{[^}]*display:\s*none;/,
+    );
+    assertMatch(
+        narrowBlock,
+        /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{[^}]*display:\s*flex;/,
+    );
 });

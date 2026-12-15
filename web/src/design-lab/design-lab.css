@@ -82,7 +82,7 @@
 .design-lab-swatch-chip {
     display: block;
     height: 48px;
-    border-radius: var(--radius-control);
+    border-radius: var(--control-radius);
     outline: 1px solid var(--border);
     outline-offset: -1px;
 }
@@ -120,7 +120,7 @@
     background: var(--accent);
 }
 
-/* Type scale: 12 / 14 / 17 / 24 */
+/* Type scale: 12 / 14 / 16 / 22 */
 .design-lab-type {
     display: flex;
     flex-direction: column;
@@ -182,8 +182,8 @@
     outline-offset: -1px;
 }
 
-.design-lab-radius-chip[data-token="--radius-control"] {
-    border-radius: var(--radius-control);
+.design-lab-radius-chip[data-token="--control-radius"] {
+    border-radius: var(--control-radius);
 }
 .design-lab-radius-chip[data-token="--radius-input"] {
     border-radius: var(--radius-input);

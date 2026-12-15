@@ -499,3 +499,27 @@ Deno.test("auth contract: PATCH /api/account preserves omitted email, clears ema
         );
     });
 });
+
+Deno.test("auth contract: register rejects invalid initialPreferences values", async () => {
+    await withAuthTestApp(async ({ request }) => {
+        for (
+            const initialPreferences of [
+                { theme: "invalid-theme" },
+                { accent: "neon" },
+                { botanicalScene: "cactus" },
+                { tabIcon: "invalid" },
+            ]
+        ) {
+            const res = await request("/api/auth/register", {
+                method: "POST",
+                body: {
+                    username: "invalid_prefs_user",
+                    displayName: "Invalid Prefs",
+                    password: TEST_PASSWORD,
+                    initialPreferences,
+                },
+            });
+            assertEquals(res.status, STATUS_CODE.BadRequest);
+        }
+    });
+});

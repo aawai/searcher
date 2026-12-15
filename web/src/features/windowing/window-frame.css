@@ -45,7 +45,7 @@
 }
 
 .window-frame[data-active="false"] {
-    box-shadow: var(--shadow-l2);
+    box-shadow: var(--shadow-l2-framed);
 }
 
 .window-frame[data-active="false"] .window-frame__title {
@@ -92,6 +92,7 @@
     white-space: nowrap;
     font-size: var(--font-body-size);
     font-weight: var(--font-title-weight);
+    transition: color var(--motion-fast) var(--ease-standard);
 }
 
 .window-frame__toolbar {
@@ -122,6 +123,20 @@
     height: var(--window-title-button-size);
     min-height: var(--window-title-button-size);
     color: var(--muted);
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        background var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+}
+
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]) .window-frame[data-active="false"] :is(.window-frame__button, .window-frame__toolbar .button--icon) {
+        opacity: 0.68;
+    }
+
+    :root:not([data-contrast="more"]) .window-frame[data-active="false"] :is(.window-frame__button, .window-frame__toolbar .button--icon):is(:hover, :focus-visible, :active, [data-open]),
+    :root:not([data-contrast="more"]) .window-frame[data-active="false"] .window-frame__titlebar:hover :is(.window-frame__button, .window-frame__toolbar .button--icon) {
+        opacity: 1;
+    }
 }
 
 @media (hover: hover) {
@@ -298,7 +313,13 @@
 
 @media (max-width: 767px) {
     .window-frame {
-        box-shadow: var(--shadow-l2);
+        box-shadow: var(--shadow-l2-framed);
+    }
+}
+
+@media (forced-colors: none) {
+    [data-contrast="more"] .window-frame {
+        border-color: var(--border-control);
     }
 }
 
@@ -315,8 +336,14 @@
 @media (prefers-reduced-motion: reduce) {
     .window-frame {
         transform: none;
-        transition: opacity var(--motion-panel) var(--ease-out-expo),
+        transition: opacity var(--motion-fast) linear,
             box-shadow var(--motion-fast) var(--ease-standard);
+    }
+
+    .window-frame__title,
+    :is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button,
+    .window-frame__toolbar .button--icon {
+        transition: none;
     }
 
     @starting-style {
@@ -329,7 +356,7 @@
     .window-frame[data-ending-style] {
         opacity: 0;
         transform: none;
-        transition: opacity var(--motion-base) var(--ease-standard),
+        transition: opacity var(--motion-fast) linear,
             box-shadow var(--motion-fast) var(--ease-standard);
     }
 }

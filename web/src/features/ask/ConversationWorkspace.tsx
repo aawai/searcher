@@ -26,6 +26,7 @@ import {
 
 interface ConversationWorkspaceProps extends SearcherComposerProps {
     conversation: AiConversationDto | null;
+    handoffConversationId?: string | null;
     allMessages: AiMessageDto[];
     isStreaming: boolean;
     modelsLoaded?: boolean;
@@ -53,6 +54,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
 
 export function ConversationWorkspace({
     conversation,
+    handoffConversationId = conversation?.id ?? null,
     allMessages,
     isStreaming,
     modelsLoaded = true,
@@ -162,6 +164,7 @@ export function ConversationWorkspace({
 
                 <SearcherThread
                     {...composerProps}
+                    handoffConversationId={handoffConversationId}
                     isStreaming={isStreaming}
                     isAwaitingMeta={isStreaming &&
                         latestAssistantMessage?.status !== "streaming"}

@@ -3,7 +3,7 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { resolveModelSwitchGenerationConfig } from "../../../../src/features/ai/reasoning.ts";
+import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
@@ -16,7 +16,12 @@ import type {
     GenerationConfig,
     ToolsConfig,
 } from "../ask/types.ts";
-import { deriveInlineAnswer, type InlineAnswerView } from "./inline-answer.ts";
+import {
+    clearInlineAnswerLive,
+    deriveInlineAnswer,
+    type InlineAnswerView,
+    publishInlineAnswerLive,
+} from "./inline-answer.ts";
 import { emitBotanicalResonance } from "../../components/wallpaper/botanical-resonance.ts";
 
 interface AnswerSettings {
@@ -99,20 +104,60 @@ export function useInlineAnswer(
         [model, settings],
     );
 
-    const { isStreaming, reset, abortRef, sendChatRequest } = useAskStream({
-        user: user ? { id: user.id } : null,
-        models,
-        selectedModelId: model?.id ?? null,
-        conversation,
-        setConversation,
-        setHistory,
-        setError,
-        newConvHistoryEnabled: true,
-        newConvSystemInstruction: null,
-        toolsConfig,
-        generationConfig,
-        generationEpochRef,
-    });
+    const { isStreaming, stop, reset, abortRef, sendChatRequest } =
+        useAskStream({
+            user: user ? { id: user.id } : null,
+            models,
+            selectedModelId: model?.id ?? null,
+            conversation,
+            setConversation,
+            setHistory,
+            setError,
+            newConvHistoryEnabled: true,
+            newConvSystemInstruction: null,
+            toolsConfig,
+            generationConfig,
+            generationEpochRef,
+        });
+
+    // Share live streaming snapshots with `/ask/:id` when expanded mid-stream
+    // without aborting the background request.
+    const liveConversationIdRef = useRef<string | null>(null);
+    const streamingNow = isStreaming || pending !== null;
+    useEffect(() => {
+        const currentId = conversation?.conversation.id ?? null;
+        if (
+            liveConversationIdRef.current &&
+            liveConversationIdRef.current !== currentId
+        ) {
+            clearInlineAnswerLive(liveConversationIdRef.current);
+            liveConversationIdRef.current = null;
+        }
+        if (!conversation || !currentId) return;
+        if (streamingNow) {
+            liveConversationIdRef.current = currentId;
+            publishInlineAnswerLive({
+                conversationId: currentId,
+                conversation,
+                isStreaming: true,
+                stop,
+            });
+        } else if (liveConversationIdRef.current === currentId) {
+            liveConversationIdRef.current = null;
+            publishInlineAnswerLive({
+                conversationId: currentId,
+                conversation,
+                isStreaming: false,
+            });
+        }
+    }, [conversation, streamingNow, stop]);
+
+    useEffect(() => () => {
+        if (liveConversationIdRef.current) {
+            clearInlineAnswerLive(liveConversationIdRef.current);
+            liveConversationIdRef.current = null;
+        }
+    }, []);
 
     const wasStreamingRef = useRef(false);
     useEffect(() => {

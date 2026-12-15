@@ -417,6 +417,19 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                         title="选择或新建笔记"
                                         headingLevel={3}
                                         density="compact"
+                                        action={
+                                            <Button
+                                                type="button"
+                                                variant="default"
+                                                onClick={() =>
+                                                    void newDocument({
+                                                        notebookId: null,
+                                                        isHomeFixed: false,
+                                                    })}
+                                            >
+                                                新建笔记
+                                            </Button>
+                                        }
                                     />
                                 )}
                         </EditorPanePlaceholder>

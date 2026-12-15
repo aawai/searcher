@@ -1,5 +1,5 @@
 import { useOutletContext } from "react-router-dom";
-import type { AiModelDto } from "../../../src/features/ai/types.ts";
+import type { AiModelDto } from "@shared/ai/types.ts";
 
 /** What Layout shares with the page rendered in its Outlet. */
 export interface AppOutletContext {

@@ -358,6 +358,22 @@
     justify-content: flex-end;
 }
 
+.ai-advanced-section,
+.ai-advanced-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.ai-advanced-chevron {
+    transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.ai-advanced-section[data-expanded] .ai-advanced-chevron {
+    transform: rotate(180deg);
+}
+
 @media (pointer: coarse) {
     .ai-provider-collapse-btn,
     .ai-model-toggle,
@@ -379,6 +395,7 @@
 @media (prefers-reduced-motion: reduce) {
     .ai-provider-collapse-btn,
     .ai-provider-chevron,
+    .ai-advanced-chevron,
     .ai-model-row {
         transition: none;
     }

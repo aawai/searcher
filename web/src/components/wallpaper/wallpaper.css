@@ -111,16 +111,11 @@
     z-index: var(--elevation-local-1);
     pointer-events: none;
     opacity: 0;
+    /* Pure neutral-cool matte micro-grain (R=G=B centered at 128) prevents 8-bit gradient banding without warm cast. */
     mix-blend-mode: soft-light;
     background-image: url("/textures/silk-grain-dark.webp");
     background-repeat: repeat;
     background-size: 384px 384px;
-}
-
-:root:not([data-theme="dark"]) .wallpaper-surface__grain {
-    mix-blend-mode: multiply;
-    background-image: url("/textures/xuan-paper-light.webp");
-    background-size: 360px 360px;
 }
 
 .wallpaper-surface:is([data-wallpaper-mode="ambient"], [data-wallpaper-mode="canvas"]) .wallpaper-surface__grain {
@@ -129,7 +124,7 @@
 
 :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__grain {
     opacity: var(--wallpaper-scene-light-grain-opacity);
-    mix-blend-mode: multiply;
+    mix-blend-mode: soft-light;
 }
 
 [data-theme="dark"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__grain {
@@ -170,6 +165,26 @@
     z-index: var(--elevation-local-2);
     color: var(--accent);
     pointer-events: none;
+    opacity: 1;
+    transition: opacity var(--motion-panel) var(--ease-standard);
+}
+
+@starting-style {
+    .wallpaper-surface__scene {
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wallpaper-surface__scene {
+        transition: none;
+    }
+
+    @starting-style {
+        .wallpaper-surface__scene {
+            opacity: 1;
+        }
+    }
 }
 
 .wallpaper-surface--derived .wallpaper-surface__image {
@@ -220,7 +235,7 @@
         -webkit-backdrop-filter: var(--material-obsidian-filter);
         backdrop-filter: var(--material-obsidian-filter);
         box-shadow: var(--shadow-elevation-material);
-        color: #C6C6D0;
+        color: var(--material-obsidian-muted);
     }
 
     :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-stage[data-wallpaper-polarity="dark"] .wallpaper-stage-context-preview__search-bar {

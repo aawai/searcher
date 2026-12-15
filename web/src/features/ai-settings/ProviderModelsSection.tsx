@@ -17,8 +17,8 @@ import {
 import type {
     AiModelDto,
     AiProviderDto,
-} from "../../../../src/features/ai/types.ts";
-import { resolveEffectiveCapability } from "../../../../src/features/ai/model-capabilities.ts";
+} from "@shared/ai/types.ts";
+import { resolveEffectiveCapability } from "@shared/ai/model-capabilities.ts";
 import { Badge } from "../../components/ui/badge.tsx";
 import { Button, buttonVariants } from "../../components/ui/button.tsx";
 import { Switch } from "../../components/ui/switch.tsx";

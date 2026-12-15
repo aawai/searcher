@@ -306,6 +306,10 @@
     padding-block-end: var(--document-status-clearance);
 }
 
+.document-continuous-editor:not([data-mode="page"]) .ProseMirror {
+    font-feature-settings: "palt";
+}
+
 .document-continuous-editor .ProseMirror p {
     margin: var(--space-control-gap) 0;
 }
@@ -395,7 +399,7 @@
 .document-continuous-editor .ProseMirror pre code {
     background: transparent;
     padding: 0;
-    font-size: var(--font-inline-code-size);
+    font-size: inherit;
 }
 
 .document-continuous-editor .ProseMirror table {

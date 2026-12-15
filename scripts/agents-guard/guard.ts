@@ -126,6 +126,79 @@ export function envRefs(spans: readonly CodeRef[]): CodeRef[] {
     });
 }
 
+/** Extracts declared environment variable names from `.env.example`-style files. */
+export function extractEnvNamesFromDotEnv(content: string): string[] {
+    const names = new Set<string>();
+    for (
+        const m of content.matchAll(
+            /^[ \t]*#?[ \t]*(?:export[ \t]+)?([A-Z][A-Z0-9_]*)=/gm,
+        )
+    ) {
+        names.add(m[1]);
+    }
+    return [...names];
+}
+
+/**
+ * Extracts environment variable names explicitly accessed via `Deno.env.*` or
+ * `process.env` in TS/TSX source code, ignoring unrelated uppercase constants.
+ */
+export function extractEnvNamesFromSource(content: string): string[] {
+    const names = new Set<string>();
+    const patterns = [
+        /\bDeno\.env\.(?:get|has|set|delete)\s*\(\s*["'`]([A-Z][A-Z0-9_]*)["'`]/g,
+        /\bprocess\.env\.([A-Z][A-Z0-9_]*)\b/g,
+        /\bprocess\.env\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]/g,
+    ];
+    for (const pattern of patterns) {
+        for (const m of content.matchAll(pattern)) {
+            names.add(m[1]);
+        }
+    }
+    return [...names];
+}
+
+/** Extracts environment variable names declared by `ENV` instructions in a Dockerfile. */
+export function extractEnvNamesFromDockerfile(content: string): string[] {
+    const names = new Set<string>();
+    // Join backslash line continuations so multi-line ENV blocks parse as one instruction.
+    const joined = content.replace(/\\\r?\n/g, " ");
+    for (const line of joined.split(/\r?\n/)) {
+        const match = /^\s*ENV\s+(.+)$/i.exec(line);
+        if (!match) continue;
+        const body = match[1].trim();
+        if (body.includes("=")) {
+            for (const m of body.matchAll(/(?:^|\s)([A-Z][A-Z0-9_]*)=/g)) {
+                names.add(m[1]);
+            }
+        } else {
+            const single = /^([A-Z][A-Z0-9_]*)\s+/.exec(body);
+            if (single) names.add(single[1]);
+        }
+    }
+    return [...names];
+}
+
+/** Extracts inline `KEY=value` environment variable assignments from `deno.jsonc` task definitions. */
+export function extractEnvNamesFromDenoTasks(
+    tasks: Record<string, unknown>,
+): string[] {
+    const names = new Set<string>();
+    for (const value of Object.values(tasks)) {
+        const command = typeof value === "string"
+            ? value
+            : value && typeof value === "object" && "command" in value &&
+                    typeof (value as { command: unknown }).command === "string"
+            ? (value as { command: string }).command
+            : null;
+        if (!command) continue;
+        for (const m of command.matchAll(/(?:^|[\s;&|])([A-Z][A-Z0-9_]*)=/g)) {
+            names.add(m[1]);
+        }
+    }
+    return [...names];
+}
+
 /** `Deno X.Y.Z+` minimum version statements. */
 export function denoVersionRefs(markdown: string): CodeRef[] {
     return markdown.split("\n").flatMap((text, index) =>

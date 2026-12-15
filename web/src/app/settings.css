@@ -226,7 +226,40 @@
     min-width: 0;
 }
 
-/* Row controls: select and accent dots */
+/* Row controls: select, tab icon preview and accent dots */
+.settings-tab-icon-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+.settings-tab-icon-preview {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: var(--control-height);
+    padding: 0 var(--space-2-5);
+    border: 1px solid var(--border);
+    border-radius: var(--shape-segment-radius);
+    background: var(--surface-soft);
+    color: var(--foreground);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    user-select: none;
+}
+.settings-tab-icon-preview__img {
+    display: block;
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+    flex-shrink: 0;
+}
+.settings-tab-icon-preview__label {
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .settings-choice-select {
     display: flex;
     justify-content: flex-end;
@@ -469,19 +502,40 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-inline-code);
-    background: var(--surface-soft);
+    min-width: 1.375rem;
+    padding: var(--space-half) var(--space-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-solid);
     color: var(--foreground);
-    font: inherit;
+    box-shadow: var(--shadow-kbd);
+    font-family: var(--font-mono);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     font-weight: var(--font-label-weight);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     user-select: none;
 }
 .settings-shortcut-arg {
     color: var(--muted);
+}
+.settings-disclosure-chevron {
+    transition: transform var(--motion-fast) var(--ease-standard);
+}
+.settings-disclosure-chevron[data-expanded] {
+    transform: rotate(180deg);
+}
+.settings-disclosure-rows {
+    display: contents;
+}
+.settings-disclosure-rows > .settings-row:first-child::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: var(--space-card-padding) 0;
+    height: 1px;
+    background: var(--border);
 }
 @media (pointer: coarse) {
     .settings-nav-item,
@@ -495,6 +549,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .settings-nav-item,
+    .settings-disclosure-chevron,
     .wallpaper-card__menu-trigger {
         transition: none;
     }

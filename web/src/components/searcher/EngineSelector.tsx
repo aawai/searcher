@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { AlertTriangle, ChevronDown, RotateCw } from "lucide-react";
 import { ENGINE_IDS, type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import {
@@ -137,6 +137,7 @@ export function EngineSelector(
         isChecking?: boolean;
     },
 ) {
+    const [menuOpen, setMenuOpen] = useState(false);
     const current = SEARCH_ENGINES.find((item) => item.id === engine);
     function chooseEngine(value: string) {
         const id = ENGINE_IDS.find((candidate) => candidate === value);
@@ -144,9 +145,10 @@ export function EngineSelector(
     }
 
     return (
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
                 className="search-engine"
+                data-menu-open={menuOpen ? "true" : undefined}
                 aria-label={`当前搜索引擎：${
                     current?.label || engine
                 }；切换搜索引擎`}

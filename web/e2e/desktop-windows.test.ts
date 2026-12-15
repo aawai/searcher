@@ -86,6 +86,12 @@ async function choosePreset(
     waitClosed = false,
 ) {
     await frame.getByRole("button", { name: "设置窗口菜单" }).click();
+    if (name === "移动窗口" || name.startsWith("调整")) {
+        await page.getByRole("menuitem", {
+            name: "键盘移动与缩放",
+            exact: true,
+        }).click();
+    }
     await page.getByRole("menuitem", { name, exact: true }).click();
     if (waitClosed) {
         await page.waitForFunction(() =>
@@ -392,6 +398,10 @@ Deno.test("desktop windows contracts", async (t) => {
                 const beginResize = async () => {
                     await frame.getByRole("button", { name: "设置窗口菜单" })
                         .tap();
+                    await page.getByRole("menuitem", {
+                        name: "键盘移动与缩放",
+                        exact: true,
+                    }).tap();
                     await page.getByRole("menuitem", { name: "调整左边" })
                         .tap();
                     await frame.getByText("拖动标题栏或按方向键调整大小")

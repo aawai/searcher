@@ -289,6 +289,38 @@
     transition: transform var(--motion-fast) var(--ease-out-expo);
 }
 
+.dock-item[data-dock-id="notes"][data-capture-pulse="a"] > svg {
+    animation: dock-notes-catch-a 260ms var(--ease-out-expo);
+}
+
+.dock-item[data-dock-id="notes"][data-capture-pulse="b"] > svg {
+    animation: dock-notes-catch-b 260ms var(--ease-out-expo);
+}
+
+@keyframes dock-notes-catch-a {
+    0% {
+        transform: scale(1);
+    }
+    42% {
+        transform: scale(1.08);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
+@keyframes dock-notes-catch-b {
+    0% {
+        transform: scale(1);
+    }
+    42% {
+        transform: scale(1.08);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
 .dock-item:focus-visible,
 .dock-ball:focus-visible {
     outline: 2px solid var(--ring);
@@ -903,8 +935,10 @@
     }
 
     .dock-item,
-    .dock-item > :is(svg, .dock-glyph) {
+    .dock-item > :is(svg, .dock-glyph),
+    .dock-item[data-dock-id="notes"][data-capture-pulse] > svg {
         transition: none;
         animation: none;
+        transform: none;
     }
 }

@@ -1,7 +1,7 @@
 import type {
     AiModelDto,
     AiProviderDto,
-} from "../../../../src/features/ai/types.ts";
+} from "@shared/ai/types.ts";
 import {
     type DiscoveryMode,
     parseModelMetadata,
@@ -9,7 +9,7 @@ import {
     type ReasoningEffort,
     type ReasoningOverride,
     resolveEffectiveCapability,
-} from "../../../../src/features/ai/model-capabilities.ts";
+} from "@shared/ai/model-capabilities.ts";
 
 export const DISCOVERY_MODE_ITEMS: { value: DiscoveryMode; label: string }[] = [
     { value: "auto", label: "自动" },

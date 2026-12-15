@@ -4,7 +4,7 @@ import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Illustration } from "../../components/illustrations/Illustration.tsx";
-import type { AiMessageDto } from "../../../../src/features/ai/types.ts";
+import type { AiMessageDto } from "@shared/ai/types.ts";
 import { SearcherUserMessage } from "./SearcherUserMessage.tsx";
 import { SearcherAssistantMessage } from "./SearcherAssistantMessage.tsx";
 import {
@@ -13,8 +13,10 @@ import {
 } from "./SearcherComposer.tsx";
 import { routes } from "../../app/routes.ts";
 import { shouldUseVisualViewportHeight } from "./ask-ui-helpers.ts";
+import { ASK_HANDOFF_BODY_NAME } from "./shared-target.ts";
 
 export interface SearcherThreadProps extends SearcherComposerProps {
+    handoffConversationId?: string | null;
     isStreaming: boolean;
     isAwaitingMeta?: boolean;
     streamingTextLength: number;
@@ -30,17 +32,17 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
             }`}
             aria-hidden={empty ? "true" : undefined}
         >
-            <span className="ask-thinking-indicator__dots">
-                <span />
-                <span />
-                <span />
-            </span>
+            <span
+                className="ask-thinking-indicator__pulse"
+                aria-hidden="true"
+            />
             <span>正在连接模型…</span>
         </div>
     );
 }
 
 export function SearcherThread({
+    handoffConversationId = null,
     isStreaming,
     isAwaitingMeta = false,
     streamingTextLength,
@@ -174,7 +176,14 @@ export function SearcherThread({
             {/* Populated state: assistant-ui Viewport & Messages */}
             <ThreadPrimitive.If empty={false}>
                 <ThreadPrimitive.Viewport className="ask-thread__viewport">
-                    <div className="ask-thread__messages-inner">
+                    <div
+                        className="ask-thread__messages-inner"
+                        data-shared-target={handoffConversationId
+                            ? ASK_HANDOFF_BODY_NAME
+                            : undefined}
+                        data-handoff-conversation-id={handoffConversationId ??
+                            undefined}
+                    >
                         <ThreadPrimitive.Messages
                             components={{
                                 UserMessage: SearcherUserMessage,

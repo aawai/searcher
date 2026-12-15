@@ -42,7 +42,10 @@ Deno.test("guests see no AI entry on home; a conversation link signs in and retu
             // A conversation deep link still asks a guest to sign in, then returns to it.
             const conversation = `/ask/${credentials.conversationId}`;
             await page.goto(harness.origin + conversation);
-            const login = page.getByRole("link", { name: "去登录" });
+            const login = page.locator("main").getByRole("link", {
+                name: "登录",
+                exact: true,
+            });
             await login.waitFor({ state: "visible" });
             assertEquals(
                 await login.getAttribute("href"),

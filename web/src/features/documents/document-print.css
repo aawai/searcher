@@ -27,6 +27,7 @@
         position: static;
         font-size: var(--font-body-size);
         line-height: var(--font-body-line-height);
+        font-feature-settings: "palt";
     }
     .document-print-header {
         margin-bottom: var(--space-6);
@@ -63,11 +64,16 @@
         display: table;
         border-collapse: collapse;
         break-inside: auto;
+        border-top: 1.5px solid var(--foreground-document-print);
+        border-bottom: 1.5px solid var(--foreground-document-print);
     }
     .document-print-body :is(th, td) {
-        border: 1px solid var(--border-document-print);
+        border: 0;
         padding: var(--space-2) var(--space-3);
         text-align: left;
+    }
+    .document-print-body th {
+        border-bottom: 1px solid var(--border-document-print);
     }
     .document-print-body :is(tr, img) {
         break-inside: avoid;

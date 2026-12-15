@@ -3,7 +3,6 @@ import {
     Checkbox as CheckboxPrimitive,
     CheckboxIndicator,
 } from "@ui-sdk/react/checkbox";
-import { Check } from "lucide-react";
 
 type CheckboxChangeDetails = Parameters<
     NonNullable<ComponentProps<typeof CheckboxPrimitive>["onCheckedChange"]>
@@ -40,7 +39,26 @@ function Checkbox({
             {...props}
         >
             <CheckboxIndicator>
-                <Check size="1em" className="icon-sm" />
+                <svg
+                    viewBox="0 0 16 16"
+                    width="1em"
+                    height="1em"
+                    fill="none"
+                    aria-hidden="true"
+                    className="icon-sm checkbox-check-svg"
+                >
+                    <path
+                        className="checkbox-check-path"
+                        d={indeterminate
+                            ? "M3.5 8H12.5"
+                            : "M3.25 8.4L6.45 11.6L12.75 4.75"}
+                        pathLength={1}
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </svg>
             </CheckboxIndicator>
         </CheckboxPrimitive>
     );

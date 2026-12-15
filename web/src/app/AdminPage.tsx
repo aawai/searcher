@@ -47,7 +47,7 @@ export function AdminPage() {
                                 variant="default"
                                 render={<Link to={routes.login} />}
                             >
-                                前往登录
+                                登录
                             </Button>
                         )}
                 />

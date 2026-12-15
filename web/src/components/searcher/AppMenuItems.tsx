@@ -16,11 +16,17 @@ import {
     ContextMenuItem,
     ContextMenuLabel,
     ContextMenuSeparator,
+    ContextMenuSub,
+    ContextMenuSubContent,
+    ContextMenuSubTrigger,
 } from "../ui/context-menu.tsx";
 import {
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
 } from "../ui/dropdown-menu.tsx";
 import type { LauncherApp, LauncherGroup } from "./launcherTiles.ts";
 import { useDock } from "../../features/dock/DockProvider.tsx";
@@ -57,15 +63,20 @@ export function AppMenuItems(
 ) {
     const dock = useDock();
     const dockPinned = dock.preferences.appIds.includes(app.id);
-    const Separator = Item === ContextMenuItem
-        ? ContextMenuSeparator
-        : DropdownMenuSeparator;
-    const Label = Item === ContextMenuItem
-        ? ContextMenuLabel
-        : DropdownMenuLabel;
+    const isContext = Item === ContextMenuItem;
+    const Separator = isContext ? ContextMenuSeparator : DropdownMenuSeparator;
+    const Label = isContext ? ContextMenuLabel : DropdownMenuLabel;
+    const Sub = isContext ? ContextMenuSub : DropdownMenuSub;
+    const SubTrigger = isContext
+        ? ContextMenuSubTrigger
+        : DropdownMenuSubTrigger;
+    const SubContent = isContext
+        ? ContextMenuSubContent
+        : DropdownMenuSubContent;
     const DockPinIcon = dockPinned ? PinOff : Pin;
     const HomePinIcon = app.isHomeFixed ? PinOff : Pin;
     const ManageIcon = managing ? Check : LayoutGrid;
+    const targetGroups = groups.filter((group) => group.id !== app.groupId);
     return (
         <>
             <Label className="launcher-menu-title">{app.name}</Label>
@@ -77,13 +88,14 @@ export function AppMenuItems(
                 />
                 <span>打开</span>
             </Item>
+            <Separator />
             <Item onClick={() => void dock.setPinned(app.id, !dockPinned)}>
                 <DockPinIcon
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
                 />
-                <span>{dockPinned ? "取消固定" : "固定到任务栏"}</span>
+                <span>{dockPinned ? "从任务栏移除" : "固定到任务栏"}</span>
             </Item>
             {actions.onSetHomeFixed && !app.groupId &&
                 (actions.homeSurface !== "home" || app.isHomeFixed) && (
@@ -97,10 +109,11 @@ export function AppMenuItems(
                         aria-hidden="true"
                     />
                     <span>
-                        {app.isHomeFixed ? "取消首页固定" : "固定到首页"}
+                        {app.isHomeFixed ? "从首页移除" : "固定到首页"}
                     </span>
                 </Item>
             )}
+            <Separator />
             {actions.onToggleManaging && (
                 <Item onClick={actions.onToggleManaging}>
                     <ManageIcon
@@ -151,19 +164,33 @@ export function AppMenuItems(
                     <span>移出文件夹</span>
                 </Item>
             )}
-            {groups.filter((group) => group.id !== app.groupId).map((group) => (
-                <Item
-                    key={group.id}
-                    onClick={() => actions.onMove(app, group.id)}
-                >
-                    <FolderInput
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
-                    <span>移至文件夹 {group.name}</span>
-                </Item>
-            ))}
+            {targetGroups.length > 0 && (
+                <Sub>
+                    <SubTrigger>
+                        <FolderInput
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>移至文件夹</span>
+                    </SubTrigger>
+                    <SubContent aria-label="移至文件夹">
+                        {targetGroups.map((group) => (
+                            <Item
+                                key={group.id}
+                                onClick={() => actions.onMove(app, group.id)}
+                            >
+                                <FolderInput
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>{group.name}</span>
+                            </Item>
+                        ))}
+                    </SubContent>
+                </Sub>
+            )}
             <Item onClick={() => (actions.onChangeIcon ?? actions.onEdit)(app)}>
                 <Image size="1em" className="icon-sm" aria-hidden="true" />
                 <span>更换图标</span>

@@ -1,4 +1,9 @@
 import { assert, assertEquals } from "@std/assert";
+import {
+    cascadeTheme,
+    hex,
+    resolveToken,
+} from "../../design-system/test-helpers.ts";
 import { iconFallback } from "./iconFallback.ts";
 
 function linearChannel(value: number): number {
@@ -18,50 +23,83 @@ function parseLightDark(value: string): readonly [string, string] {
 
 function parseHslBounds(value: string): {
     hue: number;
+    saturation: number;
     minChannel: number;
     maxChannel: number;
 } {
     const match = /^hsl\((\d+) (\d+)% (\d+)%\)$/.exec(value);
     assert(match, `expected hsl(...), got ${value}`);
     const hue = Number(match[1]);
-    const saturation = Number(match[2]) / 100;
+    const saturation = Number(match[2]);
+    const sat = saturation / 100;
     const lightness = Number(match[3]) / 100;
-    const halfChroma = ((1 - Math.abs(2 * lightness - 1)) * saturation) / 2;
+    const halfChroma = ((1 - Math.abs(2 * lightness - 1)) * sat) / 2;
     return {
         hue,
+        saturation,
         minChannel: lightness - halfChroma,
         maxChannel: lightness + halfChroma,
     };
 }
 
-Deno.test("fallback hue is domain-stable and keeps AA contrast in both themes", () => {
+Deno.test("fallback surface is low-chroma, domain-stable, token-backed, and keeps AA contrast in both themes", () => {
     const a = iconFallback("https://Example.com/one");
     assertEquals(a, iconFallback("https://example.com/two"));
     assert(a.background !== iconFallback("https://other.example").background);
+    assertEquals(a.color, "var(--foreground)");
+    assertEquals(a.fontWeight, 600);
+    assert(a.boxShadow.includes("inset 0 0 0 1px var(--border)"));
 
     const [lightBg, darkBg] = parseLightDark(a.background);
-    const [lightInk, darkInk] = parseLightDark(a.color);
-
-    // Light pair: worst-case (darkest) canvas channel against fixed dark ink.
     const lightCanvas = parseHslBounds(lightBg);
+    const darkCanvas = parseHslBounds(darkBg);
+    assertEquals(darkCanvas.hue, lightCanvas.hue);
+    assert(
+        lightCanvas.saturation <= 14,
+        `expected low-chroma light bg, got ${lightCanvas.saturation}%`,
+    );
+    assert(
+        darkCanvas.saturation <= 14,
+        `expected low-chroma dark bg, got ${darkCanvas.saturation}%`,
+    );
+
+    const lightFg = hex(
+        resolveToken(
+            cascadeTheme({
+                label: "light",
+                scheme: "light",
+                highContrast: false,
+            }),
+            "--foreground",
+        ),
+    );
+    const darkFg = hex(
+        resolveToken(
+            cascadeTheme({
+                label: "dark",
+                scheme: "dark",
+                highContrast: false,
+            }),
+            "--foreground",
+        ),
+    );
+
     const lightCanvasLuminance = linearChannel(lightCanvas.minChannel);
-    const ink = {
-        r: Number.parseInt(lightInk.slice(1, 3), 16) / 255,
-        g: Number.parseInt(lightInk.slice(3, 5), 16) / 255,
-        b: Number.parseInt(lightInk.slice(5, 7), 16) / 255,
-    };
-    const lightInkLuminance = relativeLuminance(ink.r, ink.g, ink.b);
+    const lightInkLuminance = relativeLuminance(
+        lightFg[0] / 255,
+        lightFg[1] / 255,
+        lightFg[2] / 255,
+    );
     const lightRatio = (lightCanvasLuminance + 0.05) /
         (lightInkLuminance + 0.05);
     assert(lightRatio >= 4.5, `light contrast ${lightRatio} below WCAG AA`);
 
-    // Dark pair: worst-case (lightest) canvas channel against darkest ink channel.
-    const darkCanvas = parseHslBounds(darkBg);
-    const darkText = parseHslBounds(darkInk);
-    assertEquals(darkCanvas.hue, lightCanvas.hue);
-    assertEquals(darkText.hue, lightCanvas.hue);
     const darkCanvasLuminance = linearChannel(darkCanvas.maxChannel);
-    const darkInkLuminance = linearChannel(darkText.minChannel);
+    const darkInkLuminance = relativeLuminance(
+        darkFg[0] / 255,
+        darkFg[1] / 255,
+        darkFg[2] / 255,
+    );
     const darkRatio = (darkInkLuminance + 0.05) / (darkCanvasLuminance + 0.05);
     assert(darkRatio >= 4.5, `dark contrast ${darkRatio} below WCAG AA`);
 });

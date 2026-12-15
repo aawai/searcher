@@ -8,38 +8,13 @@ import {
     useRef,
     useState,
 } from "react";
-import {
-    ArrowDown,
-    ArrowDownLeft,
-    ArrowDownRight,
-    ArrowLeft,
-    ArrowRight,
-    ArrowUp,
-    ArrowUpLeft,
-    ArrowUpRight,
-    LayoutTemplate,
-    Maximize2,
-    Minimize2,
-    Minus,
-    MoreHorizontal,
-    Move,
-    X,
-} from "lucide-react";
+import { Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuGroup,
-    DropdownMenuItem,
-    DropdownMenuLabel,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from "../../components/ui/dropdown-menu.tsx";
 import {
     useEscapeLayer,
     useEscapeLayerStack,
@@ -62,6 +37,11 @@ import {
     backgroundLayer,
     useBackgroundTabSkip,
 } from "./background-tab-order.ts";
+import {
+    prefersReducedMotion,
+    runPresetFlipAnimation,
+} from "./window-motion.ts";
+import { WindowFrameMenu } from "./WindowFrameMenu.tsx";
 import "./window-frame.css";
 
 type Operation = {
@@ -82,36 +62,12 @@ function focusElement(element: HTMLElement, focusVisible: boolean) {
     element.focus(options);
 }
 
-const PRESETS: readonly (readonly [WindowPreset, string, string])[] = [
-    ["center", "居中", "窗口已居中"],
-    ["left", "左半屏", "窗口已移到左半屏"],
-    ["right", "右半屏", "窗口已移到右半屏"],
-    ["default", "恢复默认大小", "窗口已恢复默认大小"],
-];
-
 const ARROW_DELTAS: Record<string, readonly [number, number]> = {
     ArrowRight: [1, 0],
     ArrowLeft: [-1, 0],
     ArrowDown: [0, 1],
     ArrowUp: [0, -1],
 };
-
-type ResizeItem = readonly [Direction, string, typeof Move];
-const RESIZE_GROUPS:
-    readonly (readonly [string, boolean, readonly ResizeItem[]])[] = [
-        ["移动与调整", true, [
-            ["n", "上边", ArrowUp],
-            ["s", "下边", ArrowDown],
-            ["w", "左边", ArrowLeft],
-            ["e", "右边", ArrowRight],
-        ]],
-        ["调整边角", false, [
-            ["nw", "左上角", ArrowUpLeft],
-            ["ne", "右上角", ArrowUpRight],
-            ["sw", "左下角", ArrowDownLeft],
-            ["se", "右下角", ArrowDownRight],
-        ]],
-    ];
 
 const RESIZE_DIRECTIONS: readonly Direction[] = [
     "n",
@@ -282,6 +238,12 @@ export function WindowFrame(
     const anchorRef = useRef(anchorTo);
     anchorRef.current = anchorTo;
     const measureRef = useRef<() => void>(() => {});
+    const pendingFlipRef = useRef<Rect | null>(null);
+    const flipAnimationRef = useRef<Animation | null>(null);
+    useEffect(() => () => {
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
+    }, []);
 
     useLayoutEffect(() => {
         const measure = () => {
@@ -647,6 +609,9 @@ export function WindowFrame(
             !event.isPrimary || drag.current
         ) return;
         event.preventDefault();
+        pendingFlipRef.current = null;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
         // Pin the rectangle the user sees before the first move, so the frame
         // never falls back to its initial placement between press and move.
         setBounds((previous) => previous ?? rect);
@@ -677,8 +642,13 @@ export function WindowFrame(
             }：拖动标题栏或按方向键调整，Shift 微调，Enter 确认，Esc 取消`,
         );
     };
+    const visible = open && !minimized && Boolean(rect) &&
+        (Boolean(geometry?.wide) || active);
     /** Maximizing keeps the normal rectangle so restoring returns to it. */
     const toggleMaximize = () => {
+        if (rect && visible && !prefersReducedMotion()) {
+            pendingFlipRef.current = rect;
+        }
         if (!maximized && rect) setBounds((previous) => previous ?? rect);
         setMaximized((value) => !value);
     };
@@ -688,6 +658,9 @@ export function WindowFrame(
      */
     const applyPreset = (preset: WindowPreset, announcement: string) => {
         if (!geometry?.wide || !area || !initial) return;
+        if (rect && visible && !prefersReducedMotion()) {
+            pendingFlipRef.current = rect;
+        }
         setBounds(
             presetRect(preset, project(bounds ?? initial, area), geometry),
         );
@@ -696,8 +669,25 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    const visible = open && !minimized && Boolean(rect) &&
-        (Boolean(geometry?.wide) || active);
+    const prevVisibleRef = useRef(false);
+    if (visible !== prevVisibleRef.current) {
+        prevVisibleRef.current = visible;
+        pendingFlipRef.current = null;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = null;
+    }
+    useLayoutEffect(() => {
+        const from = pendingFlipRef.current;
+        if (!from || !rect || !visible || drag.current) {
+            pendingFlipRef.current = null;
+            return;
+        }
+        pendingFlipRef.current = null;
+        const node = frame.current;
+        if (!node) return;
+        flipAnimationRef.current?.cancel();
+        flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
+    }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
     const presence = usePresence<HTMLElement>(visible);
     const prevOpenRef = useRef(open);
     const sessionKeyRef = useRef(0);
@@ -726,82 +716,14 @@ export function WindowFrame(
             : undefined;
     const resizeDisabled = !geometry?.wide || maximized;
     const windowMenu = geometry?.wide && (
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <Tooltip disabled={menuOpen}>
-                <TooltipTrigger
-                    render={
-                        <DropdownMenuTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="window-frame__button touch-target"
-                                    aria-label={`${title}窗口菜单`}
-                                />
-                            }
-                        />
-                    }
-                >
-                    <MoreHorizontal size="1em" className="icon-md" />
-                </TooltipTrigger>
-                <TooltipContent>窗口菜单</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent>
-                <DropdownMenuGroup>
-                    <DropdownMenuLabel>布局预设</DropdownMenuLabel>
-                    {PRESETS.map(([preset, label, msg]) => (
-                        <DropdownMenuItem
-                            key={preset}
-                            onClick={() => applyPreset(preset, msg)}
-                        >
-                            <LayoutTemplate
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>{label}</span>
-                        </DropdownMenuItem>
-                    ))}
-                </DropdownMenuGroup>
-                {RESIZE_GROUPS.map(([groupLabel, includeMove, items]) => (
-                    <Fragment key={groupLabel}>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                            <DropdownMenuLabel>{groupLabel}</DropdownMenuLabel>
-                            {includeMove && (
-                                <DropdownMenuItem
-                                    disabled={resizeDisabled}
-                                    onClick={() => beginOperation("move")}
-                                >
-                                    <Move
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>移动窗口</span>
-                                </DropdownMenuItem>
-                            )}
-                            {items.map(([direction, label, DirIcon]) => (
-                                <DropdownMenuItem
-                                    key={direction}
-                                    disabled={resizeDisabled}
-                                    onClick={() =>
-                                        beginOperation("resize", direction)}
-                                >
-                                    <DirIcon
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>调整{label}</span>
-                                </DropdownMenuItem>
-                            ))}
-                        </DropdownMenuGroup>
-                    </Fragment>
-                ))}
-            </DropdownMenuContent>
-        </DropdownMenu>
+        <WindowFrameMenu
+            title={title}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            resizeDisabled={resizeDisabled}
+            onApplyPreset={applyPreset}
+            onBeginOperation={beginOperation}
+        />
     );
     return (
         <>

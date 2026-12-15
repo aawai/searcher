@@ -21,6 +21,13 @@
     /* Switch thumb is always pure white for crisp macOS-grade readability. */
     --switch-thumb: #FFFFFF;
     --muted: #63636A;
+    /* Faint ink for pagination numbers, dividers, and low-priority chrome (never replaces --muted for AA body copy). */
+    --ink-faint: #8A8D96;
+    /* 4-tier neutral-cool surface ink scale (canvas -> recessed -> elevated -> soft control). */
+    --surface-ink-0: #F4F4F6;
+    --surface-ink-1: #FAFAFB;
+    --surface-ink-2: #FFFFFF;
+    --surface-ink-3: #ECECEF;
     /* Transitional muted ink for `textured` wallpapers; high-contrast muted ink for `contrast` wallpapers & glass. */
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
@@ -57,11 +64,16 @@
     /* Layers: canvas, content, floating, overlay. */
     --surface-l0: var(--background);
     --surface-l3: var(--surface-solid);
+    /* Single-pixel crisp optical contour (0.5px only on >=2dppx) for borderless surfaces, and dark top highlight blade. */
+    --surface-edge-width: 1px;
+    --surface-edge-top: transparent;
+    --shadow-surface-top-edge: inset 0 1px 0 var(--surface-edge-top);
     /* Canvas behind grouped lists inside an Overlay: groups (`--surface`) read crisply against it. */
     --surface-grouped-canvas: var(--background);
     --surface-scrim: rgb(0 0 0 / 0.34);
-    --shadow-l2: 0 0 0 1px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --shadow-l3: 0 0 0 1px rgb(0 0 0 / 0.08), 0 20px 48px -12px rgb(15 23 42 / 0.22), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.065), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 20px 48px -12px rgb(15 23 42 / 0.20), 0 4px 12px -4px rgb(15 23 42 / 0.07);
     --opacity-disabled: 0.48;
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
     --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
@@ -80,11 +92,19 @@
     --glass-edge-bottom: rgb(0 0 0 / 0.06);
     --glyph-edge: rgb(0 0 0 / 0.10);
     --glass-sheen-peak: 36%;
+    --glass-sheen-bottom-tint: rgb(15 23 42);
+    --glass-sheen-bottom-peak: 10%;
 
     /* Documents paper and achromatic print. */
+    --surface-document-desk: #EAECEF;
     --surface-document-paper: var(--surface-solid);
-    --space-document-page-gap: var(--space-section-gap);
-    --shadow-document-paper: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 8px -2px rgb(0 0 0 / 0.06);
+    --space-document-page-gap: var(--space-7);
+    --shadow-document-desk-top: inset 0 6px 10px -8px rgb(15 23 42 / 0.14);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.08),
+        0 1px 2px rgb(15 23 42 / 0.06),
+        0 10px 28px -8px rgb(15 23 42 / 0.12);
+    --shadow-kbd: inset 0 -1px 0 rgb(15 23 42 / 0.14),
+        0 1px 1px rgb(15 23 42 / 0.06);
     --surface-document-print: #ffffff;
     --foreground-document-print: #111111;
     --border-document-print: #cccccc;
@@ -211,7 +231,7 @@
 
     /* Sizes: desktop precision density (touch expands only on pointer: coarse). */
     --topbar-height: 52px;
-    --search-height: 48px;
+    --search-height: 50px;
     --control-height: 32px;
     --control-input-height: 32px;
     --control-compact-height: 26px;
@@ -250,6 +270,7 @@
     --motion-fast: 110ms;
     --motion-base: 180ms;
     --motion-panel: 220ms;
+    --motion-iris: 340ms;
     --ease-standard: cubic-bezier(.2, 0, 0, 1);
     --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
 
@@ -319,6 +340,7 @@
     --topbar-adaptive-hover-filter: blur(12px) saturate(1.4);
     --topbar-adaptive-hover-shadow: var(--shadow-material-edge);
     --material-dark-base: #16171D;
+    --material-obsidian-muted: #C6C6D0;
     --wallpaper-shade-base: var(--background);
     --wallpaper-ambient-glaze: none;
     --wallpaper-ambient-primary: transparent;
@@ -337,8 +359,8 @@
     --dock-peek-edge: rgb(255 255 255 / 0.72);
     --dock-popover-light-shadow: var(--shadow-elevation-floating);
     --dock-popover-dark-shadow: var(--shadow-elevation-floating);
-    --wallpaper-grain-opacity: 0;
-    --wallpaper-scene-light-grain-opacity: 0.06;
+    --wallpaper-grain-opacity: 0.045;
+    --wallpaper-scene-light-grain-opacity: 0.055;
     --wallpaper-scene-dark-grain-opacity: 0;
     --surface-code-well: var(--surface-soft);
 }
@@ -358,6 +380,12 @@
     --surface-grouped-canvas: var(--background);
     --surface-code-well: var(--surface-soft);
     --muted: #63636A;
+    --ink-faint: #8A8D96;
+    --surface-ink-0: #F4F4F6;
+    --surface-ink-1: #FAFAFB;
+    --surface-ink-2: #FFFFFF;
+    --surface-ink-3: #ECECEF;
+    --surface-edge-top: transparent;
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
     --masthead-clear-muted: #222226;
@@ -391,11 +419,17 @@
     --surface-l3: var(--surface-solid);
     --surface-grouped-canvas: #101116;
     --surface-code-well: #0E0F14;
+    --surface-ink-0: #0B0C10;
+    --surface-ink-1: #121318;
+    --surface-ink-2: #16171D;
+    --surface-ink-3: #22232B;
+    --surface-edge-top: rgb(255 255 255 / 0.09);
     --muted: #9D9DA8;
+    --ink-faint: #6E717D;
     --masthead-textured-muted: #BEBEC6;
     --masthead-muted: #D4D4D8;
     --masthead-clear-muted: #E4E4E9;
-    --masthead-display-ink: #EFECE6;
+    --masthead-display-ink: #F4F4F6;
     --search-placeholder: #A1A1AC;
     --border: rgb(255 255 255 / 0.09);
     --border-subtle: rgb(255 255 255 / 0.055);
@@ -413,22 +447,33 @@
     --accent-mono-subtle-mix: 16%;
     --accent-mono-border-mix: 28%;
     --surface-scrim: rgb(0 0 0 / 0.56);
-    --shadow-l2: 0 0 0 1px rgb(255 255 255 / 0.09), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
-    --shadow-l3: 0 0 0 1px rgb(255 255 255 / 0.11), 0 24px 60px -12px rgb(0 0 0 / 0.78), 0 6px 16px -4px rgb(0 0 0 / 0.48);
+    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.085), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 24px 60px -12px rgb(0 0 0 / 0.74), 0 6px 16px -4px rgb(0 0 0 / 0.44);
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
     --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
     --shadow-button-subtle: none;
-    --shadow-document-paper: 0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+    --surface-document-desk: #0A0B0F;
+    --shadow-document-desk-top: inset 0 8px 14px -8px rgb(0 0 0 / 0.55);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.07),
+        inset 0 1px 0 rgb(255 255 255 / 0.06),
+        0 14px 36px -10px rgb(0 0 0 / 0.68);
+    --shadow-kbd: inset 0 -1px 0 rgb(0 0 0 / 0.45),
+        inset 0 1px 0 rgb(255 255 255 / 0.08),
+        0 1px 1px rgb(0 0 0 / 0.3);
     --material-solid: var(--material-dark-base);
+    --material-obsidian-muted: #C6C6D0;
     --glass-edge-top: rgb(255 255 255 / 0.12);
     --glass-edge-ring: rgb(255 255 255 / 0.07);
     --glass-edge-bottom: rgb(0 0 0 / 0.50);
     --glyph-edge: rgb(255 255 255 / 0.12);
     --glass-sheen-peak: 8%;
+    --glass-sheen-bottom-tint: rgb(0 0 0);
+    --glass-sheen-bottom-peak: 24%;
     --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
     --masthead-direct-stroke: 0px transparent;
-    --masthead-direct-shadow: 0 1px 2px rgb(10 6 4 / 0.86),
-        0 2px 12px rgb(10 6 4 / 0.56);
+    --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86),
+        0 2px 12px rgb(6 7 10 / 0.56);
     --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 32%, transparent);
     --wallpaper-grain-opacity: 0.02;
     --wallpaper-scene-dark-grain-opacity: 0.11;
@@ -635,6 +680,14 @@
     --surface-grouped-canvas: #F2F2F2;
     --surface-code-well: var(--surface-soft);
     --muted: #3D3D40;
+    --ink-faint: var(--muted);
+    --surface-ink-0: #FFFFFF;
+    --surface-ink-1: #FFFFFF;
+    --surface-ink-2: #FFFFFF;
+    --surface-ink-3: #EDEDED;
+    --surface-edge-width: 1px;
+    --surface-edge-top: transparent;
+    --material-obsidian-muted: var(--muted);
     --masthead-textured-muted: var(--muted);
     --masthead-muted: var(--muted);
     --masthead-clear-muted: var(--muted);
@@ -656,16 +709,21 @@
     --surface-scrim: rgb(0 0 0 / 0.5);
     --shadow-frame: 0 0 0 1px var(--border-control);
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.2);
-    --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.3);
+    --shadow-l2-framed: 0 4px 12px -6px rgb(0 0 0 / 0.2);
+    --shadow-l3: 0 12px 28px -12px rgb(0 0 0 / 0.3);
     --shadow-control-thumb: 0 0 0 1px var(--border-control);
     --shadow-switch-thumb: none;
     --shadow-button-subtle: none;
+    --surface-document-desk: var(--surface-grouped-canvas);
+    --shadow-document-desk-top: none;
     --shadow-document-paper: 0 0 0 1px var(--border);
+    --shadow-kbd: none;
     --material-solid: var(--surface-solid);
     --glass-edge-top: transparent;
     --glass-edge-ring: transparent;
     --glass-edge-bottom: transparent;
     --glass-sheen-peak: 0%;
+    --glass-sheen-bottom-peak: 0%;
     --glyph-edge: rgb(0 0 0 / 0.6);
     --wallpaper-glyph-shadow: none;
     --masthead-direct-stroke: 0px transparent;
@@ -697,6 +755,14 @@
     --surface-grouped-canvas: #141414;
     --surface-code-well: var(--surface-soft);
     --muted: #C7C7CC;
+    --ink-faint: var(--muted);
+    --surface-ink-0: #000000;
+    --surface-ink-1: #000000;
+    --surface-ink-2: #000000;
+    --surface-ink-3: #1F1F1F;
+    --surface-edge-width: 1px;
+    --surface-edge-top: transparent;
+    --material-obsidian-muted: var(--muted);
     --masthead-textured-muted: var(--muted);
     --masthead-muted: var(--muted);
     --masthead-clear-muted: var(--muted);
@@ -717,7 +783,8 @@
     --accent-subtle-mix: 24%;
     --surface-scrim: rgb(0 0 0 / 0.7);
     --shadow-l2: var(--shadow-frame), 0 4px 12px -6px rgb(0 0 0 / 0.6);
-    --shadow-l3: var(--shadow-frame), 0 12px 28px -12px rgb(0 0 0 / 0.7);
+    --shadow-l2-framed: 0 4px 12px -6px rgb(0 0 0 / 0.6);
+    --shadow-l3: 0 12px 28px -12px rgb(0 0 0 / 0.7);
     --glyph-edge: rgb(255 255 255 / 0.6);
 }
 
@@ -747,6 +814,7 @@
     --shadow-field-focus: 0 0 0 2px color-mix(in srgb, var(--ring) 20%, transparent);
     --shadow-field-invalid-focus: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
     --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 3.5px var(--accent);
+    --shadow-surface-top-edge: inset 0 1px 0 var(--surface-edge-top);
 }
 [data-contrast="more"],
 [data-contrast="more"] [data-theme],
@@ -935,8 +1003,41 @@
     --shadow-elevation-glyph: var(--shadow-material-glyph);
     --shadow-elevation-material: var(--shadow-material-edge), var(--shadow-l2);
     --shadow-elevation-floating: var(--shadow-material-edge), var(--shadow-l2);
-    --material-regular-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent), transparent 48%);
+    --material-regular-sheen: linear-gradient(
+        180deg,
+        color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent) 0%,
+        transparent 44%,
+        transparent 64%,
+        color-mix(in srgb, var(--glass-sheen-bottom-tint) calc(var(--glass-sheen-bottom-peak) * var(--material-regular-sheen-scale)), transparent) 100%
+    );
     --material-thick-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-thick-sheen-scale)), transparent), transparent 48%);
+}
+
+/* Sub-pixel outer hairline only on >=2dppx displays; 1x displays retain 1px to avoid blur. */
+@media (min-resolution: 2dppx) {
+    :root {
+        --surface-edge-width: 0.5px;
+    }
+
+    [data-contrast="more"] {
+        --surface-edge-width: 1px;
+    }
+}
+
+/* Clear glass outer refractive rim over photography without altering base tier numbers. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    [data-glass="clear"]:not([data-contrast="more"]) {
+        --glass-edge-top: rgb(255 255 255 / 0.86);
+        --glass-edge-ring: rgb(255 255 255 / 0.52);
+        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.12), var(--shadow-l2);
+    }
+
+    [data-theme="dark"][data-glass="clear"]:not([data-contrast="more"]),
+    [data-theme="dark"] [data-glass="clear"]:not([data-contrast="more"]) {
+        --glass-edge-top: rgb(255 255 255 / 0.20);
+        --glass-edge-ring: rgb(255 255 255 / 0.13);
+        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.15), var(--shadow-l2);
+    }
 }
 
 /* Text, wallpaper canvas & masthead adaptive ambient tokens. */
@@ -1056,6 +1157,7 @@
     :root,
     [data-theme],
     [data-glass] {
+        --surface-edge-width: 1px;
         --wallpaper-text-core: 0px;
         --wallpaper-text-stroke: 0px transparent;
         --wallpaper-text-halo: none;
@@ -1186,6 +1288,7 @@
         --foreground: #18181B;
         --surface-solid: #FFFFFF;
         --muted: #63636A;
+        --ink-faint: #8A8D96;
         --accent: var(--accent-pair-light);
         --accent-hover: var(--accent-hover-pair-light);
         --accent-active: var(--accent-active-pair-light);
@@ -1207,6 +1310,7 @@
         --foreground: #F4F4F6;
         --surface-solid: #16171D;
         --muted: #9D9DA8;
+        --ink-faint: #6E717D;
         --accent: var(--accent-pair-dark);
         --accent-hover: var(--accent-hover-pair-dark);
         --accent-active: var(--accent-active-pair-dark);
@@ -1242,6 +1346,7 @@
         --surface-solid: #FFFFFF;
         --surface-soft: #ECECEF;
         --muted: #63636A;
+        --ink-faint: #8A8D96;
         --accent: var(--accent-pair-light);
         --accent-hover: var(--accent-hover-pair-light);
         --accent-active: var(--accent-active-pair-light);
@@ -1281,6 +1386,7 @@
         --surface-solid: #16171D;
         --surface-soft: #22232B;
         --muted: #9D9DA8;
+        --ink-faint: #6E717D;
         --accent: var(--accent-pair-dark);
         --accent-hover: var(--accent-hover-pair-dark);
         --accent-active: var(--accent-active-pair-dark);
@@ -1289,7 +1395,7 @@
         --masthead-textured-muted: #BEBEC6;
         --masthead-muted: #D4D4D8;
         --masthead-clear-muted: #E4E4E9;
-        --masthead-display-ink: #EFECE6;
+        --masthead-display-ink: #F4F4F6;
         --masthead-cushion-base: #0B0C10;
         --masthead-cushion-textured-peak: var(--masthead-cushion-textured-dark);
         --masthead-cushion-contrast-peak: var(--masthead-cushion-contrast-dark);
@@ -1308,8 +1414,8 @@
         --masthead-border-textured: rgb(245 245 247 / 0.12);
         --masthead-border-contrast: rgb(245 245 247 / 0.15);
         --masthead-direct-stroke: 0px transparent;
-        --masthead-direct-shadow: 0 1px 2px rgb(10 6 4 / 0.86),
-            0 2px 12px rgb(10 6 4 / 0.56);
+        --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86),
+            0 2px 12px rgb(6 7 10 / 0.56);
         --border-control: #74747D;
     }
 }

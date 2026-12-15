@@ -9,6 +9,7 @@ import {
     itemAction,
     type OmniboxData,
     omniboxItemKey,
+    resolveOmniboxCaptureAction,
     resolveOmniboxQuery,
 } from "./omnibox-model.ts";
 
@@ -291,4 +292,107 @@ Deno.test("selected item actions and unique omniboxItemKey", () => {
         }),
     )).map(omniboxItemKey);
     assertEquals([new Set(keys).size, keys[0]], [keys.length, "ai"]);
+});
+
+Deno.test("omnibox calculator: evaluates arithmetic first for guests and signed-in users, skips webOnly and non-arithmetic", () => {
+    const calcQuery = resolve("128*32");
+    const groups = buildOmniboxGroups(
+        calcQuery,
+        data({ personal: null, online: [{ text: "128*32" }] }),
+    );
+    assertEquals(groups.map((g) => g.id), ["calculator", "ai", "web"]);
+    const calcItem = groups[0].items[0];
+    assertEquals(calcItem, {
+        kind: "calculator",
+        result: {
+            expression: "128*32",
+            value: 4096,
+            formatted: "4096",
+        },
+    });
+    assertEquals(itemAction(calcItem, calcQuery, false), {
+        type: "copy-calculation",
+        result: {
+            expression: "128*32",
+            value: 4096,
+            formatted: "4096",
+        },
+    });
+    assertEquals(omniboxItemKey(calcItem), "calculator:128*32");
+
+    // Guests also get local arithmetic calculation without personal/AI groups.
+    const guestGroups = buildOmniboxGroups(
+        resolve("(2 + 3) * 4", guest),
+        data({ aiAvailable: false, personalAllowed: false, personal: null }),
+    );
+    assertEquals(guestGroups.map((g) => g.id), ["calculator"]);
+    assertEquals(
+        guestGroups[0].items[0].kind === "calculator" &&
+            guestGroups[0].items[0].result.formatted,
+        "20",
+    );
+
+    // Explicit engine prefix stays web-only; plain numbers never trigger calculator.
+    assertEquals(
+        groupIds("/g 128*32", { online: [{ text: "128*32" }] }),
+        ["web"],
+    );
+    assertEquals(
+        groupIds("42", { personal: null, online: [{ text: "42" }] }),
+        ["ai", "web"],
+    );
+});
+
+Deno.test("resolveOmniboxCaptureAction: shown only for signed-in non-empty non-command queries", () => {
+    assertEquals(
+        resolveOmniboxCaptureAction(resolve("买牛奶"), {
+            signedIn: true,
+            canCapture: true,
+        }),
+        { query: "买牛奶" },
+    );
+    assertEquals(
+        resolveOmniboxCaptureAction(resolve("  128*32  "), {
+            signedIn: true,
+            canCapture: true,
+        }),
+        { query: "128*32" },
+    );
+
+    // Hidden for guests, missing handler, idle/blank, commands, and slash queries.
+    assertEquals(
+        resolveOmniboxCaptureAction(resolve("买牛奶", guest), {
+            signedIn: false,
+            canCapture: true,
+        }),
+        null,
+    );
+    assertEquals(
+        resolveOmniboxCaptureAction(resolve("买牛奶"), {
+            signedIn: true,
+            canCapture: false,
+        }),
+        null,
+    );
+    for (
+        const raw of [
+            "",
+            "   ",
+            "/",
+            "/g",
+            "/dark",
+            "/g rust",
+            "/ai hi",
+            "/zzz",
+        ]
+    ) {
+        assertEquals(
+            resolveOmniboxCaptureAction(resolve(raw), {
+                signedIn: true,
+                canCapture: true,
+            }),
+            null,
+            `expected null capture action for ${JSON.stringify(raw)}`,
+        );
+    }
 });

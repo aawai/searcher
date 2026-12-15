@@ -26,6 +26,20 @@
     color: var(--foreground);
 }
 
+@keyframes pagination-mode-enter {
+    from {
+        opacity: 0.88;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.document-editor-scroll-area {
+    transition: background-color var(--motion-base) var(--ease-standard),
+        box-shadow var(--motion-base) var(--ease-standard);
+}
+
 .pagination-viewport[data-mode="page"] {
     position: relative;
     display: block;
@@ -38,17 +52,21 @@
     overflow: visible;
     background: transparent;
     padding: 0;
+    animation: pagination-mode-enter var(--motion-base) var(--ease-out-expo);
 }
 
 .pagination-viewport[data-mode="page"][data-scroll-owner="viewport"] {
     overflow: hidden auto;
     max-height: 100%;
+    background: var(--surface-document-desk);
 }
 
 .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
     min-height: 0;
     overflow: hidden auto;
     scrollbar-gutter: stable;
+    background: var(--surface-document-desk);
+    box-shadow: var(--shadow-document-desk-top);
 }
 
 .document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="page"][data-scroll-owner="outer"] {
@@ -80,9 +98,29 @@
     width: var(--page-width);
     height: var(--page-height);
     background: var(--surface-document-paper, var(--surface-solid));
-    border: 1px solid var(--border);
+    border: 0;
+    border-radius: var(--space-half);
     box-shadow: var(--shadow-document-paper);
     pointer-events: none;
+}
+
+.pagination-sheet::after {
+    content: attr(data-pagination-page);
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: max(var(--space-1), calc(var(--page-margin-bottom) * 0.42));
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: var(--font-metadata-size);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-faint);
+    pointer-events: none;
+    user-select: none;
+}
+
+[data-contrast="more"] .pagination-sheet {
+    border: 1px solid var(--border);
 }
 
 .pagination-viewport[data-mode="page"] .pagination-root {
@@ -104,6 +142,9 @@
     height: auto;
     max-height: none;
     margin: 0;
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+    font-feature-settings: "palt";
     padding: var(--page-margin-top) var(--page-margin-right)
         var(--page-margin-bottom) var(--page-margin-left);
 }
@@ -127,18 +168,27 @@
     overflow: visible;
 }
 
-.pagination-viewport[data-mode="page"] table {
+.pagination-viewport[data-mode="page"] .ProseMirror table {
     break-inside: auto;
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
     display: table;
     overflow: visible;
+    border-top: 1.5px solid var(--foreground);
+    border-bottom: 1.5px solid var(--foreground);
+    border-inline: 0;
 }
 
-.pagination-viewport[data-mode="page"] :is(th, td) {
+.pagination-viewport[data-mode="page"] .ProseMirror :is(th, td) {
     overflow-wrap: anywhere;
     vertical-align: top;
+    border: 0;
+}
+
+.pagination-viewport[data-mode="page"] .ProseMirror th {
+    background-color: transparent;
+    border-bottom: 1px solid var(--border);
 }
 
 .pagination-viewport[data-mode="page"] img {
@@ -214,4 +264,39 @@
     overflow: hidden;
     visibility: hidden;
     pointer-events: none;
+}
+
+@container (max-width: 819px) {
+    .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
+        padding-inline: var(--space-2-5);
+    }
+}
+
+@media (max-width: 767px) {
+    .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
+        padding-inline: var(--space-2);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .document-editor-scroll-area {
+        transition: none;
+    }
+
+    .pagination-viewport[data-mode="page"] {
+        animation: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .pagination-sheet {
+        border: 1px solid CanvasText;
+    }
+}
+
+@media print {
+    .pagination-sheet::after {
+        display: none;
+        content: none;
+    }
 }

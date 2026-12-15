@@ -26,8 +26,14 @@ Deno.test("undefined-css-token: detects undefined vars and allows tokens.css, lo
         {
             file: "web/src/features/demo/Demo.tsx",
             content: `
-                export function Demo() {
-                    return <div style={{ color: "var(--missing-tsx-token)", margin: "var(--space-2)" }} />;
+                const EXTRA_CLS = "border-[var(--missing-cva-token)] bg-[var(--surface)]";
+                export function Demo({ extra }: { extra: string }) {
+                    return (
+                        <div
+                            className={\`bg-[var(--non-existent)] text-[var(--surface)] \${extra} \${EXTRA_CLS}\`}
+                            style={{ color: "var(--missing-tsx-token)", margin: "var(--space-2)" }}
+                        />
+                    );
                 }
             `,
         },
@@ -38,19 +44,36 @@ Deno.test("undefined-css-token: detects undefined vars and allows tokens.css, lo
         tokensCss,
         tsxFiles,
     );
-    assertEquals(violations.length, 2);
-    assertEquals(violations[0].rule, "undefined-css-token");
-    assertEquals(violations[0].snippet, "var(--missing-color)");
-    assertEquals(violations[1].rule, "undefined-css-token");
-    assertEquals(violations[1].snippet, "var(--missing-tsx-token)");
+    assertEquals(violations.length, 4);
+    assertEquals(
+        violations.every((v) => v.rule === "undefined-css-token"),
+        true,
+    );
+    assertEquals(
+        violations.map((v) => v.snippet),
+        [
+            "var(--missing-color)",
+            "var(--missing-cva-token)",
+            "var(--non-existent)",
+            "var(--missing-tsx-token)",
+        ],
+    );
 });
 
-Deno.test("native-destructive-confirm: blocks confirm(), window.confirm(), globalThis.confirm() in non-test files", () => {
+Deno.test("native-destructive-confirm: blocks confirm(), alert(), prompt() (and window/globalThis variants) in non-test files", () => {
     const code = `
-        export function onDelete() {
+        export function onDelete(helper: { alert: () => void; prompt: () => void }) {
+            helper.alert();
+            helper.prompt();
             if (confirm("Sure?")) return true;
             if (window.confirm("Really?")) return true;
             if (globalThis.confirm("Final?")) return true;
+            alert("Saved");
+            window.alert("Oops");
+            globalThis["alert"]("Warn");
+            prompt("Name?");
+            window.prompt("Again?");
+            globalThis.prompt("Final?");
             return false;
         }
     `;
@@ -58,13 +81,23 @@ Deno.test("native-destructive-confirm: blocks confirm(), window.confirm(), globa
         "web/src/features/demo/Demo.tsx",
         code,
     );
-    assertEquals(violations.length, 3);
+    assertEquals(violations.length, 9);
     assertEquals(
         violations.map((v) => v.rule),
+        Array(9).fill("native-destructive-confirm"),
+    );
+    assertEquals(
+        violations.map((v) => v.snippet),
         [
-            "native-destructive-confirm",
-            "native-destructive-confirm",
-            "native-destructive-confirm",
+            "confirm(...)",
+            "window.confirm(...)",
+            "globalThis.confirm(...)",
+            "alert(...)",
+            "window.alert(...)",
+            "globalThis.alert(...)",
+            "prompt(...)",
+            "window.prompt(...)",
+            "globalThis.prompt(...)",
         ],
     );
 

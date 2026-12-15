@@ -8,7 +8,7 @@ import {
     RotateCcw,
     Sparkles,
 } from "lucide-react";
-import { ICON_PROMPT_MAX_LENGTH } from "../../../../src/shared/icon-prompts.ts";
+import { ICON_PROMPT_MAX_LENGTH } from "@shared/icon-prompts.ts";
 import type { LogoSession } from "./useLogoSession.ts";
 import {
     Dialog,

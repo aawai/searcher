@@ -2,7 +2,10 @@ import {
     PWA_ICONS_PATH,
     PWA_MANIFEST_PATH,
     SERVICE_WORKER_PATH,
-} from "../../../src/shared/pwa.ts";
+    shellAssetPaths,
+} from "@shared/pwa.ts";
+
+export { shellAssetPaths };
 
 /**
  * How the service worker answers a request:
@@ -52,13 +55,6 @@ export function serviceWorkerRoute(
         return "page";
     }
     return "network";
-}
-
-/** `src`/`href` references to build assets in the shell HTML, in order. */
-export function shellAssetPaths(html: string): string[] {
-    const paths = [...html.matchAll(/\s(?:src|href)="(\/assets\/[^"]+)"/g)]
-        .map((match) => match[1]);
-    return [...new Set(paths)];
 }
 
 /**

@@ -29,15 +29,6 @@ export const SHORTCUTS = {
         description: "输入文字时不触发",
         binding: { key: "/" },
     },
-    focusSearch: {
-        id: "focus-search",
-        kind: "keyboard",
-        section: "global",
-        action: "聚焦主搜索框",
-        context: "首页",
-        description: "输入文字时不触发；笔记正文中优先用于插入链接",
-        binding: { key: "k", modifiers: ["mod"] },
-    },
     commandPalette: {
         id: "command-palette",
         kind: "keyboard",

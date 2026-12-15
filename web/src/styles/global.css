@@ -151,6 +151,7 @@ a {
     justify-content: space-between;
     padding: 0 var(--space-page-inline);
     gap: var(--space-section);
+    transition: opacity var(--motion-base) var(--ease-standard);
 }
 
 .connection-banner {
@@ -391,6 +392,16 @@ a {
     z-index: 1;
 }
 
+/* Snapshot-phase freeze during theme switch: prevents background-color / color /
+   border-color transitions from painting mid-interpolation into the new ViewTransition
+   snapshot. Removed immediately after transition.ready so hover states stay responsive. */
+:root[data-theme-switching],
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+    transition-property: transform, opacity, clip-path, stroke-dashoffset !important;
+}
+
 /* Media adaptations */
 @media (hover: hover) {
     .wordmark-small:hover,
@@ -473,7 +484,17 @@ a {
     }
 }
 
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-home="true"]:has(.hero .search-form-wrap:focus-within) > .topbar:not(:hover):not(:focus-within) {
+        opacity: 0.84;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
+    .topbar {
+        transition: opacity var(--motion-fast) linear;
+    }
+
     .wordmark-small,
     .top-actions a,
     .top-actions button {

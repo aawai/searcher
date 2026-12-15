@@ -205,6 +205,8 @@ export async function createMarkdownEditor(
 
     return {
         getMarkdown: () => editor!.action(getMarkdown()),
+        parseMarkdown: (source: string) =>
+            editor!.action((ctx) => ctx.get(parserCtx)(source)) ?? null,
         replaceMarkdown: (newMarkdown: string) => {
             isReplacing = true;
             try {

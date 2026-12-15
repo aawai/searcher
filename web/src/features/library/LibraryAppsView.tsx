@@ -229,6 +229,7 @@ export function LibraryAppsView({
         <EmptyState
             illustration="empty-apps"
             illustrationSize="md"
+            title="这里还没放应用"
             density="compact"
             action={
                 <Button variant="default" onClick={() => onAddApp(groupId)}>

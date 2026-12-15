@@ -305,12 +305,51 @@ export interface PreferencesDto {
     dock: DockPreferences;
 }
 
+/**
+ * Scalar appearance preferences carried over from an anonymous guest when
+ * registering a brand-new account. Excludes wallpaper blobs/URLs and
+ * account-only settings.
+ */
+export interface RegistrationInitialPreferences {
+    defaultEngine?: EngineId;
+    theme?: ThemeId;
+    accent?: AccentPreference;
+    searchShape?: SearchShape;
+    glassIntensity?: GlassIntensity;
+    tabIcon?: TabIcon;
+    darkWallpaperMode?: DarkWallpaperMode;
+    botanicalScene?: BotanicalSpecies | null;
+    searchTarget?: SearchTarget;
+    showHomeDate?: boolean;
+    showHomeTime?: boolean;
+    homeMastheadCollapsed?: boolean;
+}
+
 export interface HomeContinueDto {
     /** 最近编辑的未删除笔记，与笔记列表采用相同的显示标题。 */
     document: { id: string; displayTitle: string; updatedAt: number } | null;
     /** 最近更新的未完成 AI 对话。 */
     conversation: { id: string; title: string; updatedAt: number } | null;
 }
+export interface AiStreamUsageDto {
+    inputTokens: number | null;
+    outputTokens: number | null;
+}
+
+export interface AiStreamDonePayload {
+    conversationId: string;
+    assistantMessageId: string;
+    status: "complete";
+    providerId: string;
+    modelId: string;
+    variantGroupId: string | null;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    usage: AiStreamUsageDto;
+    updatedAt: number;
+    activeLeafMessageId: string;
+}
+
 export * from "./documents.ts";
 export interface Envelope<T> {
     code: number;

@@ -140,43 +140,12 @@ import {
     type AppOutletContext,
     useAppOutletContext,
 } from "./outlet-context.ts";
+import { undoErrorMessage, undoMessage } from "./undo-feedback.ts";
 import {
-    undoErrorMessage,
-    undoMessage,
-    type UndoSubject,
-} from "./undo-feedback.ts";
-type UndoRecordBase = {
-    id: string;
-    userId: string;
-    expiresAt: number | null;
-    remainingMs: number;
-    isRestoring: boolean;
-    error?: string;
-};
-
-type AppUndoRecord = UndoRecordBase & {
-    kind: "app";
-    item: ExtendedWebApp;
-};
-
-type HomeNoteUndoRecord = UndoRecordBase & {
-    kind: "paper";
-    item: HomeNoteItem;
-};
-
-/** A quick capture (Shift+Enter): undo trashes the new note; it can be pinned to home. */
-type CaptureUndoRecord = UndoRecordBase & {
-    kind: "capture";
-    item: DocumentDto;
-    pinned: boolean;
-    isPinning: boolean;
-};
-
-type UndoRecord = AppUndoRecord | HomeNoteUndoRecord | CaptureUndoRecord;
-type UndoPayload =
-    | { kind: "app"; item: ExtendedWebApp }
-    | { kind: "paper"; item: HomeNoteItem }
-    | { kind: "capture"; item: DocumentDto; pinned: false; isPinning: false };
+    undoRecordName,
+    undoRecordSubject,
+    useUndoQueue,
+} from "./useUndoQueue.ts";
 
 type RouteIntent =
     | { kind: "openDocument"; id: string }
@@ -193,21 +162,6 @@ function readRouteIntent(state: unknown): RouteIntent | null {
     }
     return null;
 }
-
-function recordName(record: UndoRecord): string {
-    return record.kind === "app" ? record.item.name : record.item.displayTitle;
-}
-
-function recordSubject(record: UndoRecord): UndoSubject {
-    return {
-        kind: record.kind,
-        name: recordName(record),
-        error: record.error,
-        pinned: record.kind === "capture" ? record.pinned : undefined,
-    };
-}
-
-const UNDO_DURATION_MS = 10_000;
 
 const EMPTY_APPS: ExtendedWebApp[] = [];
 const EMPTY_GROUPS: WebAppGroup[] = [];
@@ -634,12 +588,6 @@ export function DesktopHost(
         setHomeNotesLoading(Boolean(user));
         setHomeNotesError("");
         setError("");
-        setUndoQueue([]);
-        undoQueueRef.current = [];
-        undoInteractionPausedRef.current = false;
-        undoPausedRef.current = undoOverlayPausedRef.current;
-        setUndoPaused(undoOverlayPausedRef.current);
-        restoringUndoIdsRef.current.clear();
         editorTaskBridgeRef.current = null;
         editorDraftRef.current = null;
     }, [user?.id, cancelPendingAction]);
@@ -815,80 +763,18 @@ export function DesktopHost(
             },
         };
     });
-    const [undoQueue, setUndoQueue] = useState<UndoRecord[]>([]);
-    const [undoPaused, setUndoPaused] = useState(false);
+    const {
+        currentUndoQueue,
+        enqueueUndo,
+        pauseUndoQueue,
+        removeByTrashItem,
+        restoreUndoItems: runRestoreUndoItems,
+        pinCapture: runPinCapture,
+    } = useUndoQueue({
+        userId: user?.id ?? null,
+        overlayActive,
+    });
     const [isManagingApps, setIsManagingApps] = useState(false);
-    const undoQueueRef = useRef(undoQueue);
-    undoQueueRef.current = undoQueue;
-    const undoPausedRef = useRef(false);
-    const undoInteractionPausedRef = useRef(false);
-    const undoOverlayPausedRef = useRef(overlayActive);
-    undoOverlayPausedRef.current = overlayActive;
-    const restoringUndoIdsRef = useRef<Set<string>>(new Set());
-    const undoIdRef = useRef(0);
-    useEffect(() => {
-        if (undoPaused) return;
-        const timers: ReturnType<typeof globalThis.setTimeout>[] = [];
-        const now = Date.now();
-        for (const record of undoQueue) {
-            if (record.isRestoring || record.expiresAt === null) continue;
-            timers.push(globalThis.setTimeout(() => {
-                if (
-                    !componentMountedRef.current ||
-                    currentUserIdRef.current !== record.userId
-                ) return;
-                setUndoQueue((items) =>
-                    items.filter((item) =>
-                        item.id !== record.id || item.isRestoring ||
-                        item.expiresAt === null || item.expiresAt > Date.now()
-                    )
-                );
-            }, Math.max(0, record.expiresAt - now)));
-        }
-        return () => {
-            timers.forEach(globalThis.clearTimeout);
-        };
-    }, [undoPaused, undoQueue]);
-    useEffect(() => {
-        if (undoQueue.length === 0 && undoInteractionPausedRef.current) {
-            undoInteractionPausedRef.current = false;
-            updateUndoPauseState();
-        }
-    }, [undoQueue.length]);
-    function updateUndoPauseState() {
-        const paused = undoInteractionPausedRef.current ||
-            undoOverlayPausedRef.current;
-        if (undoPausedRef.current === paused) return;
-        undoPausedRef.current = paused;
-        setUndoPaused(paused);
-        const now = Date.now();
-        setUndoQueue((items) =>
-            items.map((record) => {
-                if (record.isRestoring) return record;
-                return paused
-                    ? {
-                        ...record,
-                        remainingMs: Math.max(
-                            0,
-                            (record.expiresAt ?? now) - now,
-                        ),
-                        expiresAt: null,
-                    }
-                    : {
-                        ...record,
-                        expiresAt: now + record.remainingMs,
-                    };
-            })
-        );
-    }
-    function pauseUndoQueue(paused: boolean) {
-        undoInteractionPausedRef.current = paused;
-        updateUndoPauseState();
-    }
-    useLayoutEffect(() => {
-        undoOverlayPausedRef.current = overlayActive;
-        updateUndoPauseState();
-    }, [overlayActive]);
     const appSessionOptions: AppSessionOptions = {
         sessionKey: user && appsOwnerId === user.id && appForm
             ? `${user.id}:${appForm.mode}:${
@@ -991,14 +877,7 @@ export function DesktopHost(
                 change.source !== "trash"
             ) return;
             if (change.itemId) {
-                setUndoQueue((records) =>
-                    records.filter((record) => {
-                        const sameDomain = change.domain === "webapps"
-                            ? record.kind === "app"
-                            : record.kind !== "app";
-                        return !sameDomain || record.item.id !== change.itemId;
-                    })
-                );
+                removeByTrashItem(change.domain, change.itemId);
             }
             setReloadApps((count) => count + 1);
             if (change.domain === "webapps") void dock.refreshApps();
@@ -1119,24 +998,6 @@ export function DesktopHost(
         }
     }
 
-    function enqueueUndo(ownerId: string, payload: UndoPayload) {
-        if (undoQueueRef.current.length === 0 && undoPausedRef.current) {
-            undoPausedRef.current = false;
-            setUndoPaused(false);
-        }
-        const record: UndoRecord = {
-            ...payload,
-            id: `${ownerId}:${++undoIdRef.current}`,
-            userId: ownerId,
-            expiresAt: undoPausedRef.current
-                ? null
-                : Date.now() + UNDO_DURATION_MS,
-            remainingMs: UNDO_DURATION_MS,
-            isRestoring: false,
-        };
-        setUndoQueue((items) => [...items, record]);
-    }
-
     function notifyDesktopTrash(
         userId: string,
         domain: "webapps" | "documents",
@@ -1160,100 +1021,46 @@ export function DesktopHost(
         }
     }
 
-    async function restoreUndoItems(ids: string[]) {
-        const ownerId = currentUserIdRef.current;
-        if (!ownerId || !componentMountedRef.current) return;
-        const requestedIds = new Set(ids);
-        const selected = undoQueueRef.current.filter((record) =>
-            requestedIds.has(record.id) && record.userId === ownerId &&
-            !record.isRestoring &&
-            !restoringUndoIdsRef.current.has(record.id)
-        );
-        if (selected.length === 0) return;
-
-        const selectedIds = new Set(selected.map((record) => record.id));
-        for (const record of selected) {
-            restoringUndoIdsRef.current.add(record.id);
-        }
-        setUndoQueue((records) =>
-            records.map((record) =>
-                selectedIds.has(record.id)
-                    ? { ...record, isRestoring: true, expiresAt: null }
-                    : record
-            )
-        );
-
-        try {
-            const restoredApps: ExtendedWebApp[] = [];
-            const restoredNotes: HomeNoteItem[] = [];
-            const failures = new Map<string, string>();
-            const trashedCaptureIds = new Set<string>();
-            let hasDocChange = false;
-            await Promise.all(
-                selected.map(async (record) => {
-                    try {
-                        if (record.kind === "app") {
-                            restoredApps.push(
-                                await api<ExtendedWebApp>(
-                                    `/api/webapps/${record.item.id}/restore`,
-                                    json("POST", {}),
-                                ),
-                            );
-                        } else if (record.kind === "capture") {
-                            await trashNote(record.item);
-                            trashedCaptureIds.add(record.item.id);
-                            hasDocChange = true;
-                        } else {
-                            const restored = await restoreNote(record.item.id);
-                            if (restored) restoredNotes.push(restored);
-                            hasDocChange = true;
-                        }
-                    } catch (cause) {
-                        failures.set(record.id, errorMessage(cause));
-                    }
-                }),
-            );
-            if (!isOwnerActive(ownerId)) return;
-            if (restoredApps.length > 0) {
-                notifyDesktopTrash(ownerId, "webapps");
-                setApps((items) => [...items, ...restoredApps]);
-                void dock.refreshApps();
-            }
-            if (hasDocChange) notifyDesktopTrash(ownerId, "documents");
-            if (trashedCaptureIds.size > 0) {
-                setHomeNotes((items) =>
-                    items.filter((item) => !trashedCaptureIds.has(item.id))
-                );
-            }
-            if (restoredNotes.length > 0) {
-                setHomeNotes((items) =>
-                    restoredNotes.reduce(
-                        (next, paper) => setNote(next, paper.id, paper),
-                        items,
-                    )
-                );
-            }
-            setUndoQueue((records) =>
-                records.flatMap((record) => {
-                    if (!selectedIds.has(record.id)) return [record];
-                    const failure = failures.get(record.id);
-                    if (failure === undefined) return [];
-                    return [{
-                        ...record,
-                        isRestoring: false,
-                        error: failure,
-                        remainingMs: UNDO_DURATION_MS,
-                        expiresAt: undoPausedRef.current
-                            ? null
-                            : Date.now() + UNDO_DURATION_MS,
-                    }];
-                })
-            );
-        } finally {
-            for (const record of selected) {
-                restoringUndoIdsRef.current.delete(record.id);
-            }
-        }
+    function restoreUndoItems(ids: string[]) {
+        return runRestoreUndoItems(ids, {
+            restoreApp: (item) =>
+                api<ExtendedWebApp>(
+                    `/api/webapps/${item.id}/restore`,
+                    json("POST", {}),
+                ),
+            restoreNote: (item) => restoreNote(item.id),
+            trashCapture: (item) => trashNote(item),
+            formatError: errorMessage,
+            onSettled: (
+                ownerId,
+                {
+                    restoredApps,
+                    restoredNotes,
+                    trashedCaptureIds,
+                    hasDocChange,
+                },
+            ) => {
+                if (restoredApps.length > 0) {
+                    notifyDesktopTrash(ownerId, "webapps");
+                    setApps((items) => [...items, ...restoredApps]);
+                    void dock.refreshApps();
+                }
+                if (hasDocChange) notifyDesktopTrash(ownerId, "documents");
+                if (trashedCaptureIds.size > 0) {
+                    setHomeNotes((items) =>
+                        items.filter((item) => !trashedCaptureIds.has(item.id))
+                    );
+                }
+                if (restoredNotes.length > 0) {
+                    setHomeNotes((items) =>
+                        restoredNotes.reduce(
+                            (next, paper) => setNote(next, paper.id, paper),
+                            items,
+                        )
+                    );
+                }
+            },
+        });
     }
     // Paper actions
     async function updateNote(
@@ -1369,39 +1176,22 @@ export function DesktopHost(
         }
     }
     captureNoteRef.current = captureNote;
-    async function pinCapture(recordId: string) {
-        const ownerId = currentUserIdRef.current;
-        const record = undoQueueRef.current.find((item) =>
-            item.id === recordId
-        );
-        if (
-            !ownerId || record?.kind !== "capture" ||
-            record.userId !== ownerId || record.pinned || record.isPinning ||
-            record.isRestoring
-        ) return;
-        const update = (change: Partial<CaptureUndoRecord>) =>
-            setUndoQueue((items) =>
-                items.map((item) =>
-                    item.id === recordId && item.kind === "capture"
-                        ? { ...item, ...change }
-                        : item
-                )
-            );
-        update({ isPinning: true });
-        try {
-            const pinned = await patchNote(record.item, { isHomeFixed: true });
-            const paper = await fetchHomeNote(pinned.id);
-            if (!isOwnerActive(ownerId)) return;
-            if (paper) {
-                setHomeNotes((items) => setNote(items, paper.id, paper));
-            }
-            update({ item: pinned, pinned: true, isPinning: false });
-        } catch (cause) {
-            if (isOwnerActive(ownerId)) {
-                update({ isPinning: false });
+    function pinCapture(recordId: string) {
+        return runPinCapture(recordId, {
+            pin: async (item) => {
+                const pinned = await patchNote(item, { isHomeFixed: true });
+                const paper = await fetchHomeNote(pinned.id);
+                return { pinned, paper };
+            },
+            onPinned: (_ownerId, paper) => {
+                if (paper) {
+                    setHomeNotes((items) => setNote(items, paper.id, paper));
+                }
+            },
+            onError: (_ownerId, cause) => {
                 setError(errorMessage(cause));
-            }
-        }
+            },
+        });
     }
     function runSearchCommand(command: SearchQuickCommand) {
         const { target } = command;
@@ -1477,6 +1267,16 @@ export function DesktopHost(
         wasLibraryOpen.current = libraryOpen;
     }, [libraryOpen]);
     useEscapeLayer(libraryOpen, () => {
+        if (activeLibrary === "notes") {
+            const active = document.activeElement;
+            if (
+                active instanceof HTMLElement &&
+                active.closest(".document-continuous-editor .ProseMirror")
+            ) {
+                active.blur();
+                return;
+            }
+        }
         if (noteFullScreen) setNoteFullScreen(false);
         else minimizeLibrary();
     }, "host");
@@ -1599,10 +1399,7 @@ export function DesktopHost(
             </>
         );
     }
-    const currentUndoQueue = undoQueue.filter((record) =>
-        record.userId === user?.id
-    );
-    const undoSubjects = currentUndoQueue.map(recordSubject);
+    const undoSubjects = currentUndoQueue.map(undoRecordSubject);
     const undoText = undoMessage(undoSubjects);
     const undoErrors = undoErrorMessage(undoSubjects);
     const undoableRecords = currentUndoQueue.filter((record) =>
@@ -1621,7 +1418,7 @@ export function DesktopHost(
     const undoActions = (
         <>
             {currentUndoQueue.length > 1 && currentUndoQueue.map((record) => {
-                const name = recordName(record);
+                const name = undoRecordName(record);
                 return (
                     <Button
                         key={record.id}
@@ -1648,7 +1445,7 @@ export function DesktopHost(
                             variant="ghost"
                             disabled={record.isPinning || record.isRestoring}
                             aria-label={currentUndoQueue.length > 1
-                                ? `固定 ${recordName(record)} 到首页`
+                                ? `固定 ${undoRecordName(record)} 到首页`
                                 : undefined}
                             onClick={() => void pinCapture(record.id)}
                         >
