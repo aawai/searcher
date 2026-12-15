@@ -33,7 +33,11 @@ import { useAskStream } from "../features/ask/useAskStream.ts";
 import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
 import { api, json } from "../lib/api.ts";
-import type { ExpandedAnswerState } from "../features/inline-ai/inline-answer.ts";
+import {
+    type ExpandedAnswerState,
+    getInlineAnswerLive,
+    subscribeInlineAnswerLive,
+} from "../features/inline-ai/inline-answer.ts";
 import { usableModels } from "../features/omnibox/useAiModels.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
 import { useAppOutletContext } from "./outlet-context.ts";
@@ -254,6 +258,9 @@ function AskWorkspaceContent(
         },
     });
 
+    const [handedOverStreaming, setHandedOverStreaming] = useState(false);
+    const handedOverStopRef = useRef<(() => void) | null>(null);
+
     // What leaving would lose. Read when a decision is needed, never rendered.
     const streamingRef = useRef(isStreaming);
     streamingRef.current = isStreaming;
@@ -444,6 +451,37 @@ function AskWorkspaceContent(
         if (!activeModel.supportsTools) setToolsConfig(NO_TOOLS);
     }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults]);
 
+    // Continue receiving live tokens when expanded from Home mid-stream.
+    useEffect(() => {
+        if (!routeId) {
+            setHandedOverStreaming(false);
+            handedOverStopRef.current = null;
+            return;
+        }
+        let alive = true;
+        const unsubscribe = subscribeInlineAnswerLive(routeId, (event) => {
+            if (!alive) return;
+            setConversation(event.conversation);
+            setHandedOverStreaming(event.isStreaming);
+            handedOverStopRef.current = event.isStreaming
+                ? (event.stop ?? null)
+                : null;
+            if (!event.isStreaming) {
+                void api<AiConversationDto[]>("/api/ai/conversations")
+                    .then((items) => {
+                        if (alive) setHistory(items);
+                    })
+                    .catch(() => {});
+            }
+        });
+        return () => {
+            alive = false;
+            unsubscribe();
+            setHandedOverStreaming(false);
+            handedOverStopRef.current = null;
+        };
+    }, [routeId]);
+
     // The URL names the conversation: /ask/:id opens it (deep link, sidebar,
     // history navigation) and /ask is the empty workspace.
     useEffect(() => {
@@ -535,6 +573,29 @@ function AskWorkspaceContent(
             purgeTemporaryIfNeeded(conversation);
         }
         switchDraft(id);
+
+        const live = getInlineAnswerLive(id);
+        if (live) {
+            setConversation(live.conversation);
+            setHandedOverStreaming(live.isStreaming);
+            handedOverStopRef.current = live.stop ?? null;
+            const liveActive = live.conversation.messages.find((message) =>
+                message.id ===
+                    live.conversation.conversation.activeLeafMessageId
+            ) ?? live.conversation.messages.findLast((message) =>
+                message.role === "assistant"
+            );
+            const liveModel = models.find((model) =>
+                model.providerId === liveActive?.providerId &&
+                model.modelId === liveActive?.modelId
+            );
+            if (liveModel) {
+                handleSelectModel(liveModel.id);
+            }
+            setDrawerOpen(false);
+            setError(null);
+            return;
+        }
 
         try {
             const data = await api<ConversationFullData>(conversationPath(id));
@@ -768,7 +829,7 @@ function AskWorkspaceContent(
                         <ConversationWorkspace
                             conversation={conversation?.conversation ?? null}
                             allMessages={conversation?.messages ?? []}
-                            isStreaming={isStreaming}
+                            isStreaming={isStreaming || handedOverStreaming}
                             draftCommand={draftCommand}
                             draftKey={draftKey}
                             onDraftChange={handleDraftChange}
@@ -799,7 +860,10 @@ function AskWorkspaceContent(
                                         .activeLeafMessageId ??
                                         undefined,
                                 })}
-                            onStop={stopStream}
+                            onStop={() => {
+                                stopStream();
+                                handedOverStopRef.current?.();
+                            }}
                             onRegenerate={async (msgId) => {
                                 const targetMsg = conversation?.messages.find((
                                     m,

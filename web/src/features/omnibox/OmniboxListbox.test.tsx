@@ -112,3 +112,68 @@ Deno.test("OmniboxListbox: ignores shifted pointer clicks without matching point
         });
         assertEquals(selected, ["hello world", "hello world"]);
     }));
+
+Deno.test("OmniboxListbox: renders calculator item with tabular value and copy state", () =>
+    withMounted(async ({ document, render, actFlush }) => {
+        const [{ Autocomplete }, { OmniboxListbox }] = await Promise.all([
+            import("@ui-sdk/react/autocomplete"),
+            import("./OmniboxListbox.tsx"),
+        ]);
+
+        const picked: string[] = [];
+        const calcItem: OmniboxItem = {
+            kind: "calculator",
+            result: { expression: "128*32", value: 4096, formatted: "4096" },
+        };
+
+        await render(
+            <Autocomplete open filter={false} value="128*32">
+                <OmniboxListbox
+                    id="calc-listbox"
+                    view={{
+                        groups: [{
+                            id: "calculator",
+                            label: "计算结果",
+                            items: [calcItem],
+                        }],
+                        selection: null,
+                        matchingQuery: "128*32",
+                        onlineUnavailable: false,
+                        engine: "bing",
+                        copiedCalculation: {
+                            expression: "128*32",
+                            status: "copied",
+                        },
+                    }}
+                    onSelect={(item) => {
+                        if (item.kind === "calculator") {
+                            picked.push(item.result.formatted);
+                        }
+                    }}
+                />
+            </Autocomplete>,
+            20,
+        );
+
+        const option = document.getElementById("calc-listbox-0")!;
+        assertEquals(option.textContent?.includes("= 4096"), true);
+        assertEquals(option.textContent?.includes("128*32"), true);
+        assertEquals(option.textContent?.includes("已复制"), true);
+
+        await actFlush(() => {
+            option.dispatchEvent(
+                new PointerEvent("pointerdown", {
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+            option.dispatchEvent(
+                new MouseEvent("click", {
+                    bubbles: true,
+                    cancelable: true,
+                    detail: 1,
+                }),
+            );
+        });
+        assertEquals(picked, ["4096"]);
+    }));

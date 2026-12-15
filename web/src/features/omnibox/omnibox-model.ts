@@ -2,16 +2,27 @@ import type { EngineId } from "@shared/engines.ts";
 import type { DocumentSummaryDto } from "@shared/documents.ts";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import {
+    type CalculatorResult,
+    evaluateArithmetic,
+} from "../../lib/calculator.ts";
+import {
     matchSearchCommands,
     parseCommandPrefix,
     type SearchCommandContext,
     type SearchQuickCommand,
 } from "../shortcuts/shortcut-catalog.ts";
 
-export type OmniboxGroupId = "ai" | "mine" | "apps" | "web" | "commands";
+export type OmniboxGroupId =
+    | "calculator"
+    | "ai"
+    | "mine"
+    | "apps"
+    | "web"
+    | "commands";
 
 /** Fixed display order; also the keyboard order. */
 export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
+    "calculator",
     "ai",
     "mine",
     "apps",
@@ -19,6 +30,7 @@ export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
     "commands",
 ];
 export const OMNIBOX_GROUP_LABELS: Record<OmniboxGroupId, string> = {
+    calculator: "计算结果",
     ai: "问 AI",
     mine: "笔记",
     apps: "应用",
@@ -47,6 +59,7 @@ export interface OnlineSuggestion {
 }
 
 export type OmniboxItem =
+    | { kind: "calculator"; result: CalculatorResult }
     | { kind: "ai"; query: string }
     | { kind: "document"; document: DocumentSummaryDto }
     | { kind: "folder"; folder: OmniboxFolder }
@@ -54,6 +67,10 @@ export type OmniboxItem =
     | { kind: "history"; text: string }
     | { kind: "online"; text: string; engine?: EngineId }
     | { kind: "command"; command: SearchQuickCommand };
+
+export interface OmniboxCaptureAction {
+    query: string;
+}
 
 export interface OmniboxGroup {
     id: OmniboxGroupId;
@@ -157,6 +174,13 @@ export function buildOmniboxGroups(
             break;
         case "search": {
             if (!query.webOnly) {
+                const calcResult = evaluateArithmetic(query.text);
+                if (calcResult) {
+                    groups.set("calculator", [{
+                        kind: "calculator",
+                        result: calcResult,
+                    }]);
+                }
                 if (data.aiAvailable) {
                     groups.set("ai", [{ kind: "ai", query: query.text }]);
                 }
@@ -217,7 +241,23 @@ export function countOmniboxItems(groups: readonly OmniboxGroup[]): number {
     return groups.reduce((total, group) => total + group.items.length, 0);
 }
 
+/**
+ * Bottom secondary quick-capture action shown only to signed-in users typing
+ * non-empty non-command text. Never shown when idle or for signed-out guests.
+ */
+export function resolveOmniboxCaptureAction(
+    query: ResolvedQuery,
+    options: { signedIn: boolean; canCapture: boolean },
+): OmniboxCaptureAction | null {
+    if (!options.signedIn || !options.canCapture) return null;
+    if (query.kind !== "search" || query.webOnly) return null;
+    const text = query.text.trim();
+    if (!text || text.startsWith("/")) return null;
+    return { query: text };
+}
+
 export type OmniboxAction =
+    | { type: "copy-calculation"; result: CalculatorResult }
     | { type: "search"; text: string; engine?: EngineId; newTab: boolean }
     | { type: "ask-ai"; text: string }
     | { type: "open-document"; id: string }
@@ -263,6 +303,8 @@ export function itemAction(
     newTab: boolean,
 ): OmniboxAction {
     switch (item.kind) {
+        case "calculator":
+            return { type: "copy-calculation", result: item.result };
         case "ai":
             return { type: "ask-ai", text: item.query };
         case "document":
@@ -291,6 +333,8 @@ export function itemAction(
 /** Identity of an item across result refreshes; selection follows it. */
 export function omniboxItemKey(item: OmniboxItem): string {
     switch (item.kind) {
+        case "calculator":
+            return `calculator:${item.result.expression}`;
         case "ai":
             return "ai";
         case "document":

@@ -330,9 +330,9 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         );
                         assertEquals(
                             await answer.getByRole("button", { name: "展开" })
-                                .isDisabled(),
+                                .isEnabled(),
                             true,
-                            "expanding waits for a complete conversation",
+                            "expanding is enabled as soon as meta provides a conversationId",
                         );
                         const sources = answer.locator(".inline-ai-source");
                         await sources.nth(1).waitFor();

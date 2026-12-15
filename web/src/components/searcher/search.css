@@ -424,6 +424,125 @@
     max-width: 140px;
 }
 
+.suggestion-calc-main {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+}
+
+.suggestion-calc-value {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--font-search-input-size);
+    font-weight: var(--font-title-weight);
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+.suggestion-calc-expr {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.suggestion-calc-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.suggestion-calc-badge.is-copied {
+    color: var(--success);
+}
+
+.suggestion-calc-badge.is-failed {
+    color: var(--danger);
+}
+
+.search-suggestions-capture.has-divider {
+    margin-top: var(--space-1);
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--border);
+}
+
+.suggestion-capture-btn {
+    width: 100%;
+    min-height: var(--control-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--shape-suggestions-inner-radius);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+}
+
+.suggestion-capture-btn:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+}
+
+@media (hover: hover) {
+    .suggestion-capture-btn:not(:disabled):hover {
+        background: var(--surface-hover);
+        color: var(--foreground);
+    }
+
+    .suggestion-capture-btn:not(:disabled):hover .suggestion-icon {
+        color: var(--foreground);
+    }
+}
+
+.suggestion-capture-btn:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.suggestion-capture-main {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+}
+
+.suggestion-capture-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.suggestion-capture-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: var(--space-half) var(--space-1-5);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--font-metadata-size);
+    line-height: 1;
+}
+
 .search-suggestions-status {
     margin: 0;
     padding: var(--space-2) var(--space-3);
@@ -478,7 +597,8 @@
     }
 
     .model-trigger,
-    .suggestion-item {
+    .suggestion-item,
+    .suggestion-capture-btn {
         min-height: var(--control-touch-target);
     }
 }
@@ -487,7 +607,8 @@
     .search-frame,
     .search-engine,
     .search-engine :is(.engine-icon, .engine-mark),
-    .search-suggestions {
+    .search-suggestions,
+    .suggestion-capture-btn {
         transition: none;
     }
 }

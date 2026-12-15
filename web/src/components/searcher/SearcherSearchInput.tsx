@@ -3,7 +3,7 @@ import {
     AutocompleteContent,
     AutocompleteInput,
 } from "@ui-sdk/react/autocomplete";
-import { Search } from "lucide-react";
+import { NotebookPen, Search } from "lucide-react";
 import { EngineSelector } from "./EngineSelector.tsx";
 import {
     type FormEvent,
@@ -21,6 +21,7 @@ import { Button } from "../ui/button.tsx";
 import { defaultPortalContainer } from "../ui/portal-container.ts";
 import { usePresence } from "../ui/presence.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
+import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import { getLocal, setLocal } from "../../lib/local.ts";
 import { useAppState } from "../../app/state.tsx";
 import {
@@ -38,11 +39,14 @@ import {
     itemAction,
     type OmniboxAction,
     type OmniboxApp,
+    type OmniboxCaptureAction,
     type OmniboxFolder,
     omniboxItemKey,
+    resolveOmniboxCaptureAction,
     resolveOmniboxQuery,
 } from "../../features/omnibox/omnibox-model.ts";
 import {
+    type OmniboxCopiedCalculation,
     OmniboxListbox,
     type OmniboxListboxView,
     type OmniboxSelection,
@@ -149,6 +153,9 @@ export function SearcherSearchInput(
     const [focused, setFocused] = useState(false);
     const [dismissed, setDismissed] = useState(false);
     const [selection, setSelection] = useState<OmniboxSelection | null>(null);
+    const [copiedCalc, setCopiedCalc] = useState<
+        (OmniboxCopiedCalculation & { formatted: string }) | null
+    >(null);
     const listboxId = useId();
     const ownField = useRef<HTMLInputElement>(null);
     const field = inputRef ?? ownField;
@@ -162,6 +169,17 @@ export function SearcherSearchInput(
     const submittedQueryRef = useRef<string | null>(null);
     const pointerFocusUntilRef = useRef(0);
     const deferredOpenRafRef = useRef<number | null>(null);
+    const copiedCalcTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+
+    function clearCopiedCalc() {
+        if (copiedCalcTimerRef.current !== null) {
+            clearTimeout(copiedCalcTimerRef.current);
+            copiedCalcTimerRef.current = null;
+        }
+        setCopiedCalc(null);
+    }
 
     function cancelDeferredOpen() {
         if (deferredOpenRafRef.current !== null) {
@@ -170,7 +188,13 @@ export function SearcherSearchInput(
         }
     }
 
-    useEffect(() => cancelDeferredOpen, []);
+    useEffect(() => () => {
+        cancelDeferredOpen();
+        if (copiedCalcTimerRef.current !== null) {
+            clearTimeout(copiedCalcTimerRef.current);
+            copiedCalcTimerRef.current = null;
+        }
+    }, []);
 
     useLayoutEffect(() => {
         const snapshot = restored.current;
@@ -227,11 +251,12 @@ export function SearcherSearchInput(
         [query, engine, context],
     );
     const sources = useOmniboxSources(resolved, { signedIn });
+    const personalAllowed = signedIn && !sources.personalDenied;
     const groups = useMemo(
         () =>
             buildOmniboxGroups(resolved, {
                 aiAvailable: canAskAi,
-                personalAllowed: signedIn && !sources.personalDenied,
+                personalAllowed,
                 personal: sources.personal,
                 folders: webFolders,
                 libraryApps: webApps,
@@ -241,11 +266,19 @@ export function SearcherSearchInput(
         [
             resolved,
             canAskAi,
-            signedIn,
+            personalAllowed,
             sources,
             webFolders,
             webApps,
         ],
+    );
+    const captureAction = useMemo(
+        () =>
+            resolveOmniboxCaptureAction(resolved, {
+                signedIn: personalAllowed,
+                canCapture: Boolean(onCapture),
+            }),
+        [resolved, personalAllowed, onCapture],
     );
     const items = useMemo(() => flattenOmniboxGroups(groups), [groups]);
     const selectedKey = selection?.key ?? null;
@@ -255,7 +288,7 @@ export function SearcherSearchInput(
     const onlineUnavailable = resolved.kind === "search" &&
         sources.onlineUnavailable;
     const isOpen = focused && !dismissed &&
-        (items.length > 0 || onlineUnavailable);
+        (items.length > 0 || onlineUnavailable || captureAction !== null);
     const suggestionPresence = usePresence<HTMLDivElement>(isOpen);
 
     useLayoutEffect(() => {
@@ -380,13 +413,35 @@ export function SearcherSearchInput(
     }
 
     function finish() {
+        clearCopiedCalc();
         setDismissed(true);
         setSelection(null);
     }
 
     function run(action: OmniboxAction | null) {
         if (!action || disabled) return;
+        if (action.type === "copy-calculation") {
+            if (copiedCalcTimerRef.current !== null) {
+                clearTimeout(copiedCalcTimerRef.current);
+                copiedCalcTimerRef.current = null;
+            }
+            const { expression, formatted } = action.result;
+            void copyTextToClipboard(formatted).then((ok) => {
+                setCopiedCalc({
+                    expression,
+                    formatted,
+                    status: ok ? "copied" : "failed",
+                });
+                copiedCalcTimerRef.current = setTimeout(() => {
+                    copiedCalcTimerRef.current = null;
+                    setCopiedCalc(null);
+                }, 1600);
+            });
+            field.current?.focus();
+            return;
+        }
         if (action.type === "fill") {
+            clearCopiedCalc();
             submittedQueryRef.current = null;
             cancelDeferredOpen();
             setQuery(action.text);
@@ -519,7 +574,9 @@ export function SearcherSearchInput(
         submit(false);
     }
 
-    const view: OmniboxListboxView = {
+    const view: OmniboxListboxView & {
+        captureAction: OmniboxCaptureAction | null;
+    } = {
         groups,
         selection: selectedIndex >= 0 ? selection : null,
         matchingQuery: resolved.kind === "search"
@@ -529,6 +586,8 @@ export function SearcherSearchInput(
             : "",
         onlineUnavailable,
         engine,
+        copiedCalculation: copiedCalc,
+        captureAction,
     };
     const lastView = useRef(view);
     useLayoutEffect(() => {
@@ -569,6 +628,7 @@ export function SearcherSearchInput(
                     }
                     submittedQueryRef.current = null;
                     cancelDeferredOpen();
+                    clearCopiedCalc();
                     setQuery(nextValue);
                     setFocused(true);
                     setDismissed(false);
@@ -687,7 +747,11 @@ export function SearcherSearchInput(
                     aria-live="polite"
                     aria-atomic="true"
                 >
-                    {isOpen && sources.settled
+                    {copiedCalc
+                        ? copiedCalc.status === "copied"
+                            ? `已复制计算结果：${copiedCalc.formatted}`
+                            : "复制计算结果失败"
+                        : isOpen && sources.settled
                         ? `${countOmniboxItems(groups)} 条建议`
                         : ""}
                 </span>
@@ -721,6 +785,43 @@ export function SearcherSearchInput(
                         <p className="search-suggestions-status" role="status">
                             在线联想暂不可用
                         </p>
+                    )}
+                    {visible.captureAction && (
+                        <div
+                            className={`search-suggestions-capture${
+                                visible.groups.length > 0 ||
+                                    visible.onlineUnavailable
+                                    ? " has-divider"
+                                    : ""
+                            }`}
+                        >
+                            <button
+                                type="button"
+                                tabIndex={-1}
+                                className="suggestion-capture-btn"
+                                disabled={disabled}
+                                onPointerDown={(event) =>
+                                    event.preventDefault()}
+                                onClick={() => void capture()}
+                            >
+                                <span className="suggestion-capture-main">
+                                    <NotebookPen
+                                        size="1em"
+                                        className="icon-sm suggestion-icon"
+                                        aria-hidden="true"
+                                    />
+                                    <span className="suggestion-capture-text">
+                                        {`记为笔记："${visible.captureAction.query}"`}
+                                    </span>
+                                </span>
+                                <kbd
+                                    className="suggestion-capture-kbd"
+                                    aria-hidden="true"
+                                >
+                                    ⇧↵
+                                </kbd>
+                            </button>
+                        </div>
                     )}
                 </AutocompleteContent>
             </Autocomplete>
