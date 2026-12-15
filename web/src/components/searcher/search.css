@@ -398,21 +398,20 @@
     border-radius: var(--shape-suggestions-radius);
     box-shadow: var(--shadow-elevation-floating);
     z-index: var(--elevation-suggestions);
-    transform-origin: top center;
     transition: opacity var(--motion-base) var(--ease-out-expo),
-        transform var(--motion-base) var(--ease-out-expo);
+        margin-top var(--motion-base) var(--ease-out-expo);
 }
 
 @starting-style {
     .search-suggestions {
         opacity: 0;
-        transform: translateY(-6px) scale(0.99);
+        margin-top: -6px;
     }
 }
 
 .search-suggestions:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-    transform: translateY(-6px) scale(0.99);
+    margin-top: -6px;
 }
 
 .suggestion-item {
@@ -687,13 +686,13 @@
     @starting-style {
         .search-suggestions {
             opacity: 0;
-            transform: none;
+            margin-top: 0;
         }
     }
 
     .search-suggestions:is([data-starting-style], [data-ending-style]) {
         opacity: 0;
-        transform: none;
+        margin-top: 0;
     }
 
     .search-frame__capture-sweep {
