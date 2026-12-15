@@ -520,6 +520,23 @@
 .settings-shortcut-arg {
     color: var(--muted);
 }
+.settings-disclosure-chevron {
+    transition: transform var(--motion-fast) var(--ease-standard);
+}
+.settings-disclosure-chevron[data-expanded] {
+    transform: rotate(180deg);
+}
+.settings-disclosure-rows {
+    display: contents;
+}
+.settings-disclosure-rows > .settings-row:first-child::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: var(--space-card-padding) 0;
+    height: 1px;
+    background: var(--border);
+}
 @media (pointer: coarse) {
     .settings-nav-item,
     .reasoning-level-item {
@@ -532,6 +549,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .settings-nav-item,
+    .settings-disclosure-chevron,
     .wallpaper-card__menu-trigger {
         transition: none;
     }

@@ -18,6 +18,7 @@ import {
 } from "@shared/wallpaper-presentation.ts";
 import {
     Check,
+    ChevronDown,
     ChevronRight,
     Crop,
     MoreHorizontal,
@@ -90,6 +91,13 @@ import { routes, type SettingsTab, settingsTab } from "./routes.ts";
 import { SettingsShell } from "./SettingsShell.tsx";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
 import "./settings.css";
+import {
+    describeHomeMasthead,
+    HOME_MASTHEAD_PRESET_CHOICES,
+    type HomeMastheadPreset,
+    homeMastheadPresetPatch,
+    resolveHomeMastheadMode,
+} from "./home-masthead-presets.ts";
 import { type Appearance, useAppState } from "./state.tsx";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
 
@@ -557,6 +565,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         WallpaperHistoryRecord | null
     >(null);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [mastheadDetailsOpen, setMastheadDetailsOpen] = useState(false);
     const cardHover = useDismissibleCardHover();
     const [toast, setToast] = useState<
         { message: string; tone: "success" | "error" } | null
@@ -906,13 +915,17 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         }
     }
 
-    function set<K extends keyof Appearance>(key: K, value: Appearance[K]) {
-        void setAppearance({ [key]: value }).catch((error: unknown) => {
+    function patchAppearance(patch: Partial<Appearance>) {
+        void setAppearance(patch).catch((error: unknown) => {
             showToast(
                 toastErrorMessage(error, "保存设置失败，请重试"),
                 "error",
             );
         });
+    }
+
+    function set<K extends keyof Appearance>(key: K, value: Appearance[K]) {
+        patchAppearance({ [key]: value });
     }
 
     if (!tab) {
@@ -933,6 +946,8 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     const showCurrentBackdrop = Boolean(stageSource) || hasBotanicalScene ||
         (resolvedScheme === "dark" &&
             appearance.darkWallpaperMode !== "follow");
+    const mastheadMode = resolveHomeMastheadMode(appearance, Boolean(user));
+    const mastheadDescription = describeHomeMasthead(appearance, Boolean(user));
 
     return (
         <>
@@ -1062,31 +1077,100 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 onCheckedChange={(v) => set("showAppLabels", v)}
                             />
                         )}
-                        <SwitchRow
-                            title="显示日期"
-                            checked={appearance.showHomeDate}
-                            onCheckedChange={(v) => set("showHomeDate", v)}
-                        />
-                        <SwitchRow
-                            title="显示时间"
-                            checked={appearance.showHomeTime}
-                            onCheckedChange={(v) => set("showHomeTime", v)}
-                        />
-                        {user && (
-                            <SwitchRow
-                                title="显示“继续”"
-                                description="上次编辑的笔记或 AI 对话"
-                                checked={appearance.showHomeContinue}
-                                onCheckedChange={(v) =>
-                                    set("showHomeContinue", v)}
-                            />
+                        <SettingsRow
+                            title="首页刊头"
+                            description={mastheadMode === "custom"
+                                ? `自定义：${mastheadDescription}`
+                                : mastheadDescription}
+                        >
+                            <RadioGroup
+                                variant="segmented"
+                                value={mastheadMode === "custom"
+                                    ? ""
+                                    : mastheadMode}
+                                onValueChange={(next) =>
+                                    patchAppearance(
+                                        homeMastheadPresetPatch(
+                                            next as HomeMastheadPreset,
+                                            Boolean(user),
+                                        ),
+                                    )}
+                                aria-label="首页刊头"
+                                data-testid="home-masthead-preset-group"
+                            >
+                                {HOME_MASTHEAD_PRESET_CHOICES.map((
+                                    [id, label],
+                                ) => (
+                                    <RadioGroupItem
+                                        key={id}
+                                        value={id}
+                                        data-testid={`home-masthead-preset-${id}`}
+                                    >
+                                        {label}
+                                    </RadioGroupItem>
+                                ))}
+                            </RadioGroup>
+                        </SettingsRow>
+                        <SettingsRow
+                            title="刊头细调"
+                            description="按需单独开关日期、时间与“继续”行"
+                        >
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                aria-expanded={mastheadDetailsOpen}
+                                aria-controls="home-masthead-custom-options"
+                                onClick={() =>
+                                    setMastheadDetailsOpen((open) => !open)}
+                                data-testid="home-masthead-details-toggle"
+                            >
+                                <span>
+                                    {mastheadDetailsOpen ? "收起" : "细调"}
+                                </span>
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm settings-disclosure-chevron"
+                                    data-expanded={mastheadDetailsOpen ||
+                                        undefined}
+                                    aria-hidden="true"
+                                />
+                            </Button>
+                        </SettingsRow>
+                        {mastheadDetailsOpen && (
+                            <div
+                                id="home-masthead-custom-options"
+                                className="settings-disclosure-rows"
+                            >
+                                <SwitchRow
+                                    title="显示日期"
+                                    checked={appearance.showHomeDate}
+                                    onCheckedChange={(v) =>
+                                        set("showHomeDate", v)}
+                                />
+                                <SwitchRow
+                                    title="显示时间"
+                                    checked={appearance.showHomeTime}
+                                    onCheckedChange={(v) =>
+                                        set("showHomeTime", v)}
+                                />
+                                {user && (
+                                    <SwitchRow
+                                        title="显示“继续”"
+                                        description="上次编辑的笔记或 AI 对话"
+                                        checked={appearance.showHomeContinue}
+                                        onCheckedChange={(v) =>
+                                            set("showHomeContinue", v)}
+                                    />
+                                )}
+                                <SwitchRow
+                                    title="小屏默认收起今日概览"
+                                    checked={appearance.homeMastheadCollapsed}
+                                    onCheckedChange={(v) =>
+                                        set("homeMastheadCollapsed", v)}
+                                />
+                            </div>
                         )}
-                        <SwitchRow
-                            title="小屏默认收起今日概览"
-                            checked={appearance.homeMastheadCollapsed}
-                            onCheckedChange={(v) =>
-                                set("homeMastheadCollapsed", v)}
-                        />
                     </SettingsGroup>
                     <SettingsGroup
                         title="壁纸"

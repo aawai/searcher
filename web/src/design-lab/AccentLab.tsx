@@ -6,7 +6,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { type AccentPreference, ACCENTS } from "@shared/contracts.ts";
-import { type Appearance, useAppState } from "../app/state.tsx";
+import { type Appearance, useAppearance } from "../app/state.tsx";
 import { PageHeader } from "../components/searcher/PageHeader.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { Section } from "../components/searcher/semantic.tsx";
@@ -159,7 +159,7 @@ function PaletteTable(
 
 /** Prototype for #241 S: the accent follows the full wallpaper with centre weighting. */
 export default function AccentLab() {
-    const { appearance: saved } = useAppState();
+    const { appearance: saved } = useAppearance();
     const [theme, setTheme] = useState<Appearance["theme"]>(saved.theme);
     const [samples, setSamples] = useState<
         { id: string; label: string; source: string }[]

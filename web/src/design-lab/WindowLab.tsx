@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useAppState } from "../app/state.tsx";
+import { useAppearance } from "../app/state.tsx";
 import { isHighContrastTheme, resolveTheme } from "../design-system/theme.ts";
 import {
     AppWindow,
@@ -112,7 +112,7 @@ function initialRect(id: Id, geometry: Geometry, edge: Edge): Rect {
 }
 
 export default function WindowLab() {
-    const { appearance } = useAppState();
+    const { appearance } = useAppearance();
     const [windows, setWindows] = useState<Partial<Record<Id, WindowState>>>(
         {},
     );

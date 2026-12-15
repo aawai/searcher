@@ -82,7 +82,7 @@
 .design-lab-swatch-chip {
     display: block;
     height: 48px;
-    border-radius: var(--radius-control);
+    border-radius: var(--control-radius);
     outline: 1px solid var(--border);
     outline-offset: -1px;
 }
@@ -120,7 +120,7 @@
     background: var(--accent);
 }
 
-/* Type scale: 12 / 14 / 17 / 24 */
+/* Type scale: 12 / 14 / 15.5 (prose) / 16 / 22 */
 .design-lab-type {
     display: flex;
     flex-direction: column;
@@ -142,6 +142,12 @@
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);
     font-weight: var(--font-title-weight);
+}
+
+.design-lab-type-prose {
+    font-size: var(--font-prose-size);
+    line-height: var(--font-prose-line-height);
+    font-weight: var(--font-body-weight);
 }
 
 .design-lab-type-body {
@@ -182,8 +188,8 @@
     outline-offset: -1px;
 }
 
-.design-lab-radius-chip[data-token="--radius-control"] {
-    border-radius: var(--radius-control);
+.design-lab-radius-chip[data-token="--control-radius"] {
+    border-radius: var(--control-radius);
 }
 .design-lab-radius-chip[data-token="--radius-input"] {
     border-radius: var(--radius-input);

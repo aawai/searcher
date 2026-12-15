@@ -43,7 +43,7 @@
     gap: var(--space-2);
     padding: var(--space-4);
     border: 1px solid var(--border);
-    border-radius: var(--radius-control);
+    border-radius: var(--control-radius);
     color: var(--foreground);
 }
 .palette-surface--canvas {

@@ -204,6 +204,12 @@
 .settings-row {
     position: relative;
     --settings-row-label-min: 8em;
+    --settings-row-inline: ;
+    --settings-row-stack: initial;
+    --settings-row-control-justify: flex-end;
+    --settings-row-control-start: auto;
+    --settings-row-seg-pad: var(--space-3);
+    --settings-row-swatch-base: var(--control-compact-height);
     min-height: var(--row-min-height);
     padding: var(--space-2-5) var(--space-card-padding);
     display: flex;
@@ -221,6 +227,7 @@
 }
 
 .settings-row-control [data-slot="radio-group"][data-variant="segmented"].settings-dark-mode-group .radio-item {
+    --settings-row-seg-pad: var(--space-2);
     min-width: var(--control-touch-target);
     padding: 0 var(--space-2);
 }
@@ -271,6 +278,8 @@
 }
 
 .settings-row--vertical {
+    --settings-row-control-justify: flex-start;
+    --settings-row-control-start: 0;
     flex-direction: column;
     align-items: stretch;
     padding-block: var(--space-3);
@@ -303,95 +312,72 @@
     color: var(--danger);
 }
 
-/* Settings panel responsive stacking */
+/* Settings panel responsive stacking: single rule set driven by
+   --settings-row-stack / --settings-row-inline and toggled across panel,
+   narrow-host panel, and viewport narrow breakpoints. */
 @container settings-panel (max-width: 480px) {
-    .settings-row:has([data-variant="swatch"]),
-    .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) {
-        flex-direction: column;
-        align-items: stretch;
-        padding-block: var(--space-3);
-    }
-    .settings-row:has([data-variant="swatch"]) .settings-row-label,
-    .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-label {
-        flex: none;
-    }
-    .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-control {
-        width: 100%;
-        justify-content: stretch;
-        margin-inline-start: 0;
-    }
-    .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) [data-slot="radio-group"][data-variant="segmented"] {
-        display: grid;
-        width: 100%;
-        margin-block: 0;
-    }
-    .settings-row .settings-row-control [data-slot="radio-group"][data-variant="segmented"] .radio-item {
-        flex: 1;
-        min-width: 0;
-        padding-inline: var(--space-2);
-    }
-    .settings-row-control:has([data-variant="swatch"]) {
-        width: 100%;
-    }
-    .settings-row [data-slot="radio-group"][data-variant="swatch"] {
-        display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: var(--space-2) 0;
-        width: 100%;
-    }
-    .settings-row .accent-swatch-set {
-        display: contents;
-    }
-    .settings-row [data-variant="swatch"] .radio-item {
-        width: 100%;
-        min-height: var(--control-touch-target);
-        justify-content: center;
+    .settings-row {
+        --settings-row-stack: ;
+        --settings-row-inline: initial;
     }
 }
 
 @container settings-panel (max-width: 608px) {
-    .settings-layout[data-host-narrow="true"] .settings-row:has([data-variant="swatch"]),
-    .settings-layout[data-host-narrow="true"] .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) {
-        flex-direction: column;
-        align-items: stretch;
-        padding-block: var(--space-3);
+    .settings-layout[data-host-narrow="true"] .settings-row {
+        --settings-row-stack: ;
+        --settings-row-inline: initial;
     }
-    .settings-layout[data-host-narrow="true"] .settings-row:has([data-variant="swatch"]) .settings-row-label,
-    .settings-layout[data-host-narrow="true"] .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-label {
-        flex: none;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-control {
-        width: 100%;
-        justify-content: stretch;
-        margin-inline-start: 0;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) [data-slot="radio-group"][data-variant="segmented"] {
-        display: grid;
-        width: 100%;
-        margin-block: 0;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row .settings-row-control [data-slot="radio-group"][data-variant="segmented"] .radio-item {
-        flex: 1;
-        min-width: 0;
-        padding-inline: var(--space-2);
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row-control:has([data-variant="swatch"]) {
-        width: 100%;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row [data-slot="radio-group"][data-variant="swatch"] {
-        display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: var(--space-2) 0;
-        width: 100%;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row .accent-swatch-set {
-        display: contents;
-    }
-    .settings-layout[data-host-narrow="true"] .settings-row [data-variant="swatch"] .radio-item {
-        width: 100%;
-        min-height: var(--control-touch-target);
-        justify-content: center;
-    }
+}
+
+.settings-row:has([data-variant="swatch"]),
+.settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) {
+    flex-direction: var(--settings-row-stack, row) var(--settings-row-inline, column);
+    align-items: var(--settings-row-stack, center) var(--settings-row-inline, stretch);
+    padding-block: var(--settings-row-stack, var(--space-2-5)) var(--settings-row-inline, var(--space-3));
+}
+
+.settings-row:has([data-variant="swatch"]) .settings-row-label,
+.settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-label {
+    flex: var(--settings-row-stack, 1 1 var(--settings-row-label-min)) var(--settings-row-inline, none);
+}
+
+.settings-row:has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-control {
+    width: var(--settings-row-stack, auto) var(--settings-row-inline, 100%);
+    justify-content: var(--settings-row-stack, var(--settings-row-control-justify)) var(--settings-row-inline, stretch);
+    margin-inline-start: var(--settings-row-stack, var(--settings-row-control-start)) var(--settings-row-inline, 0);
+}
+
+.settings-row:has([data-slot="radio-group"][data-variant="segmented"]) [data-slot="radio-group"][data-variant="segmented"] {
+    display: var(--settings-row-stack, inline-grid) var(--settings-row-inline, grid);
+    width: var(--settings-row-stack, auto) var(--settings-row-inline, 100%);
+    margin-block: 0;
+}
+
+.settings-row .settings-row-control [data-slot="radio-group"][data-variant="segmented"] .radio-item {
+    flex: var(--settings-row-stack, 0 1 auto) var(--settings-row-inline, 1);
+    min-width: var(--settings-row-stack, var(--control-touch-target)) var(--settings-row-inline, 0);
+    padding-inline: var(--settings-row-stack, var(--settings-row-seg-pad)) var(--settings-row-inline, var(--space-2));
+}
+
+.settings-row-control:has([data-variant="swatch"]) {
+    width: var(--settings-row-stack, auto) var(--settings-row-inline, 100%);
+}
+
+.settings-row [data-slot="radio-group"][data-variant="swatch"] {
+    display: var(--settings-row-stack, flex) var(--settings-row-inline, grid);
+    grid-template-columns: var(--settings-row-stack, none) var(--settings-row-inline, repeat(5, minmax(0, 1fr)));
+    gap: var(--settings-row-stack, var(--space-2)) var(--settings-row-inline, var(--space-2) 0);
+    width: var(--settings-row-stack, auto) var(--settings-row-inline, 100%);
+}
+
+.settings-row .accent-swatch-set {
+    display: var(--settings-row-stack, flex) var(--settings-row-inline, contents);
+}
+
+.settings-row [data-variant="swatch"] .radio-item {
+    width: var(--settings-row-stack, var(--settings-row-swatch-base)) var(--settings-row-inline, 100%);
+    min-height: var(--settings-row-stack, var(--settings-row-swatch-base)) var(--settings-row-inline, var(--control-touch-target));
+    justify-content: center;
 }
 
 /* Theme, Botanical & Wallpaper choice tiles */
@@ -1277,6 +1263,10 @@
 }
 
 @media (pointer: coarse) {
+    .settings-row {
+        --settings-row-swatch-base: var(--control-touch-target);
+    }
+
     .accent-swatch-set {
         gap: 0;
     }
@@ -1356,41 +1346,11 @@
 }
 
 @media (max-width: 639px) {
-    .settings-row:has([data-variant="swatch"]),
-    .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) {
-        flex-direction: column;
-        align-items: stretch;
-        padding-block: var(--space-3);
+    .settings-row {
+        --settings-row-stack: ;
+        --settings-row-inline: initial;
     }
 
-    .settings-row:has([data-variant="swatch"]) .settings-row-label,
-    .settings-row:not(.settings-row--vertical):has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-label {
-        flex: none;
-    }
-
-    .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) .settings-row-control {
-        width: 100%;
-        justify-content: stretch;
-        margin-inline-start: 0;
-    }
-
-    .settings-row:has([data-slot="radio-group"][data-variant="segmented"]) [data-slot="radio-group"][data-variant="segmented"] {
-        display: grid;
-        width: 100%;
-        margin-block: 0;
-    }
-
-    .settings-row .settings-row-control [data-slot="radio-group"][data-variant="segmented"] .radio-item {
-        flex: 1;
-        min-width: 0;
-        padding-inline: var(--space-2);
-    }
-
-    .settings-row-control:has([data-variant="swatch"]) {
-        width: 100%;
-    }
-
-    .settings-row [data-slot="radio-group"][data-variant="swatch"],
     .appearance-picker [data-slot="radio-group"][data-variant="swatch"] {
         display: grid;
         grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1398,19 +1358,13 @@
         width: 100%;
     }
 
-    .settings-row .accent-swatch-set,
     .appearance-picker .accent-swatch-set {
         display: contents;
     }
 
-    .settings-row [data-variant="swatch"] .radio-item,
     .appearance-picker [data-variant="swatch"] .radio-item {
         width: 100%;
         justify-content: center;
-    }
-
-    .settings-row [data-variant="swatch"] .radio-item {
-        min-height: var(--control-touch-target);
     }
 
     .appearance-picker .theme-choices,

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
     BUILTIN_ICON_STYLES,
     type CustomIconStylePreset,
@@ -115,7 +115,9 @@ export function AiIconPromptSettings({
     onStatus: (message: string) => void;
     onError: (message: string) => void;
 }) {
-    const [loading, setLoading] = useState(true);
+    const [expanded, setExpanded] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const loadedRef = useRef(false);
     const [saving, setSaving] = useState(false);
     const [defaults, setDefaults] = useState<IconDefaultsState>(
         INITIAL_DEFAULTS,
@@ -133,10 +135,13 @@ export function AiIconPromptSettings({
     >(null);
 
     useEffect(() => {
+        if (!expanded || loadedRef.current) return;
         let active = true;
+        setLoading(true);
         void api<PreferencesDto>("/api/preferences")
             .then((prefs) => {
                 if (!active) return;
+                loadedRef.current = true;
                 const ig = prefs.aiGenerationDefaults?.iconGeneration;
                 if (ig) applyPreferences(ig);
             })
@@ -149,7 +154,7 @@ export function AiIconPromptSettings({
         return () => {
             active = false;
         };
-    }, []);
+    }, [expanded]);
 
     function applyPreferences(ig: IconGenerationPreferences) {
         const list = ig.customStyles ?? [];
@@ -281,171 +286,217 @@ export function AiIconPromptSettings({
     const dialogTitle = editingStyleId ? "编辑自定义风格" : "新建自定义风格";
 
     return (
-        <>
-            <SettingsGroup
-                title="应用图标生成"
-                footer="模板支持变量：{{siteName}}、{{siteDomain}}、{{description}}、{{stylePrompt}}，以及条件块 {{#siteDomain}}...{{/siteDomain}}、{{#description}}...{{/description}}。"
-            >
-                <SettingsRow title="默认风格" labelFor="ai-icon-default-style">
-                    <Select
-                        items={styleItems}
-                        value={defaults.defaultStyle}
-                        disabled={busy}
-                        onValueChange={(next) => {
-                            if (next !== null) {
-                                setDefaults((p) => ({
-                                    ...p,
-                                    defaultStyle: next,
-                                }));
-                            }
-                        }}
-                    >
-                        <SelectTrigger
-                            id="ai-icon-default-style"
-                            aria-label="默认风格"
-                        >
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {styleItems.map(({ value, label }) => (
-                                <SelectItem key={value} value={value}>
-                                    {label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </SettingsRow>
-                <SettingsRow title="默认生成数量">
-                    <RadioGroup
-                        variant="segmented"
-                        aria-label="默认生成数量"
-                        value={String(defaults.defaultCount)}
-                        disabled={busy}
-                        onValueChange={(next) => {
-                            const parsed = Number(next);
-                            if (parsed === 1 || parsed === 2 || parsed === 3) {
-                                setDefaults((p) => ({
-                                    ...p,
-                                    defaultCount: parsed,
-                                }));
-                            }
-                        }}
-                    >
-                        <RadioGroupItem value="1">1 张</RadioGroupItem>
-                        <RadioGroupItem value="2">2 张</RadioGroupItem>
-                        <RadioGroupItem value="3">3 张</RadioGroupItem>
-                    </RadioGroup>
-                </SettingsRow>
+        <section
+            className="ai-advanced-section"
+            data-expanded={expanded || undefined}
+        >
+            <SettingsGroup title="高级设置">
                 <SettingsRow
-                    title="默认图片协议"
-                    description="参考图重绘建议 Gemini 原生"
+                    title="应用图标生成"
+                    description="默认风格、提示词模板与自定义图标风格"
                 >
-                    <RadioGroup
-                        variant="segmented"
-                        aria-label="默认图片协议"
-                        value={defaults.defaultProtocol}
-                        disabled={busy}
-                        onValueChange={(next) => {
-                            if (next === "openai" || next === "gemini") {
-                                setDefaults((p) => ({
-                                    ...p,
-                                    defaultProtocol: next,
-                                }));
-                            }
-                        }}
-                    >
-                        <RadioGroupItem value="openai">
-                            OpenAI Images
-                        </RadioGroupItem>
-                        <RadioGroupItem value="gemini">
-                            Gemini 原生
-                        </RadioGroupItem>
-                    </RadioGroup>
-                </SettingsRow>
-                <PromptTemplateRow
-                    id="ai-icon-ref-template"
-                    title="基于参考图重绘模板"
-                    value={defaults.referenceTemplate}
-                    defaultValue={DEFAULT_REFERENCE_ICON_PROMPT_TEMPLATE}
-                    disabled={busy}
-                    onChange={(referenceTemplate) =>
-                        setDefaults((p) => ({ ...p, referenceTemplate }))}
-                />
-                <PromptTemplateRow
-                    id="ai-icon-text-template"
-                    title="无参考图生成模板"
-                    value={defaults.textTemplate}
-                    defaultValue={DEFAULT_TEXT_ICON_PROMPT_TEMPLATE}
-                    disabled={busy}
-                    onChange={(textTemplate) =>
-                        setDefaults((p) => ({ ...p, textTemplate }))}
-                />
-                <SettingsRow title="">
                     <Button
                         type="button"
-                        variant="default"
+                        variant="ghost"
                         size="sm"
-                        disabled={busy}
-                        onClick={handleSaveDefaults}
+                        aria-expanded={expanded}
+                        aria-controls="ai-icon-prompt-settings-panel"
+                        onClick={() => setExpanded((prev) => !prev)}
+                        data-testid="ai-icon-settings-toggle"
                     >
-                        {saving ? "保存中…" : "保存设置"}
+                        <span>{expanded ? "收起" : "展开"}</span>
+                        <ChevronDown
+                            size="1em"
+                            className="icon-sm ai-advanced-chevron"
+                            aria-hidden="true"
+                        />
                     </Button>
                 </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup
-                title="自定义图标风格"
-                footer={`最多 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个，对应模板中的 {{stylePrompt}}。`}
-            >
-                <SettingsRow
-                    title="自定义风格"
-                    description={customStyles.length > 0
-                        ? `已创建 ${customStyles.length} 个自定义风格`
-                        : undefined}
+            {expanded && (
+                <div
+                    id="ai-icon-prompt-settings-panel"
+                    className="ai-advanced-panel"
                 >
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy ||
-                            customStyles.length >= ICON_CUSTOM_STYLES_MAX_COUNT}
-                        onClick={() => openStyleDialog()}
+                    <SettingsGroup
+                        title="生成参数与模板"
+                        footer="模板支持变量：{{siteName}}、{{siteDomain}}、{{description}}、{{stylePrompt}}，以及条件块 {{#siteDomain}}...{{/siteDomain}}、{{#description}}...{{/description}}。"
                     >
-                        <Plus size="1em" className="icon-sm" />
-                        <span>新建风格</span>
-                    </Button>
-                </SettingsRow>
-                {customStyles.map((item) => (
-                    <SettingsRow
-                        key={item.id}
-                        title={item.name}
-                        description={item.prompt}
+                        <SettingsRow
+                            title="默认风格"
+                            labelFor="ai-icon-default-style"
+                        >
+                            <Select
+                                items={styleItems}
+                                value={defaults.defaultStyle}
+                                disabled={busy}
+                                onValueChange={(next) => {
+                                    if (next !== null) {
+                                        setDefaults((p) => ({
+                                            ...p,
+                                            defaultStyle: next,
+                                        }));
+                                    }
+                                }}
+                            >
+                                <SelectTrigger
+                                    id="ai-icon-default-style"
+                                    aria-label="默认风格"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {styleItems.map(({ value, label }) => (
+                                        <SelectItem key={value} value={value}>
+                                            {label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </SettingsRow>
+                        <SettingsRow title="默认生成数量">
+                            <RadioGroup
+                                variant="segmented"
+                                aria-label="默认生成数量"
+                                value={String(defaults.defaultCount)}
+                                disabled={busy}
+                                onValueChange={(next) => {
+                                    const parsed = Number(next);
+                                    if (
+                                        parsed === 1 || parsed === 2 ||
+                                        parsed === 3
+                                    ) {
+                                        setDefaults((p) => ({
+                                            ...p,
+                                            defaultCount: parsed,
+                                        }));
+                                    }
+                                }}
+                            >
+                                <RadioGroupItem value="1">1 张</RadioGroupItem>
+                                <RadioGroupItem value="2">2 张</RadioGroupItem>
+                                <RadioGroupItem value="3">3 张</RadioGroupItem>
+                            </RadioGroup>
+                        </SettingsRow>
+                        <SettingsRow
+                            title="默认图片协议"
+                            description="参考图重绘建议 Gemini 原生"
+                        >
+                            <RadioGroup
+                                variant="segmented"
+                                aria-label="默认图片协议"
+                                value={defaults.defaultProtocol}
+                                disabled={busy}
+                                onValueChange={(next) => {
+                                    if (
+                                        next === "openai" || next === "gemini"
+                                    ) {
+                                        setDefaults((p) => ({
+                                            ...p,
+                                            defaultProtocol: next,
+                                        }));
+                                    }
+                                }}
+                            >
+                                <RadioGroupItem value="openai">
+                                    OpenAI Images
+                                </RadioGroupItem>
+                                <RadioGroupItem value="gemini">
+                                    Gemini 原生
+                                </RadioGroupItem>
+                            </RadioGroup>
+                        </SettingsRow>
+                        <PromptTemplateRow
+                            id="ai-icon-ref-template"
+                            title="基于参考图重绘模板"
+                            value={defaults.referenceTemplate}
+                            defaultValue={DEFAULT_REFERENCE_ICON_PROMPT_TEMPLATE}
+                            disabled={busy}
+                            onChange={(referenceTemplate) =>
+                                setDefaults((p) => ({
+                                    ...p,
+                                    referenceTemplate,
+                                }))}
+                        />
+                        <PromptTemplateRow
+                            id="ai-icon-text-template"
+                            title="无参考图生成模板"
+                            value={defaults.textTemplate}
+                            defaultValue={DEFAULT_TEXT_ICON_PROMPT_TEMPLATE}
+                            disabled={busy}
+                            onChange={(textTemplate) =>
+                                setDefaults((p) => ({ ...p, textTemplate }))}
+                        />
+                        <SettingsRow title="">
+                            <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                disabled={busy}
+                                onClick={handleSaveDefaults}
+                            >
+                                {saving ? "保存中…" : "保存设置"}
+                            </Button>
+                        </SettingsRow>
+                    </SettingsGroup>
+
+                    <SettingsGroup
+                        title="自定义图标风格"
+                        footer={`最多 ${ICON_CUSTOM_STYLES_MAX_COUNT} 个，对应模板中的 {{stylePrompt}}。`}
                     >
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`编辑风格 ${item.name}`}
-                            disabled={saving}
-                            onClick={() => openStyleDialog(item)}
+                        <SettingsRow
+                            title="自定义风格"
+                            description={customStyles.length > 0
+                                ? `已创建 ${customStyles.length} 个自定义风格`
+                                : undefined}
                         >
-                            <Pencil size="1em" className="icon-sm" />
-                            <span>编辑</span>
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`删除风格 ${item.name}`}
-                            disabled={saving}
-                            onClick={() => setDeleteStyleTarget(item)}
-                        >
-                            <Trash2 size="1em" className="icon-sm" />
-                            <span>删除</span>
-                        </Button>
-                    </SettingsRow>
-                ))}
-            </SettingsGroup>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy ||
+                                    customStyles.length >=
+                                        ICON_CUSTOM_STYLES_MAX_COUNT}
+                                onClick={() => openStyleDialog()}
+                            >
+                                <Plus size="1em" className="icon-sm" />
+                                <span>新建风格</span>
+                            </Button>
+                        </SettingsRow>
+                        {customStyles.map((item) => (
+                            <SettingsRow
+                                key={item.id}
+                                title={item.name}
+                                description={item.prompt}
+                            >
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={`编辑风格 ${item.name}`}
+                                    disabled={saving}
+                                    onClick={() => openStyleDialog(item)}
+                                >
+                                    <Pencil size="1em" className="icon-sm" />
+                                    <span>编辑</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={`删除风格 ${item.name}`}
+                                    disabled={saving}
+                                    onClick={() => setDeleteStyleTarget(item)}
+                                >
+                                    <Trash2 size="1em" className="icon-sm" />
+                                    <span>删除</span>
+                                </Button>
+                            </SettingsRow>
+                        ))}
+                    </SettingsGroup>
+                </div>
+            )}
 
             <Dialog open={styleDialogOpen} onOpenChange={setStyleDialogOpen}>
                 <DialogContent aria-label={dialogTitle}>
@@ -520,6 +571,6 @@ export function AiIconPromptSettings({
                     }
                 }}
             />
-        </>
+        </section>
     );
 }

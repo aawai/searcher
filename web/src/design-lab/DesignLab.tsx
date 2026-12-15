@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { type AccentPreference, ACCENTS } from "@shared/contracts.ts";
-import { type Appearance, useAppState } from "../app/state.tsx";
+import { type Appearance, useAppearance } from "../app/state.tsx";
 import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 
@@ -95,7 +95,7 @@ const COLOR_ROLES: readonly [label: string, token: string][] = [
 ];
 
 const RADII: readonly [label: string, token: string][] = [
-    ["控件", "--radius-control"],
+    ["控件", "--control-radius"],
     ["输入", "--radius-input"],
     ["面板", "--radius-sheet"],
 ];
@@ -131,7 +131,7 @@ function FieldStates({ surface }: { surface: string }) {
 }
 
 export function DesignLab() {
-    const { appearance: saved } = useAppState();
+    const { appearance: saved } = useAppearance();
     // Local preview only: theme and accent are restored on unmount.
     const [theme, setTheme] = useState<Appearance["theme"]>(saved.theme);
     const [accent, setAccent] = useState<AccentPreference>(saved.accent);
@@ -180,29 +180,33 @@ export function DesignLab() {
                 <Link to="/design-lab/illustrations">系统插画</Link>
             </Section>
 
-            <Section title="首页构图：31% / 38%">
+            <Section title="首页构图：36dvh（现行） / 31dvh 对比">
                 <p>
-                    真实首页，1440×900 画布，统一缩放至
+                    真实首页，1440×900 画布（--search-height: 50px，现行纵向锚点
+                    36dvh / 偏移 -76px），统一缩放至
                     40%，窄屏可在预览内横向滚动；仅在此预览覆盖纵向锚点，不保存偏好。
                 </p>
-                {[31, 38].map((anchor) => (
+                {[36, 31].map((anchor) => (
                     <div className="design-lab-composition" key={anchor}>
-                        <p>搜索框中心 {anchor}%</p>
+                        <p>
+                            搜索框中心{" "}
+                            {anchor}dvh{anchor === 36 ? "（现行）" : ""}
+                        </p>
                         <div
                             className="design-lab-composition-scroll"
                             role="region"
-                            aria-label={`首页锚点 ${anchor}% 构图预览`}
+                            aria-label={`首页锚点 ${anchor}dvh 构图预览`}
                             tabIndex={0}
                         >
                             <div className="design-lab-composition-viewport">
                                 <iframe
-                                    title={`首页锚点 ${anchor}%`}
+                                    title={`首页锚点 ${anchor}dvh`}
                                     src="/"
                                     onLoad={(event) => {
                                         event.currentTarget.contentDocument
                                             ?.documentElement.style.setProperty(
                                                 "--home-hero-inset",
-                                                `calc(${anchor}dvh - 84px)`,
+                                                `max(76px, calc(${anchor}dvh - 76px))`,
                                             );
                                     }}
                                 />
@@ -229,9 +233,12 @@ export function DesignLab() {
 
             <Section title="字号">
                 <div className="design-lab-type">
-                    <p className="design-lab-type-page">页面标题 24</p>
-                    <p className="design-lab-type-title">标题 17</p>
-                    <p className="design-lab-type-body">正文 14</p>
+                    <p className="design-lab-type-page">页面标题 22</p>
+                    <p className="design-lab-type-title">标题 16</p>
+                    <p className="design-lab-type-prose">
+                        阅读正文 15.5（--font-prose-size）
+                    </p>
+                    <p className="design-lab-type-body">界面正文 14</p>
                     <p className="design-lab-type-metadata">辅助 12</p>
                 </div>
             </Section>
@@ -288,7 +295,8 @@ export function DesignLab() {
                     default 为 primary；outline 为 subtle（安全默认）；ghost /
                     link / content / destructive
                     分别为幽灵、链接、内容入口与危险操作。
-                    危险按钮在普通页面使用危险文字色，仅在确认对话框内填充危险色。
+                    危险按钮在普通页面使用 10% 浅红底色、24%
+                    红描边与危险文字色，仅在确认对话框内使用实心危险色填充。
                 </p>
                 <div className="design-lab-row">
                     <Button size="sm">小号</Button>

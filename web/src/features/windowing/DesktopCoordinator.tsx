@@ -28,7 +28,7 @@ import {
     RouteLoadingFallback,
 } from "../../app/RouteErrorBoundary.tsx";
 import { askConversationId, routes } from "../../app/routes.ts";
-import { useAppState } from "../../app/state.tsx";
+import { useAuthState } from "../../app/state.tsx";
 import {
     BREAKPOINTS,
     hasPersistentNotesSidebar,
@@ -118,7 +118,7 @@ export function DesktopCoordinator(
         children: ReactNode;
     },
 ) {
-    const { user, ready, authSession } = useAppState();
+    const { user, ready, authSession } = useAuthState();
     const epoch = useRef({ session: authSession, value: 0 });
     if (epoch.current.session !== authSession) {
         epoch.current = {
@@ -366,31 +366,55 @@ function WindowSession(
         );
     }, []);
 
-    const manager: WindowManager = {
-        windows: state.windows.map(({ id, status }) => ({ id, status })),
-        activeId: state.activeId,
-        open,
-        activate,
-        minimize,
-        close,
-        showDesktop,
-        registerCloseGuard,
-        registerDesktopFocus,
-    };
+    const manager = useMemo<WindowManager>(
+        () => ({
+            windows: state.windows.map(({ id, status }) => ({ id, status })),
+            activeId: state.activeId,
+            open,
+            activate,
+            minimize,
+            close,
+            showDesktop,
+            registerCloseGuard,
+            registerDesktopFocus,
+        }),
+        [
+            state.windows,
+            state.activeId,
+            open,
+            activate,
+            minimize,
+            close,
+            showDesktop,
+            registerCloseGuard,
+            registerDesktopFocus,
+        ],
+    );
+    const stageValue = useMemo<StageValue>(
+        () => ({
+            host,
+            aiModels,
+            aiModelsLoaded,
+            state,
+            manager,
+            widths,
+            setWidth,
+            navigateWindow,
+        }),
+        [
+            host,
+            aiModels,
+            aiModelsLoaded,
+            state,
+            manager,
+            widths,
+            setWidth,
+            navigateWindow,
+        ],
+    );
     return (
         <WindowManagerContext value={manager}>
-            <StageContext
-                value={{
-                    host,
-                    aiModels,
-                    aiModelsLoaded,
-                    state,
-                    manager,
-                    widths,
-                    setWidth,
-                    navigateWindow,
-                }}
-            >
+            <StageContext value={stageValue}>
                 {children}
             </StageContext>
         </WindowManagerContext>

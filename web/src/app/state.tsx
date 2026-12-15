@@ -34,6 +34,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -82,6 +83,7 @@ import {
 } from "./appearance-first-frame.ts";
 import {
     type AppearanceOwnerStore,
+    appearanceStorageKey,
     type AppearanceSyncQueue,
     createAppearanceOwnerStore,
     queueAppearanceSync,
@@ -491,14 +493,53 @@ type SearchContinuation = {
     selectionEnd: number | null;
 };
 
-type State = {
-    user: UserDto | null;
-    authSession: AuthSession;
-    searchContinuation: { current: SearchContinuation | null };
-    ready: boolean;
-    syncFailed: boolean;
-    connectionError: boolean;
-    retryConnection: () => Promise<void>;
+export type AppearancePrefetch = {
+    readonly owner: string | null;
+    readonly key: string;
+    consume: (
+        confirmedOwner: string | null,
+        fallbackRead: (key: string) => Promise<unknown>,
+    ) => Promise<unknown>;
+    discard: () => void;
+};
+
+/**
+ * Starts an IndexedDB appearance read for the predicted first-frame owner in
+ * parallel with `/api/auth/session`. The resolved payload is only handed to
+ * the store after auth confirms `confirmedOwner === predictedOwner`; on any
+ * mismatch the prefetched value is discarded without touching state.
+ */
+export function startAppearancePrefetch(
+    predictedOwner: string | null,
+    readLocal: (key: string) => Promise<unknown>,
+): AppearancePrefetch {
+    const key = appearanceStorageKey(predictedOwner);
+    let consumed = false;
+    let prefetched: Promise<unknown>;
+    try {
+        prefetched = Promise.resolve(readLocal(key)).catch(() => undefined);
+    } catch {
+        prefetched = Promise.resolve(undefined);
+    }
+    return {
+        owner: predictedOwner,
+        key,
+        consume(
+            confirmedOwner: string | null,
+            fallbackRead: (targetKey: string) => Promise<unknown>,
+        ): Promise<unknown> {
+            const matched = !consumed && confirmedOwner === predictedOwner;
+            consumed = true;
+            if (matched) return prefetched;
+            return fallbackRead(appearanceStorageKey(confirmedOwner));
+        },
+        discard(): void {
+            consumed = true;
+        },
+    };
+}
+
+export type AppearanceState = {
     appearance: Appearance;
     resolvedScheme: ColorScheme;
     effectiveWallpaper: EffectiveWallpaper;
@@ -510,6 +551,16 @@ type State = {
         options?: { sync?: boolean },
     ) => Promise<void>;
     settleAppearanceSync: () => Promise<void>;
+};
+
+export type AuthState = {
+    user: UserDto | null;
+    authSession: AuthSession;
+    searchContinuation: { current: SearchContinuation | null };
+    ready: boolean;
+    syncFailed: boolean;
+    connectionError: boolean;
+    retryConnection: () => Promise<void>;
     login: (
         user: UserDto,
         options?: { initialPreferences?: RegistrationInitialPreferences },
@@ -526,7 +577,11 @@ type State = {
     loadWebApps: (options?: { force?: boolean }) => Promise<ExtendedWebApp[]>;
     updateWebAppsCache: (apps: ExtendedWebApp[]) => void;
 };
+
+type State = AuthState & AppearanceState;
 const Context = createContext<State | null>(null);
+const AuthSessionContext = createContext<AuthState | null>(null);
+export const AppearanceContext = createContext<AppearanceState | null>(null);
 
 export function useOptionalAppState(): State | null {
     return useContext(Context);
@@ -538,14 +593,33 @@ export function useAppState() {
     return state;
 }
 
+export function useOptionalAppearance(): AppearanceState | null {
+    return useContext(AppearanceContext);
+}
+
+export function useAppearance(): AppearanceState {
+    const state = useContext(AppearanceContext);
+    if (!state) throw new Error("AppState required");
+    return state;
+}
+
+export function useAuthState(): AuthState {
+    const state = useContext(AuthSessionContext);
+    if (!state) throw new Error("AppState required");
+    return state;
+}
+
 export function AppState({ children }: { children: ReactNode }) {
     const [firstFrame] = useState(firstFrameStorage);
     const [user, setUser] = useState<UserDto | null>(null);
     const [authReady, setAuthReady] = useState(false);
-    const [ready, setReady] = useState(false);
+    const [hydrated, setHydrated] = useState(false);
+    // Gate release requires both auth resolution and owner-matched IDB hydration.
+    const ready = authReady && hydrated;
     const [hydratedOwner, setHydratedOwner] = useState<
         string | null | undefined
     >(undefined);
+    const prefetchRef = useRef<AppearancePrefetch | null>(null);
     // Same snapshot the <head> boot script painted, so React does not repaint.
     const [appearance, setValue] = useState<Appearance>(() => {
         const owner = readFirstFrameOwner(firstFrame);
@@ -584,14 +658,21 @@ export function AppState({ children }: { children: ReactNode }) {
                 },
                 normalize: (raw) =>
                     normalizeAppearance(raw, { guest: userId === null }),
-                readLocal: getLocal,
+                readLocal: (key) => {
+                    const prefetch = prefetchRef.current;
+                    if (prefetch) {
+                        prefetchRef.current = null;
+                        return prefetch.consume(userId, getLocal);
+                    }
+                    return getLocal(key);
+                },
                 writeLocal: setLocal,
                 onChange: (value) => {
                     setValue(value);
                     writeFirstFrame(firstFrame, userId, value);
                 },
                 onHydrated: () => {
-                    setReady(true);
+                    setHydrated(true);
                     setHydratedOwner(userId);
                 },
             });
@@ -760,8 +841,14 @@ export function AppState({ children }: { children: ReactNode }) {
     }, [checkAuth, retryFailedAppearanceSync]);
 
     useEffect(() => {
+        if (!prefetchRef.current) {
+            prefetchRef.current = startAppearancePrefetch(
+                readFirstFrameOwner(firstFrame),
+                getLocal,
+            );
+        }
         void checkAuth();
-    }, [checkAuth]);
+    }, [checkAuth, firstFrame]);
 
     // A connection error leaves the owner unknown, so the next load keeps its guess.
     useEffect(() => {
@@ -852,12 +939,21 @@ export function AppState({ children }: { children: ReactNode }) {
     // Derived even under a manual accent so "跟随壁纸" previews the active wallpaper colour
     // and adaptive backdrop polarity / ambient palette resolve before paint from cached summary.
     const wallpaperAccent = useWallpaperAccent(accentSampleSource);
-    const effectiveWallpaper = resolveEffectiveWallpaper({
-        scheme: resolvedScheme,
-        wallpaper: appearance.wallpaper,
-        darkWallpaper: appearance.darkWallpaper,
-        darkWallpaperMode: appearance.darkWallpaperMode,
-    });
+    const effectiveWallpaper = useMemo(
+        () =>
+            resolveEffectiveWallpaper({
+                scheme: resolvedScheme,
+                wallpaper: appearance.wallpaper,
+                darkWallpaper: appearance.darkWallpaper,
+                darkWallpaperMode: appearance.darkWallpaperMode,
+            }),
+        [
+            resolvedScheme,
+            appearance.wallpaper,
+            appearance.darkWallpaper,
+            appearance.darkWallpaperMode,
+        ],
+    );
     useEffect(() => {
         applyStyleAttributes(document.documentElement, {
             accent: appearance.accent,
@@ -893,11 +989,11 @@ export function AppState({ children }: { children: ReactNode }) {
         currentOwnerId,
     ]);
 
-    const setAppearance = (
+    const setAppearance = useCallback((
         next: Partial<Appearance>,
         options?: { sync?: boolean },
     ): Promise<void> => {
-        const currentUser = userRef.current ?? user;
+        const currentUser = userRef.current;
         const store = getOrCreateStore(currentUser?.id ?? null);
         const localDone = store.update(next);
         if (currentUser) {
@@ -930,9 +1026,42 @@ export function AppState({ children }: { children: ReactNode }) {
             );
         }
         return localDone;
-    };
+    }, [getOrCreateStore, sendPendingAppearance]);
 
-    const logout = async (options?: { force?: boolean }) => {
+    const settleAppearanceSync = useCallback(
+        () =>
+            Promise.all([
+                storeRef.current?.settle() ?? Promise.resolve(),
+                sync.current.tail,
+            ]).then(() => {}),
+        [],
+    );
+
+    const login = useCallback(
+        (
+            nextUser: UserDto,
+            options?: { initialPreferences?: RegistrationInitialPreferences },
+        ) => updateUser(
+            nextUser,
+            true,
+            false,
+            options?.initialPreferences
+                ? appearanceFromInitialPreferences(
+                    options.initialPreferences,
+                )
+                : undefined,
+        ),
+        [updateUser],
+    );
+
+    const updateProfile = useCallback(
+        (next: UserDto) => {
+            if (userRef.current?.id === next.id) updateUser(next);
+        },
+        [updateUser],
+    );
+
+    const logout = useCallback(async (options?: { force?: boolean }) => {
         const session = sessionRef.current!;
         if (!session.userId) return true;
         if (!options?.force) {
@@ -956,52 +1085,74 @@ export function AppState({ children }: { children: ReactNode }) {
         void clearAllSnapshots();
         updateUser(null);
         return true;
-    };
+    }, [updateUser]);
+
+    const authSession = sessionRef.current!;
+    const appearanceValue = useMemo<AppearanceState>(
+        () => ({
+            appearance,
+            resolvedScheme,
+            effectiveWallpaper,
+            wallpaperMastheadBands: wallpaperAccent?.mastheadBands ?? null,
+            wallpaperLightness: wallpaperAccent?.darkTone.lightness ?? null,
+            wallpaperTopBand: wallpaperAccent?.topBand ?? null,
+            setAppearance,
+            settleAppearanceSync,
+        }),
+        [
+            appearance,
+            resolvedScheme,
+            effectiveWallpaper,
+            wallpaperAccent,
+            setAppearance,
+            settleAppearanceSync,
+        ],
+    );
+    const authValue = useMemo<AuthState>(
+        () => ({
+            user,
+            authSession,
+            searchContinuation,
+            ready,
+            syncFailed,
+            connectionError: authConnectionError,
+            retryConnection,
+            login,
+            updateProfile,
+            logout,
+            loadPreferences,
+            updatePreferencesCache,
+            loadWebApps,
+            updateWebAppsCache,
+        }),
+        [
+            user,
+            authSession,
+            ready,
+            syncFailed,
+            authConnectionError,
+            retryConnection,
+            login,
+            updateProfile,
+            logout,
+            loadPreferences,
+            updatePreferencesCache,
+            loadWebApps,
+            updateWebAppsCache,
+        ],
+    );
+    const appStateValue = useMemo<State>(
+        () => ({ ...authValue, ...appearanceValue }),
+        [authValue, appearanceValue],
+    );
 
     return (
-        <Context.Provider
-            value={{
-                user,
-                authSession: sessionRef.current!,
-                searchContinuation,
-                ready,
-                syncFailed,
-                connectionError: authConnectionError,
-                retryConnection,
-                appearance,
-                resolvedScheme,
-                effectiveWallpaper,
-                wallpaperMastheadBands: wallpaperAccent?.mastheadBands ?? null,
-                wallpaperLightness: wallpaperAccent?.darkTone.lightness ?? null,
-                wallpaperTopBand: wallpaperAccent?.topBand ?? null,
-                setAppearance,
-                settleAppearanceSync: () =>
-                    Promise.all([
-                        storeRef.current?.settle() ?? Promise.resolve(),
-                        sync.current.tail,
-                    ]).then(() => {}),
-                login: (nextUser, options) =>
-                    updateUser(
-                        nextUser,
-                        true,
-                        false,
-                        options?.initialPreferences
-                            ? appearanceFromInitialPreferences(
-                                options.initialPreferences,
-                            )
-                            : undefined,
-                    ),
-                updateProfile: (next) => {
-                    if (userRef.current?.id === next.id) updateUser(next);
-                },
-                logout,
-                loadPreferences,
-                updatePreferencesCache,
-                loadWebApps,
-                updateWebAppsCache,
-            }}
-        >
-            {children}
+        <Context.Provider value={appStateValue}>
+            <AuthSessionContext.Provider value={authValue}>
+                <AppearanceContext.Provider value={appearanceValue}>
+                    {children}
+                </AppearanceContext.Provider>
+            </AuthSessionContext.Provider>
         </Context.Provider>
     );
 }
