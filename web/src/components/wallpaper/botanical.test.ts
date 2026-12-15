@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
 import sharp from "sharp";
+import { srgbToOklch } from "../../design-system/wallpaper-accent.ts";
 import {
     BOTANICAL_ARCHETYPE_NAMES,
     type BotanicalArchetype,
@@ -529,6 +530,21 @@ Deno.test("buildBotanicalPalette: emits valid rgba strings for all roles in ligh
         alphaOf(darkRoseOverPhoto.stroke("ink")) <
             alphaOf(darkRose.stroke("ink")),
         "Expected Scene Harmony to soften ink alpha over photo wallpapers in dark mode",
+    );
+
+    const lightPlum = buildBotanicalPalette(
+        false,
+        "#be123c",
+        "#18181b",
+        false,
+        10,
+        "plum",
+    );
+    const [inkR, inkG, inkB] = parseRgb(lightPlum.stroke("ink"));
+    const [, inkC] = srgbToOklch(inkR, inkG, inkB);
+    assert(
+        inkB >= inkR && inkC <= 0.01,
+        `Expected cool pine-soot ink in light mode (b>=r, C<=0.01), got rgb(${inkR},${inkG},${inkB}) C=${inkC.toFixed(4)}`,
     );
 });
 

@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+    applyFirstFrameWallpaperAccent,
+    compactWallpaperAccent,
+} from "../../app/appearance-first-frame.ts";
+import {
     deriveWallpaperAccent,
     type WallpaperAccent,
     type WallpaperPixels,
@@ -162,67 +166,10 @@ export function useWallpaperAccent(
     return cached;
 }
 
-/** Runtime custom properties `[data-accent="wallpaper"]` reads, per palette slot. */
-const WALLPAPER_ACCENT_PROPERTIES = {
-    accent: "--wallpaper-accent",
-    hover: "--wallpaper-accent-hover",
-    active: "--wallpaper-accent-active",
-    foreground: "--wallpaper-accent-foreground",
-    masthead: "--wallpaper-accent-masthead",
-} as const;
-
-/** The high contrast pair, read through `--accent-hc*` under `data-contrast="more"`. */
-const WALLPAPER_HIGH_CONTRAST_PROPERTIES = {
-    accent: "--wallpaper-accent-hc",
-    hover: "--wallpaper-accent-hc-hover",
-    active: "--wallpaper-accent-hc-active",
-} as const;
-
 /** Writes the derived light / dark pairs onto `element`, or clears them for the fallback. */
 export function applyWallpaperAccent(
     element: HTMLElement,
     accent: WallpaperAccent | null,
 ): void {
-    const s = element.style;
-    for (
-        const [slot, property] of Object.entries(WALLPAPER_ACCENT_PROPERTIES)
-    ) {
-        const key = slot as keyof typeof WALLPAPER_ACCENT_PROPERTIES;
-        if (accent) {
-            s.setProperty(
-                property,
-                `light-dark(${accent.light[key]}, ${accent.dark[key]})`,
-            );
-            s.setProperty(`${property}-light`, accent.light[key]);
-            s.setProperty(`${property}-dark`, accent.dark[key]);
-        } else {
-            s.removeProperty(property);
-            s.removeProperty(`${property}-light`);
-            s.removeProperty(`${property}-dark`);
-        }
-    }
-    for (
-        const [slot, property] of Object.entries(
-            WALLPAPER_HIGH_CONTRAST_PROPERTIES,
-        )
-    ) {
-        const key = slot as keyof typeof WALLPAPER_HIGH_CONTRAST_PROPERTIES;
-        if (accent) {
-            const { light, dark } = accent.highContrast;
-            s.setProperty(property, `light-dark(${light[key]}, ${dark[key]})`);
-        } else s.removeProperty(property);
-    }
-    if (accent) {
-        s.setProperty(
-            "--wallpaper-ambient-primary",
-            accent.darkTone.ambientPrimary,
-        );
-        s.setProperty(
-            "--wallpaper-ambient-secondary",
-            accent.darkTone.ambientSecondary,
-        );
-    } else {
-        s.removeProperty("--wallpaper-ambient-primary");
-        s.removeProperty("--wallpaper-ambient-secondary");
-    }
+    applyFirstFrameWallpaperAccent(element, compactWallpaperAccent(accent));
 }

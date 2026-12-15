@@ -356,10 +356,10 @@ export function buildBotanicalPalette(
     const baseInk = parseCssColorToRgb(foregroundCss, fallbackInk, isDark);
     const [inkBaseL] = srgbToOklch(baseInk[0], baseInk[1], baseInk[2]);
 
-    // Five shades of ink: deep pine-soot foreground vs cool distant mountain ink
+    // Five shades of ink: deep Huizhou pine-soot foreground (225°, C<=0.008) vs cool distant mountain ink
     const inkStrokeRgb = isDark
         ? oklchToSrgb(clamp(inkBaseL * 0.97, 0.84, 0.93), 0.014, 245)
-        : oklchToSrgb(clamp(inkBaseL * 0.92, 0.13, 0.21), 0.012, 52);
+        : oklchToSrgb(clamp(inkBaseL * 0.92, 0.13, 0.21), 0.007, 225);
     let inkWashRgb = isDark
         ? oklchToSrgb(clamp(inkBaseL * 0.84, 0.70, 0.82), 0.018, 240)
         : oklchToSrgb(clamp(inkBaseL * 1.35, 0.28, 0.40), 0.015, 238);
@@ -383,8 +383,8 @@ export function buildBotanicalPalette(
         0.20,
     );
 
-    const highlightRgb: Rgb = isDark ? [18, 19, 22] : [250, 248, 243];
-    const luminousRgb: Rgb = isDark ? [242, 245, 250] : [250, 248, 243];
+    const highlightRgb: Rgb = isDark ? [18, 19, 22] : [246, 247, 250];
+    const luminousRgb: Rgb = isDark ? [242, 245, 250] : [246, 247, 250];
     const photoSpread = options?.photoSpread ?? 0;
     const solidSurface = Boolean(options?.solidSurface);
     const gongbiThreshold = options?.compact ? 0.11 : 0.16;

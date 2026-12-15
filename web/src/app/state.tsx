@@ -67,15 +67,18 @@ import {
     clearUserSnapshots,
 } from "../lib/offline-snapshot.ts";
 import {
+    applyFirstFrameWallpaperAccent,
     applyStyleAttributes,
     applyTabIcon,
     applyTheme,
+    compactWallpaperAccent,
     firstFrameStorage,
     normalizeFirstFrame,
     readFirstFrame,
     readFirstFrameOwner,
     writeFirstFrame,
     writeFirstFrameOwner,
+    writeFirstFrameWallpaperAccent,
 } from "./appearance-first-frame.ts";
 import {
     type AppearanceOwnerStore,
@@ -423,9 +426,13 @@ export function normalizeAppearance(
         ? raw as Record<string, unknown>
         : {};
     const defaults = defaultAppearanceFor(options?.guest ? null : "account");
+    const { wallpaperAccent: _wallpaperAccent, ...frame } = normalizeFirstFrame(
+        saved,
+        defaults.accent,
+    );
     const result = {
         ...defaults,
-        ...normalizeFirstFrame(saved, defaults.accent),
+        ...frame,
     };
     if (typeof saved.engine === "string" && VALID_ENGINES.has(saved.engine)) {
         result.engine = saved.engine as EngineId;
@@ -536,12 +543,19 @@ export function AppState({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<UserDto | null>(null);
     const [authReady, setAuthReady] = useState(false);
     const [ready, setReady] = useState(false);
+    const [hydratedOwner, setHydratedOwner] = useState<
+        string | null | undefined
+    >(undefined);
     // Same snapshot the <head> boot script painted, so React does not repaint.
     const [appearance, setValue] = useState<Appearance>(() => {
         const owner = readFirstFrameOwner(firstFrame);
+        const { wallpaperAccent: _wallpaperAccent, ...frame } = readFirstFrame(
+            firstFrame,
+            owner,
+        );
         return {
             ...defaultAppearanceFor(owner),
-            ...readFirstFrame(firstFrame, owner),
+            ...frame,
         };
     });
     const [syncFailed, setSyncFailed] = useState(false);
@@ -559,11 +573,13 @@ export function AppState({ children }: { children: ReactNode }) {
                 return storeRef.current;
             }
             storeRef.current?.dispose();
+            const { wallpaperAccent: _wallpaperAccent, ...frame } =
+                readFirstFrame(firstFrame, userId);
             const store = createAppearanceOwnerStore<Appearance>({
                 userId,
                 initial: {
                     ...defaultAppearanceFor(userId),
-                    ...readFirstFrame(firstFrame, userId),
+                    ...frame,
                     ...seed,
                 },
                 normalize: (raw) =>
@@ -574,7 +590,10 @@ export function AppState({ children }: { children: ReactNode }) {
                     setValue(value);
                     writeFirstFrame(firstFrame, userId, value);
                 },
-                onHydrated: () => setReady(true),
+                onHydrated: () => {
+                    setReady(true);
+                    setHydratedOwner(userId);
+                },
             });
             storeRef.current = store;
             return store;
@@ -618,9 +637,16 @@ export function AppState({ children }: { children: ReactNode }) {
                 void clearUserSnapshots(previousUserId);
             }
             if (previousUserId !== nextUserId) {
+                setHydratedOwner(undefined);
                 setValue(
                     getOrCreateStore(nextUserId, seedAppearance).current(),
                 );
+                if (typeof document !== "undefined") {
+                    applyFirstFrameWallpaperAccent(
+                        document.documentElement,
+                        readFirstFrame(firstFrame, nextUserId).wallpaperAccent,
+                    );
+                }
             }
             if (renew || previousUserId !== nextUserId) {
                 if (!preserveSearch) searchContinuation.current = null;
@@ -635,7 +661,7 @@ export function AppState({ children }: { children: ReactNode }) {
             userRef.current = next;
             setUser(next);
         },
-        [getOrCreateStore, preferencesCache, webAppsCache],
+        [firstFrame, getOrCreateStore, preferencesCache, webAppsCache],
     );
     useEffect(() => {
         void cleanupLegacyNoteDrafts().catch(() => undefined);
@@ -846,9 +872,26 @@ export function AppState({ children }: { children: ReactNode }) {
     useEffect(() => {
         applyTabIcon(document, appearance.tabIcon);
     }, [appearance.tabIcon]);
+    const currentOwnerId = user?.id ?? null;
+    const isCurrentOwnerHydrated = authReady &&
+        hydratedOwner === currentOwnerId;
     useEffect(() => {
+        if (!isCurrentOwnerHydrated) return;
         applyWallpaperAccent(document.documentElement, wallpaperAccent);
-    }, [wallpaperAccent]);
+        if (!authConnectionError) {
+            writeFirstFrameWallpaperAccent(
+                firstFrame,
+                currentOwnerId,
+                compactWallpaperAccent(wallpaperAccent),
+            );
+        }
+    }, [
+        isCurrentOwnerHydrated,
+        wallpaperAccent,
+        authConnectionError,
+        firstFrame,
+        currentOwnerId,
+    ]);
 
     const setAppearance = (
         next: Partial<Appearance>,

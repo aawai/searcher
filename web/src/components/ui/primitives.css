@@ -91,7 +91,7 @@
 [data-slot="popover-content"] {
     inset: auto;
     margin: 0;
-    border: 1px solid var(--border);
+    border: 0;
     border-radius: var(--radius);
     background: var(--material-thick-sheen), var(--material-thick);
     -webkit-backdrop-filter: var(--material-thick-filter);
@@ -908,7 +908,7 @@
     top: 50%;
     left: 50%;
     margin: 0;
-    border: 1px solid var(--border);
+    border: 0;
     transform: translate(-50%, -50%);
     z-index: var(--elevation-modal);
     width: min(calc(100vw - var(--space-6)), var(--dialog-width-md));
@@ -1376,6 +1376,10 @@
 
     [data-contrast="more"] .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
         border-color: var(--field-border);
+    }
+
+    [data-contrast="more"] :is(.menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], [data-slot="popover-content"]) {
+        border: 1px solid var(--border-control);
     }
 }
 
