@@ -288,6 +288,10 @@ Deno.test("library windows contracts", async (t) => {
 
         const resizeLeftEdge = async (key: "ArrowLeft" | "ArrowRight") => {
             await frame.getByRole("button", { name: "笔记窗口菜单" }).click();
+            await page.getByRole("menuitem", {
+                name: "键盘移动与缩放",
+                exact: true,
+            }).click();
             await page.getByRole("menuitem", { name: "调整左边" }).click();
             for (let i = 0; i < 18; i++) await page.keyboard.press(key);
             await page.keyboard.press("Enter");

@@ -614,9 +614,14 @@ Deno.test("production launcher contracts - Issue #47 / #244", async (t) => {
                 0,
             );
             await menu.getByRole("menuitem", {
-                name: "移至文件夹 Dev Tools",
+                name: "移至文件夹",
                 exact: true,
             }).click();
+            await page.getByRole("menu", { name: "移至文件夹" })
+                .getByRole("menuitem", {
+                    name: "Dev Tools",
+                    exact: true,
+                }).click();
             await homeApp("GitHub").waitFor({ state: "detached" });
 
             await homeFolder("Dev Tools").click();

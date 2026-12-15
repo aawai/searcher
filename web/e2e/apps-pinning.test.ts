@@ -129,7 +129,7 @@ Deno.test("Apps pin and unpin from home and the library #285 Y8", async (t) => {
             await chooseContextMenu(
                 page,
                 homeTile(page, pinned.id),
-                "取消首页固定",
+                "从首页移除",
             );
             assertEquals((await patched).status(), 200);
             await homeTile(page, pinned.id).waitFor({ state: "detached" });
@@ -383,7 +383,7 @@ Deno.test("Keyboard and touch can pin and unpin #285 Y8", async () => {
 
     await keyPinToggle(
         homeTile(page, keyboardApp.id).locator(".webapp-icon"),
-        "取消首页固定",
+        "从首页移除",
     );
     await homeTile(page, keyboardApp.id).waitFor({ state: "detached" });
 
