@@ -703,6 +703,9 @@ export function SearcherSearchInput(
                                         performance.now() + 500;
                                 }}
                                 onFocus={() => {
+                                    const isPointerFocus = performance.now() <=
+                                        pointerFocusUntilRef.current;
+                                    pointerFocusUntilRef.current = 0;
                                     setFocused(true);
                                     const trimmed = query.trim();
                                     if (
@@ -711,10 +714,7 @@ export function SearcherSearchInput(
                                     ) {
                                         return;
                                     }
-                                    if (
-                                        performance.now() <=
-                                            pointerFocusUntilRef.current
-                                    ) {
+                                    if (isPointerFocus) {
                                         cancelDeferredOpen();
                                         deferredOpenRafRef.current =
                                             requestAnimationFrame(() => {
@@ -732,6 +732,7 @@ export function SearcherSearchInput(
                                     setDismissed(false);
                                 }}
                                 onBlur={() => {
+                                    pointerFocusUntilRef.current = 0;
                                     cancelDeferredOpen();
                                     setFocused(false);
                                     setSelection(null);
