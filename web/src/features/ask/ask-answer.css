@@ -1,15 +1,9 @@
 /* Assistant answer body and code blocks; shared by the Ask thread and the home answer card. */
-/* Zero-specificity fallbacks so tokens.css :root wins when prose tokens are defined globally. */
-:where(:root) {
-    --font-prose-size: 0.96875rem;
-    --font-prose-line-height: 1.75;
-}
-
 .ask-assistant-body {
     min-width: 0;
     color: var(--foreground);
-    font-size: var(--font-prose-size, 0.96875rem);
-    line-height: var(--font-prose-line-height, 1.75);
+    font-size: var(--font-prose-size);
+    line-height: var(--font-prose-line-height);
     font-feature-settings: "palt";
 }
 

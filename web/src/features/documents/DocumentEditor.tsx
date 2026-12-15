@@ -38,7 +38,10 @@ import {
 } from "./DocumentModeSwitch.tsx";
 import { api, ApiError } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
-import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
+import {
+    useEscapeLayer,
+    useOptionalEscapeLayerStack,
+} from "../../components/ui/escape-layer-stack.tsx";
 import {
     Tooltip,
     TooltipContent,
@@ -632,6 +635,7 @@ export function DocumentEditor({
             outlineButtonRef.current?.focus();
         }
     };
+    const escapeStack = useOptionalEscapeLayerStack();
     useEscapeLayer(
         !narrow && showOutline && !outlineFits && outlineHasFocus && richMode,
         closeOutline,
@@ -1739,6 +1743,24 @@ export function DocumentEditor({
                             className={`document-continuous-editor ${
                                 richMode ? "block" : "hidden"
                             }`}
+                            onKeyDown={(event) => {
+                                if (
+                                    event.key !== "Escape" ||
+                                    event.isComposing ||
+                                    escapeStack?.hasLayer("overlay") ||
+                                    escapeStack?.hasLayer("window-overlay")
+                                ) {
+                                    return;
+                                }
+                                const active = document.activeElement;
+                                if (
+                                    active instanceof HTMLElement &&
+                                    active.closest(".ProseMirror")
+                                ) {
+                                    event.preventDefault();
+                                    active.blur();
+                                }
+                            }}
                         />
                         {viewMode === "source" && (
                             <div className="document-source-editor">
