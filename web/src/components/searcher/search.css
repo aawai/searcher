@@ -139,7 +139,7 @@
 
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
     [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame {
-        --search-placeholder: var(--masthead-muted);
+        --search-placeholder: var(--material-obsidian-muted);
         background-color: var(--material-obsidian-regular);
         background-image: none;
         -webkit-backdrop-filter: var(--material-obsidian-filter);
