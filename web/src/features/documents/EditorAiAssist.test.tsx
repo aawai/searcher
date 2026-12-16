@@ -173,17 +173,18 @@ Deno.test("EditorAiAssistPanel: streams temporary chat, never silently overwrite
                 .historyEnabled,
             false,
         );
+        // Temporary conversation stays alive while panel is open for multi-turn refinement.
         assertEquals(
             calls.some((c) =>
                 c.method === "DELETE" &&
                 c.url.includes("/api/ai/conversations/temp-conv-1/temporary")
             ),
-            true,
+            false,
         );
         assertEquals(replaced.length, 0);
         assertEquals(appended.length, 0);
         assertEquals(
-            query(".editor-ai-assist__preview", host)?.textContent,
+            query(".editor-ai-assist__preview", host)?.textContent?.trim(),
             "润色后的清晰文本。",
         );
 
@@ -195,6 +196,13 @@ Deno.test("EditorAiAssistPanel: streams temporary chat, never silently overwrite
 
         assertEquals(replaced, ["润色后的清晰文本。"]);
         assertEquals(closedCount, 1);
+        assertEquals(
+            calls.some((c) =>
+                c.method === "DELETE" &&
+                c.url.includes("/api/ai/conversations/temp-conv-1/temporary")
+            ),
+            true,
+        );
     });
 });
 
@@ -329,5 +337,527 @@ Deno.test("EditorAiAssistPanel: auto-focuses custom input on open, closes on out
         // Resolve stream cleanly so no pending promise leaks.
         streamHold.resolve(sseResponse([{ event: "done", data: {} }]));
         await actFlush(() => {}, 20);
+    });
+});
+
+Deno.test("EditorAiAssistPanel: default fetchFn does not self-abort on re-render and streams to completion", () => {
+    const calls: Array<{ url: string; method: string; aborted?: boolean }> = [];
+    const originalFetch = globalThis.fetch;
+
+    return withMounted(async ({ host, render, actFlush, query }) => {
+        globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            const entry = {
+                url,
+                method: init?.method ?? "GET",
+                aborted: init?.signal?.aborted ?? false,
+            };
+            calls.push(entry);
+            if (url === "/api/ai/chat/stream") {
+                return new Promise<Response>((resolve, reject) => {
+                    const signal = init?.signal;
+                    const onAbort = () => {
+                        entry.aborted = true;
+                        reject(new DOMException("Aborted", "AbortError"));
+                    };
+                    if (signal?.aborted) {
+                        onAbort();
+                        return;
+                    }
+                    signal?.addEventListener("abort", onAbort, { once: true });
+                    // Yield one macrotask so setIsStreaming(true) re-renders before response resolves.
+                    setTimeout(() => {
+                        signal?.removeEventListener("abort", onAbort);
+                        if (signal?.aborted) {
+                            onAbort();
+                            return;
+                        }
+                        resolve(sseResponse([
+                            {
+                                event: "meta",
+                                data: {
+                                    conversationId: "temp-default-1",
+                                    userMessageId: "u1",
+                                    assistantMessageId: "a1",
+                                    temporaryLease: {
+                                        id: "lease-default-1",
+                                        expiresAt: Date.now() + 60_000,
+                                    },
+                                },
+                            },
+                            { event: "token", data: "默认抓取" },
+                            { event: "token", data: "正常输出。" },
+                            { event: "done", data: {} },
+                        ]));
+                    }, 10);
+                });
+            }
+            return Promise.resolve(new Response(null, { status: 204 }));
+        }) as typeof globalThis.fetch;
+
+        try {
+            await render(
+                <EscapeLayerProvider>
+                    <EditorAiAssistPanel
+                        open
+                        onClose={() => {}}
+                        context={{
+                            selectedText: "",
+                            noteTitle: "测试笔记",
+                            noteBody: "原始正文",
+                        }}
+                        modelsOverride={[makeModel()]}
+                        onAppendToEnd={() => {}}
+                        onReplaceSelection={() => {}}
+                    />
+                </EscapeLayerProvider>,
+            );
+
+            const summarizeBtn = Array.from(
+                host.querySelectorAll<HTMLButtonElement>("button"),
+            ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
+            assertEquals(summarizeBtn !== undefined, true);
+            await actFlush(() => summarizeBtn!.click(), 50);
+
+            const streamCall = calls.find((c) =>
+                c.url === "/api/ai/chat/stream"
+            );
+            assertEquals(streamCall !== undefined, true);
+            assertEquals(streamCall?.aborted, false);
+            assertEquals(
+                query(".editor-ai-assist__preview", host)?.textContent?.trim(),
+                "默认抓取正常输出。",
+            );
+            // Closing via close button releases the temporary conversation.
+            const closeBtn = host.querySelector<HTMLButtonElement>(
+                'button[aria-label="关闭 AI 辅助"]',
+            );
+            assertEquals(closeBtn !== null, true);
+            await actFlush(() => closeBtn!.click(), 20);
+            assertEquals(
+                calls.some((c) =>
+                    c.method === "DELETE" &&
+                    c.url.includes(
+                        "/api/ai/conversations/temp-default-1/temporary",
+                    )
+                ),
+                true,
+            );
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+});
+
+Deno.test("EditorAiAssistPanel: parses CRLF SSE blocks and flushes trailing block without blank line", () => {
+    const encoder = new TextEncoder();
+    const fetchFn: StreamFetchFn = (input) => {
+        if (String(input) === "/api/ai/chat/stream") {
+            const payload =
+                `event: meta\r\ndata: ${
+                    JSON.stringify({
+                        conversationId: "temp-crlf-1",
+                        userMessageId: "u1",
+                        assistantMessageId: "a1",
+                    })
+                }\r\n\r\n` +
+                `event: token\r\ndata: ${JSON.stringify("第一段")}\r\n\r\n` +
+                `event: token\r\ndata: ${JSON.stringify("尾部无空行")}`;
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(encoder.encode(payload));
+                    controller.close();
+                },
+            });
+            return Promise.resolve(
+                new Response(stream, {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                }),
+            );
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    return withMounted(async ({ host, render, actFlush, query }) => {
+        await render(
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{
+                        selectedText: "",
+                        noteTitle: "测试笔记",
+                        noteBody: "正文",
+                    }}
+                    modelsOverride={[makeModel()]}
+                    fetchFn={fetchFn}
+                    onAppendToEnd={() => {}}
+                    onReplaceSelection={() => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+
+        const summarizeBtn = Array.from(
+            host.querySelectorAll<HTMLButtonElement>("button"),
+        ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
+        assertEquals(summarizeBtn !== undefined, true);
+        await actFlush(() => summarizeBtn!.click(), 30);
+
+        assertEquals(
+            query(".editor-ai-assist__preview", host)?.textContent?.trim(),
+            "第一段尾部无空行",
+        );
+    });
+});
+
+Deno.test("EditorAiAssistPanel: external open=false aborts active stream, releases temp conversation, and resets preview", () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    let streamAborted = false;
+    const encoder = new TextEncoder();
+    const fetchFn: StreamFetchFn = (input, init) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method ?? "GET" });
+        if (url === "/api/ai/chat/stream") {
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(
+                        encoder.encode(
+                            `event: meta\ndata: ${
+                                JSON.stringify({
+                                    conversationId: "temp-ext-close-1",
+                                    userMessageId: "u1",
+                                    assistantMessageId: "a1",
+                                    temporaryLease: {
+                                        id: "lease-ext-1",
+                                        expiresAt: Date.now() + 60_000,
+                                    },
+                                })
+                            }\n\n` +
+                                `event: token\ndata: ${
+                                    JSON.stringify("流式进行中…")
+                                }\n\n`,
+                        ),
+                    );
+                    init?.signal?.addEventListener("abort", () => {
+                        streamAborted = true;
+                        try {
+                            controller.error(
+                                new DOMException("Aborted", "AbortError"),
+                            );
+                        } catch { /* already closed */ }
+                    }, { once: true });
+                },
+            });
+            return Promise.resolve(
+                new Response(stream, {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                }),
+            );
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    return withMounted(async ({ host, render, actFlush, query }) => {
+        const renderPanel = (open: boolean) =>
+            render(
+                <EscapeLayerProvider>
+                    <EditorAiAssistPanel
+                        open={open}
+                        onClose={() => {}}
+                        context={{
+                            selectedText: "",
+                            noteTitle: "测试笔记",
+                            noteBody: "正文",
+                        }}
+                        modelsOverride={[makeModel()]}
+                        fetchFn={fetchFn}
+                        onAppendToEnd={() => {}}
+                        onReplaceSelection={() => {}}
+                    />
+                </EscapeLayerProvider>,
+            );
+
+        await renderPanel(true);
+
+        const summarizeBtn = Array.from(
+            host.querySelectorAll<HTMLButtonElement>("button"),
+        ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
+        assertEquals(summarizeBtn !== undefined, true);
+        await actFlush(() => summarizeBtn!.click(), 20);
+        assertEquals(
+            query(".editor-ai-assist__preview", host)?.textContent,
+            "流式进行中…",
+        );
+
+        // External close (e.g. toggling header trigger button)
+        await renderPanel(false);
+        await actFlush(() => {}, 20);
+        assertEquals(streamAborted, true);
+        assertEquals(
+            calls.some((c) =>
+                c.method === "DELETE" &&
+                c.url.includes(
+                    "/api/ai/conversations/temp-ext-close-1/temporary",
+                )
+            ),
+            true,
+        );
+
+        // Re-open: previous output must not linger
+        await renderPanel(true);
+        assertEquals(query(".editor-ai-assist__preview", host), null);
+    });
+});
+
+Deno.test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback", () => {
+    const streamPayloads: Record<string, unknown>[] = [];
+    const replies = [
+        "润色后的第一版文本",
+        "更精简的第二版",
+        "重试后的版本",
+    ];
+    let replyIdx = 0;
+
+    const fetchFn: StreamFetchFn = (input, init) => {
+        if (String(input) === "/api/ai/chat/stream") {
+            streamPayloads.push(
+                JSON.parse(String(init?.body ?? "{}")) as Record<
+                    string,
+                    unknown
+                >,
+            );
+            const idx = replyIdx++;
+            return Promise.resolve(sseResponse([
+                {
+                    event: "meta",
+                    data: {
+                        conversationId: "temp-multi-1",
+                        userMessageId: `u-${idx}`,
+                        assistantMessageId: `a-${idx}`,
+                        temporaryLease: {
+                            id: "lease-multi-1",
+                            expiresAt: Date.now() + 60_000,
+                        },
+                    },
+                },
+                { event: "token", data: replies[idx] ?? "fallback" },
+                { event: "done", data: {} },
+            ]));
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    return withMounted(async ({ env, host, render, actFlush, query, mustQuery }) => {
+        const insertedBelow: string[] = [];
+        await render(
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{
+                        selectedText: "原始选区文字",
+                        noteTitle: "架构笔记",
+                        noteBody: "前文 原始选区文字 后文",
+                        beforeSelection: "前文",
+                        afterSelection: "后文",
+                    }}
+                    modelsOverride={[makeModel()]}
+                    fetchFn={fetchFn}
+                    onAppendToEnd={() => {}}
+                    onReplaceSelection={() => {}}
+                    onInsertBelow={(t) => insertedBelow.push(t)}
+                />
+            </EscapeLayerProvider>,
+        );
+
+        const findBtn = (label: string) =>
+            Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+                (b) => b.textContent?.trim() === label,
+            );
+
+        // Turn 1: Polish preset
+        await actFlush(() => findBtn("润色")!.click(), 40);
+        assertEquals(streamPayloads.length, 1);
+        assertEquals(streamPayloads[0].conversationId, undefined);
+        assertStringIncludes(
+            String(streamPayloads[0].message),
+            "<note_context>",
+        );
+
+        // Switch to Diff view
+        const diffBtn = findBtn("对比");
+        assert(diffBtn !== undefined, "Diff toggle should appear for selection rewrite");
+        await actFlush(() => diffBtn!.click(), 10);
+        assert(query(".editor-ai-assist__diff", host) !== null);
+
+        // Turn 2: Follow-up refinement reuses conversationId
+        const input = mustQuery<HTMLInputElement>(
+            ".editor-ai-assist__custom-input",
+            host,
+        );
+        const setter = Object.getOwnPropertyDescriptor(
+            env.win.HTMLInputElement.prototype,
+            "value",
+        )?.set;
+        await actFlush(() => {
+            setter?.call(input, "再精简一半");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        }, 10);
+        const submitBtn = findBtn("微调");
+        assert(
+            submitBtn !== undefined && !submitBtn.disabled,
+            `Expected enabled 微调 button, found=${submitBtn?.textContent} disabled=${submitBtn?.disabled} inputVal=${input.value}`,
+        );
+        await actFlush(() => submitBtn!.click(), 40);
+        assertEquals(streamPayloads.length, 2);
+        assertEquals(streamPayloads[1].conversationId, "temp-multi-1");
+        assertEquals(streamPayloads[1].message, "再精简一半");
+
+        // Retry uses regenerateMessageId
+        const retryBtn = findBtn("重试");
+        assert(retryBtn !== undefined);
+        await actFlush(() => retryBtn!.click(), 40);
+        assertEquals(streamPayloads.length, 3);
+        assertEquals(streamPayloads[2].conversationId, "temp-multi-1");
+        assertEquals(streamPayloads[2].regenerateMessageId, "a-1");
+
+        // Insert below works
+        const belowBtn = findBtn("插入下方");
+        assert(belowBtn !== undefined);
+        await actFlush(() => belowBtn!.click(), 20);
+        assertEquals(insertedBelow, ["重试后的版本"]);
+
+        // Stale target degrades safely: hides replace/insert-below and shows notice
+        await render(
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{
+                        selectedText: "原始选区文字",
+                        noteTitle: "架构笔记",
+                        noteBody: "已变更后的正文",
+                    }}
+                    modelsOverride={[makeModel()]}
+                    fetchFn={fetchFn}
+                    targetStale
+                    onAppendToEnd={() => {}}
+                    onReplaceSelection={() => {}}
+                    onInsertBelow={() => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+        await actFlush(() => findBtn("润色")!.click(), 40);
+        assertEquals(findBtn("替换选区"), undefined);
+        assertEquals(findBtn("插入下方"), undefined);
+        assert(findBtn("插入末尾") !== undefined);
+        assertStringIncludes(
+            host.textContent ?? "",
+            "正文已变动，仅支持复制或插入末尾",
+        );
+    });
+});
+
+Deno.test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, and Ask handoff", () => {
+    let mode: "title" | "tags-links" = "title";
+    const fetchFn: StreamFetchFn = (input) => {
+        if (String(input) === "/api/ai/chat/stream") {
+            const token = mode === "title"
+                ? '["精炼架构复盘", "搜索器升级记"]'
+                : '{"tags":["前端","新标签","123"],"links":["设计规范","不存在的笔记"]}';
+            return Promise.resolve(sseResponse([
+                {
+                    event: "meta",
+                    data: {
+                        conversationId: `temp-${mode}`,
+                        userMessageId: "u1",
+                        assistantMessageId: "a1",
+                    },
+                },
+                { event: "token", data: token },
+                { event: "done", data: {} },
+            ]));
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+
+    return withMounted(async ({ host, render, actFlush }) => {
+        const appliedTitles: string[] = [];
+        const appended: string[] = [];
+        const askedDrafts: Array<string | undefined> = [];
+
+        await render(
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{
+                        selectedText: "",
+                        noteTitle: "旧标题",
+                        noteBody: "这是一篇关于前端架构的笔记",
+                    }}
+                    modelsOverride={[makeModel()]}
+                    fetchFn={fetchFn}
+                    fetchCandidatesFn={() =>
+                        Promise.resolve({
+                            knownTags: ["前端", "后端"],
+                            knownNoteTitles: ["设计规范", "性能优化"],
+                        })}
+                    onAppendToEnd={(t) => appended.push(t)}
+                    onReplaceSelection={() => {}}
+                    onApplyTitle={(t) => appliedTitles.push(t)}
+                    onAskWithNote={(d) => {
+                        askedDrafts.push(d);
+                    }}
+                />
+            </EscapeLayerProvider>,
+        );
+
+        const findBtn = (pred: (b: HTMLButtonElement) => boolean) =>
+            Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+                pred,
+            );
+
+        // 1. Ask handoff trigger
+        const askBtn = host.querySelector<HTMLButtonElement>(
+            'button[aria-label="转到 AI 问答"]',
+        );
+        assert(askBtn !== null);
+        await actFlush(() => askBtn!.click(), 10);
+        assertEquals(askedDrafts.length, 1);
+
+        // 2. Title generation -> click candidate applies directly to title
+        mode = "title";
+        await actFlush(
+            () => findBtn((b) => b.textContent?.trim() === "生成标题")!.click(),
+            40,
+        );
+        const titleChoice = findBtn((b) =>
+            b.textContent?.trim() === "精炼架构复盘"
+        );
+        assert(titleChoice !== undefined);
+        await actFlush(() => titleChoice!.click(), 20);
+        assertEquals(appliedTitles, ["精炼架构复盘"]);
+
+        // 3. Tags & links -> filters invalid/hallucinated and applies selected
+        mode = "tags-links";
+        await actFlush(
+            () => findBtn((b) => b.textContent?.trim() === "标签与双链")!.click(),
+            40,
+        );
+        assert(
+            findBtn((b) => b.textContent?.includes("[[设计规范]]")) !==
+                undefined,
+        );
+        assertEquals(
+            findBtn((b) => b.textContent?.includes("不存在的笔记")),
+            undefined,
+        );
+        const applyBtn = findBtn((b) => b.textContent?.trim() === "应用所选");
+        assert(applyBtn !== undefined);
+        await actFlush(() => applyBtn!.click(), 20);
+        assertEquals(appended, ["#前端 #新标签\n相关笔记：[[设计规范]]"]);
     });
 });

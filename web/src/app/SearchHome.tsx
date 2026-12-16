@@ -87,6 +87,7 @@ import type {
     PendingTaskToggle,
 } from "../features/documents/document-session-types.ts";
 import "../features/workspace/documents-workspace.css";
+import type { AskNoteHandoffState } from "../features/ask/NoteMentionPicker.tsx";
 import { HomeWorkspaceContent } from "../features/workspace/HomeWorkspaceContent.tsx";
 import {
     LibraryWindowBody,
@@ -579,6 +580,7 @@ export function DesktopHost(
     const [taskConflictId, setTaskConflictId] = useState<string | null>(null);
     const editorTaskBridgeRef = useRef<DocumentEditorTaskBridge | null>(null);
     const editorDraftRef = useRef<DocumentEditorDraftSync | null>(null);
+    const noteHandoffSeqRef = useRef(0);
     const applyEditorDraft = useCallback(
         (items: HomeNoteItem[]): HomeNoteItem[] => {
             const draft = editorDraftRef.current;
@@ -1302,6 +1304,16 @@ export function DesktopHost(
                         restoring: !notesRestoreSettled,
                         narrow: slot.narrow,
                         onOpenTrash: () => navigate(routes.trash),
+                        onAskWithNote: ({ note, draft }) =>
+                            navigate(routes.ask, {
+                                state: {
+                                    noteHandoff: {
+                                        id: ++noteHandoffSeqRef.current,
+                                        note,
+                                        draft,
+                                    },
+                                } satisfies AskNoteHandoffState,
+                            }),
                         onNewDocument: (target) =>
                             navDocuments({ view: "documents/new", target }),
                         onCreated: (createdId) =>

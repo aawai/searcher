@@ -121,6 +121,15 @@ export const SHORTCUTS = {
         context: "笔记正文编辑器",
         binding: { key: "x", modifiers: ["mod", "shift"] },
     },
+    noteAiAssist: {
+        id: "note-ai-assist",
+        kind: "keyboard",
+        section: "documents",
+        action: "AI 写作辅助",
+        context: "笔记正文编辑器",
+        description: "需配置 AI 模型",
+        binding: { key: "j", modifiers: ["mod"] },
+    },
 } as const satisfies Record<string, KeyboardShortcutDefinition>;
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcutDefinition[] = Object
     .values(SHORTCUTS);

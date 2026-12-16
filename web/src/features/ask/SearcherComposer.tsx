@@ -78,6 +78,7 @@ export interface SearcherComposerProps {
     onResetDefaultGenerationConfig?: () => Promise<void> | void;
     isDefaultGenerationConfig?: boolean;
     layoutMode?: ComposerLayoutMode;
+    mentionCommand?: { note: MentionedNoteItem; version: number };
 }
 
 const TOOL_OPTIONS: readonly {
@@ -162,6 +163,7 @@ export function SearcherComposer({
     onResetDefaultGenerationConfig,
     isDefaultGenerationConfig,
     layoutMode = "full",
+    mentionCommand,
 }: SearcherComposerProps) {
     const activeModel = models.find((m) => m.id === selectedModelId);
     const supportsVision = activeModel?.supportsVision ?? false;
@@ -190,6 +192,22 @@ export function SearcherComposer({
     const [mentionedNotes, setMentionedNotes] = useState<MentionedNoteItem[]>(
         [],
     );
+    const lastMentionVersionRef = useRef(0);
+    useEffect(() => {
+        if (
+            !mentionCommand ||
+            mentionCommand.version === lastMentionVersionRef.current
+        ) return;
+        lastMentionVersionRef.current = mentionCommand.version;
+        setMentionError(null);
+        setMentionedNotes((prev) => {
+            if (prev.some((item) => item.id === mentionCommand.note.id)) {
+                return prev;
+            }
+            if (prev.length >= MAX_MENTIONED_NOTES) return prev;
+            return [...prev, mentionCommand.note];
+        });
+    }, [mentionCommand]);
     const [isResolvingMentions, setIsResolvingMentions] = useState(false);
     const [mentionError, setMentionError] = useState<string | null>(null);
     const isThreadRunning = useAuiState((s) => s.thread.isRunning);

@@ -12,13 +12,18 @@ import {
 } from "../markdown-editor/index.ts";
 import { flushMicrotasks, withHappyDomRoot } from "../../testing/helpers.ts";
 import {
+    aiSelectionHighlightKey,
+    appendMarkdownToEnd,
     createDocumentExtensions,
     type DocumentExtensionOptions,
     EXACT_PAGEBREAK,
     insertDocumentPageBreak,
+    insertMarkdownAfterBlock,
+    insertMarkdownAtPosition,
     MAX_DOCUMENT_ASSET_BYTES,
     replaceSelectionWithMarkdown,
     resolveDocumentImageSrc,
+    setAiSelectionHighlight,
     uploadAndInsertDocumentImage,
 } from "./editor-extensions.ts";
 
@@ -451,5 +456,99 @@ Deno.test("replaceSelectionWithMarkdown: handles unclosed fenced code block and 
 
             assertEquals(editor.undo(), true);
             assertEquals(editor.getMarkdown().trim(), "需要替换的代码段");
+        },
+    ));
+
+Deno.test("insertMarkdownAtPosition, insertMarkdownAfterBlock, and appendMarkdownToEnd support single-step Mod+Z undo", () =>
+    withExtensionEditor(
+        "第一段内容\n\n第二段内容",
+        {},
+        (editor) => {
+            // Insert at cursor inside first paragraph
+            assertEquals(insertMarkdownAtPosition(editor, 4, "【插入】"), true);
+            assertStringIncludes(editor.getMarkdown(), "第一段【插入】内容");
+            assertEquals(editor.undo(), true);
+            assertEquals(
+                editor.getMarkdown().trim(),
+                "第一段内容\n\n第二段内容",
+            );
+
+            // Insert after first block
+            assertEquals(
+                insertMarkdownAfterBlock(editor, 3, "## 中间小结\n\n补充段落"),
+                true,
+            );
+            const afterBlockMd = editor.getMarkdown();
+            assert(
+                afterBlockMd.indexOf("第一段内容") <
+                    afterBlockMd.indexOf("## 中间小结") &&
+                    afterBlockMd.indexOf("补充段落") <
+                        afterBlockMd.indexOf("第二段内容"),
+                `Expected inserted block between paragraphs, got: ${afterBlockMd}`,
+            );
+            assertEquals(editor.undo(), true);
+            assertEquals(
+                editor.getMarkdown().trim(),
+                "第一段内容\n\n第二段内容",
+            );
+
+            // Append to end
+            assertEquals(
+                appendMarkdownToEnd(editor, "- [ ] 待办一\n- [ ] 待办二"),
+                true,
+            );
+            assertStringIncludes(editor.getMarkdown(), "待办一");
+            assertStringIncludes(editor.getMarkdown(), "待办二");
+            assertEquals(editor.undo(), true);
+            assertEquals(
+                editor.getMarkdown().trim(),
+                "第一段内容\n\n第二段内容",
+            );
+        },
+    ));
+
+Deno.test("insertMarkdownAfterBlock: safely inserts after top-level code_block and bullet_list without corrupting schema", () =>
+    withExtensionEditor(
+        "```ts\nconst x = 1;\n```\n\n- 列表一\n- 列表二",
+        {},
+        (editor) => {
+            // Position inside the code block
+            assertEquals(
+                insertMarkdownAfterBlock(editor, 5, "代码说明段落"),
+                true,
+            );
+            const md = editor.getMarkdown();
+            assertStringIncludes(md, "const x = 1;");
+            assertStringIncludes(md, "代码说明段落");
+            assertStringIncludes(md, "列表一");
+            assertEquals(editor.undo(), true);
+        },
+    ));
+
+Deno.test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and does not pollute undo history", () =>
+    withExtensionEditor(
+        "这是一段将被高亮的测试文本",
+        {},
+        (editor) => {
+            setAiSelectionHighlight(editor, { from: 1, to: 6 });
+            assertEquals(aiSelectionHighlightKey.getState(editor.view.state), {
+                from: 1,
+                to: 6,
+            });
+            assert(
+                editor.view.dom.querySelector(".document-ai-locked-selection") !==
+                    null,
+                "Expected locked selection decoration in DOM",
+            );
+
+            // Undo should have nothing to undo since highlight is addToHistory: false
+            assertEquals(editor.undo(), false);
+
+            // Any doc change clears the highlight automatically
+            editor.view.dispatch(editor.view.state.tr.insertText("！", 1));
+            assertEquals(
+                aiSelectionHighlightKey.getState(editor.view.state),
+                null,
+            );
         },
     ));
