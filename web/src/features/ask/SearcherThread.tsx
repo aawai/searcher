@@ -1,5 +1,5 @@
 import { ThreadPrimitive } from "@assistant-ui/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -14,9 +14,20 @@ import {
 import { routes } from "../../app/routes.ts";
 import { shouldUseVisualViewportHeight } from "./ask-ui-helpers.ts";
 import { ASK_HANDOFF_BODY_NAME } from "./shared-target.ts";
+import { ConversationMapRail } from "./ConversationMap.tsx";
+import {
+    CONVERSATION_MAP_MIN_TURNS,
+    type ConversationMapTurn,
+    resolveActiveTurnId,
+} from "./conversation-map.ts";
 
 export interface SearcherThreadProps extends SearcherComposerProps {
+    conversationId?: string | null;
     handoffConversationId?: string | null;
+    mapTurns?: readonly ConversationMapTurn[];
+    activeTurnId?: string | null;
+    onActiveTurnChange?: (userMessageId: string | null) => void;
+    onSelectTurn?: (userMessageId: string) => void;
     isStreaming: boolean;
     isAwaitingMeta?: boolean;
     streamingTextLength: number;
@@ -42,7 +53,12 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
 }
 
 export function SearcherThread({
+    conversationId = null,
     handoffConversationId = null,
+    mapTurns = [],
+    activeTurnId = null,
+    onActiveTurnChange,
+    onSelectTurn,
     isStreaming,
     isAwaitingMeta = false,
     streamingTextLength,
@@ -52,6 +68,10 @@ export function SearcherThread({
 }: SearcherThreadProps) {
     const { Link, inWindow } = usePageHost();
     const threadRef = useRef<HTMLDivElement>(null);
+    const viewportRef = useRef<HTMLDivElement>(null);
+    const prevConversationIdRef = useRef<string | null>(conversationId);
+    const prevAwaitingMetaRef = useRef(isAwaitingMeta);
+    const mapSyncLockUntilRef = useRef(0);
     const [liveAnnouncement, setLiveAnnouncement] = useState("");
     const streamingTextLengthRef = useRef(streamingTextLength);
     streamingTextLengthRef.current = streamingTextLength;
@@ -120,11 +140,108 @@ export function SearcherThread({
         );
     }, [isStreaming, terminalMessageStatus]);
 
+    useEffect(() => {
+        const prevId = prevConversationIdRef.current;
+        prevConversationIdRef.current = conversationId;
+        if (!prevId || !conversationId || prevId === conversationId || isStreaming) {
+            return;
+        }
+        const frame = requestAnimationFrame(() => {
+            const viewport = viewportRef.current;
+            if (!viewport) return;
+            viewport.scrollTo({
+                top: viewport.scrollHeight,
+                behavior: "instant",
+            });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [conversationId, isStreaming]);
+
+    useEffect(() => {
+        const wasAwaiting = prevAwaitingMetaRef.current;
+        prevAwaitingMetaRef.current = isAwaitingMeta;
+        if (wasAwaiting || !isAwaitingMeta) return;
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        const distanceFromBottom = viewport.scrollHeight -
+            viewport.scrollTop - viewport.clientHeight;
+        if (distanceFromBottom <= 80) return;
+        viewport.scrollTo({
+            top: viewport.scrollHeight,
+            behavior: "instant",
+        });
+    }, [isAwaitingMeta]);
+
+    const hasConversationMap = mapTurns.length >= CONVERSATION_MAP_MIN_TURNS;
+
+    const handleSelectMapTurn = useCallback(
+        (userMessageId: string) => {
+            mapSyncLockUntilRef.current = Date.now() + 450;
+            onSelectTurn?.(userMessageId);
+        },
+        [onSelectTurn],
+    );
+
+    useEffect(() => {
+        if (!hasConversationMap || !onActiveTurnChange) return;
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+
+        let frame = 0;
+        const syncActiveTurn = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                if (Date.now() < mapSyncLockUntilRef.current) return;
+                const viewportTop = viewport.getBoundingClientRect().top;
+                const positions: { id: string; top: number }[] = [];
+                for (const turn of mapTurns) {
+                    const escaped = typeof CSS !== "undefined" &&
+                            typeof CSS.escape === "function"
+                        ? CSS.escape(turn.userMessageId)
+                        : turn.userMessageId.replace(/"/g, '\\"');
+                    const el = viewport.querySelector<HTMLElement>(
+                        `[data-message-id="${escaped}"]`,
+                    );
+                    if (!el) continue;
+                    positions.push({
+                        id: turn.userMessageId,
+                        top: el.getBoundingClientRect().top - viewportTop,
+                    });
+                }
+                const nextActive = resolveActiveTurnId(positions, 80);
+                if (nextActive) onActiveTurnChange(nextActive);
+            });
+        };
+
+        viewport.addEventListener("scroll", syncActiveTurn, { passive: true });
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== "undefined") {
+            observer = new ResizeObserver(syncActiveTurn);
+            observer.observe(viewport);
+        }
+        syncActiveTurn();
+
+        return () => {
+            cancelAnimationFrame(frame);
+            viewport.removeEventListener("scroll", syncActiveTurn);
+            observer?.disconnect();
+        };
+    }, [hasConversationMap, mapTurns, onActiveTurnChange]);
+
     const { selectedModelId } = composerProps;
-    const composer = <SearcherComposer {...composerProps} />;
+    const emptyComposer = (
+        <SearcherComposer {...composerProps} layoutMode="full" />
+    );
+    const dockComposer = (
+        <SearcherComposer {...composerProps} layoutMode="adaptive" />
+    );
 
     return (
-        <ThreadPrimitive.Root ref={threadRef} className="ask-thread">
+        <ThreadPrimitive.Root
+            ref={threadRef}
+            className="ask-thread"
+            data-has-map={hasConversationMap ? "true" : undefined}
+        >
             <div
                 className="sr-only ask-thread__live-status"
                 role="status"
@@ -164,7 +281,7 @@ export function SearcherThread({
                                 {isAwaitingMeta && (
                                     <ConnectingIndicator empty />
                                 )}
-                                {composer}
+                                {emptyComposer}
                             </div>
                         )}
                     </div>
@@ -173,7 +290,16 @@ export function SearcherThread({
 
             {/* Populated state: assistant-ui Viewport & Messages */}
             <ThreadPrimitive.If empty={false}>
-                <ThreadPrimitive.Viewport className="ask-thread__viewport">
+                <ThreadPrimitive.Viewport
+                    ref={viewportRef}
+                    className="ask-thread__viewport"
+                    turnAnchor="top"
+                    topAnchorMessageClamp={{
+                        tallerThan: "10em",
+                        visibleHeight: "6em",
+                    }}
+                    scrollToBottomOnInitialize
+                >
                     <div
                         className="ask-thread__messages-inner"
                         data-shared-target={handoffConversationId
@@ -199,19 +325,34 @@ export function SearcherThread({
                     </div>
                 </ThreadPrimitive.Viewport>
 
+                {hasConversationMap && onSelectTurn && (
+                    <ConversationMapRail
+                        turns={mapTurns}
+                        activeTurnId={activeTurnId}
+                        onSelectTurn={handleSelectMapTurn}
+                    />
+                )}
+
                 <div className="ask-thread__dock">
                     <ThreadPrimitive.ScrollToBottom asChild>
                         <Button
                             variant="outline"
                             className="ask-jump-latest"
+                            data-streaming={isStreaming ? "true" : undefined}
                             aria-label="跳到最新内容"
                         >
+                            {isStreaming && (
+                                <span
+                                    className="ask-jump-latest__pulse"
+                                    aria-hidden="true"
+                                />
+                            )}
                             <ArrowDown size="1em" className="icon-sm" />
-                            <span>跳到最新</span>
+                            <span>{isStreaming ? "生成中" : "跳到最新"}</span>
                         </Button>
                     </ThreadPrimitive.ScrollToBottom>
                     <div className="ask-thread__dock-gradient" />
-                    <div className="ask-thread__dock-inner">{composer}</div>
+                    <div className="ask-thread__dock-inner">{dockComposer}</div>
                 </div>
             </ThreadPrimitive.If>
         </ThreadPrimitive.Root>

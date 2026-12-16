@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
     AttachmentPrimitive,
     ComposerPrimitive,
@@ -57,6 +57,11 @@ import {
     type MentionedNoteItem,
     NoteMentionPicker,
 } from "./NoteMentionPicker.tsx";
+import {
+    type ComposerLayoutMode,
+    detectMultilineByHeight,
+    shouldExpandComposer,
+} from "./composer-layout.ts";
 export interface SearcherComposerProps {
     models: AiModelDto[];
     modelOptions: ModelOption[];
@@ -72,6 +77,7 @@ export interface SearcherComposerProps {
     ) => Promise<void> | void;
     onResetDefaultGenerationConfig?: () => Promise<void> | void;
     isDefaultGenerationConfig?: boolean;
+    layoutMode?: ComposerLayoutMode;
 }
 
 const TOOL_OPTIONS: readonly {
@@ -155,6 +161,7 @@ export function SearcherComposer({
     onSaveDefaultGenerationConfig,
     onResetDefaultGenerationConfig,
     isDefaultGenerationConfig,
+    layoutMode = "full",
 }: SearcherComposerProps) {
     const activeModel = models.find((m) => m.id === selectedModelId);
     const supportsVision = activeModel?.supportsVision ?? false;
@@ -176,6 +183,10 @@ export function SearcherComposer({
     const { attachmentError, clearAttachmentError } = useAttachmentError();
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const [isFocused, setIsFocused] = useState(false);
+    const [isMultiline, setIsMultiline] = useState(false);
+    const [stickyExpanded, setStickyExpanded] = useState(false);
     const [mentionedNotes, setMentionedNotes] = useState<MentionedNoteItem[]>(
         [],
     );
@@ -284,6 +295,93 @@ export function SearcherComposer({
         return supportsTools &&
             (!opt.capability || capabilities?.tools[opt.capability] !== false);
     });
+    const hasError = Boolean(attachmentError || mentionError);
+
+    const measureMultiline = useCallback(() => {
+        if (layoutMode !== "adaptive") return;
+        const el = textareaRef.current;
+        if (!el || composerText.length === 0) {
+            setIsMultiline(false);
+            return;
+        }
+        const style = globalThis.getComputedStyle?.(el);
+        const lineHeight = style ? parseFloat(style.lineHeight) || 24 : 24;
+        const paddingY = style
+            ? (parseFloat(style.paddingTop) || 0) +
+                (parseFloat(style.paddingBottom) || 0)
+            : 8;
+        const singleLineHeight = lineHeight + paddingY;
+        setIsMultiline((prev) =>
+            detectMultilineByHeight({
+                scrollHeight: el.scrollHeight,
+                singleLineHeight,
+                wasMultiline: prev,
+            })
+        );
+    }, [layoutMode, composerText]);
+
+    useEffect(() => {
+        measureMultiline();
+    }, [measureMultiline]);
+
+    useEffect(() => {
+        const el = textareaRef.current;
+        if (
+            layoutMode !== "adaptive" || !el ||
+            typeof ResizeObserver === "undefined"
+        ) {
+            return;
+        }
+        const observer = new ResizeObserver(() => measureMultiline());
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [layoutMode, measureMultiline]);
+
+    const expandedWithoutSticky = shouldExpandComposer({
+        layoutMode,
+        text: composerText,
+        isMultiline,
+        attachmentCount: composerAttachmentCount,
+        mentionedNoteCount: mentionedNotes.length,
+        activeToolCount: activeTools.length,
+        isDraggingFiles,
+        hasError,
+        stickyExpanded: false,
+    });
+
+    useEffect(() => {
+        if (layoutMode !== "adaptive") {
+            setStickyExpanded(false);
+            return;
+        }
+        if (expandedWithoutSticky && isFocused && !isComposerEmpty) {
+            setStickyExpanded(true);
+            return;
+        }
+        if (isComposerEmpty && (!isFocused || isThreadRunning)) {
+            setStickyExpanded(false);
+            setIsMultiline(false);
+        }
+    }, [
+        layoutMode,
+        expandedWithoutSticky,
+        isFocused,
+        isComposerEmpty,
+        isThreadRunning,
+    ]);
+
+    const isExpanded = shouldExpandComposer({
+        layoutMode,
+        text: composerText,
+        isMultiline,
+        attachmentCount: composerAttachmentCount,
+        mentionedNoteCount: mentionedNotes.length,
+        activeToolCount: activeTools.length,
+        isDraggingFiles,
+        hasError,
+        stickyExpanded,
+    });
+    const isCompact = layoutMode === "adaptive" && !isExpanded;
     const sendTooltip = isResolvingMentions ? "读取笔记中…" : "发送（Enter）";
     const sendTrigger = (
         <TooltipTrigger
@@ -313,7 +411,18 @@ export function SearcherComposer({
         <div className="ask-composer-container">
             <ComposerPrimitive.Root
                 className="ask-composer-surface"
+                data-composer-compact={isCompact ? "true" : undefined}
                 data-dragging={isDraggingFiles ? "true" : undefined}
+                onFocus={() => setIsFocused(true)}
+                onBlur={(e) => {
+                    if (
+                        !e.currentTarget.contains(
+                            e.relatedTarget as Node | null,
+                        )
+                    ) {
+                        setIsFocused(false);
+                    }
+                }}
                 onDragEnter={handleDragEnter}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
@@ -444,7 +553,8 @@ export function SearcherComposer({
 
                 {/* Assistant-UI Auto-Growing Accessible Input */}
                 <ComposerPrimitive.Input
-                    placeholder="输入问题…"
+                    ref={textareaRef}
+                    placeholder={isCompact ? "继续提问…" : "输入问题…"}
                     className="ask-composer__textarea"
                     rows={1}
                     autoFocus
@@ -535,6 +645,9 @@ export function SearcherComposer({
                                 align="start"
                                 sideOffset={8}
                                 className="ask-composer__settings-panel"
+                                data-compact-composer={isCompact
+                                    ? "true"
+                                    : undefined}
                                 aria-label="问答设置"
                             >
                                 <section className="ask-composer__tools-panel">

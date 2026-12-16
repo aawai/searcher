@@ -28,6 +28,8 @@ import {
 import type { AiConversationDto, AiMessageDto } from "./types.ts";
 import { RenameConversationDialog } from "./RenameConversationDialog.tsx";
 import { SystemInstructionDialog } from "./SystemInstructionDialog.tsx";
+import { ConversationMapHeaderButton } from "./ConversationMap.tsx";
+import type { ConversationMapTurn } from "./conversation-map.ts";
 import {
     formatShortcut,
     type ShortcutPlatform,
@@ -37,6 +39,9 @@ import {
 interface ConversationHeaderProps {
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
+    mapTurns?: readonly ConversationMapTurn[];
+    activeTurnId?: string | null;
+    onSelectTurn?: (userMessageId: string) => void;
     sidebarCollapsed?: boolean;
     onExpandSidebar?: () => void;
     onOpenDrawer: () => void;
@@ -102,6 +107,9 @@ export function AskHeaderNavControls({
 export function ConversationHeader({
     conversation,
     messages,
+    mapTurns = [],
+    activeTurnId = null,
+    onSelectTurn,
     sidebarCollapsed = false,
     onExpandSidebar,
     onOpenDrawer,
@@ -235,6 +243,16 @@ export function ConversationHeader({
                                 : activeInstruction}
                         </TooltipContent>
                     </Tooltip>
+                )}
+
+                {/* Conversation map fallback button (visible on narrow containers & touch) */}
+                {onSelectTurn && (
+                    <ConversationMapHeaderButton
+                        turns={mapTurns}
+                        activeTurnId={activeTurnId}
+                        onSelectTurn={onSelectTurn}
+                        className="ask-header__icon-btn ask-header__map-trigger"
+                    />
                 )}
 
                 {/* Search button (enabled when messages exist) */}
