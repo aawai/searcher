@@ -63,7 +63,7 @@ Deno.test("capability source, reasoning effort labels, and describeReasoning", (
     for (
         const [source, label] of [
             ["manual", "手动配置"],
-            ["provider", "服务商自动发现"],
+            ["provider", "自动发现"],
             ["preset", "内置预设"],
             ["inferred", "名称推断"],
             [undefined, "未知"],
@@ -96,8 +96,8 @@ Deno.test("capability source, reasoning effort labels, and describeReasoning", (
             defaultLevel: "high",
             source: "manual",
         },
-        "推理：低/高（手动）",
-        "来源：手动配置，默认强度：高",
+        "推理 低/高",
+        "手动配置 · 默认 高",
     );
     expectDesc(
         {
@@ -106,8 +106,8 @@ Deno.test("capability source, reasoning effort labels, and describeReasoning", (
             defaultLevel: undefined,
             source: "provider",
         },
-        "推理：支持",
-        "来源：服务商自动发现，默认强度：无",
+        "推理 支持",
+        "自动发现 · 默认 无",
     );
     expectDesc(
         {
@@ -159,13 +159,13 @@ Deno.test("model usability, filtering, capability summary, and batch toggle cand
 
     assertEquals(
         buildModelCapabilitySummary(makeModel("m1", { supportsVision: true })),
-        "文本 · 视觉 · 工具 · 流式",
+        "视觉 · 工具",
     );
     assertEquals(
         buildModelCapabilitySummary(
             makeModel("m2", { supportsTools: false, supportsStreaming: false }),
         ),
-        "文本",
+        "",
     );
 
     const batchModels = [

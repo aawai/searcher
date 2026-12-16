@@ -39,10 +39,7 @@ export function NotFoundContent(
                     size="md"
                     className="system-illustration--utility"
                 />
-                <PageHeader
-                    title="页面不存在"
-                    description="链接可能有误，或页面已被移除。"
-                />
+                <PageHeader title="页面不存在" />
                 <ActionGroup>
                     <Button
                         variant="default"

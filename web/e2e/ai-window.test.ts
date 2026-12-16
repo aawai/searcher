@@ -16,9 +16,9 @@ const composer = (page: Page) =>
     aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "关闭AI 问答" });
+    page.getByRole("button", { name: "关闭AI" });
 const minimizeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "最小化AI 问答" });
+    page.getByRole("button", { name: "最小化AI" });
 const conversationId = (page: Page) =>
     new URL(page.url()).pathname.split("/")[2];
 const asked = (page: Page) => page.waitForURL(/\/ask\/[^/]+$/);
@@ -55,7 +55,7 @@ async function openAi(page: Page, origin: string) {
 
 async function turnTemporary(page: Page) {
     await page.getByRole("button", { name: "更多操作" }).click();
-    await page.getByRole("menuitem", { name: "转为临时对话" }).click();
+    await page.getByRole("menuitem", { name: "临时对话" }).click();
 }
 
 async function dismissDialog(
@@ -177,7 +177,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     assertEquals([box.width, box.height], [960, 700]);
                     assertEquals(
                         await aiWindow(page).getAttribute("aria-label"),
-                        "AI 问答",
+                        "AI",
                     );
                     const id = await askAndWait(
                         page,
@@ -242,14 +242,14 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await dismissDialog(
                         page,
                         "取消",
-                        "已生成的内容会保留在历史对话中",
+                        "已生成内容会保留",
                     );
                     assertEquals(page.url(), `${origin}/ask/${id}`);
                     assert(await aiWindow(page).isVisible());
                     assertEquals(fake.abortCount(), aborts);
 
                     await closeAiBtn(page).click();
-                    await dialog(page).getByRole("button", { name: "仍要关闭" })
+                    await dialog(page).getByRole("button", { name: "关闭" })
                         .click();
                     await page.waitForURL(origin + "/");
                     await aiWindow(page).waitFor({ state: "hidden" });
@@ -291,11 +291,11 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await dismissDialog(
                     page,
                     "取消",
-                    "临时对话不会被保存，离开后内容将无法恢复",
+                    "临时对话离开后将清空且无法恢复。",
                 );
                 assertEquals(releases.length, 0);
                 await closeAiBtn(page).click();
-                await dialog(page).getByRole("button", { name: "仍要关闭" })
+                await dialog(page).getByRole("button", { name: "关闭" })
                     .click();
                 await aiWindow(page).waitFor({ state: "hidden" });
                 await page.waitForFunction(
@@ -370,7 +370,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
 
                     await page.goBack();
                     await dialog(page).waitFor();
-                    await dialog(page).getByRole("button", { name: "仍要切换" })
+                    await dialog(page).getByRole("button", { name: "切换" })
                         .click();
                     await page.waitForURL((url) =>
                         url.toString() !== streaming
@@ -430,16 +430,16 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await openAi(page, origin);
                 const before = await aiWindow(page).boundingBox();
                 assert(before);
-                await page.getByRole("button", { name: "AI 问答窗口菜单" })
+                await page.getByRole("button", { name: "AI窗口菜单" })
                     .focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "键盘移动与缩放");
+                await highlightMenuItem(page, "移动与缩放");
                 await page.keyboard.press("ArrowRight");
                 const subMenu = page.getByRole("menu", {
-                    name: "键盘移动与缩放",
+                    name: "移动与缩放",
                 });
                 const moveItem = subMenu.getByRole("menuitem", {
-                    name: "移动窗口",
+                    name: "移动",
                     exact: true,
                 });
                 await moveItem.waitFor({ state: "visible" });
@@ -448,13 +448,13 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                         el.querySelector('[role="menuitem"][data-highlighted]')
                             ?.textContent?.trim() ?? null
                     );
-                    if (current === "移动窗口") break;
+                    if (current === "移动") break;
                     await page.keyboard.press("ArrowDown");
                 }
                 await page.keyboard.press("Enter");
                 await page.waitForFunction(() =>
                     !document.querySelector(
-                        '[aria-label="AI 问答窗口菜单"][aria-expanded="true"]',
+                        '[aria-label="AI窗口菜单"][aria-expanded="true"]',
                     )
                 );
                 await page.keyboard.press("ArrowRight");
@@ -490,7 +490,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await ask(page, "退出前的问题");
                     await windowText(page, FIRST_WORDS);
                     await userMenuTrigger(page).click();
-                    await page.getByRole("menuitem", { name: "退出登录" })
+                    await page.getByRole("menuitem", { name: "退出" })
                         .click();
                     await dismissDialog(page, "取消", "退出登录？");
                     assert(await aiWindow(page).isVisible());
@@ -515,7 +515,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     try {
                         await page.reload();
                         await aiWindow(page).waitFor({ state: "visible" });
-                        await windowText(page, "暂无可用 AI 模型");
+                        await windowText(page, "暂无可用模型");
                         const drawerToggle = aiWindow(page).getByRole(
                             "button",
                             { name: "打开历史对话", exact: true },
@@ -653,14 +653,14 @@ Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", asy
             await loginAndVisit(page, harness.origin, "/ask", user);
             await composer(page).waitFor({ state: "visible" });
             await page.getByRole("button", { name: "更多设置" }).click();
-            await page.getByRole("button", { name: "高级生成设置" }).click();
+            await page.getByRole("button", { name: "生成参数" }).click();
             const popup = page.getByRole("dialog", { name: "问答设置" });
             await popup.waitFor({ state: "visible" });
             const region = popup.getByRole("region", { name: "生成参数设置" });
             await region.waitFor({ state: "visible" });
             const popupBox = (await popup.boundingBox())!;
             assert(popupBox.y >= 0 && popupBox.y + popupBox.height <= 844);
-            const save = region.getByRole("button", { name: "设为该模型默认" });
+            const save = region.getByRole("button", { name: "设为默认" });
             await save.scrollIntoViewIfNeeded();
             const saveBox = (await save.boundingBox())!;
             assert(saveBox.y >= 0 && saveBox.y + saveBox.height <= 844);

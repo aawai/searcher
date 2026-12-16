@@ -43,11 +43,13 @@ import {
     SettingsRow,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
+import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.tsx";
 import { useEscapeLayer } from "../components/ui/escape-layer-stack.tsx";
@@ -69,13 +71,6 @@ import { useWallpaperAccent } from "../components/wallpaper/wallpaper-accent-sou
 import { resolveBackdropPolarity } from "../design-system/wallpaper-accent.ts";
 import { BotanicalSceneChoices } from "../components/searcher/BotanicalSceneChoices.tsx";
 import {
-    formatLocalDateKey,
-    resolveBotanicalSpecies,
-    resolveSolarTerm,
-} from "../components/wallpaper/solar-terms.ts";
-import {
-    BOTANICAL_SPECIES_LABELS,
-    BOTANICAL_SPECIES_NOTES,
     buildDarkWallpaperSelectionPatch,
     buildWallpaperSelectionPatch,
     DARK_WALLPAPER_MODE_CHOICES,
@@ -85,6 +80,7 @@ export type { WallpaperHistoryRecord };
 import { api, ApiError } from "../lib/api.ts";
 import { ShortcutsSettings } from "../features/shortcuts/ShortcutsSettings.tsx";
 import { DataPortabilitySection } from "../features/portability/DataPortabilitySection.tsx";
+import { BookmarkletSection } from "../features/share/BookmarkletSection.tsx";
 import { AiSettings } from "./AiSettings.tsx";
 import { NotFoundContent } from "./NotFoundPage.tsx";
 import { routes, type SettingsTab, settingsTab } from "./routes.ts";
@@ -111,10 +107,10 @@ const GLASS_CHOICES = [
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
     Record<DarkWallpaperMode, string>
 > = {
-    follow: "与浅色共用壁纸",
+    follow: "与浅色相同",
     ambient: "柔和流光暗底",
     canvas: "纯色暗底",
-    custom: "浅色与深色分别设置",
+    custom: "深浅色分别设置",
 };
 
 const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
@@ -249,17 +245,32 @@ function SwitchRow({
 
 function NavSettingsRow({
     title,
+    description,
+    badge,
     to,
     Link,
 }: {
     title: string;
+    description?: string;
+    badge?: string;
     to: string;
     Link: PageHost["Link"];
 }) {
     return (
-        <SettingsRow title={title}>
+        <SettingsRow
+            title={badge
+                ? (
+                    <span className="settings-row-title-inline">
+                        <span>{title}</span>
+                        <Badge variant="secondary">{badge}</Badge>
+                    </span>
+                )
+                : title}
+            description={description}
+        >
             <Button
                 variant="ghost"
+                size="sm"
                 aria-label={`打开${title}`}
                 render={<Link to={to} viewTransition />}
             >
@@ -272,19 +283,6 @@ function NavSettingsRow({
             </Button>
         </SettingsRow>
     );
-}
-
-function getBotanicalSceneNote(
-    scene: BotanicalSpecies | null,
-): string | undefined {
-    if (!scene) return undefined;
-    if (scene !== "auto") return BOTANICAL_SPECIES_NOTES[scene];
-    const todayKey = formatLocalDateKey(new Date());
-    const todayTerm = resolveSolarTerm(todayKey).term;
-    const todaySpecies = resolveBotanicalSpecies("auto", todayKey);
-    return `${BOTANICAL_SPECIES_NOTES.auto}（今日：${
-        BOTANICAL_SPECIES_LABELS[todaySpecies]
-    } · ${todayTerm}）`;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -337,11 +335,7 @@ function WallpaperHistoryCard({
 }) {
     const isCurrent = isCustomDarkMode ? (isLight || isDark) : isLight;
     const badgeText = isCustomDarkMode
-        ? (isLight && isDark
-            ? "浅色与深色"
-            : isLight
-            ? "浅色使用中"
-            : "深色使用中")
+        ? (isLight && isDark ? "浅色 · 深色" : isLight ? "浅色" : "深色")
         : "当前壁纸";
 
     const slotMenuItems: {
@@ -359,7 +353,7 @@ function WallpaperHistoryCard({
                 testId: activeSlot === "light"
                     ? "wallpaper-menu-set-current"
                     : "wallpaper-menu-set-light",
-                label: isLight ? "浅色正在使用" : "设为浅色壁纸",
+                label: isLight ? "浅色使用中" : "设为浅色",
             },
             {
                 key: "dark",
@@ -368,7 +362,7 @@ function WallpaperHistoryCard({
                 testId: activeSlot === "dark"
                     ? "wallpaper-menu-set-current"
                     : "wallpaper-menu-set-dark",
-                label: isDark ? "深色正在使用" : "设为深色壁纸",
+                label: isDark ? "深色使用中" : "设为深色",
             },
         ]
         : [{
@@ -376,7 +370,7 @@ function WallpaperHistoryCard({
             disabled: isLight,
             onClick: isLight ? undefined : () => onSetCurrent(),
             testId: "wallpaper-menu-set-current",
-            label: isLight ? "正在使用" : "设为当前壁纸",
+            label: isLight ? "使用中" : "设为当前",
         }];
 
     return (
@@ -450,6 +444,7 @@ function WallpaperHistoryCard({
                             />
                             <span>调整构图</span>
                         </DropdownMenuItem>
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                             variant="destructive"
                             onClick={onDelete}
@@ -683,7 +678,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
 
     async function handleWallpaperUpload(file: File) {
         if (file.size > 5 * 1024 * 1024) {
-            showToast("壁纸文件不能超过 5 MB", "error");
+            showToast("壁纸不能超过 5 MB", "error");
             return;
         }
         setUploadingWallpaper(true);
@@ -727,7 +722,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 ].slice(0, 5)
             );
             showToast(
-                user ? "壁纸已上传并设为当前壁纸" : "已设为当前壁纸",
+                user ? "已上传并应用壁纸" : "已应用壁纸",
                 "success",
             );
         } catch (error) {
@@ -742,7 +737,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         if (!trimmed || trimmed === slotWallpaper || isApplyingDraft) return;
         const parsed = parseWallpaperSource(trimmed);
         if (!parsed || parsed.type !== "remote") {
-            setDraftError("请输入有效的 HTTPS 图片链接");
+            setDraftError("请输入 HTTPS 图片链接");
             return;
         }
         setDraftError(null);
@@ -856,7 +851,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 )
             );
             showToast(
-                setAsCurrent ? "已设为当前壁纸并保存构图" : "构图已保存",
+                setAsCurrent ? "已应用壁纸并保存构图" : "构图已保存",
                 "success",
             );
         } catch (error) {
@@ -898,7 +893,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 { sync: false },
             );
             showToast(
-                isCurrent ? "壁纸已删除，已恢复默认背景" : "壁纸已删除",
+                isCurrent ? "壁纸已删除，已恢复默认" : "壁纸已删除",
             );
             if (!isStillActive()) return;
             setWallpaperHistory((prev) =>
@@ -951,110 +946,30 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
 
     return (
         <>
-            {tab === "search" && (
-                <SettingsGroup>
-                    <Choices
-                        title="默认搜索引擎"
-                        value={appearance.engine}
-                        control="select"
-                        values={SEARCH_ENGINES.map((e) =>
-                            [e.id, e.label] as const
-                        )}
-                        select={(v) => set("engine", v as EngineId)}
-                    />
-                    <Choices
-                        title="结果打开方式"
-                        value={appearance.target}
-                        control="segmented"
-                        values={[
-                            ["current", "当前标签页"],
-                            ["new_tab", "新标签页"],
-                        ] as const}
-                        select={(v) => set("target", v)}
-                    />
-                </SettingsGroup>
-            )}
-            {tab === "appearance" && (
+            {tab === "general" && (
                 <>
-                    <SettingsGroup>
-                        <SettingsRow
-                            title="主题"
-                            className="settings-row--vertical"
-                        >
-                            <ThemeChoices
-                                value={appearance.theme}
-                                onValueChange={(v) => set("theme", v)}
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="强调色">
-                            <AccentSwatches
-                                value={appearance.accent}
-                                onValueChange={(v) => set("accent", v)}
-                            />
-                        </SettingsRow>
-                        <SettingsRow
-                            title="标签图标"
-                            description="仅作用于浏览器标签页"
-                        >
-                            <div className="settings-tab-icon-control">
-                                <span
-                                    className="settings-tab-icon-preview"
-                                    aria-hidden="true"
-                                    data-tab-icon={appearance.tabIcon}
-                                >
-                                    <img
-                                        src={`/icons/favicon-${appearance.tabIcon}.svg`}
-                                        alt=""
-                                        width={14}
-                                        height={14}
-                                        className="settings-tab-icon-preview__img"
-                                    />
-                                    <span className="settings-tab-icon-preview__label">
-                                        Searcher
-                                    </span>
-                                </span>
-                                <RadioGroup
-                                    variant="segmented"
-                                    value={appearance.tabIcon}
-                                    onValueChange={(next) =>
-                                        set("tabIcon", next as TabIcon)}
-                                    aria-label="标签图标"
-                                >
-                                    <RadioGroupItem value="editorial">
-                                        刊头 s.
-                                    </RadioGroupItem>
-                                    <RadioGroupItem value="keycap">
-                                        键帽 /
-                                    </RadioGroupItem>
-                                </RadioGroup>
-                            </div>
-                        </SettingsRow>
+                    <SettingsGroup title="搜索">
                         <Choices
-                            title="控件形状"
-                            control="segmented"
-                            value={appearance.shape}
-                            values={[
-                                ["rounded", "利落"],
-                                ["pill", "胶囊"],
-                            ] as const}
-                            select={(v) => set("shape", v)}
+                            title="搜索引擎"
+                            value={appearance.engine}
+                            control="select"
+                            values={SEARCH_ENGINES.map((e) =>
+                                [e.id, e.label] as const
+                            )}
+                            select={(v) => set("engine", v as EngineId)}
                         />
                         <Choices
-                            title="玻璃效果"
-                            description={reducedTransparency
-                                ? "系统已开启“减少透明度”，暂以实色显示"
-                                : highContrast
-                                ? "高对比主题下以实色显示"
-                                : appearance.glassIntensity === "clear"
-                                ? "通透模式会透出壁纸，文字可读性随壁纸变化"
-                                : undefined}
+                            title="打开方式"
+                            value={appearance.target}
                             control="segmented"
-                            value={appearance.glassIntensity}
-                            values={GLASS_CHOICES}
-                            select={(v) => set("glassIntensity", v)}
+                            values={[
+                                ["current", "当前标签页"],
+                                ["new_tab", "新标签页"],
+                            ] as const}
+                            select={(v) => set("target", v)}
                         />
                     </SettingsGroup>
-                    <SettingsGroup title="首页">
+                    <SettingsGroup title="首页显示">
                         {user && (
                             <SwitchRow
                                 title="显示应用名称"
@@ -1096,10 +1011,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 ))}
                             </RadioGroup>
                         </SettingsRow>
-                        <SettingsRow
-                            title="刊头细调"
-                            description="按需单独开关日期、时间与“继续”行"
-                        >
+                        <SettingsRow title="刊头细调">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -1141,15 +1053,15 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 />
                                 {user && (
                                     <SwitchRow
-                                        title="显示“继续”"
-                                        description="上次编辑的笔记或 AI 对话"
+                                        title="继续上次内容"
+                                        description="上次的笔记或 AI 对话"
                                         checked={appearance.showHomeContinue}
                                         onCheckedChange={(v) =>
                                             set("showHomeContinue", v)}
                                     />
                                 )}
                                 <SwitchRow
-                                    title="小屏默认收起今日概览"
+                                    title="小屏默认收起"
                                     checked={appearance.homeMastheadCollapsed}
                                     onCheckedChange={(v) =>
                                         set("homeMastheadCollapsed", v)}
@@ -1157,19 +1069,100 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             </div>
                         )}
                     </SettingsGroup>
+                </>
+            )}
+            {tab === "appearance" && (
+                <>
+                    <SettingsGroup title="界面风格">
+                        <SettingsRow
+                            title="主题"
+                            className="settings-row--vertical"
+                        >
+                            <ThemeChoices
+                                value={appearance.theme}
+                                onValueChange={(v) => set("theme", v)}
+                            />
+                        </SettingsRow>
+                        <SettingsRow title="强调色">
+                            <AccentSwatches
+                                value={appearance.accent}
+                                onValueChange={(v) => set("accent", v)}
+                            />
+                        </SettingsRow>
+                        <SettingsRow title="标签图标">
+                            <RadioGroup
+                                className="settings-tab-icon-cards"
+                                value={appearance.tabIcon}
+                                onValueChange={(next) =>
+                                    set("tabIcon", next as TabIcon)}
+                                aria-label="标签图标"
+                            >
+                                <RadioGroupItem
+                                    value="editorial"
+                                    className="settings-tab-icon-card"
+                                >
+                                    <img
+                                        src="/icons/favicon-editorial.svg"
+                                        alt=""
+                                        width={16}
+                                        height={16}
+                                        className="settings-tab-icon-card__img"
+                                    />
+                                    <span>刊头 s.</span>
+                                </RadioGroupItem>
+                                <RadioGroupItem
+                                    value="keycap"
+                                    className="settings-tab-icon-card"
+                                >
+                                    <img
+                                        src="/icons/favicon-keycap.svg"
+                                        alt=""
+                                        width={16}
+                                        height={16}
+                                        className="settings-tab-icon-card__img"
+                                    />
+                                    <span>键帽 /</span>
+                                </RadioGroupItem>
+                            </RadioGroup>
+                        </SettingsRow>
+                        <Choices
+                            title="控件形状"
+                            control="segmented"
+                            value={appearance.shape}
+                            values={[
+                                ["rounded", "利落"],
+                                ["pill", "胶囊"],
+                            ] as const}
+                            select={(v) => set("shape", v)}
+                        />
+                        <Choices
+                            title="玻璃效果"
+                            description={reducedTransparency
+                                ? "已随系统减弱透明，暂显示实色"
+                                : highContrast
+                                ? "高对比主题下以实色显示"
+                                : appearance.glassIntensity === "clear"
+                                ? "透出壁纸，文字可读性受壁纸影响"
+                                : undefined}
+                            control="segmented"
+                            value={appearance.glassIntensity}
+                            values={GLASS_CHOICES}
+                            select={(v) => set("glassIntensity", v)}
+                        />
+                    </SettingsGroup>
                     <SettingsGroup
-                        title="壁纸"
+                        title="壁纸与插画"
                         footer={user
-                            ? "单张壁纸不超过 5 MB。"
+                            ? undefined
                             : (
                                 <span data-testid="wallpaper-guest-notice">
-                                    设置仅保存在此设备；登录后新上传的壁纸会同步到云端。单张壁纸不超过
-                                    5 MB。
+                                    访客设置仅存本机，登录后可云端同步（单张上限
+                                    5 MB）。
                                 </span>
                             )}
                     >
                         <SettingsRow
-                            title="深色模式壁纸"
+                            title="深色壁纸"
                             description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
                                 appearance.darkWallpaperMode
                             ]}
@@ -1273,9 +1266,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     aria-describedby={draftError
                                         ? "wallpaper-source-error"
                                         : undefined}
-                                    placeholder={currentSourceHidden
-                                        ? "替换为图片链接"
-                                        : "图片链接（HTTPS）"}
+                                    placeholder="粘贴 HTTPS 图片链接"
                                     value={wallpaperDraft}
                                     onChange={(e) => {
                                         setWallpaperDraft(e.target.value);
@@ -1326,9 +1317,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                         {hasBotanicalScene && (
                             <SettingsRow
                                 title="插画枝型"
-                                description={getBotanicalSceneNote(
-                                    appearance.botanicalScene,
-                                )}
                                 className="settings-row--vertical"
                             >
                                 <BotanicalSceneChoices
@@ -1401,7 +1389,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 aria-label="停用当前壁纸"
                                                 data-testid="wallpaper-clear-btn"
                                             >
-                                                停用壁纸
+                                                移除壁纸
                                             </Button>
                                         </ActionGroup>
                                     )}
@@ -1412,7 +1400,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     {wallpaperHistory.length > 0 && (
                         <SettingsGroup
                             title="最近上传"
-                            footer="最多保留 5 张。"
                             padded
                         >
                             <div
@@ -1456,66 +1443,59 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     )}
                 </>
             )}
-            {tab === "ai" && (
-                <>
-                    {user && (
-                        <SettingsGroup>
-                            <NavSettingsRow
-                                title="AI 问答"
-                                to={routes.ask}
-                                Link={Link}
-                            />
-                        </SettingsGroup>
-                    )}
-                    <AiSettings host={host} />
-                </>
-            )}
+            {tab === "ai" && <AiSettings host={host} />}
             {tab === "data" && (
                 <>
-                    <SettingsGroup
-                        title="同步"
-                        footer={user
-                            ? "账户数据跨设备同步；任务栏位置仅保存在当前设备。"
-                            : "访客外观仅保存在当前设备。"}
+                    <div
+                        className="settings-sync-strip"
+                        data-synced={Boolean(user) || undefined}
                     >
-                        <SettingsRow title="账户">
-                            {user ? user.displayName : "本地访客模式"}
-                        </SettingsRow>
-                    </SettingsGroup>
+                        <span
+                            className="settings-sync-strip__dot"
+                            aria-hidden="true"
+                        />
+                        <div className="settings-sync-strip__copy">
+                            <div className="settings-sync-strip__title">
+                                {user
+                                    ? `已开启云端同步 · ${user.displayName}`
+                                    : "本地访客模式"}
+                            </div>
+                            <div className="settings-sync-strip__desc">
+                                {user
+                                    ? "数据跨设备同步，任务栏位置仅存本机。"
+                                    : "仅存本机，登录后可跨设备同步。"}
+                            </div>
+                        </div>
+                    </div>
                     {user && (
-                        <>
-                            <DataPortabilitySection
-                                active={host.active}
-                                onNotify={showToast}
+                        <DataPortabilitySection
+                            active={host.active}
+                            onNotify={showToast}
+                        >
+                            <NavSettingsRow
+                                title="回收站"
+                                to={routes.trash}
+                                Link={Link}
                             />
-                            <SettingsGroup title="数据管理">
-                                <NavSettingsRow
-                                    title="回收站"
-                                    to={routes.trash}
-                                    Link={Link}
-                                />
-                            </SettingsGroup>
-                        </>
+                            {isAdmin && (
+                                <>
+                                    <NavSettingsRow
+                                        title="系统备份与还原"
+                                        badge="管理员"
+                                        to={routes.admin("backup")}
+                                        Link={Link}
+                                    />
+                                    <NavSettingsRow
+                                        title="设计实验室"
+                                        badge="管理员"
+                                        to={routes.designLab}
+                                        Link={Link}
+                                    />
+                                </>
+                            )}
+                        </DataPortabilitySection>
                     )}
-                    {isAdmin && (
-                        <SettingsGroup title="管理员工具">
-                            <NavSettingsRow
-                                title="管理后台"
-                                to={routes.admin()}
-                                Link={Link}
-                            />
-                            <NavSettingsRow
-                                title="备份与还原"
-                                to={routes.admin("backup")}
-                                Link={Link}
-                            />
-                            <NavSettingsRow
-                                title="设计实验室"
-                                to={routes.designLab}
-                                Link={Link}
-                            />
-                        </SettingsGroup>
-                    )}
+                    <BookmarkletSection />
                 </>
             )}
             {tab === "shortcuts" && <ShortcutsSettings />}
@@ -1551,8 +1531,8 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 contentTestId="wallpaper-delete-dialog"
                 title={deleteTargetIsCurrent ? "删除当前壁纸？" : "删除壁纸？"}
                 description={deleteTargetIsCurrent
-                    ? "该图片正在使用。删除后将恢复默认背景，图片也会从最近上传中永久删除。"
-                    : "删除后将从最近上传中永久移除，无法恢复。"}
+                    ? "该壁纸正在使用，删除后将恢复默认背景且无法恢复。"
+                    : "删除后无法恢复。"}
                 cancelTestId="wallpaper-delete-cancel-btn"
                 confirmLabel="删除"
                 confirmTestId="wallpaper-delete-confirm-btn"

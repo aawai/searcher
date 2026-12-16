@@ -103,7 +103,7 @@ export function AdminShell({
                                 </h1>
                                 {user && (
                                     <span className="admin-brand-caption">
-                                        @{user.username} · 管理员
+                                        @{user.username}
                                     </span>
                                 )}
                             </div>

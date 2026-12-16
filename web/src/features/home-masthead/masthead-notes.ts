@@ -276,7 +276,7 @@ export function summarizeMastheadEntry(
         if (total > 0) {
             return {
                 kind: "tasks-only",
-                text: `${total} 项待办 · 已完成 ${done} 项`,
+                text: `待办 ${done} / ${total}`,
                 total,
                 done,
             };

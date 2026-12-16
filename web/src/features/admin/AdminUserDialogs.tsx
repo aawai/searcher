@@ -96,7 +96,7 @@ function AccountSecurityLinkButton({ size }: { size?: "sm" }) {
             size={size}
             render={<Link to={routes.account} />}
         >
-            <span>前往账户与安全</span>
+            <span>前往账户</span>
             <ArrowUpRight size="1em" className="icon-sm" aria-hidden="true" />
         </Button>
     );
@@ -351,13 +351,11 @@ export function ResetPasswordDialog({
                     <DialogTitle>
                         重置密码：@{activeUser?.username ?? ""}
                     </DialogTitle>
-                    <DialogDescription>
-                        {isAdminAccount
-                            ? (isSelf
-                                ? "管理员密码受安全策略保护，不能在管理后台直接重置。"
-                                : "其他管理员账户密码受安全策略保护，不能通过管理后台重置。")
-                            : "将退出该用户的全部登录设备，并要求其下次登录时修改密码。"}
-                    </DialogDescription>
+                    {!isAdminAccount && (
+                        <DialogDescription>
+                            退出该用户全部设备，下次登录需改密。
+                        </DialogDescription>
+                    )}
                 </DialogHeader>
                 {isAdminAccount
                     ? (
@@ -365,8 +363,8 @@ export function ResetPasswordDialog({
                             <AdminProtectedNotice
                                 isSelf={isSelf}
                                 username={activeUser?.username ?? ""}
-                                selfText="请前往“账户与安全”验证当前密码后修改密码，修改后其他设备上的登录将自动失效。"
-                                otherText="如需应急重置该管理员密码，请在服务器终端运行以下命令："
+                                selfText="请前往“账户”验证当前密码后修改。"
+                                otherText="应急重置请在服务器终端执行："
                             />
                             <DialogFooter>
                                 <Button
@@ -398,7 +396,7 @@ export function ResetPasswordDialog({
                                     minLength={passwordRules.minLength}
                                     maxLength={passwordRules.maxLength}
                                     autoComplete="new-password"
-                                    placeholder="输入该用户的临时新密码"
+                                    placeholder="输入临时新密码"
                                     aria-invalid={Boolean(error) || undefined}
                                     aria-describedby={error
                                         ? "reset-password-error"
@@ -482,8 +480,7 @@ export function DeleteUserDialog({
                 <DialogHeader>
                     <DialogTitle>删除用户</DialogTitle>
                     <DialogDescription>
-                        删除 @{username}{" "}
-                        后，其登录状态将立即失效，笔记、应用和偏好将无法访问。此操作不可撤销。
+                        删除 @{username} 后其数据将无法访问，此操作不可撤销。
                     </DialogDescription>
                 </DialogHeader>
                 <form className="admin-form" onSubmit={handleSubmit}>
@@ -501,7 +498,6 @@ export function DeleteUserDialog({
                             required
                             autoFocus
                             autoComplete="off"
-                            placeholder="输入用户名"
                             aria-invalid={Boolean(error) || undefined}
                             aria-describedby={error
                                 ? "delete-confirm-error"
@@ -516,7 +512,7 @@ export function DeleteUserDialog({
                     <FormDialogFooter
                         busy={busy}
                         submitDisabled={busy || confirmText !== username}
-                        submitLabel={busy ? "删除中…" : "删除用户"}
+                        submitLabel={busy ? "删除中…" : "删除"}
                         submitVariant="destructive"
                         onCancel={onClose}
                     />
@@ -550,7 +546,7 @@ export function DisableUserAlertDialog({
             }}
             finalFocus={finalFocus}
             title={`禁用 @${activeUser?.username ?? ""}？`}
-            description="该用户的所有登录设备会立即退出，之后可以随时重新启用。"
+            description="该用户所有设备会立即退出，可随时重新启用。"
             confirmLabel={busy ? "禁用中…" : "禁用"}
             agentConfirm="禁用该用户并使其所有登录设备立即退出"
             busy={busy}
@@ -615,7 +611,7 @@ export function UserDetailDialog({
                                     </span>
                                     {isSelf && (
                                         <AdminPill tone="accent">
-                                            当前登录
+                                            当前
                                         </AdminPill>
                                     )}
                                 </div>
@@ -651,7 +647,7 @@ export function UserDetailDialog({
                                     role="alert"
                                     className="admin-inline-alert"
                                 >
-                                    复制失败，请手动选择并复制用户 ID。
+                                    复制失败，请手动复制
                                 </p>
                             )}
                             <InspectorRow label="邮箱">
@@ -667,23 +663,14 @@ export function UserDetailDialog({
                             >
                                 {formatAdminTime(activeUser.createdAt, "full")}
                             </InspectorRow>
-                            <InspectorRow label="密码状态">
-                                {activeUser.mustChangePassword
-                                    ? (
-                                        <AdminPill tone="warning">
-                                            下次登录需改密
-                                        </AdminPill>
-                                    )
-                                    : "正常"}
-                            </InspectorRow>
                         </dl>
 
                         {isAdmin && (
                             <AdminProtectedNotice
                                 isSelf={isSelf}
                                 username={activeUser.username}
-                                selfText="当前登录管理员账户受保护。修改密码或个人资料请前往“账户与安全”。"
-                                otherText="其他管理员账户不能在后台禁用、删除或重置密码。如需重置密码，请在服务器终端执行："
+                                selfText="当前管理员账户受保护，请在“账户”中修改。"
+                                otherText="其他管理员账户受保护。应急重置密码请在终端执行："
                             />
                         )}
                     </div>
@@ -718,9 +705,7 @@ export function UserDetailDialog({
                                     aria-hidden="true"
                                 />
                                 <span>
-                                    {activeUser.disabled
-                                        ? "启用用户"
-                                        : "禁用用户"}
+                                    {activeUser.disabled ? "启用" : "禁用"}
                                 </span>
                             </Button>
                             <Button
@@ -734,7 +719,7 @@ export function UserDetailDialog({
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>删除用户</span>
+                                <span>删除</span>
                             </Button>
                         </div>
                     )}

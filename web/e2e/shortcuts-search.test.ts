@@ -73,7 +73,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     assertEquals(await page.getByRole("option").count(), 6);
                     assertEquals(
                         await search.getAttribute("placeholder"),
-                        "搜索或输入网址",
+                        "搜索",
                     );
                     assertEquals(await page.locator(".search-hint").count(), 0);
                 },
@@ -206,7 +206,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     }),
                 async () => {
                     await search.fill("unavailable unique query");
-                    await page.getByText("在线联想暂不可用", { exact: true })
+                    await page.getByText("联想暂不可用", { exact: true })
                         .waitFor();
                     assertEquals(await options.count(), 0);
                     assertEquals(

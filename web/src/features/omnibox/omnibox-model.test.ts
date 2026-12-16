@@ -94,9 +94,9 @@ Deno.test("groups ordering, access isolation, folders/apps ordering, web dedupe,
     assertEquals(
         groupIds("灵感", { history: ["灵感历史"], online: webOnline }),
         [
-            "ai",
-            "mine",
             "apps",
+            "mine",
+            "ai",
             "web",
         ],
     );
@@ -115,7 +115,7 @@ Deno.test("groups ordering, access isolation, folders/apps ordering, web dedupe,
             aiAvailable: false,
             signedIn: true,
         }),
-        ["mine", "apps", "web"],
+        ["apps", "mine", "web"],
     );
     assertEquals(
         groupIds("灵感", {
@@ -239,9 +239,6 @@ Deno.test("selected item actions and unique omniboxItemKey", () => {
         ),
     );
     assertEquals(items.map((item) => itemAction(item, search, true)), [
-        { type: "ask-ai", text: "灵感" },
-        { type: "open-document", id: "d1" },
-        { type: "open-document", id: "d2" },
         {
             type: "open-app",
             app: {
@@ -253,6 +250,9 @@ Deno.test("selected item actions and unique omniboxItemKey", () => {
                 iconAssetId: null,
             },
         },
+        { type: "open-document", id: "d1" },
+        { type: "open-document", id: "d2" },
+        { type: "ask-ai", text: "灵感" },
         { type: "search", text: "灵感历史", newTab: true },
         { type: "search", text: "灵感网页", newTab: true },
     ]);
@@ -291,7 +291,7 @@ Deno.test("selected item actions and unique omniboxItemKey", () => {
             online: [{ text: "灵感网页" }],
         }),
     )).map(omniboxItemKey);
-    assertEquals([new Set(keys).size, keys[0]], [keys.length, "ai"]);
+    assertEquals([new Set(keys).size, keys[0]], [keys.length, "folder:f"]);
 });
 
 Deno.test("omnibox calculator: evaluates arithmetic first for guests and signed-in users, skips webOnly and non-arithmetic", () => {

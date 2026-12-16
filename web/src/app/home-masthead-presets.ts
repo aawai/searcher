@@ -82,12 +82,10 @@ export function describeHomeMasthead(
     const parts: string[] = [];
     if (fields.showHomeDate) parts.push("日期");
     if (fields.showHomeTime) parts.push("时间");
-    if (isSignedIn && fields.showHomeContinue) parts.push("“继续”行");
+    if (isSignedIn && fields.showHomeContinue) parts.push("继续");
     const content = parts.length > 0
         ? `显示${parts.join("、")}`
-        : "仅保留搜索框与置顶内容";
-    const narrow = fields.homeMastheadCollapsed
-        ? "小屏默认收起"
-        : "小屏默认展开";
+        : "仅搜索框与置顶";
+    const narrow = fields.homeMastheadCollapsed ? "小屏收起" : "小屏展开";
     return `${content} · ${narrow}`;
 }

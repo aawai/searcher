@@ -249,7 +249,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         "首页",
                         "应用",
                         "笔记",
-                        "AI 问答",
+                        "AI",
                         "设置",
                         "回收站",
                     ]);
@@ -483,14 +483,14 @@ Deno.test("workspace dock contracts", async (t) => {
         async (t) => {
             await using s = await openDockUser(harness, "normal_dock_user");
             const { page, creds } = s;
-            const legacyRemoved = ["资料库", "笔记", "AI 问答"];
+            const legacyRemoved = ["资料库", "笔记", "AI"];
 
             await t.step(
                 "normal user avatar menu has strictly 4 items (no admin, no library/notes/ai)",
                 () =>
                     assertAvatarMenu(
                         page,
-                        ["账户与安全", "设置", "回收站", "退出登录"],
+                        ["设置", "账户", "回收站", "退出"],
                         ["管理后台", ...legacyRemoved],
                     ),
             );
@@ -509,11 +509,11 @@ Deno.test("workspace dock contracts", async (t) => {
                     await assertAvatarMenu(
                         page,
                         [
-                            "账户与安全",
                             "设置",
-                            "管理后台",
+                            "账户",
                             "回收站",
-                            "退出登录",
+                            "管理后台",
+                            "退出",
                         ],
                         legacyRemoved,
                     );
@@ -578,7 +578,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                         "non-overflowing dock does not list apps in the options menu",
                     );
-                    await page.getByRole("menuitem", { name: "管理任务栏" })
+                    await page.getByRole("menuitem", { name: "管理" })
                         .click();
                     const modal = dockManagementModal(page);
                     await modal.waitFor({ state: "visible" });
@@ -609,7 +609,7 @@ Deno.test("workspace dock contracts", async (t) => {
                             .count(),
                         0,
                     );
-                    for (const label of ["AI 问答", "设置", "回收站"]) {
+                    for (const label of ["AI", "设置", "回收站"]) {
                         await modal.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -648,7 +648,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appA.name).click({
                         button: "right",
                     });
-                    await page.getByRole("menuitem", { name: "向右移动" })
+                    await page.getByRole("menuitem", { name: "右移" })
                         .click();
                     await waitForDockOrder(page, "data-dock-app-id", [
                         appB.id,
@@ -694,7 +694,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.keyboard.press("Shift+F10");
                     const menu = page.locator("[data-dock-item-menu]");
                     await menu.waitFor();
-                    await menu.getByRole("menuitem", { name: "向左移动" })
+                    await menu.getByRole("menuitem", { name: "左移" })
                         .focus();
                     await page.keyboard.press("Enter");
                     await waitForDockOrder(page, "data-dock-id", [
@@ -724,7 +724,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 await dockSystemButton(page, "回收站").click({
                     button: "right",
                 });
-                await page.getByRole("menuitem", { name: "向左移动" }).click();
+                await page.getByRole("menuitem", { name: "左移" }).click();
                 await waitForDockOrder(page, "data-dock-id", [
                     "home",
                     "notes",
@@ -764,7 +764,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.goto(`${origin}/`);
                     await dockNav(page).waitFor({ state: "visible" });
                     const modal = await openDockManagement(page);
-                    for (const label of ["笔记", "AI 问答"]) {
+                    for (const label of ["笔记", "AI"]) {
                         await modal.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -777,7 +777,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                     );
                     assertEquals(
-                        await dockSystemButton(page, "AI 问答").isVisible(),
+                        await dockSystemButton(page, "AI").isVisible(),
                         true,
                     );
                 },
@@ -1168,11 +1168,11 @@ Deno.test("workspace dock contracts", async (t) => {
         async () => {
             await using s = await openDockUser(harness, "dock_nomodel_user");
             const { page } = s;
-            const aiButton = dockSystemButton(page, "AI 问答");
+            const aiButton = dockSystemButton(page, "AI");
             await aiButton.waitFor({ state: "visible" });
             await aiButton.click();
             await page.waitForURL((url) => url.pathname.startsWith("/ask"));
-            await page.getByText("暂无可用 AI 模型", { exact: true }).waitFor();
+            await page.getByText("暂无可用模型", { exact: true }).waitFor();
             assertEquals(
                 await page.getByRole("region", {
                     name: "对话工作区",
@@ -1321,15 +1321,15 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await openMenu();
             assertEquals(
-                await radio("停靠左侧").getAttribute("aria-checked"),
+                await radio("左侧").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("停靠右侧").click();
+            await radio("右侧").click();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
 
             await openMenu();
             assertEquals(
-                await radio("停靠右侧").getAttribute("aria-checked"),
+                await radio("右侧").getAttribute("aria-checked"),
                 "true",
             );
             await radio("上").click();
@@ -1382,7 +1382,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await dispatchTouch(session, "touchEnd");
             const menu = page.getByRole("menu", { name: "悬浮球位置" });
             await menu.waitFor({ state: "visible" });
-            await menu.getByRole("menuitemradio", { name: "停靠右侧" }).tap();
+            await menu.getByRole("menuitemradio", { name: "右侧" }).tap();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
             assert(await ball.isVisible());
         },
@@ -1480,7 +1480,7 @@ Deno.test("workspace dock contracts", async (t) => {
             };
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "向右移动" }).tap();
+            await page.getByRole("menuitem", { name: "右移" }).tap();
             await waitForDockOrder(page, "data-dock-app-id", [
                 app1.id,
                 app2.id,
@@ -1509,7 +1509,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 await page.getByRole("menuitem", { name: "取消固定" }).count(),
                 0,
             );
-            await page.getByRole("menuitem", { name: "向左移动" }).tap();
+            await page.getByRole("menuitem", { name: "左移" }).tap();
             await waitForDockOrder(page, "data-dock-id", [
                 "home",
                 "notes",

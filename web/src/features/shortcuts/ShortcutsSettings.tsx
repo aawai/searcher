@@ -3,7 +3,6 @@ import {
     SettingsGroup,
     SettingsRow,
 } from "../../components/searcher/semantic.tsx";
-import { BookmarkletSection } from "../share/BookmarkletSection.tsx";
 import {
     commandTakesQuery,
     formatShortcut,
@@ -29,7 +28,7 @@ interface ShortcutSectionConfig {
 const SHORTCUT_SECTIONS: readonly ShortcutSectionConfig[] = [
     { id: "global", title: "全局" },
     { id: "search", title: "搜索" },
-    { id: "ask", title: "AI 问答" },
+    { id: "ask", title: "AI" },
     { id: "documents", title: "笔记编辑" },
 ];
 
@@ -81,10 +80,13 @@ function ShortcutRow({
     platform: ShortcutPlatform;
     showContext: boolean;
 }) {
-    const description = showContext
+    const contextPrefix = showContext && row.context !== "全局"
+        ? row.context
+        : null;
+    const description = contextPrefix
         ? (row.description
-            ? `${row.context} · ${row.description}`
-            : row.context)
+            ? `${contextPrefix} · ${row.description}`
+            : contextPrefix)
         : row.description;
     return (
         <SettingsRow title={row.action} description={description}>
@@ -153,21 +155,10 @@ export function ShortcutsSettings(
                 const rows = groupSectionShortcuts(sectionItems);
                 const contexts = [...new Set(rows.map((r) => r.context))];
                 const mixedContext = contexts.length > 1;
-                const loginRequiredRows = rows.filter((r) =>
-                    r.context.includes("需要登录")
-                );
-                const footer = !mixedContext
-                    ? `适用范围：${contexts[0]}`
-                    : loginRequiredRows.length > 0
-                    ? `仅“${
-                        loginRequiredRows.map((r) => r.action).join("”“")
-                    }”需要登录；其余快捷键访客可用。`
-                    : undefined;
                 return (
                     <SettingsGroup
                         key={section.id}
                         title={section.title}
-                        footer={footer}
                     >
                         {rows.map((row) => (
                             <ShortcutRow
@@ -182,12 +173,12 @@ export function ShortcutsSettings(
             })}
 
             <SettingsGroup title="快捷命令" footer="在主搜索框中输入 / 触发。">
-                {SEARCH_QUICK_COMMANDS.map((cmd: SearchQuickCommand) => (
-                    <CommandRow key={cmd.id} cmd={cmd} />
-                ))}
+                <div className="settings-commands-grid">
+                    {SEARCH_QUICK_COMMANDS.map((cmd: SearchQuickCommand) => (
+                        <CommandRow key={cmd.id} cmd={cmd} />
+                    ))}
+                </div>
             </SettingsGroup>
-
-            <BookmarkletSection />
         </div>
     );
 }

@@ -64,7 +64,7 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
     function handleAnchorClick(event: MouseEvent<HTMLAnchorElement>) {
         event.preventDefault();
         setDragHint(
-            `请将“${BOOKMARKLET_LABEL}”拖到浏览器书签栏，或点击下方“复制脚本”手动添加。`,
+            "请拖拽到书签栏，或点击下方“复制脚本”手动添加。",
         );
     }
 
@@ -101,20 +101,20 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
     }
 
     const copyMessage = copyState === "copied"
-        ? "已复制剪藏书签脚本，可在浏览器中新建书签并粘贴到网址栏。"
+        ? "已复制，新建书签并粘贴到网址栏即可。"
         : copyState === "error"
-        ? "无法访问剪贴板，请直接拖拽上方书签按钮到书签栏或检查浏览器权限。"
+        ? "复制失败，请检查剪贴板权限或直接拖拽上方按钮。"
         : null;
 
     return (
         <SettingsGroup
             title="网页剪藏书签"
-            footer="点击书签可抓取当前网页标题、链接与选中文字。"
+            footer="点击可剪藏当前网页标题、链接与选中文字。"
         >
             <SettingsRow
                 title="拖拽到书签栏"
                 description={safeOrigin
-                    ? `拖到浏览器书签栏即可剪藏到 ${safeOrigin}`
+                    ? undefined
                     : "请在 http 或 https 站点打开"}
                 message={dragHint
                     ? <span role="status" aria-live="polite">{dragHint}</span>
@@ -126,7 +126,7 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
                             ref={anchorRef}
                             draggable
                             className={buttonVariants({
-                                variant: "default",
+                                variant: "outline",
                                 size: "sm",
                             })}
                             aria-label={`${BOOKMARKLET_LABEL}（拖动到浏览器书签栏安装）`}
@@ -151,8 +151,8 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
             </SettingsRow>
 
             <SettingsRow
-                title="手动添加脚本"
-                description="复制脚本后粘贴到新建书签的网址栏"
+                title="手动添加"
+                description="复制后粘贴到新建书签的网址栏"
                 invalid={copyState === "error"}
                 message={copyMessage
                     ? (

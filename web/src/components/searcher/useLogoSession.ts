@@ -284,16 +284,16 @@ export function useLogoSession(options: LogoSessionOptions) {
         if (!model) return;
         const name = siteName.trim().slice(0, 100);
         if (!name) {
-            onError("请先填写应用名称或网址");
+            onError("请先填写名称或网址");
             return;
         }
         if (isPromptCustomized && !customPrompt.trim()) {
-            onError("自定义提示词不能为空");
+            onError("提示词不能为空");
             return;
         }
         const provider = providers.find((item) => item.id === model.providerId);
         if (!provider) {
-            onError("所选模型的服务商不可用，请选择其他模型");
+            onError("模型服务商不可用，请更换模型");
             return;
         }
 

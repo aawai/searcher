@@ -93,7 +93,7 @@ export function FolderNameDialog({
                         className="launcher-folder-dialog-form"
                     >
                         <FormField
-                            label="文件夹名称"
+                            label="名称"
                             labelFor="folder-name-input"
                         >
                             <Input
@@ -158,8 +158,7 @@ export function FolderDeleteDialog({
                 <AlertDialogHeader>
                     <AlertDialogTitle>删除文件夹</AlertDialogTitle>
                     <AlertDialogDescription>
-                        删除“{group
-                            ?.name}”后，其中的应用将移出文件夹并保留，不会被删除。
+                        删除“{group?.name}”后，其中的应用将移出并保留。
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 
@@ -183,7 +182,7 @@ export function FolderDeleteDialog({
                             }
                         }}
                     >
-                        {isDeleting ? "删除中…" : "确认删除"}
+                        {isDeleting ? "删除中…" : "删除"}
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>

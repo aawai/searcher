@@ -85,7 +85,7 @@ export function GenerationSettings({
             await onResetDefault();
         } catch (err: unknown) {
             setActionError(
-                err instanceof Error ? err.message : "清除已保存默认参数失败",
+                err instanceof Error ? err.message : "恢复默认失败",
             );
             setTimeout(() => setActionError(null), 3500);
         } finally {
@@ -110,7 +110,7 @@ export function GenerationSettings({
                         className="icon-sm"
                         aria-hidden="true"
                     />
-                    <span>高级生成设置</span>
+                    <span>生成参数</span>
                     {isCustomized && (
                         <span className="ask-generation-settings__status">
                             已自定义
@@ -133,36 +133,31 @@ export function GenerationSettings({
                     aria-label="生成参数设置"
                     className="ask-generation-settings__body"
                 >
-                    <div className="ask-generation-settings__head">
-                        <span className="ask-generation-settings__title">
-                            生成参数{model
-                                ? `（${model.displayName || model.modelId}）`
-                                : ""}
-                        </span>
-                        {isCustomized && (
+                    {isCustomized && (
+                        <div className="ask-generation-settings__head">
                             <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
                                 onClick={handleResetCurrent}
-                                title="恢复默认采样与长度设置（不影响推理强度）"
+                                title="重置采样与长度参数"
                             >
-                                重置当前参数
+                                重置
                             </Button>
-                        )}
-                    </div>
+                        </div>
+                    )}
 
                     {isStrict
                         ? (
                             <p className="ask-generation-settings__note">
-                                当前模型不支持调整 Temperature 与 Top P。
+                                此模型不支持调整 Temperature 与 Top P
                             </p>
                         )
                         : (
                             <>
                                 <div className="ask-generation-settings__field">
                                     <div className="ask-generation-settings__label">
-                                        <span>Temperature（随机性）</span>
+                                        <span>Temperature</span>
                                         <span className="ask-generation-settings__value">
                                             {temperature.toFixed(2)}
                                         </span>
@@ -183,15 +178,11 @@ export function GenerationSettings({
                                         }}
                                         aria-label="Temperature"
                                     />
-                                    <div className="ask-generation-settings__scale">
-                                        <span>更精确</span>
-                                        <span>更有创意</span>
-                                    </div>
                                 </div>
 
                                 <div className="ask-generation-settings__field">
                                     <div className="ask-generation-settings__label">
-                                        <span>Top P（核采样）</span>
+                                        <span>Top P</span>
                                         <span className="ask-generation-settings__value">
                                             {topP.toFixed(2)}
                                         </span>
@@ -215,7 +206,7 @@ export function GenerationSettings({
 
                     <div className="ask-generation-settings__field">
                         <div className="ask-generation-settings__label">
-                            <span>Max Tokens（最大输出长度）</span>
+                            <span>Max Tokens</span>
                             <span className="ask-generation-settings__value">
                                 {maxTokens}
                             </span>
@@ -244,7 +235,7 @@ export function GenerationSettings({
                                     onClick={handleResetDefaultAction}
                                     title="恢复该模型的系统默认参数"
                                 >
-                                    {resetting ? "清除中…" : "清除模型默认"}
+                                    {resetting ? "恢复中…" : "恢复默认"}
                                 </Button>
                             )}
                             {onSaveDefault && (
@@ -260,7 +251,7 @@ export function GenerationSettings({
                                         ? "已设为默认"
                                         : saving
                                         ? "保存中…"
-                                        : "设为该模型默认"}
+                                        : "设为默认"}
                                 </Button>
                             )}
                             {actionError && (

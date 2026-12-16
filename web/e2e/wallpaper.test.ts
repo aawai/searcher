@@ -163,8 +163,8 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                 assertEquals(await input.inputValue(), "", contextLabel);
                 const placeholder = await input.getAttribute("placeholder");
                 assert(
-                    Boolean(placeholder && placeholder.includes("替换")),
-                    `${contextLabel}: placeholder should prompt replacement`,
+                    Boolean(placeholder && placeholder.includes("HTTPS")),
+                    `${contextLabel}: placeholder should prompt HTTPS image link`,
                 );
                 assert(
                     await applyBtn.isDisabled(),
@@ -428,14 +428,18 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             });
             await input.fill("https://example.com/recovered.png");
             await page.getByTestId("wallpaper-apply-btn").click();
-            await page.locator(".sync-failed-badge").waitFor();
+            await page.locator(".connection-banner").filter({
+                hasText: "设置同步失败",
+            }).waitFor();
             const theme = page.getByRole("button", { name: /^切换到/ });
             await theme.click();
             await held.promise;
             await theme.click();
             release.resolve();
             await waitCurrent("https://example.com/recovered.png");
-            await page.locator(".sync-failed-badge").waitFor({
+            await page.locator(".connection-banner").filter({
+                hasText: "设置同步失败",
+            }).waitFor({
                 state: "detached",
             });
             await page.waitForFunction(async () => {
@@ -476,7 +480,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     `${files}/subject-0.2.png`,
                 );
                 await guest.getByTestId("wallpaper-toast").filter({
-                    hasText: "已设为当前壁纸",
+                    hasText: "已应用壁纸",
                 }).waitFor();
                 await guest.reload();
                 await guest.getByTestId("wallpaper-current-adjust-focal-btn")

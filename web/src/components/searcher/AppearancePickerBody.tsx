@@ -128,15 +128,6 @@ export default function AppearancePickerBody({
     );
     const showWallpaperSection = quickWallpapers.length > 0 ||
         (isDark && darkWallpaperMode !== "follow");
-    const wallpaperStatusLabel = isDark
-        ? darkWallpaperMode === "canvas"
-            ? "深黑画布"
-            : darkWallpaperMode === "ambient"
-            ? (wallpaper ? "氛围流光" : "未设置")
-            : darkWallpaperMode === "custom"
-            ? (darkWallpaper ? "独立壁纸" : "未设置")
-            : (wallpaper ? "跟随浅色" : "未设置")
-        : (wallpaper ? "已启用" : "未设置");
     const todayDateKey = formatLocalDateKey(new Date());
     const solarTerm = resolveSolarTerm(todayDateKey).term;
     const todayAutoSpecies = resolveBotanicalSpecies("auto", todayDateKey);
@@ -147,7 +138,7 @@ export default function AppearancePickerBody({
                 BOTANICAL_SPECIES_SHORT_NOTES[hoveredSpecies]
             }`)
         : botanicalScene === null
-        ? "已关闭"
+        ? null
         : botanicalScene === "auto"
         ? `今日${BOTANICAL_SPECIES_LABELS[todayAutoSpecies]} · ${solarTerm}`
         : `${BOTANICAL_SPECIES_LABELS[botanicalScene]} · ${solarTerm}`;
@@ -184,12 +175,14 @@ export default function AppearancePickerBody({
                 <div className="appearance-picker-heading appearance-picker-heading--control">
                     <span aria-hidden="true">内置插画</span>
                     <span className="appearance-picker-heading-actions">
-                        <span
-                            className="appearance-picker-heading-meta"
-                            aria-hidden="true"
-                        >
-                            {botanicalStatusLabel}
-                        </span>
+                        {botanicalStatusLabel && (
+                            <span
+                                className="appearance-picker-heading-meta"
+                                aria-hidden="true"
+                            >
+                                {botanicalStatusLabel}
+                            </span>
+                        )}
                         <Switch
                             size="sm"
                             checked={botanicalScene !== null}
@@ -225,7 +218,6 @@ export default function AppearancePickerBody({
                         aria-hidden="true"
                     >
                         壁纸
-                        <span>{wallpaperStatusLabel}</span>
                     </p>
                     {isDark && (
                         <RadioGroup
@@ -357,7 +349,7 @@ export default function AppearancePickerBody({
                     viewTransition
                     onClick={onClose}
                 >
-                    更多外观设置
+                    更多设置
                     <ChevronRight
                         size="1em"
                         className="icon-sm"

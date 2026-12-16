@@ -165,11 +165,9 @@ export function AvatarCropDialog({
                 <DialogBackdrop />
                 <DialogPopup className="avatar-crop-dialog">
                     <DialogHeader>
-                        <DialogTitle>
-                            {mode === "recrop" ? "调整头像裁剪" : "裁剪头像"}
-                        </DialogTitle>
+                        <DialogTitle>裁剪头像</DialogTitle>
                         <DialogDescription>
-                            拖动或缩放以调整显示区域，原图将保留以便日后重新裁剪。
+                            拖动或缩放调整显示区域，原图会自动保留。
                         </DialogDescription>
                     </DialogHeader>
 
@@ -214,9 +212,6 @@ export function AvatarCropDialog({
                                             style={previewStyle}
                                         />
                                     )}
-                                </div>
-                                <div className="avatar-crop-preview-text">
-                                    <span>头像预览</span>
                                 </div>
                             </div>
 
@@ -305,7 +300,7 @@ export function AvatarCropDialog({
                             {saving
                                 ? "保存中…"
                                 : mode === "recrop"
-                                ? "保存裁剪"
+                                ? "保存"
                                 : "设为头像"}
                         </Button>
                     </DialogFooter>

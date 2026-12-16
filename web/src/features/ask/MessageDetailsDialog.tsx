@@ -74,10 +74,6 @@ export function MessageDetailsDialog({
 
                 <dl className="ask-message-details">
                     <div className="ask-message-details__row">
-                        <dt>角色</dt>
-                        <dd>{message.role === "user" ? "用户" : "AI"}</dd>
-                    </div>
-                    <div className="ask-message-details__row">
                         <dt>状态</dt>
                         <dd>{STATUS_LABELS[message.status]}</dd>
                     </div>
@@ -90,7 +86,7 @@ export function MessageDetailsDialog({
                         </div>
                     )}
                     <div className="ask-message-details__row">
-                        <dt>生成时间</dt>
+                        <dt>时间</dt>
                         <dd>{new Date(message.createdAt).toLocaleString()}</dd>
                     </div>
                 </dl>
@@ -98,7 +94,7 @@ export function MessageDetailsDialog({
                 {timingMetrics.length > 0 && (
                     <div className="ask-message-details__usage">
                         <div className="ask-message-details__usage-title">
-                            耗时统计
+                            耗时
                         </div>
                         <dl
                             className="ask-message-details__metrics"
@@ -117,30 +113,24 @@ export function MessageDetailsDialog({
                     </div>
                 )}
 
-                <div className="ask-message-details__usage">
-                    <div className="ask-message-details__usage-title">
-                        Token 统计
+                {hasUsage && (
+                    <div className="ask-message-details__usage">
+                        <div className="ask-message-details__usage-title">
+                            Token
+                        </div>
+                        <dl className="ask-message-details__metrics">
+                            {metrics.map(([label, value]) => (
+                                <div
+                                    key={label}
+                                    className="ask-message-details__metric"
+                                >
+                                    <dt>{label}</dt>
+                                    <dd>{value}</dd>
+                                </div>
+                            ))}
+                        </dl>
                     </div>
-                    {hasUsage
-                        ? (
-                            <dl className="ask-message-details__metrics">
-                                {metrics.map(([label, value]) => (
-                                    <div
-                                        key={label}
-                                        className="ask-message-details__metric"
-                                    >
-                                        <dt>{label}</dt>
-                                        <dd>{value}</dd>
-                                    </div>
-                                ))}
-                            </dl>
-                        )
-                        : (
-                            <p className="ask-message-details__note">
-                                服务商未返回用量数据
-                            </p>
-                        )}
-                </div>
+                )}
 
                 <DialogFooter>
                     <DialogClose

@@ -124,7 +124,7 @@ function extractSseError(data: unknown): string {
         if (typeof record.message === "string") return record.message;
         if (typeof record.error === "string") return record.error;
     }
-    return "AI 生成失败，请重试。";
+    return "生成失败，请重试。";
 }
 
 function releaseTemporaryConversation(
@@ -238,7 +238,6 @@ export function EditorAiAssistPanel({
     const [isStreaming, setIsStreaming] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
-    const [activeLabel, setActiveLabel] = useState<string | null>(null);
 
     const inputId = useId();
     const customInputRef = useRef<HTMLInputElement | null>(null);
@@ -270,7 +269,6 @@ export function EditorAiAssistPanel({
         cleanupTempConversation();
         setError(null);
         setOutput("");
-        setActiveLabel(null);
         setCopied(false);
         onClose();
     }, [stopStream, cleanupTempConversation, onClose]);
@@ -298,9 +296,9 @@ export function EditorAiAssistPanel({
     const hasSelection = context.selectedText.trim().length > 0;
 
     const runInstruction = useCallback(
-        async (instruction: string, label: string) => {
+        async (instruction: string) => {
             if (!activeModel) {
-                setError("暂无可用的 AI 模型，请先在设置中配置。");
+                setError("暂无可用模型，请先在设置中配置。");
                 return;
             }
             const trimmed = instruction.trim();
@@ -315,7 +313,6 @@ export function EditorAiAssistPanel({
             setError(null);
             setOutput("");
             setCopied(false);
-            setActiveLabel(label);
 
             try {
                 const response = await fetchFn("/api/ai/chat/stream", {
@@ -412,7 +409,7 @@ export function EditorAiAssistPanel({
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
         if (customInstruction.trim() && !isStreaming) {
-            void runInstruction(customInstruction, "自定义指令");
+            void runInstruction(customInstruction);
         }
     };
 
@@ -423,7 +420,7 @@ export function EditorAiAssistPanel({
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch {
-            setError("无法访问剪贴板，请手动复制预览内容。");
+            setError("无法访问剪贴板，请手动复制。");
         }
     };
 
@@ -489,9 +486,7 @@ export function EditorAiAssistPanel({
                             AI 辅助
                         </PopoverTitle>
                         <span className="editor-ai-assist__scope">
-                            {hasSelection
-                                ? `选区（${context.selectedText.trim().length} 字）`
-                                : "当前笔记"}
+                            {hasSelection ? "选区" : "全文"}
                         </span>
                     </div>
                     <Button
@@ -518,11 +513,7 @@ export function EditorAiAssistPanel({
                             size="sm"
                             className="editor-ai-assist__preset-btn"
                             disabled={isStreaming}
-                            onClick={() =>
-                                void runInstruction(
-                                    preset.instruction,
-                                    preset.label,
-                                )}
+                            onClick={() => void runInstruction(preset.instruction)}
                         >
                             {preset.label}
                         </Button>
@@ -542,7 +533,7 @@ export function EditorAiAssistPanel({
                         type="text"
                         value={customInstruction}
                         onChange={(e) => setCustomInstruction(e.target.value)}
-                        placeholder="输入自定义指令，如「改成要点列表」…"
+                        placeholder="输入指令，如「改成要点列表」…"
                         className="editor-ai-assist__custom-input"
                         disabled={isStreaming}
                     />
@@ -588,19 +579,19 @@ export function EditorAiAssistPanel({
 
                 {(isStreaming || output.length > 0) && (
                     <div className="editor-ai-assist__preview-wrap">
-                        <div className="editor-ai-assist__status" role="status">
-                            <span>
-                                {isStreaming
-                                    ? `正在${activeLabel ?? "生成"}…`
-                                    : `${activeLabel ?? "生成"}完成`}
-                            </span>
-                            <span>{activeModel.displayName}</span>
-                        </div>
+                        {isStreaming && (
+                            <div
+                                className="editor-ai-assist__status"
+                                role="status"
+                            >
+                                <span>生成中…</span>
+                            </div>
+                        )}
                         <div
                             className="editor-ai-assist__preview"
                             aria-label="AI 生成结果预览"
                         >
-                            {output || "正在思考…"}
+                            {output}
                         </div>
                     </div>
                 )}

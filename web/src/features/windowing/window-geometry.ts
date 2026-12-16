@@ -7,7 +7,7 @@ export const DEFAULT_WINDOW_WIDTHS: Record<WindowId, number> = {
     apps: 640,
     notes: 960,
     ai: 960,
-    settings: 840,
+    settings: 900,
     trash: 880,
 };
 

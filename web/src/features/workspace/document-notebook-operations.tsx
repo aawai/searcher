@@ -198,7 +198,7 @@ export function useDocumentNotebookOperations({
             >
                 <FormFields>
                     <FormField
-                        label="笔记本名称"
+                        label="名称"
                         labelFor="create-notebook-name"
                     >
                         <Input
@@ -216,13 +216,13 @@ export function useDocumentNotebookOperations({
                         />
                     </FormField>
                     <FormField
-                        label="上级笔记本"
+                        label="上级"
                         labelFor="create-notebook-parent"
                     >
                         <NotebookSelect
                             id="create-notebook-parent"
                             ariaLabel="上级笔记本"
-                            emptyLabel="无（顶层）"
+                            emptyLabel="顶层"
                             notebooks={rootNotebooks}
                             value={modal?.kind === "create"
                                 ? modal.parentId
@@ -241,7 +241,7 @@ export function useDocumentNotebookOperations({
             <WorkspaceFormDialog
                 open={modal?.kind === "rename"}
                 onOpenChange={closeModal}
-                title="重命名笔记本"
+                title="重命名"
                 error={modal?.kind === "rename" ? modalError : null}
                 pending={pending}
                 submitLabel="保存"
@@ -250,27 +250,26 @@ export function useDocumentNotebookOperations({
                     !isValidName(modal.name)}
                 onSubmit={handleFormSubmit}
             >
-                <FormField label="笔记本名称" labelFor="rename-notebook-name">
-                    <Input
-                        id="rename-notebook-name"
-                        autoFocus
-                        value={modal?.kind === "rename" ? modal.name : ""}
-                        onChange={(e) =>
-                            setModal((cur) =>
-                                cur?.kind === "rename"
-                                    ? { ...cur, name: e.target.value }
-                                    : cur
-                            )}
-                        disabled={pending}
-                        maxLength={100}
-                    />
-                </FormField>
+                <Input
+                    id="rename-notebook-name"
+                    aria-label="笔记本名称"
+                    autoFocus
+                    value={modal?.kind === "rename" ? modal.name : ""}
+                    onChange={(e) =>
+                        setModal((cur) =>
+                            cur?.kind === "rename"
+                                ? { ...cur, name: e.target.value }
+                                : cur
+                        )}
+                    disabled={pending}
+                    maxLength={100}
+                />
             </WorkspaceFormDialog>
 
             <WorkspaceFormDialog
                 open={modal?.kind === "move"}
                 onOpenChange={closeModal}
-                title="移动笔记本"
+                title="移动到"
                 error={modal?.kind === "move" ? modalError : null}
                 pending={pending}
                 submitLabel="移动"
@@ -279,19 +278,19 @@ export function useDocumentNotebookOperations({
                 onSubmit={handleFormSubmit}
             >
                 <FormField
-                    label="上级笔记本"
+                    label="上级"
                     labelFor={moveTargetHasChildren
                         ? undefined
                         : "move-notebook-parent"}
                     hint={moveTargetHasChildren
-                        ? "包含子笔记本时，无法移至其他笔记本下。"
+                        ? "含子笔记本，无法移动。"
                         : undefined}
                 >
                     {!moveTargetHasChildren && (
                         <NotebookSelect
                             id="move-notebook-parent"
                             ariaLabel="上级笔记本"
-                            emptyLabel="无（顶层）"
+                            emptyLabel="顶层"
                             notebooks={availableMoveParents}
                             value={modal?.kind === "move" ? modal.parentId : ""}
                             disabled={pending}
@@ -312,16 +311,16 @@ export function useDocumentNotebookOperations({
                 title="删除笔记本"
                 description={
                     <>
-                        删除后，“{modal?.kind === "delete"
+                        “{modal?.kind === "delete"
                             ? modal.target.name
-                            : undefined}”中的笔记和子笔记本将移至顶层，不会被删除。
+                            : undefined}”内的笔记和子笔记本将移至顶层，不会被删除。
                     </>
                 }
                 error={modal?.kind === "delete" ? modalError : null}
                 pending={pending}
-                confirmLabel="确认删除"
+                confirmLabel="删除"
                 pendingLabel="删除中…"
-                agentConfirm="删除该笔记本并将其中笔记移入回收站"
+                agentConfirm="删除该笔记本（其中笔记和子笔记本将移至顶层）"
                 onConfirm={handleDeleteConfirm}
             />
         </>

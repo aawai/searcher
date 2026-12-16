@@ -32,7 +32,6 @@ import {
     AlertDialogAction,
     AlertDialogCancel,
     AlertDialogContent,
-    AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle,
@@ -1430,7 +1429,7 @@ export function DesktopHost(
                                 : undefined}
                             onClick={() => void pinCapture(record.id)}
                         >
-                            固定到首页
+                            固定
                         </Button>
                     )
                     : null
@@ -1440,7 +1439,7 @@ export function DesktopHost(
                     variant="ghost"
                     render={<Link to={routes.trash} />}
                 >
-                    前往回收站
+                    回收站
                 </Button>
             )}
         </>
@@ -1465,7 +1464,7 @@ export function DesktopHost(
     const taskConflictFeedback = (
         <UndoToast
             open={taskConflictId !== null}
-            message="笔记已在其他位置更新"
+            message="笔记已在别处更新"
             hidden={overlayActive}
             host={null}
             placement="floating"
@@ -1486,20 +1485,7 @@ export function DesktopHost(
         >
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>
-                        {(pendingAction?.kind === "route" &&
-                                !dirtyForm.current) ||
-                                pendingAction?.kind === "appForm"
-                            ? "放弃未保存的应用修改？"
-                            : "放弃未保存的修改？"}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {pendingAction?.kind === "appForm"
-                            ? "关闭后将丢失未保存的内容。"
-                            : pendingAction?.kind === "closeNotes"
-                            ? "关闭窗口后将丢失未保存的内容。"
-                            : "离开后将丢失未保存的内容。"}
-                    </AlertDialogDescription>
+                    <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel onClick={cancelPendingAction}>
@@ -1509,7 +1495,7 @@ export function DesktopHost(
                         data-agent-confirm="放弃当前未保存的修改"
                         onClick={confirmPendingAction}
                     >
-                        放弃修改
+                        放弃
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>

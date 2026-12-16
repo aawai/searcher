@@ -248,19 +248,20 @@ Deno.test("registration status 503 is not open and can recover after retry", asy
         assertEquals(registrationPosts, 0);
     };
 
-    await page.getByText("暂时无法确认注册状态", { exact: false }).waitFor();
+    await page.getByText("无法获取注册状态，请重试", { exact: false })
+        .waitFor();
     assertEquals(await submit.isDisabled(), true);
     await page.locator("#auth-username").fill("auth_recovery_199");
     await page.locator("#auth-display-name").fill("Auth Recovery");
     await page.locator("#auth-password").fill("Auth-recovery-password-199!");
-    await assertBlocked("暂时无法确认注册状态");
+    await assertBlocked("无法获取注册状态，请重试");
 
     availability = "closed";
-    await page.getByRole("button", { name: "重新检查" }).click();
+    await page.getByRole("button", { name: "重试" }).click();
     await assertBlocked("当前未开放注册");
 
     availability = "open";
-    await page.getByRole("button", { name: "重新检查" }).click();
+    await page.getByRole("button", { name: "重试" }).click();
     await page.waitForFunction(() => {
         const button = document.querySelector<HTMLButtonElement>(
             '.narrow-form form button[type="submit"]',

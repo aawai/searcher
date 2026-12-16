@@ -100,7 +100,7 @@ Deno.test("create target: list mode ignores the selection and never pins to home
         createTargetTitle(create({ kind: "notebook", id: "w" })),
         "在“工作”中新建笔记",
     );
-    assertEquals(createTargetTitle(create(null)), "新建笔记（顶层）");
+    assertEquals(createTargetTitle(create(null)), "新建笔记");
 });
 
 Deno.test("new notebook parent: only a selected root notebook, never a third level", () => {
@@ -171,7 +171,7 @@ Deno.test("tree entries: loading, error, empty and load-more failures are rows",
         );
     assertEquals(
         rows(new Map()).map((e) => e.kind === "status" && e.text),
-        ["正在加载…"],
+        ["加载中…"],
     );
     const failed = rows(
         new Map([["nb:r", page([], { status: "error", error: "网络错误" })]]),
@@ -198,7 +198,7 @@ Deno.test("root page status and load-more rows appear at root level", () => {
         loading.map((e) => [e.id, e.level, e.posInSet, e.setSize]),
         [["nb:w", 1, 1, 3], ["nb:r", 1, 2, 3], ["status:root", 1, 3, 3]],
     );
-    assertEquals(loading[2].kind === "status" && loading[2].text, "正在加载…");
+    assertEquals(loading[2].kind === "status" && loading[2].text, "加载中…");
     const failed = rows(
         new Map([[ROOT_KEY, page([], { status: "error", error: "网络错误" })]]),
     )[2];

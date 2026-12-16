@@ -95,7 +95,8 @@ async function openHome(page: Page, origin: string) {
 async function askWithAltEnter(page: Page, text = QUESTION) {
     const search = searchBox(page);
     await search.fill(text);
-    await page.getByRole("option", { name: /问 AI：/ }).waitFor();
+    await page.getByRole("group", { name: "问 AI" }).getByRole("option")
+        .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
 }
@@ -109,7 +110,7 @@ const waitCardDone = (page: Page) =>
 
 async function expandCard(page: Page) {
     await waitCardDone(page);
-    await card(page).getByRole("button", { name: "展开" }).click();
+    await card(page).getByRole("button", { name: "继续对话" }).click();
     await page.waitForURL(/\/ask\/[^/?]+$/);
 }
 
@@ -122,14 +123,14 @@ const waitSearchFocus = (page: Page, focused: boolean) =>
 
 async function assertNoTopBarOrEngineAi(page: Page) {
     assertEquals(
-        await page.getByRole("link", { name: "AI 问答", exact: true }).count(),
+        await page.getByRole("link", { name: "AI", exact: true }).count(),
         0,
         "no top-bar AI link on home",
     );
     await page.locator(".search-engine").click();
     await page.getByRole("menuitemradio").first().waitFor();
     assertEquals(
-        await page.getByRole("menuitemradio", { name: "AI 问答" }).count(),
+        await page.getByRole("menuitemradio", { name: "AI" }).count(),
         0,
         "the engine menu offers no AI target",
     );
@@ -142,7 +143,7 @@ async function assertNoAiEntry(page: Page, origin: string) {
     const search = searchBox(page);
     await search.fill("灵感");
     await search.press("Alt+Enter");
-    assertEquals(await page.getByText("问 AI：").count(), 0);
+    assertEquals(await page.getByRole("group", { name: "问 AI" }).count(), 0);
     assertEquals(await card(page).count(), 0);
     await search.fill("/");
     await page.getByRole("option").first().waitFor();
@@ -307,7 +308,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     await openHome(page, origin);
                     await assertNoTopBarOrEngineAi(page);
                     // Keyboard only: the dock leads to the AI workspace.
-                    const aiButton = dockSystemButton(page, "AI 问答");
+                    const aiButton = dockSystemButton(page, "AI");
                     await aiButton.focus();
                     await page.keyboard.press("Enter");
                     await page.waitForURL(origin + "/ask");
@@ -329,7 +330,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                             "true",
                         );
                         assertEquals(
-                            await answer.getByRole("button", { name: "展开" })
+                            await answer.getByRole("button", { name: "继续对话" })
                                 .isEnabled(),
                             true,
                             "expanding is enabled as soon as meta provides a conversationId",
@@ -370,7 +371,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         assertEquals(fake.abortCount(), beforeSwitch);
                         await answer.getByText(LAST_TOKENS).waitFor();
                         assertEquals(
-                            await answer.getByRole("button", { name: "展开" })
+                            await answer.getByRole("button", { name: "继续对话" })
                                 .isEnabled(),
                             true,
                         );

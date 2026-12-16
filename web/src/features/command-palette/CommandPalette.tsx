@@ -43,7 +43,6 @@ import {
 import { api, ApiError } from "../../lib/api.ts";
 import type { AiConversationDto, AiModelDto } from "../ask/types.ts";
 import {
-    formatShortcut,
     isEditableShortcutTarget,
     matchesShortcut,
     type SearchQuickCommand,
@@ -101,12 +100,6 @@ const SIMPLE_PALETTE_ICONS = {
     document: FileText,
     conversation: MessageSquare,
 } as const;
-
-const FOOTER_HINTS: readonly [string, string][] = [
-    ["↑↓", "选择"],
-    ["↵", "执行"],
-    ["Esc", "关闭"],
-];
 
 function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
     if (item.kind === "app") {
@@ -453,8 +446,6 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         }
     };
 
-    const shortcutLabel = formatShortcut(SHORTCUTS.commandPalette.binding);
-
     return (
         <Dialog
             open={open}
@@ -520,18 +511,15 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                             aria-label="搜索笔记、应用、对话、命令或输入算式"
                             className="command-palette-input"
                             placeholder={signedIn
-                                ? "搜索笔记、应用、AI 对话、命令或输入算式…"
-                                : "搜索窗口、快捷命令或输入算式…"}
+                                ? "搜索笔记、应用、命令或算式…"
+                                : "搜索窗口、命令或算式…"}
                             onKeyDown={handleInputKeyDown}
                         />
-                        <kbd className="command-palette-kbd" aria-hidden="true">
-                            {shortcutLabel}
-                        </kbd>
                     </div>
 
                     {groups.length === 0 && (
                         <CommandEmpty className="command-palette-empty">
-                            {loadingPersonal ? "正在搜索…" : "未找到匹配项"}
+                            {loadingPersonal ? "搜索中…" : "无匹配项"}
                         </CommandEmpty>
                     )}
 
@@ -576,21 +564,11 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                     </CommandList>
                 </Command>
 
-                <div className="command-palette-footer">
-                    <div className="command-palette-hints" aria-hidden="true">
-                        {FOOTER_HINTS.map(([key, label]) => (
-                            <span key={key} className="command-palette-hint">
-                                <kbd className="command-palette-kbd">{key}</kbd>
-                                <span>{label}</span>
-                            </span>
-                        ))}
-                    </div>
-                    <span className="sr-only" role="status" aria-live="polite">
-                        {copiedValue
-                            ? `已复制计算结果：${copiedValue}`
-                            : `共 ${flatItems.length} 项结果`}
-                    </span>
-                </div>
+                <span className="sr-only" role="status" aria-live="polite">
+                    {copiedValue
+                        ? `已复制计算结果：${copiedValue}`
+                        : `共 ${flatItems.length} 项结果`}
+                </span>
             </DialogContent>
         </Dialog>
     );
@@ -631,7 +609,7 @@ function PaletteItemContent({
                                 已复制
                             </>
                         )
-                        : "回车复制"}
+                        : "复制"}
                 </span>
             </>
         );
@@ -641,7 +619,7 @@ function PaletteItemContent({
         : item.kind === "app"
         ? item.app.name
         : item.kind === "conversation"
-        ? item.conversation.title || "未命名对话"
+        ? item.conversation.title || "未命名"
         : item.kind === "window"
         ? item.label
         : item.command.action;
@@ -652,10 +630,6 @@ function PaletteItemContent({
         : undefined;
     const badge = item.kind === "document"
         ? item.document.notebookName
-        : item.kind === "app"
-        ? "应用"
-        : item.kind === "conversation"
-        ? "AI 对话"
         : item.kind === "window"
         ? item.statusLabel
         : null;

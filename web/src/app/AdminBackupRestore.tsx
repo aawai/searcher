@@ -6,7 +6,6 @@ import {
     useState,
 } from "react";
 import {
-    Check,
     CheckCircle2,
     Download,
     FileArchive,
@@ -29,7 +28,6 @@ import { AdminPanelHeader } from "./AdminShell.tsx";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
 import {
     AdminOpsCard,
-    AdminPill,
     formatAdminTime,
 } from "../features/admin/admin-shared.tsx";
 import "../features/admin/admin-ops.css";
@@ -83,15 +81,6 @@ const EMPTY_ZIP_STATE: ZipRestoreState = {
     restoreError: "",
     restoreWarnings: [],
 };
-
-const BACKUP_CHECKLIST: readonly { label: string; meta: string }[] = [
-    {
-        label: "用户与工作区数据",
-        meta: "用户账户、应用、笔记、AI 配置与审计记录",
-    },
-    { label: "系统设置", meta: "全局注册策略、审计保留期与默认偏好" },
-    { label: "壁纸与图标文件", meta: "本地存储的壁纸原图与应用图标文件" },
-];
 
 function formatFileSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -165,27 +154,6 @@ export function AdminBackupRestore() {
         setZip((prev) => ({ ...prev, ...patch }));
 
     const zipBusy = validating || restoring;
-    const restoreSteps: {
-        num: string;
-        label: string;
-        state: "pending" | "active" | "done";
-    }[] = [
-        { num: "1", label: "选择文件", state: zip.file ? "done" : "active" },
-        {
-            num: "2",
-            label: "校验备份",
-            state: zip.manifest ? "done" : zip.file ? "active" : "pending",
-        },
-        {
-            num: "3",
-            label: "确认还原",
-            state: zip.restoreSuccess
-                ? "done"
-                : zip.manifest
-                ? "active"
-                : "pending",
-        },
-    ];
 
     function openZipPicker() {
         if (!zipBusy) triggerFileInput(zipInputRef);
@@ -201,7 +169,7 @@ export function AdminBackupRestore() {
             try {
                 config = JSON.parse(await file.text());
             } catch {
-                setConfigError("无法解析 JSON 文件，格式不正确");
+                setConfigError("JSON 格式不正确");
                 return;
             }
             const preview = await api<ConfigImportPreviewDto>(
@@ -276,7 +244,7 @@ export function AdminBackupRestore() {
             file.type !== "application/zip" &&
             file.type !== "application/x-zip-compressed"
         ) {
-            patchZip({ validationError: "请选择扩展名为 .zip 的备份文件" });
+            patchZip({ validationError: "请选择 .zip 备份文件" });
             return;
         }
         selectZipFile(file);
@@ -311,7 +279,7 @@ export function AdminBackupRestore() {
                     validationWarnings: res.warnings,
                 });
             } else {
-                patchZip({ validationError: "备份文件校验未通过" });
+                patchZip({ validationError: "备份校验未通过" });
             }
         } catch (err) {
             patchZip({ validationError: errorMessage(err) });
@@ -337,7 +305,7 @@ export function AdminBackupRestore() {
             patchZip({
                 restoreWarnings: restored.warnings,
                 restoreSuccess:
-                    "备份已还原（已保留还原前快照），重新加载页面后生效；如登录已失效，请重新登录。",
+                    "备份已还原，刷新页面生效；如登录失效请重新登录。",
             });
             setRestoreModalOpen(false);
         } catch (err) {
@@ -377,31 +345,12 @@ export function AdminBackupRestore() {
             <div className="admin-backup-grid">
                 <AdminOpsCard
                     headingId="admin-backup-export-heading"
-                    title="下载完整备份"
-                    description="导出数据库、设置与本地资源（不中断服务）"
+                    title="导出备份"
+                    description="导出数据库、设置与资源"
                     icon={<HardDriveDownload size="1.1em" />}
                     iconTone="accent"
                 >
                     <div className="admin-ops-card-body admin-ops-card-body--padded">
-                        <ul className="admin-ops-checklist">
-                            {BACKUP_CHECKLIST.map(({ label, meta }) => (
-                                <li key={label}>
-                                    <Check
-                                        className="admin-ops-check-icon"
-                                        aria-hidden="true"
-                                    />
-                                    <div className="admin-ops-check-text">
-                                        <span className="admin-ops-check-label">
-                                            {label}
-                                        </span>
-                                        <span className="admin-ops-check-meta">
-                                            {meta}
-                                        </span>
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-
                         <div className="admin-ops-callout">
                             <KeyRound
                                 className="admin-ops-callout-icon"
@@ -409,8 +358,8 @@ export function AdminBackupRestore() {
                             />
                             <span>
                                 备份不含 <code>ENCRYPTION_KEY</code>
-                                ，跨部署还原时须使用相同的加密密钥，否则已保存的
-                                AI 服务商 API Key 无法解密。
+                                ，跨部署还原须使用相同密钥，否则 AI API Key
+                                无法解密。
                             </span>
                         </div>
 
@@ -425,7 +374,7 @@ export function AdminBackupRestore() {
                                 }
                             >
                                 <Download size="1em" aria-hidden="true" />
-                                <span>下载备份（ZIP）</span>
+                                <span>下载 ZIP</span>
                             </Button>
                         </div>
                     </div>
@@ -433,46 +382,13 @@ export function AdminBackupRestore() {
 
                 <AdminOpsCard
                     headingId="admin-backup-restore-heading"
-                    title="从备份还原"
-                    description="校验后覆盖当前数据、壁纸与图标"
+                    title="还原备份"
+                    description="覆盖当前数据、壁纸与图标"
                     icon={<ShieldAlert size="1.1em" />}
                     iconTone="danger"
                     className="admin-danger-surface"
-                    badge={
-                        <AdminPill tone="danger" dot>
-                            <span>覆盖当前数据</span>
-                        </AdminPill>
-                    }
                 >
                     <div className="admin-ops-card-body admin-ops-card-body--padded">
-                        <ol
-                            className="admin-ops-steps"
-                            aria-label="备份还原步骤"
-                        >
-                            {restoreSteps.map(({ num, label, state }) => (
-                                <li
-                                    key={num}
-                                    className="admin-ops-step"
-                                    data-state={state}
-                                    aria-current={state === "active"
-                                        ? "step"
-                                        : undefined}
-                                >
-                                    <span
-                                        className="admin-ops-step-num"
-                                        aria-hidden="true"
-                                    >
-                                        {state === "done"
-                                            ? <Check size="0.8em" />
-                                            : num}
-                                    </span>
-                                    <span className="admin-ops-step-label">
-                                        {label}
-                                    </span>
-                                </li>
-                            ))}
-                        </ol>
-
                         <input
                             ref={zipInputRef}
                             id="backup-restore-file"
@@ -509,11 +425,7 @@ export function AdminBackupRestore() {
                                         aria-hidden="true"
                                     />
                                     <p className="admin-ops-dropzone-title">
-                                        拖入 ZIP 备份文件，或点击选择
-                                    </p>
-                                    <p className="admin-ops-dropzone-hint">
-                                        支持 Searcher 导出的 ZIP 备份（最大 50
-                                        MB）
+                                        拖入或选择 ZIP 备份（最大 50 MB）
                                     </p>
                                     <Button
                                         type="button"
@@ -522,7 +434,7 @@ export function AdminBackupRestore() {
                                         disabled={zipBusy}
                                         onClick={openZipPicker}
                                     >
-                                        选择 ZIP 文件
+                                        选择文件
                                     </Button>
                                 </div>
                             )
@@ -606,7 +518,7 @@ export function AdminBackupRestore() {
                                         size="1em"
                                         aria-hidden="true"
                                     />
-                                    <span>校验通过，备份文件完整可用</span>
+                                    <span>校验通过</span>
                                 </div>
 
                                 {zip.validationWarnings.length > 0 && (
@@ -637,7 +549,7 @@ export function AdminBackupRestore() {
                                             aria-hidden="true"
                                         />
                                         <span>
-                                            还原前会自动保存当前数据快照，失败时尝试回滚。
+                                            还原前自动保存当前快照，失败时回滚。
                                         </span>
                                     </p>
 
@@ -682,7 +594,7 @@ export function AdminBackupRestore() {
                                             <span>
                                                 {restoring
                                                     ? "还原中…"
-                                                    : "还原此备份"}
+                                                    : "开始还原"}
                                             </span>
                                         </Button>
 
@@ -698,7 +610,7 @@ export function AdminBackupRestore() {
                                                     size="1em"
                                                     aria-hidden="true"
                                                 />
-                                                <span>重新加载页面</span>
+                                                <span>刷新页面</span>
                                             </Button>
                                         )}
                                     </div>
@@ -711,7 +623,7 @@ export function AdminBackupRestore() {
 
             <AdminOpsCard
                 headingId="admin-backup-config-heading"
-                title="系统配置导入与导出（JSON）"
+                title="配置导入与导出"
                 description="系统设置与系统级 AI 配置（不含用户数据与 API Key）"
                 icon={<FileJson size="1.1em" />}
             >
@@ -739,9 +651,6 @@ export function AdminBackupRestore() {
                         <h4 className="admin-ops-config-pane-title">
                             导出配置
                         </h4>
-                        <p className="admin-ops-config-pane-desc">
-                            导出当前策略与 AI 服务商配置。
-                        </p>
                         <div className="admin-ops-action-row">
                             <Button
                                 variant="outline"
@@ -762,9 +671,6 @@ export function AdminBackupRestore() {
                         <h4 className="admin-ops-config-pane-title">
                             导入配置
                         </h4>
-                        <p className="admin-ops-config-pane-desc">
-                            导入前预览变更并确认。
-                        </p>
                         <div className="admin-ops-action-row">
                             <input
                                 ref={configInputRef}
@@ -826,7 +732,7 @@ export function AdminBackupRestore() {
                 onOpenChange={setRestoreModalOpen}
                 finalFocus={restoreTriggerRef}
                 title="还原此备份？"
-                description={`将用“${zip.file?.name}”覆盖当前的数据库、系统设置、图标和壁纸。`}
+                description={`将用“${zip.file?.name}”覆盖当前数据、设置、图标和壁纸。`}
                 confirmLabel={restoring ? "还原中…" : "还原备份"}
                 agentConfirm="用所选备份覆盖当前数据库、系统设置、图标和壁纸"
                 busy={restoring}

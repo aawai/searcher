@@ -41,22 +41,16 @@ export function ConversationSearchDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="ask-search-dialog">
                 <DialogHeader>
-                    <DialogTitle>对话内搜索</DialogTitle>
+                    <DialogTitle>搜索对话</DialogTitle>
                 </DialogHeader>
 
                 <SearchField
-                    placeholder="搜索当前对话"
+                    placeholder="搜索消息…"
                     value={query}
                     onValueChange={setQuery}
                     clearLabel="清空搜索"
                     autoFocus
                 />
-
-                {trimmed && results.length > 0 && (
-                    <p className="ask-search-dialog__status">
-                        找到 {results.length} 条匹配消息
-                    </p>
-                )}
 
                 <div className="ask-search-dialog__results">
                     {results.map((m) => {
@@ -96,7 +90,7 @@ export function ConversationSearchDialog({
                     })}
                     {trimmed && results.length === 0 && (
                         <div className="ask-search-dialog__empty">
-                            未找到包含“{query}”的消息
+                            无匹配消息
                         </div>
                     )}
                 </div>

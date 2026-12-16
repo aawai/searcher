@@ -9,7 +9,6 @@ import { Button } from "../../components/ui/button.tsx";
 import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -154,11 +153,6 @@ export function SaveToNoteDialog({
             <DialogContent className="ask-save-note-dialog">
                 <DialogHeader>
                     <DialogTitle>存为笔记</DialogTitle>
-                    <DialogDescription>
-                        {savedResult
-                            ? "AI 回复已保存到笔记库。"
-                            : "将当前 AI 回复保存为新笔记，或追加到最近编辑的笔记末尾。"}
-                    </DialogDescription>
                 </DialogHeader>
 
                 {savedResult
@@ -224,7 +218,7 @@ export function SaveToNoteDialog({
                                         新建笔记
                                     </TabsTrigger>
                                     <TabsTrigger value="append">
-                                        追加到已有笔记
+                                        追加到笔记
                                     </TabsTrigger>
                                 </TabsList>
 
@@ -234,7 +228,7 @@ export function SaveToNoteDialog({
                                             htmlFor={titleInputId}
                                             className="ask-save-note-dialog__label"
                                         >
-                                            笔记标题
+                                            标题
                                         </label>
                                         <Input
                                             id={titleInputId}
@@ -242,31 +236,27 @@ export function SaveToNoteDialog({
                                             onChange={(e) =>
                                                 setTitle(e.target.value)}
                                             maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-                                            placeholder="输入笔记标题…"
+                                            placeholder="标题"
                                             disabled={submitting}
                                             autoFocus
                                         />
-                                        <p className="ask-save-note-dialog__hint">
-                                            {sourceCount > 0
-                                                ? `将保存回复正文，并在文末附加 ${sourceCount} 条参考来源。`
-                                                : "将保存当前 AI 回复的 Markdown 正文。"}
-                                        </p>
+                                        {sourceCount > 0 && (
+                                            <p className="ask-save-note-dialog__hint">
+                                                {`将附带 ${sourceCount} 条参考来源`}
+                                            </p>
+                                        )}
                                     </div>
                                 </TabsContent>
 
                                 <TabsContent value="append">
                                     <div className="ask-save-note-dialog__field">
-                                        <span className="ask-save-note-dialog__label">
-                                            选择最近笔记
-                                        </span>
-
                                         {loadingRecent
                                             ? (
                                                 <div
                                                     className="ask-save-note-dialog__state"
                                                     role="status"
                                                 >
-                                                    正在加载最近笔记…
+                                                    加载中…
                                                 </div>
                                             )
                                             : recentError
@@ -280,14 +270,14 @@ export function SaveToNoteDialog({
                                                         onClick={() =>
                                                             void loadRecentNotes()}
                                                     >
-                                                        重试加载
+                                                        重试
                                                     </Button>
                                                 </div>
                                             )
                                             : recentNotes.length === 0
                                             ? (
                                                 <div className="ask-save-note-dialog__state">
-                                                    暂无最近笔记，可先切换到「新建笔记」。
+                                                    暂无笔记
                                                 </div>
                                             )
                                             : (
@@ -349,11 +339,11 @@ export function SaveToNoteDialog({
                                                 </div>
                                             )}
 
-                                        <p className="ask-save-note-dialog__hint">
-                                            {sourceCount > 0
-                                                ? `将以分隔线（---）追加到所选笔记末尾，并附加 ${sourceCount} 条参考来源。`
-                                                : "将以分隔线（---）追加到所选笔记末尾。"}
-                                        </p>
+                                        {sourceCount > 0 && (
+                                            <p className="ask-save-note-dialog__hint">
+                                                {`追加至文末并附带 ${sourceCount} 条参考来源`}
+                                            </p>
+                                        )}
                                     </div>
                                 </TabsContent>
                             </Tabs>
@@ -384,8 +374,8 @@ export function SaveToNoteDialog({
                                     {submitting
                                         ? "保存中…"
                                         : mode === "create"
-                                        ? "存为新笔记"
-                                        : "追加到笔记"}
+                                        ? "创建"
+                                        : "追加"}
                                 </Button>
                             </DialogFooter>
                         </form>

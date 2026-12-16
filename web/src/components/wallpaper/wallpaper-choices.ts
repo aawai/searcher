@@ -77,7 +77,7 @@ export const BOTANICAL_SPECIES_LABELS: Readonly<
 export const BOTANICAL_SPECIES_SHORT_NOTES: Readonly<
     Record<BotanicalSpecies, string>
 > = {
-    auto: "随节气每日轮换",
+    auto: "随节气轮换",
     ginkgo: "金扇没骨 · 草虫",
     maple: "秋霜墨枫 · 宿雀",
     eucalyptus: "霜青疏枝 · 晨露",

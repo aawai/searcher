@@ -1546,7 +1546,7 @@ Deno.test("load() rolls back atomically and reports a task conflict when handed-
     const snap = session.getSnapshot();
     assertEquals(snap.body, "- [ ] a\n- [ ] renamed on server");
     assertEquals(snap.saveStatus, "saved");
-    assertEquals(snap.error, "笔记已在其他位置更新");
+    assertEquals(snap.error, "笔记已在别处更新");
     assertEquals(conflicts, [serverDoc]);
     assertEquals(drafts.hasKey(), false);
 });

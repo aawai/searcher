@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import {
     ChevronRight,
     FileClock,
-    HardDriveDownload,
     Layers,
     type LucideIcon,
     Sparkles,
@@ -57,19 +56,6 @@ const ENGINE_LABELS: Readonly<
 > = Object.fromEntries(
     SEARCH_ENGINES.map((engine) => [engine.id, engine.label]),
 ) as Record<SystemSettingsDto["defaultEngine"], string>;
-
-const POLICY_SHORTCUTS: readonly {
-    to: string;
-    icon: LucideIcon;
-    label: string;
-}[] = [
-    { to: routes.admin("users"), icon: Users, label: "用户管理" },
-    {
-        to: routes.admin("backup"),
-        icon: HardDriveDownload,
-        label: "备份与还原",
-    },
-];
 
 function activityTone(action: string, danger: boolean): AdminPillTone {
     if (danger) return "danger";
@@ -188,11 +174,11 @@ export function AdminOverview() {
             <div className="semantic-section">
                 <AdminPanelHeader title="概览" actions={refreshButton} />
                 {loading
-                    ? <LoadingState>正在加载系统概览…</LoadingState>
+                    ? <LoadingState>加载中…</LoadingState>
                     : (
                         <EmptyState
                             illustration="load-error"
-                            title="无法加载系统概览"
+                            title="加载失败"
                             description={error}
                             action={
                                 <Button
@@ -225,7 +211,7 @@ export function AdminOverview() {
                     tone={settings.allowRegistration ? "success" : "neutral"}
                     dot
                 >
-                    {settings.allowRegistration ? "开放注册" : "仅管理员创建"}
+                    {settings.allowRegistration ? "开放注册" : "仅管理员"}
                 </AdminPill>
             ),
         },
@@ -233,7 +219,7 @@ export function AdminOverview() {
         { label: "默认搜索引擎", value: ENGINE_LABELS[settings.defaultEngine] },
         { label: "默认主题", value: THEME_LABELS[settings.defaultTheme] },
         {
-            label: "搜索打开方式",
+            label: "打开方式",
             value: settings.defaultSearchTarget === "new"
                 ? "新标签页"
                 : "当前标签页",
@@ -253,7 +239,7 @@ export function AdminOverview() {
                 <KpiCard
                     icon={Users}
                     iconTone="accent"
-                    label="注册用户"
+                    label="用户"
                     action={
                         <DrillLink
                             to={routes.admin("users")}
@@ -357,7 +343,7 @@ export function AdminOverview() {
                     <header className="admin-surface-header">
                         <div className="admin-surface-heading">
                             <h3 className="admin-surface-title">
-                                最近关键操作
+                                最近操作
                             </h3>
                         </div>
                         <DrillLink
@@ -443,7 +429,7 @@ export function AdminOverview() {
                     <header className="admin-surface-header">
                         <div className="admin-surface-heading">
                             <h3 className="admin-surface-title">
-                                当前策略快照
+                                当前策略
                             </h3>
                         </div>
                         <DrillLink
@@ -462,29 +448,6 @@ export function AdminOverview() {
                             </div>
                         ))}
                     </dl>
-
-                    <footer className="admin-policy-footer">
-                        {POLICY_SHORTCUTS.map(({ to, icon: Icon, label }) => (
-                            <Link
-                                key={to}
-                                to={to}
-                                replace
-                                className="admin-shortcut-link"
-                            >
-                                <Icon
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>{label}</span>
-                                <ChevronRight
-                                    size="1em"
-                                    className="icon-sm admin-shortcut-chevron"
-                                    aria-hidden="true"
-                                />
-                            </Link>
-                        ))}
-                    </footer>
                 </section>
             </div>
         </div>

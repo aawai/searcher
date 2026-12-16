@@ -222,7 +222,7 @@ export function NoteMentionPicker({
                         aria-hidden="true"
                     />
                 </TooltipTrigger>
-                <TooltipContent>引用笔记（最多 {maxNotes} 篇）</TooltipContent>
+                <TooltipContent>引用笔记</TooltipContent>
             </Tooltip>
 
             <PopoverContent
@@ -233,7 +233,6 @@ export function NoteMentionPicker({
                 aria-label="选择要引用的笔记"
             >
                 <div className="note-mention-popover__header">
-                    <h3 className="note-mention-popover__title">引用笔记</h3>
                     <span className="note-mention-popover__count">
                         {selectedNotes.length}/{maxNotes}
                     </span>
@@ -254,7 +253,7 @@ export function NoteMentionPicker({
                         variant="search"
                         value={query}
                         onValueChange={setQuery}
-                        placeholder="搜索笔记标题或内容…"
+                        placeholder="搜索笔记…"
                         className="note-mention-popover__search-input"
                         autoFocus
                     />
@@ -265,7 +264,7 @@ export function NoteMentionPicker({
                         className="note-mention-popover__status"
                         role="status"
                     >
-                        正在加载笔记…
+                        加载中…
                     </div>
                 )}
 
@@ -280,9 +279,7 @@ export function NoteMentionPicker({
 
                 {!loading && !error && items.length === 0 && (
                     <div className="note-mention-popover__status">
-                        {query.trim()
-                            ? "未找到匹配的笔记"
-                            : "暂无可引用的最近笔记"}
+                        {query.trim() ? "无匹配笔记" : "暂无笔记"}
                     </div>
                 )}
 

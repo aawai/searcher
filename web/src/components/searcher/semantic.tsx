@@ -378,7 +378,7 @@ export function StatusBanner(
 }
 export function LoadingState(
     {
-        children = "正在加载…",
+        children = "加载中…",
         density = "default",
         className,
         announce = true,

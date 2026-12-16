@@ -473,7 +473,7 @@ async function verifyPrintFixture(
         fixture.breaks,
         `${fixture.name} retains its canonical editor breaks`,
     );
-    await openMoreMenuItem(win, page, "打印或另存为 PDF");
+    await openMoreMenuItem(win, page, "打印 / PDF");
     const printRoot = page.locator(".document-print-root[data-print-active]");
     await printRoot.waitFor({ state: "attached" });
     const printLayout = await page.evaluate((f) => {
@@ -821,7 +821,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     const contentPatchCountBeforeSettings = contentPatches.length;
 
     async function setPaper(size: PaperSize, orientation: Orientation) {
-        await openMoreMenuItem(win, page, "纸张与打印设置");
+        await openMoreMenuItem(win, page, "页面设置");
         const dialog = page.getByRole("dialog");
         const pick = (group: string, option: string) =>
             dialog.getByRole("radiogroup", { name: group, exact: true })
@@ -1051,7 +1051,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         markdown: string,
         expectedPages?: number,
     ) {
-        await switchDocumentMode(win, "Markdown 源码");
+        await switchDocumentMode(win, "源码");
         const source = win.getByRole("textbox", {
             name: "Markdown 源码正文",
             exact: true,

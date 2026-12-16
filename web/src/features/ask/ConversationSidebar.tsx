@@ -130,7 +130,7 @@ export function ConversationSidebar({
                                     aria-hidden="true"
                                 />
                             </TooltipTrigger>
-                            <TooltipContent>收起历史侧栏</TooltipContent>
+                            <TooltipContent>收起侧栏</TooltipContent>
                         </Tooltip>
                     )}
                 </div>
@@ -276,7 +276,7 @@ export function ConversationSidebar({
                 {filtered.length === 0 &&
                     (historyLoaded || filter.trim() !== "") && (
                     <div className="ask-sidebar__empty">
-                        {filter ? "无匹配的历史对话" : "暂无历史对话"}
+                        {filter ? "无匹配对话" : "暂无对话"}
                     </div>
                 )}
             </div>

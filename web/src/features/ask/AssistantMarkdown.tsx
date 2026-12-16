@@ -58,7 +58,7 @@ function CodeBlock({
             </div>
             {copyError && (
                 <p role="alert" className="ask-codeblock__error">
-                    复制失败，请手动选中复制
+                    复制失败
                 </p>
             )}
             <pre

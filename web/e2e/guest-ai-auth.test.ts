@@ -16,7 +16,7 @@ Deno.test("guests see no AI entry on home; a conversation link signs in and retu
             const search = page.locator("#search-query");
             await search.waitFor({ state: "visible" });
             assertEquals(
-                await page.getByRole("link", { name: "AI 问答", exact: true })
+                await page.getByRole("link", { name: "AI", exact: true })
                     .count(),
                 0,
                 "no top-bar AI link for guests",
@@ -24,7 +24,7 @@ Deno.test("guests see no AI entry on home; a conversation link signs in and retu
             await page.locator(".search-engine").click();
             await page.getByRole("menuitemradio").first().waitFor();
             assertEquals(
-                await page.getByRole("menuitemradio", { name: "AI 问答" })
+                await page.getByRole("menuitemradio", { name: "AI" })
                     .count(),
                 0,
                 "no AI target in the engine menu",

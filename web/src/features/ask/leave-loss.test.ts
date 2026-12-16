@@ -53,7 +53,7 @@ Deno.test("consequences distinguish kept history content from deleted temporary 
     assertEquals(
         lossDescriptions({ ...NOTHING, streaming: true }, "close"),
         [
-            "正在生成的回答将中断，已生成的内容会保留在历史对话中。",
+            "回答将中断，已生成内容会保留。",
         ],
     );
     assertEquals(
@@ -62,8 +62,8 @@ Deno.test("consequences distinguish kept history content from deleted temporary 
             "close",
         ),
         [
-            "正在生成的回答将被终止，且不会保留。",
-            "临时对话不会被保存，离开后内容将无法恢复。",
+            "回答将被终止且不保留。",
+            "临时对话离开后将清空且无法恢复。",
         ],
     );
     assertEquals(lossDescriptions({ ...NOTHING, draft: true }, "switch"), []);

@@ -88,7 +88,6 @@ async function assertNotFoundPage(
     back?: { label: string; to: string },
 ) {
     await heading1(page, "页面不存在").waitFor();
-    await page.getByText("链接可能有误，或页面已被移除。").waitFor();
     assertEquals(
         (await page.locator("main:visible").last().getByRole("link")
             .allTextContents()).map((l) => l.trim()),
@@ -154,7 +153,7 @@ Deno.test("production navigation contracts", async (t) => {
     }
 
     async function signOut(target: Page = page) {
-        await clickUserMenuItem(target, "退出登录");
+        await clickUserMenuItem(target, "退出");
         await link(target, "登录").waitFor();
     }
 
@@ -172,10 +171,11 @@ Deno.test("production navigation contracts", async (t) => {
         "settings direct-entry, refresh, canonicalization and one-step Back",
         async () => {
             const sections: ReadonlyArray<[string, string]> = [
-                ["/settings", "搜索"],
+                ["/settings", "通用"],
+                ["/settings/general", "通用"],
                 ["/settings/appearance", "外观"],
-                ["/settings/ai", "AI 设置"],
-                ["/settings/data", "数据与同步"],
+                ["/settings/ai", "AI"],
+                ["/settings/data", "数据"],
                 ["/settings/shortcuts", "快捷键"],
             ];
             for (const [path, heading] of sections) {
@@ -208,7 +208,7 @@ Deno.test("production navigation contracts", async (t) => {
             await search.fill("/settings");
             await page.getByRole("option", { name: /打开设置/ }).click();
             await at("/settings");
-            for (const label of ["外观", "AI 设置", "数据与同步", "快捷键"]) {
+            for (const label of ["外观", "AI", "数据", "快捷键"]) {
                 await link(settingsNav(page), label).click();
             }
             await at("/settings/shortcuts");
@@ -216,7 +216,7 @@ Deno.test("production navigation contracts", async (t) => {
             await at("/");
 
             await visit("/settings/search");
-            await heading1(page, "搜索").waitFor();
+            await heading1(page, "通用").waitFor();
             assertEquals(page.url(), origin + "/settings/search");
             assertEquals(
                 await link(page, "设置").count(),
@@ -333,7 +333,7 @@ Deno.test("production navigation contracts", async (t) => {
 
             await context.clearCookies();
             const nav = await openSettings(page);
-            await link(nav, "AI 设置").click();
+            await link(nav, "AI").click();
             await link(page, "登录").first().waitFor();
             await waitForTheme(page, "light");
 
@@ -378,18 +378,19 @@ Deno.test("production navigation contracts", async (t) => {
         async () => {
             await harness.withPage({}, async (guest) => {
                 await visit("/settings/data", guest);
-                await guest.getByRole("heading", { name: "同步", exact: true })
+                await guest.getByText("本地访客模式", { exact: true })
                     .waitFor();
                 assertEquals(
                     await guest.getByText("已同步", { exact: true }).count(),
                     0,
                 );
-                await guest.getByText("访客外观仅保存在当前设备。", {
-                    exact: true,
-                }).waitFor();
+                await guest.getByText(
+                    "仅存本机，登录后可跨设备同步。",
+                    { exact: true },
+                ).waitFor();
                 assertEquals(await link(guest, "打开设计实验室").count(), 0);
                 assertEquals(
-                    await guest.getByRole("heading", { name: "数据管理" })
+                    await guest.getByRole("heading", { name: "数据迁移与管理" })
                         .count(),
                     0,
                 );
@@ -402,7 +403,7 @@ Deno.test("production navigation contracts", async (t) => {
                 0,
             );
             await page.getByText(
-                "账户数据跨设备同步；任务栏位置仅保存在当前设备。",
+                "数据跨设备同步，任务栏位置仅存本机。",
                 { exact: true },
             ).waitFor();
             assertEquals(await link(page, "打开设计实验室").count(), 0);
@@ -413,17 +414,21 @@ Deno.test("production navigation contracts", async (t) => {
         "account page joins the settings shell for signed-in users and stays out of the guest list",
         async () => {
             const nav = settingsNav(page);
-            const accountLink = link(nav, "账户与安全");
-            const accountHeading = heading1(page, "账户与安全");
+            const accountLink = link(nav, "账户");
+            const accountHeading = heading1(page, "账户");
             const entries = async (target: Page) =>
-                (await settingsNav(target).getByRole("link").allTextContents())
-                    .map((label) => label.trim());
+                await settingsNav(target).getByRole("link").evaluateAll((els) =>
+                    els.map((el) =>
+                        (el.getAttribute("aria-label") ?? el.textContent ?? "")
+                            .trim()
+                    )
+                );
             const withAccount = [
-                "账户与安全",
-                "搜索",
+                "账户",
+                "通用",
                 "外观",
-                "AI 设置",
-                "数据与同步",
+                "AI",
+                "数据",
                 "快捷键",
             ];
 
@@ -434,7 +439,7 @@ Deno.test("production navigation contracts", async (t) => {
                 await accountLink.getAttribute("aria-current"),
                 "page",
             );
-            assertEquals(await headingsAt(page, 1), ["账户与安全"]);
+            assertEquals(await headingsAt(page, 1), ["账户"]);
             assertEquals(
                 await page.locator(".settings-back").isVisible(),
                 false,
@@ -457,7 +462,7 @@ Deno.test("production navigation contracts", async (t) => {
             );
 
             await visit("/");
-            await clickUserMenuItem(page, "账户与安全");
+            await clickUserMenuItem(page, "账户");
             await at("/account");
             await accountHeading.waitFor();
             await link(nav, "快捷键").click();
@@ -488,7 +493,7 @@ Deno.test("production navigation contracts", async (t) => {
                 await settingsNav(guest).waitFor();
                 assertEquals(await entries(guest), withAccount.slice(1));
                 await visit("/account", guest);
-                await heading1(guest, "账户与安全").waitFor();
+                await heading1(guest, "账户").waitFor();
                 await link(guest.locator("main"), "登录").waitFor();
                 assertEquals(await entries(guest), withAccount.slice(1));
             });
@@ -504,7 +509,7 @@ Deno.test("production navigation contracts", async (t) => {
             await visit("/trash");
             await openSettings(page);
             assertEquals(await viewTransitions(page, 1), 1, "user menu entry");
-            for (const label of ["外观", "账户与安全"]) {
+            for (const label of ["外观", "账户"]) {
                 await link(nav, label).click();
                 await heading1(page, label).waitFor();
             }

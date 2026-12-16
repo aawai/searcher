@@ -24,7 +24,6 @@ import {
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
 import { authPath } from "./routes.ts";
 import {
-    countTotalUsableModels,
     selectBatchToggleCandidates,
 } from "../features/ai-settings/ai-settings-helpers.ts";
 import {
@@ -94,6 +93,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     const deleteTriggerRef = useRef<HTMLElement | null>(null);
     const addButtonRef = useRef<HTMLButtonElement | null>(null);
     const headerHeadingRef = useRef<HTMLHeadingElement | null>(null);
+    const seenProviderIdsRef = useRef<Set<string>>(new Set());
     const activeDeleteTarget = useLastDefined(deleteTarget);
 
     async function load() {
@@ -101,6 +101,20 @@ export function AiSettings({ host }: { host: PageHost }) {
             api<AiProviderDto[]>("/api/ai/providers"),
             api<AiModelDto[]>("/api/ai/models"),
         ]);
+        const newlyDisabled: string[] = [];
+        for (const provider of p) {
+            if (!seenProviderIdsRef.current.has(provider.id)) {
+                seenProviderIdsRef.current.add(provider.id);
+                if (!provider.enabled) newlyDisabled.push(provider.id);
+            }
+        }
+        if (newlyDisabled.length > 0) {
+            setCollapsedProviders((prev) => {
+                const next = new Set(prev);
+                for (const id of newlyDisabled) next.add(id);
+                return next;
+            });
+        }
         setProviders(p);
         setModels(m);
     }
@@ -220,9 +234,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             setEditing(null);
             setIsModalOpen(false);
             setStatus(
-                payload.editingId
-                    ? "服务商配置已保存"
-                    : "已添加服务商并同步模型",
+                payload.editingId ? "已保存" : "已添加服务商",
             );
             return null;
         } catch (e) {
@@ -263,7 +275,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             modelEnablePatch(provider.scope, checked),
         );
         if (result.ok && !checked && model.isDefault) {
-            setStatus("已停用该模型，并取消其默认设置");
+            setStatus("已停用并取消默认");
         }
     }
 
@@ -273,7 +285,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     ) {
         const result = await changeModel(model.id, { visibleToUsers: checked });
         if (result.ok && !checked && model.isDefault) {
-            setStatus("已对用户隐藏该模型，并取消其默认设置");
+            setStatus("已隐藏并取消默认");
         }
     }
 
@@ -362,7 +374,6 @@ export function AiSettings({ host }: { host: PageHost }) {
     const editingProvider = editing
         ? providers.find((p) => p.id === editing) ?? null
         : null;
-    const totalUsableModels = countTotalUsableModels(providers, models);
     const addProviderButton = (
         <Button
             ref={addButtonRef}
@@ -388,11 +399,6 @@ export function AiSettings({ host }: { host: PageHost }) {
                     >
                         服务商与模型
                     </h2>
-                    {providers.length > 0 && (
-                        <span className="ai-settings-summary">
-                            {`${providers.length} 个服务商 · ${totalUsableModels} 个可用模型`}
-                        </span>
-                    )}
                 </div>
                 {providers.length > 0 && addProviderButton}
             </header>
@@ -406,8 +412,8 @@ export function AiSettings({ host }: { host: PageHost }) {
             </StatusBanner>
 
             {providers.length === 0 && (
-                <SettingsGroup footer="添加 OpenAI 兼容服务商并启用模型即可使用 AI 问答。">
-                    <SettingsRow title="尚未添加 AI 服务商">
+                <SettingsGroup>
+                    <SettingsRow title="暂无服务商">
                         {addProviderButton}
                     </SettingsRow>
                 </SettingsGroup>
@@ -445,8 +451,8 @@ export function AiSettings({ host }: { host: PageHost }) {
                                     json("PUT", { enabled: !p.enabled }),
                                 ),
                             !p.enabled
-                                ? `已启用服务商“${p.name}”`
-                                : `已禁用服务商“${p.name}”`,
+                                ? `已启用“${p.name}”`
+                                : `已禁用“${p.name}”`,
                             true,
                         )}
                     onRefreshProvider={(id) =>
@@ -472,12 +478,18 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
-            <WebSearchSettingsSection
-                isAdmin={user.role === "admin"}
-                Link={Link}
-            />
-
-            <AiIconPromptSettings onStatus={setStatus} onError={setError} />
+            <SettingsGroup title="扩展能力">
+                <WebSearchSettingsSection
+                    isAdmin={user.role === "admin"}
+                    Link={Link}
+                    embedded
+                />
+                <AiIconPromptSettings
+                    onStatus={setStatus}
+                    onError={setError}
+                    embedded
+                />
+            </SettingsGroup>
 
             <ProviderDialog
                 open={host.active && isModalOpen}
@@ -506,14 +518,14 @@ export function AiSettings({ host }: { host: PageHost }) {
                     updateModelReasoning(
                         modelId,
                         override,
-                        "模型能力配置已保存",
+                        "已保存",
                         nativeWebSearchMode,
                     )}
                 onRevert={(modelId) =>
                     updateModelReasoning(
                         modelId,
                         null,
-                        "已恢复该模型的自动识别配置",
+                        "已恢复自动配置",
                         "disabled",
                     )}
             />
@@ -525,8 +537,8 @@ export function AiSettings({ host }: { host: PageHost }) {
                 }}
                 title="删除服务商？"
                 description={activeDeleteTarget
-                    ? `“${activeDeleteTarget.name}”及其模型将被永久删除。`
-                    : "该服务商及其模型将被永久删除。"}
+                    ? `将永久删除“${activeDeleteTarget.name}”及关联模型。`
+                    : "将永久删除该服务商及关联模型。"}
                 confirmLabel={isDeleting ? "删除中…" : "删除"}
                 agentConfirm="永久删除该 AI 服务商及其模型配置"
                 busy={isDeleting}

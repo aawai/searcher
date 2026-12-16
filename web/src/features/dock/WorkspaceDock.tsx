@@ -139,8 +139,8 @@ const OPPOSITE_SIDE: Record<DockEdge, DockEdge> = {
 };
 
 const BALL_SIDE_OPTIONS: ReadonlyArray<readonly [DockBallSide, string]> = [
-    ["left", "停靠左侧"],
-    ["right", "停靠右侧"],
+    ["left", "左侧"],
+    ["right", "右侧"],
 ];
 
 const BALL_Y_OPTIONS: ReadonlyArray<readonly [string, string]> = [
@@ -288,11 +288,11 @@ function DockMoveMenuItems({
         <>
             <DropdownMenuItem disabled={disablePrev} onClick={onMovePrev}>
                 <MenuIcon icon={vertical ? ArrowUp : ArrowLeft} />
-                {vertical ? "向上移动" : "向左移动"}
+                {vertical ? "上移" : "左移"}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={disableNext} onClick={onMoveNext}>
                 <MenuIcon icon={vertical ? ArrowDown : ArrowRight} />
-                {vertical ? "向下移动" : "向右移动"}
+                {vertical ? "下移" : "右移"}
             </DropdownMenuItem>
         </>
     );
@@ -392,7 +392,7 @@ function SortableSystemItem({
 }) {
     const { label, icon } = DOCK_SYSTEM_ITEMS[id];
     const tooltipText = id === "ai" && aiDisabled
-        ? "AI 问答（暂无可用模型）"
+        ? "AI（未配置模型）"
         : windowStatus
         ? `${label}（${
             isActive
@@ -1522,7 +1522,7 @@ export function WorkspaceDock(
                                 }
                             />
                             <TooltipContent side={menuSide} sideOffset={10}>
-                                同步失败：{error}（点击重试）
+                                {error}（点击重试）
                             </TooltipContent>
                         </Tooltip>
                     )}
@@ -1550,10 +1550,7 @@ export function WorkspaceDock(
                             onClick={(e) => e.stopPropagation()}
                         >
                             <div className="dock-control-heading">
-                                <span>停靠位置</span>
-                                <span className="dock-control-value">
-                                    {activeEdgeOption.label}
-                                </span>
+                                <span>位置</span>
                             </div>
                             <div
                                 className="dock-edge-grid"
@@ -1602,26 +1599,26 @@ export function WorkspaceDock(
                         <DropdownMenuSeparator />
                     </>
                 )}
-                <DropdownMenuItem onClick={() => setManagementOpen(true)}>
-                    <MenuIcon icon={Settings2} />
-                    <span className="dock-menu-item-text">管理任务栏</span>
-                    <MenuIcon
-                        icon={ChevronRight}
-                        className="icon-sm dock-menu-item-trailing"
-                    />
-                </DropdownMenuItem>
                 <DropdownMenuItem
                     data-dock-action="collapse"
                     onClick={() => setLayout({ collapsed: true })}
                 >
                     <MenuIcon icon={Minimize2} />
-                    收起为悬浮球
+                    收起
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setManagementOpen(true)}>
+                    <MenuIcon icon={Settings2} />
+                    <span className="dock-menu-item-text">管理</span>
+                    <MenuIcon
+                        icon={ChevronRight}
+                        className="icon-sm dock-menu-item-trailing"
+                    />
                 </DropdownMenuItem>
                 {appsOverflowing && pinnedApps.length > 0 && (
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuGroup>
-                            <DropdownMenuLabel>已固定应用</DropdownMenuLabel>
+                            <DropdownMenuLabel>固定应用</DropdownMenuLabel>
                             {pinnedApps.map((app, appIndex) => (
                                 <DropdownMenuSub key={app.id}>
                                     <DropdownMenuSubTrigger
@@ -1688,26 +1685,31 @@ export function WorkspaceDock(
                 className="dock-context-menu"
                 data-dock-item-menu
             >
-                <div className="menu-label dock-item-menu-label">
-                    {menuApp && (
-                        <WebAppGlyph app={menuApp} className="dock-glyph" />
-                    )}
-                    <span>{menuLabel}</span>
-                </div>
+                {itemMenu.touch && (
+                    <div className="menu-label dock-item-menu-label">
+                        {menuApp && (
+                            <WebAppGlyph
+                                app={menuApp}
+                                className="dock-glyph"
+                            />
+                        )}
+                        <span>{menuLabel}</span>
+                    </div>
+                )}
                 {menuApp && !itemMenu.touch && (
                     <>
-                        <DropdownMenuItem
-                            onClick={() => handleOpenApp(menuApp, "current")}
-                        >
-                            <MenuIcon icon={ExternalLink} />
-                            在当前标签页打开
-                        </DropdownMenuItem>
                         <DropdownMenuItem
                             onClick={() =>
                                 handleOpenApp(menuApp, "new_tab")}
                         >
                             <MenuIcon icon={SquareArrowOutUpRight} />
-                            在新标签页打开
+                            新标签页打开
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onClick={() => handleOpenApp(menuApp, "current")}
+                        >
+                            <MenuIcon icon={ExternalLink} />
+                            当前页打开
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                     </>
@@ -1779,10 +1781,7 @@ export function WorkspaceDock(
                                     ))}
                                 </RadioGroup>
                             </SettingsRow>
-                            <SettingsRow
-                                title="自动隐藏"
-                                description="空闲时贴边隐藏，光标移近边缘或按快捷键唤出"
-                            >
+                            <SettingsRow title="自动隐藏">
                                 <Switch
                                     checked={layout.autoHide}
                                     onCheckedChange={(autoHide) =>

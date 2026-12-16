@@ -11,11 +11,11 @@ export function undoMessage(subjects: readonly UndoSubject[]): string {
     if (subjects.length === 1) {
         const [subject] = subjects;
         if (subject.kind !== "capture") {
-            return `已将“${subject.name}”移至回收站`;
+            return `已移至回收站：“${subject.name}”`;
         }
         return subject.pinned
-            ? `已记录笔记“${subject.name}”并固定到首页`
-            : `已记录笔记“${subject.name}”`;
+            ? `已固定笔记“${subject.name}”`
+            : `已记为笔记：“${subject.name}”`;
     }
     const names = subjects.map((subject) => subject.name).join("、");
     return subjects.every((subject) => subject.kind !== "capture")

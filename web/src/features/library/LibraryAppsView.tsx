@@ -41,6 +41,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { WorkspaceSearch } from "../workspace/WorkspaceSearch.tsx";
@@ -252,7 +253,7 @@ export function LibraryAppsView({
         <EmptyState
             illustration="empty-apps"
             illustrationSize="md"
-            title="这里还没放应用"
+            title="暂无应用"
             density="compact"
             action={
                 <Button variant="default" onClick={() => onAddApp(groupId)}>
@@ -310,7 +311,7 @@ export function LibraryAppsView({
                         if (value.trim()) setManaging(false);
                         setQuery(value);
                     }}
-                    placeholder="搜索应用、网址或文件夹"
+                    placeholder="搜索应用或文件夹"
                     ariaLabel="搜索应用"
                 />
                 <DropdownMenu>
@@ -336,17 +337,22 @@ export function LibraryAppsView({
                             Item={DropdownMenuItem}
                         />
                         {activeGroup && (
-                            <FolderManageMenuItems
-                                group={activeGroup}
-                                onRename={setRenaming}
-                                onSizeChange={(group, size) =>
-                                    void library.actions.changeGroupSize(
-                                        group,
-                                        size,
-                                    )}
-                                onDelete={setDeleting}
-                                Item={DropdownMenuItem}
-                            />
+                            <>
+                                <DropdownMenuSeparator />
+                                <FolderManageMenuItems
+                                    group={activeGroup}
+                                    onRename={setRenaming}
+                                    onSizeChange={(group, size) =>
+                                        void library.actions.changeGroupSize(
+                                            group,
+                                            size,
+                                        )}
+                                    onDelete={setDeleting}
+                                    Item={DropdownMenuItem}
+                                    deleteSeparator
+                                    deleteLabel="删除文件夹"
+                                />
+                            </>
                         )}
                     </DropdownMenuContent>
                 </DropdownMenu>
@@ -363,36 +369,39 @@ export function LibraryAppsView({
                         />
                     }
                 >
-                    <div className="library-apps-section-heading">
-                        {activeFolder && !searching && (
-                            <Button
-                                ref={back}
-                                variant="ghost"
-                                size="icon"
-                                aria-label="返回全部应用"
-                                onClick={closeFolder}
-                            >
-                                <ArrowLeft size="1em" className="icon-md" />
-                            </Button>
-                        )}
-                        <h2>
-                            {searching
-                                ? "搜索结果"
-                                : activeFolder
-                                ? (showAppLabels
-                                    ? activeFolder.group.name
-                                    : "文件夹")
-                                : "全部应用"}
-                        </h2>
-                        {managing && (
-                            <LibraryManagingBar
-                                classPrefix="library-apps"
-                                iconBusy={library.iconBusy}
-                                onBackfillIcons={library.backfillIcons}
-                                onDone={() => setManaging(false)}
-                            />
-                        )}
-                    </div>
+                    {((activeFolder && !searching) || managing) && (
+                        <div className="library-apps-section-heading">
+                            {activeFolder && !searching && (
+                                <>
+                                    <Button
+                                        ref={back}
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label="返回全部应用"
+                                        onClick={closeFolder}
+                                    >
+                                        <ArrowLeft
+                                            size="1em"
+                                            className="icon-md"
+                                        />
+                                    </Button>
+                                    <h2>
+                                        {showAppLabels
+                                            ? activeFolder.group.name
+                                            : "文件夹"}
+                                    </h2>
+                                </>
+                            )}
+                            {managing && (
+                                <LibraryManagingBar
+                                    classPrefix="library-apps"
+                                    iconBusy={library.iconBusy}
+                                    onBackfillIcons={library.backfillIcons}
+                                    onDone={() => setManaging(false)}
+                                />
+                            )}
+                        </div>
+                    )}
                     {managing && library.iconProgress && (
                         <p role="status" className="library-apps-notice">
                             {library.iconProgress}
@@ -427,7 +436,7 @@ export function LibraryAppsView({
                                                 const folderName =
                                                     groups.find((group) =>
                                                         group.id === app.groupId
-                                                    )?.name ?? "未分组";
+                                                    )?.name ?? null;
                                                 return (
                                                     <div
                                                         className="library-apps-result"
@@ -437,7 +446,9 @@ export function LibraryAppsView({
                                                         <Button
                                                             variant="ghost"
                                                             className="library-apps-result-open"
-                                                            aria-label={`打开 ${app.name}，${hostname}，${folderName}`}
+                                                            aria-label={folderName
+                                                                ? `打开 ${app.name}，${hostname}，${folderName}`
+                                                                : `打开 ${app.name}，${hostname}`}
                                                             onClick={() =>
                                                                 onOpenApp(app)}
                                                         >
@@ -455,6 +466,7 @@ export function LibraryAppsView({
                                                                 <span className="library-apps-result-context">
                                                                     {hostname}
                                                                     {showAppLabels &&
+                                                                        folderName &&
                                                                         ` · ${folderName}`}
                                                                 </span>
                                                             </span>
@@ -499,7 +511,7 @@ export function LibraryAppsView({
                                         illustrationSize="md"
                                         headingLevel={3}
                                         density="compact"
-                                        title="没有匹配的应用"
+                                        title="无匹配结果"
                                         action={
                                             <Button
                                                 variant="outline"

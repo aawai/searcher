@@ -18,7 +18,7 @@ export interface SessionDevice {
 
 export const PASSWORD_RULES = AUTH_CREDENTIAL_RULES.password;
 export const PASSWORD_RULE_TEXT =
-    `密码长度须为 ${PASSWORD_RULES.minLength}–${PASSWORD_RULES.maxLength} 个字符`;
+    `${PASSWORD_RULES.minLength}–${PASSWORD_RULES.maxLength} 位字符`;
 
 const DIALOG_TABBABLE_SELECTOR =
     'a[href], area[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -108,10 +108,10 @@ export function validateAvatarFile(
     if (
         !(AVATAR_ALLOWED_MIME_TYPES as readonly string[]).includes(file.type)
     ) {
-        return "仅支持 PNG、JPEG、WebP 或 AVIF 格式图片";
+        return "仅支持 PNG、JPEG、WebP、AVIF 格式";
     }
     if (file.size < 1 || file.size > AVATAR_UPLOAD_MAX_BYTES) {
-        return `头像图片不能超过 ${AVATAR_UPLOAD_MAX_MIB} MB`;
+        return `图片不能超过 ${AVATAR_UPLOAD_MAX_MIB} MB`;
     }
     return null;
 }
@@ -137,7 +137,7 @@ export function validatePasswordChange(
     if (newPassword !== confirmPassword) {
         return {
             field: "confirm",
-            message: "两次输入的新密码不一致",
+            message: "两次密码不一致",
         };
     }
     return null;

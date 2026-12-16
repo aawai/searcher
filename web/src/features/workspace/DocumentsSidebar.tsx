@@ -902,6 +902,7 @@ export function DocumentsSidebar({
                                             <span>新建子笔记本</span>
                                         </Item>
                                     )}
+                                    <Separator />
                                     <Item onClick={() => ops.rename(notebook)}>
                                         <Pencil className="icon-md" />
                                         <span>重命名</span>
@@ -936,7 +937,7 @@ export function DocumentsSidebar({
                                         onClick={() => ops.remove(notebook)}
                                     >
                                         <Trash2 className="icon-md" />
-                                        <span>删除笔记本</span>
+                                        <span>删除</span>
                                     </Item>
                                 </>
                             );
@@ -993,7 +994,7 @@ export function DocumentsSidebar({
                     <NotesTreeRow key={entry.id} entry={entry} label="加载更多">
                         <span className="documents-tree-more">
                             {entry.loading
-                                ? "正在加载更多…"
+                                ? "加载中…"
                                 : entry.error
                                 ? `${entry.error}，重试`
                                 : "加载更多"}
@@ -1030,7 +1031,7 @@ export function DocumentsSidebar({
         <section className="documents-list" aria-labelledby={listHeadingId}>
             <h3 id={listHeadingId} className="sr-only">{listLabel}</h3>
             {listLoading && (
-                <LoadingState density="compact">正在加载笔记…</LoadingState>
+                <LoadingState density="compact">加载中…</LoadingState>
             )}
             {list.error && (
                 <AlertRow
@@ -1045,7 +1046,7 @@ export function DocumentsSidebar({
                         <EmptyState
                             headingLevel={3}
                             density="inline"
-                            title="没有匹配的笔记"
+                            title="无匹配结果"
                             action={
                                 <Button
                                     variant="outline"
@@ -1061,11 +1062,7 @@ export function DocumentsSidebar({
                         <EmptyState
                             headingLevel={3}
                             density="inline"
-                            title={scope.type === "recent"
-                                ? "暂无最近笔记"
-                                : scope.type === "tag"
-                                ? "该标签下暂无笔记"
-                                : "暂无收藏笔记"}
+                            title="暂无笔记"
                         />
                     )
             )}
@@ -1093,7 +1090,7 @@ export function DocumentsSidebar({
                 />
             )}
             {list.loadingMore && (
-                <LoadingState density="compact">正在加载更多…</LoadingState>
+                <LoadingState density="compact">加载中…</LoadingState>
             )}
             {!list.loading && !list.loadingMore && list.nextCursor && (
                 <div className="documents-workspace-more">
@@ -1129,7 +1126,7 @@ export function DocumentsSidebar({
                     <SidebarIconButton
                         buttonRef={collapseRef}
                         label="笔记侧栏"
-                        tooltip="收起笔记侧栏"
+                        tooltip="收起侧栏"
                         icon={<PanelLeftClose className="icon-md" />}
                         expanded
                         controls="notes-sidebar"

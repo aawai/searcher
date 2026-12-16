@@ -61,11 +61,11 @@ Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCA
             assertEquals(
                 topItems.map((el) => el.textContent?.trim()),
                 [
-                    "居中",
                     "左半屏",
                     "右半屏",
-                    "恢复默认大小",
-                    "键盘移动与缩放",
+                    "居中",
+                    "默认大小",
+                    "移动与缩放",
                 ],
             );
 
@@ -78,7 +78,7 @@ Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCA
             }, 30);
 
             const subMenu = mustQuery<HTMLElement>(
-                '[role="menu"][aria-label="键盘移动与缩放"]',
+                '[role="menu"][aria-label="移动与缩放"]',
             );
             const subItems = Array.from(
                 subMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
@@ -86,15 +86,15 @@ Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCA
             assertEquals(
                 subItems.map((el) => el.textContent?.trim()),
                 [
-                    "移动窗口",
-                    "调整上边",
-                    "调整下边",
-                    "调整左边",
-                    "调整右边",
-                    "调整左上角",
-                    "调整右上角",
-                    "调整左下角",
-                    "调整右下角",
+                    "移动",
+                    "上边",
+                    "下边",
+                    "左边",
+                    "右边",
+                    "左上角",
+                    "右上角",
+                    "左下角",
+                    "右下角",
                 ],
             );
 
@@ -117,7 +117,7 @@ Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCA
             }, 30);
             const seItem = Array.from(
                 mustQuery<HTMLElement>(
-                    '[role="menu"][aria-label="键盘移动与缩放"]',
+                    '[role="menu"][aria-label="移动与缩放"]',
                 ).querySelectorAll<HTMLElement>('[role="menuitem"]'),
             )[8];
             await actFlush(() => seItem.click(), 30);
@@ -127,7 +127,7 @@ Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCA
             await actFlush(() => trigger.click(), 20);
             const leftPreset = Array.from(
                 document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-            )[1];
+            )[0];
             await actFlush(() => leftPreset.click(), 30);
             assertEquals(calls, [
                 "op:move",

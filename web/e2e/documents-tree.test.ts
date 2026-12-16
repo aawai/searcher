@@ -252,7 +252,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
         "移动",
         "上移",
         "下移",
-        "删除笔记本",
+        "删除",
     ];
     const doors: Array<() => Promise<void>> = [
         () => ui.item("工作").click({ button: "right" }),
@@ -288,10 +288,10 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.item("工作笔记").click({ button: "right" });
     await menu.waitFor();
     assertEquals(await menuNames(), [
-        "重命名",
         "收藏",
         "固定到首页",
-        "移动到笔记本",
+        "重命名",
+        "移动到",
         "上移",
         "下移",
         "移至回收站",
@@ -342,7 +342,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     assertEquals(await ui.tree.count(), 0);
     assertEquals(await ui.button("最近").getAttribute("aria-pressed"), "true");
     await ui.button(/^打开笔记：/).first().waitFor();
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
 
     await ui.button("收藏").click();
     await ui.button("打开笔记：散记置顶").waitFor();
@@ -358,7 +358,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.search.fill("读书笔记");
     await ui.button("打开笔记：新读书笔记").waitFor();
     assertEquals(await ui.mode(), "list");
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
     await ui.search.fill("");
     await ui.button("打开笔记：散记置顶").waitFor();
     assertEquals(await ui.button("收藏").getAttribute("aria-pressed"), "true");
@@ -405,7 +405,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
             .count(),
         0,
     );
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
     await ui.button("回收站").click();
     await page.waitForURL(origin + "/trash");
 });
@@ -444,7 +444,7 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
     await menu.waitFor();
     assertMatch(
         (await menu.getByRole("menuitem").allTextContents()).join(","),
-        /新建笔记.*新建子笔记本.*删除笔记本/,
+        /新建笔记.*新建子笔记本.*删除/,
     );
     await page.waitForTimeout(400); // the delayed compatibility click
     assertEquals(

@@ -170,14 +170,8 @@ export function EngineSelector(
                         const status = reachability[item.id];
                         const statusText = status
                             ? (status.ok
-                                ? `可连接（${
-                                    new Date(status.checkedAt)
-                                        .toLocaleString()
-                                } · ${status.latency}ms）`
-                                : `连接失败（${
-                                    new Date(status.checkedAt)
-                                        .toLocaleString()
-                                }）`)
+                                ? `可连接 · ${status.latency}ms`
+                                : "连接失败")
                             : "";
                         return (
                             <DropdownMenuRadioItem
@@ -248,7 +242,7 @@ export function EngineSelector(
                                 aria-hidden="true"
                             />
                             <span>
-                                {isChecking ? "正在检测…" : "重新检测"}
+                                {isChecking ? "检测中…" : "检测连接"}
                             </span>
                         </DropdownMenuItem>
                     </>

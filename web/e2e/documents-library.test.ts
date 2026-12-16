@@ -197,7 +197,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
     }
 
     async function openSource() {
-        await switchDocumentMode(page, "Markdown 源码");
+        await switchDocumentMode(page, "源码");
         const source = page.getByRole("textbox", {
             name: "Markdown 源码正文",
             exact: true,
@@ -260,7 +260,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await empty.waitFor();
             assertStringIncludes(
                 await empty.textContent() ?? "",
-                "暂无最近笔记",
+                "暂无笔记",
             );
             await panel.getByRole("heading", {
                 name: "最近笔记",
@@ -289,7 +289,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await empty.waitFor();
             assertStringIncludes(
                 await empty.textContent() ?? "",
-                "没有匹配的笔记",
+                "无匹配结果",
             );
             await waitForRowCount(0);
 
@@ -411,7 +411,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
             await actions.click();
             for (
-                const name of ["重命名", "收藏", "移动到笔记本", "移至回收站"]
+                const name of ["重命名", "收藏", "移动到", "移至回收站"]
             ) {
                 await menuItem(name).waitFor();
             }
@@ -428,7 +428,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await actions.click();
             await menuItem("重命名").click();
             const renameDialog = page.getByRole("dialog", {
-                name: "重命名笔记",
+                name: "重命名",
                 exact: true,
             });
             await renameDialog.waitFor();
@@ -582,7 +582,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await tree.getByRole("treeitem", { name: "笔记本目标" }).waitFor();
 
             await openNoteRows(page);
-            await expectTooltip(create, "新建笔记（顶层）");
+            await expectTooltip(create, "新建笔记");
             const recent = await saveNew("最近目标");
             assertEquals(recent.notebookId, null);
             assertEquals(recent.isHomeFixed, false);
@@ -650,7 +650,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             assertEquals(await titleBox.inputValue(), "首次保存失败仍保留");
             await page.unroute("**/api/documents");
             const created = waitForDocCreate();
-            await btn(page, "重试保存").click();
+            await btn(editor, "重试").click();
             await created;
         },
     );
@@ -708,7 +708,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         } finally {
             await page.unroute(`**/api/documents/${doc.id}`);
         }
-        await btn(page, "重试保存").click();
+        await btn(editor.locator(".document-editor-alert"), "重试").click();
         await saveStatus("saved").waitFor();
         assertEquals((await readDocument(doc.id)).body, "Offline draft body");
     });
@@ -723,7 +723,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await openEditor(doc.id);
             const source = await openSource();
             const conflict = page.getByRole("dialog", {
-                name: "发现版本冲突",
+                name: "版本冲突",
                 exact: true,
             });
             const remoteUpdate = async (body: string) => {
@@ -747,20 +747,27 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await remoteUpdate("Remote update performed on server");
             await conflict.waitFor();
             for (
-                const [tab, expected] of [
-                    ["云端版本", "Remote update performed on server"],
-                    ["本地修改", "Local conflicting edit body"],
+                const [selector, heading, expected] of [
+                    [
+                        ".conflict-panel--server",
+                        "云端版本",
+                        "Remote update performed on server",
+                    ],
+                    [
+                        ".conflict-panel--local",
+                        "本地修改",
+                        "Local conflicting edit body",
+                    ],
                 ] as const
             ) {
-                await conflict.getByRole("tab", { name: tab, exact: true })
-                    .click();
-                assertStringIncludes(
-                    await conflict.textContent() ?? "",
-                    expected,
-                );
+                const section = conflict.locator(selector);
+                await section.waitFor();
+                const text = await section.textContent() ?? "";
+                assertStringIncludes(text, heading);
+                assertStringIncludes(text, expected);
             }
 
-            await resolveConflict("用云端版本", "确认用云端版本");
+            await resolveConflict("用云端版本", "采用云端");
             await page.waitForFunction(() =>
                 document.querySelector<HTMLTextAreaElement>(
                     'textarea[aria-label="Markdown 源码正文"]',
@@ -771,7 +778,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await source.fill("Local override content will prevail");
             await remoteUpdate("Server update version three");
             await conflict.waitFor();
-            await resolveConflict("用本地修改", "确认覆盖云端");
+            await resolveConflict("用本地修改", "覆盖云端");
             await waitForDocument(
                 page,
                 doc.id,
@@ -820,7 +827,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await openHistory();
             await history.getByRole("button", { name: /^#2(?!\d)/ }).waitFor();
             await history.getByRole("button", { name: /^#1(?!\d)/ }).click();
-            await btn(history, "恢复此版本").click();
+            await btn(history, "恢复").click();
             await history.waitFor({ state: "detached" });
             const restored = await waitForDocument(
                 page,

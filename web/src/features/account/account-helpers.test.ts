@@ -50,7 +50,7 @@ Deno.test("validateAvatarFile, validatePasswordChange, and profile helpers", () 
     assertEquals(validateAvatarFile({ type: "image/png", size: 1024 }), null);
     assertEquals(
         validateAvatarFile({ type: "image/gif", size: 1024 }),
-        "仅支持 PNG、JPEG、WebP 或 AVIF 格式图片",
+        "仅支持 PNG、JPEG、WebP、AVIF 格式",
     );
     assertEquals(
         validateAvatarFile({ type: "image/webp", size: 0 }) !== null,
@@ -72,7 +72,7 @@ Deno.test("validateAvatarFile, validatePasswordChange, and profile helpers", () 
     const valid = "a".repeat(PASSWORD_RULES.minLength);
     assertEquals(validatePasswordChange(valid, `${valid}x`), {
         field: "confirm",
-        message: "两次输入的新密码不一致",
+        message: "两次密码不一致",
     });
     assertEquals(validatePasswordChange(valid, valid), null);
 

@@ -185,7 +185,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
             await page.keyboard.press("Control+f");
 
             const searchDialog = page.locator('[role="dialog"]').filter({
-                hasText: "对话内搜索",
+                hasText: "搜索对话",
             });
             await searchDialog.waitFor({ state: "visible" });
             await searchDialog.getByRole("searchbox").waitFor({

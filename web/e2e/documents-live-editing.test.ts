@@ -38,7 +38,7 @@ Deno.test("Documents rich editing: IME, shortcuts and silent cloud replacement",
     const savedStatus = page.locator(
         '.document-save-status[data-status="saved"]',
     );
-    const conflictDialog = page.getByRole("dialog", { name: "发现版本冲突" });
+    const conflictDialog = page.getByRole("dialog", { name: "版本冲突" });
 
     await t.step(
         "IME does not save or format partial composition; final text autosaves",

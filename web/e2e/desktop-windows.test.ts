@@ -86,9 +86,12 @@ async function choosePreset(
     waitClosed = false,
 ) {
     await frame.getByRole("button", { name: "设置窗口菜单" }).click();
-    if (name === "移动窗口" || name.startsWith("调整")) {
+    if (
+        name === "移动" || name === "左边" || name === "右边" ||
+        name === "上边" || name === "下边"
+    ) {
         await page.getByRole("menuitem", {
-            name: "键盘移动与缩放",
+            name: "移动与缩放",
             exact: true,
         }).click();
     }
@@ -276,7 +279,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     });
                 });
                 await settings.getByRole("link", {
-                    name: "账户与安全",
+                    name: "账户",
                     exact: true,
                 }).click();
                 await settings.locator(".account-device-list").waitFor();
@@ -305,7 +308,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 const before = await frame.boundingBox();
                 assert(before);
 
-                await choosePreset(page, frame, "移动窗口", true);
+                await choosePreset(page, frame, "移动", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (x) =>
@@ -321,7 +324,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     before.x,
                 );
 
-                await choosePreset(page, frame, "调整左边", true);
+                await choosePreset(page, frame, "左边", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (width) =>
@@ -336,7 +339,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         resized.width < before.width,
                 );
 
-                await choosePreset(page, frame, "调整左边");
+                await choosePreset(page, frame, "左边");
                 const wallpaper = frame.getByRole("textbox", {
                     name: "壁纸来源",
                 });
@@ -399,12 +402,12 @@ Deno.test("desktop windows contracts", async (t) => {
                     await frame.getByRole("button", { name: "设置窗口菜单" })
                         .tap();
                     await page.getByRole("menuitem", {
-                        name: "键盘移动与缩放",
+                        name: "移动与缩放",
                         exact: true,
                     }).tap();
-                    await page.getByRole("menuitem", { name: "调整左边" })
+                    await page.getByRole("menuitem", { name: "左边" })
                         .tap();
-                    await frame.getByText("拖动标题栏或按方向键调整大小")
+                    await frame.getByText("拖动或按方向键调整大小")
                         .waitFor();
                 };
 
@@ -449,7 +452,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.reload();
                 await frame.waitFor({ state: "visible" });
                 await beginResize();
-                await drag(before.x + 60, before.y + 22, 68);
+                await drag(before.x + 60, before.y + 22, 300);
                 await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
                     state: "detached",
                 });
@@ -522,10 +525,10 @@ Deno.test("desktop windows contracts", async (t) => {
                         width: right.width,
                         height: right.height,
                     });
-                    await choosePreset(page, frame, "恢复默认大小");
+                    await choosePreset(page, frame, "默认大小");
                     const size = {
-                        width: 840,
-                        height: Math.min(660, area.height),
+                        width: Math.min(900, area.width),
+                        height: Math.min(680, area.height),
                     };
                     await waitForFrame(page, "settings", {
                         x: area.x + (area.width - size.width) / 2,
@@ -697,8 +700,8 @@ Deno.test("desktop windows contracts", async (t) => {
             withUser("dw_step_10", "/settings", async (page) => {
                 const settings = windowFrame(page, "settings");
                 const trash = windowFrame(page, "trash");
-                await choosePreset(page, settings, "移动窗口", true);
-                for (let i = 0; i < 10; i++) {
+                await choosePreset(page, settings, "移动", true);
+                for (let i = 0; i < 12; i++) {
                     await page.keyboard.press("ArrowRight");
                 }
                 await page.keyboard.press("Enter");
@@ -983,7 +986,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await wallpaper.waitFor({ state: "visible" });
                 assertEquals(
                     await settings.getByRole("link", {
-                        name: "账户与安全",
+                        name: "账户",
                         exact: true,
                     }).count(),
                     0,

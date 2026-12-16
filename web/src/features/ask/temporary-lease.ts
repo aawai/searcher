@@ -88,7 +88,7 @@ export class TemporaryLeaseOwner {
                     error.code < 500)
             ) {
                 this.warn(
-                    "网络连接异常，临时对话可能丢失，请及时复制重要内容。",
+                    "网络异常，临时对话可能丢失，请及时备份。",
                 );
                 if (initial) {
                     this.schedule(15000);
@@ -102,7 +102,7 @@ export class TemporaryLeaseOwner {
                 }
             } else {
                 this.current = null;
-                this.warn("临时对话已过期，请及时复制当前页面内容。");
+                this.warn("临时对话已过期，请及时复制内容。");
             }
         }
     }
@@ -117,7 +117,7 @@ export class TemporaryLeaseOwner {
         if (!current) return;
         const epoch = this.epoch;
         if (Date.now() >= current.lease.expiresAt) {
-            this.warn("临时对话可能已过期，请及时复制当前页面内容。");
+            this.warn("临时对话可能已过期，请及时复制内容。");
         }
         try {
             const lease = await api<TemporaryLease>(
@@ -135,7 +135,7 @@ export class TemporaryLeaseOwner {
                 error.code < 500
             ) {
                 this.current = null;
-                this.warn("临时对话已过期，请及时复制当前页面内容。");
+                this.warn("临时对话已过期，请及时复制内容。");
                 return;
             }
             this.warn(

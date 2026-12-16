@@ -1,5 +1,11 @@
-import { type ReactNode, useEffect, useState } from "react";
+import {
+    type ReactNode,
+    useEffect,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { ChevronDown } from "lucide-react";
+import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -40,34 +46,43 @@ type ConflictChoice = "server" | "local" | "new";
 type ConfirmKind = "server" | "local" | "merge";
 
 const DESTRUCTIVE_CONFIRM: Record<ConfirmKind, string> = {
-    server: "将丢弃你的本地修改，改用云端版本。此操作无法撤销。",
-    local: "将用你的本地修改覆盖云端版本，其他设备或窗口的更新会被替换。",
-    merge: "将用合并后的内容覆盖云端版本，此操作无法撤销。",
+    server: "丢弃本地修改并采用云端版本，无法撤销。",
+    local: "用本地修改覆盖云端，其他设备的更新将被替换。",
+    merge: "用合并内容覆盖云端版本，无法撤销。",
 };
 
 function ConflictSnapshot({
-    version,
     title,
     body,
 }: {
-    version?: number | string;
     title?: string | null;
     body?: string;
 }) {
     return (
         <>
-            {version !== undefined && (
-                <span className="conflict-label">版本 #{version}</span>
-            )}
             <div className="conflict-field">
-                <span className="conflict-label">标题</span>
                 <p className="conflict-value">{title || "无标题笔记"}</p>
             </div>
             <div className="conflict-field">
-                <span className="conflict-label">正文</span>
-                <pre className="conflict-preview">{body || "（正文为空）"}</pre>
+                <pre className="conflict-preview">{body || "无正文"}</pre>
             </div>
         </>
+    );
+}
+
+function useIsNarrowCompare(): boolean {
+    return useSyncExternalStore(
+        (onChange) => {
+            if (typeof globalThis.matchMedia !== "function") return () => {};
+            const media = globalThis.matchMedia(MEDIA_QUERIES.belowMedium);
+            media.addEventListener("change", onChange);
+            return () => media.removeEventListener("change", onChange);
+        },
+        () =>
+            typeof globalThis.matchMedia === "function"
+                ? globalThis.matchMedia(MEDIA_QUERIES.belowMedium).matches
+                : false,
+        () => false,
     );
 }
 
@@ -104,7 +119,7 @@ export function ConflictDialog({
                 ? err.message
                 : "未知错误";
             setError(
-                `处理冲突失败：${reason}。你的本地修改仍保留在编辑器中。`,
+                `处理失败：${reason}（本地修改已保留）`,
             );
         } finally {
             setSubmittingChoice(null);
@@ -113,6 +128,22 @@ export function ConflictDialog({
 
     const busy = submittingChoice !== null;
     const isServerConfirm = confirming === "server";
+    const narrowCompare = useIsNarrowCompare();
+    const localPanel = (
+        <>
+            <div className="conflict-panel-heading">本地修改</div>
+            <ConflictSnapshot title={localTitle} body={localBody} />
+        </>
+    );
+    const serverPanel = (
+        <>
+            <div className="conflict-panel-heading">云端版本</div>
+            <ConflictSnapshot
+                title={serverVersion?.title}
+                body={serverVersion?.body}
+            />
+        </>
+    );
 
     return (
         <Dialog
@@ -125,47 +156,54 @@ export function ConflictDialog({
         >
             <DialogContent className="conflict-dialog" size="wide" scrollable>
                 <DialogHeader>
-                    <DialogTitle>发现版本冲突</DialogTitle>
+                    <DialogTitle>版本冲突</DialogTitle>
                 </DialogHeader>
 
                 <div className="conflict-body">
-                    <Tabs defaultValue="local" className="conflict-tabs">
-                        <TabsList className="conflict-tabs-list">
-                            <TabsTrigger value="local">本地修改</TabsTrigger>
-                            <TabsTrigger value="server">云端版本</TabsTrigger>
-                        </TabsList>
-
-                        <div className="conflict-compare-grid">
-                            <TabsContent
-                                value="local"
-                                keepMounted
-                                className="conflict-panel conflict-panel--local"
+                    {narrowCompare
+                        ? (
+                            <Tabs
+                                defaultValue="local"
+                                className="conflict-tabs"
                             >
-                                <div className="conflict-panel-heading">
-                                    本地修改
-                                </div>
-                                <ConflictSnapshot
-                                    title={localTitle}
-                                    body={localBody}
-                                />
-                            </TabsContent>
+                                <TabsList className="conflict-tabs-list">
+                                    <TabsTrigger value="local">
+                                        本地修改
+                                    </TabsTrigger>
+                                    <TabsTrigger value="server">
+                                        云端版本
+                                    </TabsTrigger>
+                                </TabsList>
 
-                            <TabsContent
-                                value="server"
-                                keepMounted
-                                className="conflict-panel conflict-panel--server"
-                            >
-                                <div className="conflict-panel-heading">
-                                    云端版本
+                                <div className="conflict-compare-grid">
+                                    <TabsContent
+                                        value="local"
+                                        keepMounted
+                                        className="conflict-panel conflict-panel--local"
+                                    >
+                                        {localPanel}
+                                    </TabsContent>
+
+                                    <TabsContent
+                                        value="server"
+                                        keepMounted
+                                        className="conflict-panel conflict-panel--server"
+                                    >
+                                        {serverPanel}
+                                    </TabsContent>
                                 </div>
-                                <ConflictSnapshot
-                                    version={serverVersion?.version ?? "?"}
-                                    title={serverVersion?.title}
-                                    body={serverVersion?.body}
-                                />
-                            </TabsContent>
-                        </div>
-                    </Tabs>
+                            </Tabs>
+                        )
+                        : (
+                            <div className="conflict-compare-grid">
+                                <section className="conflict-panel conflict-panel--local">
+                                    {localPanel}
+                                </section>
+                                <section className="conflict-panel conflict-panel--server">
+                                    {serverPanel}
+                                </section>
+                            </div>
+                        )}
                     {mergeContent && (
                         <div
                             className="conflict-merge"
@@ -181,9 +219,7 @@ export function ConflictDialog({
                                     setMergeExpanded((prev) => !prev)}
                             >
                                 <span>
-                                    {mergeExpanded
-                                        ? "收起手动合并"
-                                        : "手动合并"}
+                                    {mergeExpanded ? "收起合并" : "手动合并"}
                                 </span>
                                 <ChevronDown
                                     size="1em"
@@ -203,7 +239,7 @@ export function ConflictDialog({
                                                 onClick={() =>
                                                     setConfirming("merge")}
                                             >
-                                                保存合并内容
+                                                保存合并
                                             </Button>
                                         </div>
                                     )}
@@ -253,9 +289,7 @@ export function ConflictDialog({
                         disabled={busy}
                         onClick={() => void handleChoice("new")}
                     >
-                        {submittingChoice === "new"
-                            ? "创建中…"
-                            : "保留两份（另存副本）"}
+                        {submittingChoice === "new" ? "创建中…" : "另存副本"}
                     </Button>
                 </DialogFooter>
             </DialogContent>
@@ -289,9 +323,7 @@ export function ConflictDialog({
                                     onClick={() =>
                                         void handleChoice(confirming)}
                                 >
-                                    {isServerConfirm
-                                        ? "确认用云端版本"
-                                        : "确认覆盖云端"}
+                                    {isServerConfirm ? "采用云端" : "覆盖云端"}
                                 </AlertDialogAction>
                             </AlertDialogFooter>
                         </>

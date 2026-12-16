@@ -47,7 +47,7 @@ export function HomeWorkspaceContent(props: HomeWorkspaceContentProps) {
                 <Suspense
                     fallback={
                         <LoadingState density="compact">
-                            正在加载笔记…
+                            加载中…
                         </LoadingState>
                     }
                 >

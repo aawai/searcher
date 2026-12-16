@@ -32,14 +32,14 @@ export function warnsOnUnload(loss: AskLoss): boolean {
 
 export const LEAVE_TITLES: Record<AskLeave, string> = {
     switch: "切换对话？",
-    close: "关闭 AI 问答？",
+    close: "关闭 AI？",
     logout: "退出登录？",
 };
 
 export const LEAVE_ACTIONS: Record<AskLeave, string> = {
-    switch: "仍要切换",
-    close: "仍要关闭",
-    logout: "仍要退出",
+    switch: "切换",
+    close: "关闭",
+    logout: "退出",
 };
 
 /** The consequences to show, most severe first; empty when nothing is lost. */
@@ -48,12 +48,12 @@ export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
     if (loss.streaming) {
         items.push(
             loss.temporary
-                ? "正在生成的回答将被终止，且不会保留。"
-                : "正在生成的回答将中断，已生成的内容会保留在历史对话中。",
+                ? "回答将被终止且不保留。"
+                : "回答将中断，已生成内容会保留。",
         );
     }
     if (loss.temporary) {
-        items.push("临时对话不会被保存，离开后内容将无法恢复。");
+        items.push("临时对话离开后将清空且无法恢复。");
         return items;
     }
     const losesDraft = loss.draft && leave !== "switch";

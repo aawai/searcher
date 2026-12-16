@@ -1067,7 +1067,7 @@ export function AppState({ children }: { children: ReactNode }) {
             } catch {
                 if (!session.isCurrent()) return true;
                 throw new Error(
-                    "无法检查本地笔记草稿，尚未退出登录，请重试",
+                    "无法检查本地草稿，请重试",
                 );
             }
         }
@@ -1152,7 +1152,7 @@ export function AppState({ children }: { children: ReactNode }) {
 export function errorMessage(error: unknown) {
     return error instanceof ApiError
         ? error.message
-        : "连接失败，请检查网络后重试";
+        : "网络异常，请重试";
 }
 
 export function handleAuthCheckResult(

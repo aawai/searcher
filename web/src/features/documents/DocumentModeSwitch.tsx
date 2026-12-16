@@ -17,7 +17,7 @@ const MODES = [
     { mode: "page", label: "分页", current: "分页", Icon: FileText },
     {
         mode: "source",
-        label: "Markdown 源码",
+        label: "源码",
         current: "源码",
         Icon: FileCode2,
     },
@@ -118,7 +118,7 @@ export function DocumentModeSwitch({
                             variant="ghost"
                             size="sm"
                             aria-label={`视图模式，当前：${active.current}`}
-                            title={`视图模式：${active.current}`}
+                            title={`视图：${active.current}`}
                             className="document-mode-trigger"
                         />
                     }

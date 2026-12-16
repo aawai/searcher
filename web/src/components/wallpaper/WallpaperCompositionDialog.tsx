@@ -12,7 +12,6 @@ import {
 import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -266,16 +265,9 @@ export function WallpaperCompositionDialog({
             >
                 <DialogHeader>
                     <DialogTitle>调整构图</DialogTitle>
-                    <DialogDescription>
-                        拖动或用方向键调整焦点，预览不同屏幕的裁切。
-                    </DialogDescription>
                 </DialogHeader>
 
                 <div className="wallpaper-composition-toolbar">
-                    <div className="wallpaper-composition-readout">
-                        <span>焦点</span>
-                        <code>X: {focalXPercent} · Y: {focalYPercent}</code>
-                    </div>
                     <Button
                         type="button"
                         variant="outline"
@@ -284,7 +276,7 @@ export function WallpaperCompositionDialog({
                         data-testid="wallpaper-focal-reset-btn"
                     >
                         <RotateCcw size="1em" className="icon-sm" />
-                        <span>重置居中</span>
+                        <span>居中</span>
                     </Button>
                 </div>
 
@@ -293,7 +285,7 @@ export function WallpaperCompositionDialog({
                     className="wallpaper-composition-hint"
                     data-testid="wallpaper-focal-hint"
                 >
-                    桌面预览中的标记区域为搜索框与应用位置，建议将画面主体避开该区域。
+                    标记区域为搜索框与应用位置，建议避开主体。
                 </p>
 
                 <div className="wallpaper-composition-previews">
@@ -327,7 +319,7 @@ export function WallpaperCompositionDialog({
                             disabled={saving}
                             data-testid="wallpaper-preview-apply-btn"
                         >
-                            设为当前壁纸
+                            设为当前
                         </Button>
                     )}
                     <Button
@@ -337,7 +329,7 @@ export function WallpaperCompositionDialog({
                         disabled={saving}
                         data-testid="wallpaper-preview-save-btn"
                     >
-                        {isCurrent ? "保存构图" : "仅保存构图"}
+                        {isCurrent ? "保存" : "仅保存"}
                     </Button>
                 </DialogFooter>
             </DialogContent>

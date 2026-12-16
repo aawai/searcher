@@ -24,11 +24,13 @@ const PROVIDER_LABELS: Readonly<Record<WebSearchProviderType, string>> = {
 interface WebSearchSettingsSectionProps {
     isAdmin: boolean;
     Link: PageHost["Link"];
+    embedded?: boolean;
 }
 
 export function WebSearchSettingsSection({
     isAdmin,
     Link,
+    embedded = false,
 }: WebSearchSettingsSectionProps) {
     const [capabilities, setCapabilities] = useState<AiCapabilitiesDto | null>(
         null,
@@ -56,34 +58,34 @@ export function WebSearchSettingsSection({
     const providerLabel = provider ? PROVIDER_LABELS[provider] : "外置搜索";
 
     const description = !capabilities
-        ? "正在读取状态…"
+        ? undefined
         : configured
-        ? `当前使用 ${providerLabel}，全站 AI 问答可用`
-        : "未启用；可在模型「能力设置」中单独开启原生联网";
+        ? providerLabel
+        : "可在模型设置中开启原生联网";
 
-    return (
-        <SettingsGroup title="联网搜索">
-            <SettingsRow title="外置搜索服务" description={description}>
-                <div className="ai-web-search-status-actions">
-                    <Badge variant={configured ? "default" : "secondary"}>
-                        {!capabilities
-                            ? "加载中"
-                            : configured
-                            ? "已启用"
-                            : "未配置"}
-                    </Badge>
-                    {isAdmin && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            render={<Link to={routes.admin("settings")} />}
-                        >
-                            前往管理后台
-                        </Button>
-                    )}
-                </div>
-            </SettingsRow>
-        </SettingsGroup>
+    const row = (
+        <SettingsRow title="外置搜索服务" description={description}>
+            <div className="ai-web-search-status-actions">
+                <Badge variant={configured ? "default" : "secondary"}>
+                    {!capabilities
+                        ? "加载中"
+                        : configured
+                        ? "已启用"
+                        : "未配置"}
+                </Badge>
+                {isAdmin && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        render={<Link to={routes.admin("settings")} />}
+                    >
+                        配置
+                    </Button>
+                )}
+            </div>
+        </SettingsRow>
     );
+
+    return embedded ? row : <SettingsGroup title="联网搜索">{row}</SettingsGroup>;
 }

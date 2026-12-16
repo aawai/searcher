@@ -309,7 +309,7 @@ export function useAppSession(options: AppSessionOptions) {
         const iconVersion = iconRevision.current;
         const requestRevision = ++urlRevision.current;
         setUrlFetchStatus("loading");
-        setUrlFetchMessage("正在获取网站信息…");
+        setUrlFetchMessage("获取中…");
         lastFetchedUrlRef.current = targetUrl;
         const isStillMatching = () =>
             isCurrent(operationKey) &&
@@ -336,8 +336,8 @@ export function useAppSession(options: AppSessionOptions) {
             setUrlFetchStatus("success");
             setUrlFetchMessage(
                 found.siteName
-                    ? "已获取应用名称和网站图标"
-                    : "已获取网站图标，名称可手动填写",
+                    ? "已获取名称和图标"
+                    : "已获取图标，名称可手填",
             );
         } catch (cause) {
             if (!isStillMatching()) return;
@@ -345,8 +345,8 @@ export function useAppSession(options: AppSessionOptions) {
             setUrlFetchStatus("error");
             setUrlFetchMessage(
                 editingApp
-                    ? "自动获取失败，已保留原信息，可直接保存"
-                    : "自动获取失败，可手动填写名称后添加",
+                    ? "获取失败，已保留原信息"
+                    : "获取失败，可手动填写",
             );
         } finally {
             if (urlPending.current === pending) urlPending.current = null;
@@ -395,7 +395,7 @@ export function useAppSession(options: AppSessionOptions) {
         clearDebounce();
         const normalized = normalizeUrl(appUrl);
         if (normalized) void doDetectUrl(normalized);
-        else setUrlValidationError("请先输入有效的网址");
+        else setUrlValidationError("请输入有效网址");
     }
 
     async function runIconOperation(params: {
@@ -440,7 +440,7 @@ export function useAppSession(options: AppSessionOptions) {
         const file = e.target.files?.[0];
         if (!file) return;
         if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
-            setIconError(`图标文件不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`);
+            setIconError(`文件不能超过 ${WEBAPP_ICON_UPLOAD_MAX_MIB} MB`);
             e.target.value = "";
             return;
         }
@@ -450,7 +450,7 @@ export function useAppSession(options: AppSessionOptions) {
             slot: uploadPending,
             setBusy: setIsUploadingIcon,
             source: "upload",
-            errorPrefix: "上传图标失败：",
+            errorPrefix: "上传失败：",
             fetchAsset: (controller) =>
                 request<{ id: string; url: string }>(
                     "/api/webapp-icons/upload",
@@ -470,7 +470,7 @@ export function useAppSession(options: AppSessionOptions) {
             slot: imagePending,
             setBusy: setIsFetchingUrlIcon,
             source: "url",
-            errorPrefix: "获取图片失败：",
+            errorPrefix: "获取失败：",
             fetchAsset: (controller) =>
                 request<{ id: string; url: string }>(
                     "/api/webapp-icons/url",
@@ -493,7 +493,7 @@ export function useAppSession(options: AppSessionOptions) {
         urlPending.current?.controller.abort();
         urlPending.current = null;
         const parsed = parseHttpUrl(appUrl);
-        if (!parsed) throw new Error("只支持 HTTP 或 HTTPS 地址");
+        if (!parsed) throw new Error("仅支持 HTTP/HTTPS 网址");
 
         const name = appName.trim() || parsed.hostname;
         const groupId = appGroupId || null;
@@ -613,13 +613,13 @@ export function useAppSession(options: AppSessionOptions) {
             );
         } catch {
             if (isCurrent(operationKey)) {
-                setUrlValidationError("请输入有效的网址");
+                setUrlValidationError("请输入有效网址");
             }
             return;
         }
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
             if (isCurrent(operationKey)) {
-                setUrlValidationError("只支持 HTTP 或 HTTPS 网址");
+                setUrlValidationError("仅支持 HTTP/HTTPS 网址");
             }
             return;
         }

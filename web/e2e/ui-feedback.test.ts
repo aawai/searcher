@@ -229,13 +229,13 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 });
             });
             await page.goto(origin + "/");
-            await page.getByRole("status").filter({ hasText: "正在加载…" })
+            await page.getByRole("status").filter({ hasText: "加载中…" })
                 .waitFor({ state: "visible" });
             authGate.resolve();
             const banner = page.locator(".connection-banner");
             await banner.waitFor({ state: "visible" });
             const networkMessage = await banner.innerText();
-            assertStringIncludes(networkMessage, "网络或服务暂不可用");
+            assertStringIncludes(networkMessage, "服务暂不可用");
             assertEquals(
                 networkMessage.includes("private server diagnostic"),
                 false,
@@ -272,15 +272,9 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             await page.getByRole("button", { name: "切换到深色", exact: true })
                 .click();
-            const badge = page.getByRole("link", { name: "偏好设置同步失败" });
-            await badge.waitFor({ state: "visible" });
-            assertStringIncludes(await badge.innerText(), "同步失败");
-            assertEquals(await badge.getAttribute("role"), null);
-            assertEquals(
-                await badge.locator("..").getAttribute("role"),
-                "status",
-            );
-            assertStringIncludes(await banner.innerText(), "偏好设置同步失败");
+            await banner.waitFor({ state: "visible" });
+            assertEquals(await banner.getAttribute("role"), "status");
+            assertStringIncludes(await banner.innerText(), "设置同步失败");
             assertEquals(
                 (await banner.innerText()).includes("private sync diagnostic"),
                 false,
@@ -302,7 +296,6 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             await page.unroute("**/api/preferences");
             await banner.getByRole("button", { name: "重试" }).click();
-            await badge.waitFor({ state: "hidden" });
             await banner.waitFor({ state: "hidden" });
             await page.goto(origin + "/account");
             await page.locator(".account-device-list").waitFor({
@@ -392,7 +385,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出该设备")',
                 ),
                 routePattern: /\/api\/auth\/devices\/[0-9a-f]{16}$/,
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
@@ -412,7 +405,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出其他设备")',
                 ),
                 routePattern: "**/api/auth/devices/revoke-others",
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
@@ -434,7 +427,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出当前设备")',
                 ),
                 routePattern: "**/api/auth/logout",
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
@@ -476,7 +469,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                         ".trash-page table tr:has-text('Trash Test App')",
                     routePattern: "**/api/webapps/trash-app-1/permanent",
                     banner: "应用已彻底删除",
-                    empty: "没有已删除的应用",
+                    empty: "暂无应用",
                 },
                 {
                     viewport: { width: 390, height: 844 },
@@ -485,7 +478,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                         ".trash-mobile-card:has-text('Trash Test Note')",
                     routePattern: "**/api/documents/trash-note-1/permanent",
                     banner: "笔记已彻底删除",
-                    empty: "没有已删除的笔记",
+                    empty: "暂无笔记",
                 },
             ] as const;
 
@@ -593,7 +586,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await visit("/?view=apps", page);
             const addAppBtn = page.locator("[data-library-apps]").getByRole(
                 "button",
-                { name: "添加应用" },
+                { name: "添加" },
             ).first();
             await addAppBtn.waitFor({ state: "visible" });
             await addAppBtn.click();
@@ -640,7 +633,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
 
             const iconDialog = page.locator(
-                '[role="alertdialog"]:has-text("网址已改变，是否重新获取网站图标？")',
+                '[role="alertdialog"]:has-text("网址已变更，重新获取图标？")',
             );
             await verifyDialogDismissal(
                 page,
@@ -668,7 +661,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await submitBtn.click();
             await iconDialog.waitFor({ state: "visible" });
             try {
-                await iconDialog.getByRole("button", { name: "重新获取并保存" })
+                await iconDialog.getByRole("button", { name: "获取并保存" })
                     .click();
                 await page.waitForFunction(() =>
                     document.querySelector<HTMLButtonElement>(
@@ -794,7 +787,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             assertEquals(await toast.getAttribute("aria-live"), "polite");
             assertEquals(
                 await toast.getByRole("link", {
-                    name: "前往回收站",
+                    name: "回收站",
                     exact: true,
                 }).count(),
                 1,
@@ -887,7 +880,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 "Undo Target Conversation",
             );
             const convUndoToast = askPage.locator(
-                ".undo-toast:has-text('已删除对话')",
+                ".undo-toast:has-text('已删除')",
             );
             await convUndoToast.waitFor({ state: "visible" });
             assertStringIncludes(
@@ -938,7 +931,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 const item = await deleteAskConversation(page, title);
                 await item.waitFor({ state: "detached" });
                 await page.getByRole("menu").waitFor({ state: "detached" });
-                await toast.getByText(`已删除对话“${title}”`, { exact: true })
+                await toast.getByText(`已删除“${title}”`, { exact: true })
                     .waitFor({ state: "visible" });
             }
 
@@ -1074,7 +1067,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             const documentsLoading = documentsAside.locator(".loading-state");
             await documentsLoading.waitFor({ state: "visible" });
             const documentsEmpty = documentsAside.locator(
-                ".empty-state:has-text('暂无最近笔记')",
+                ".empty-state:has-text('暂无笔记')",
             );
             assertEquals(await documentsEmpty.isVisible(), false);
             releaseDocs();

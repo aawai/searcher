@@ -158,7 +158,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     file === editorVendorChunk || file === sharedRuntimeChunk
                 );
             const editorLoads = filterEditorLoads();
-            await switchDocumentMode(page, "Markdown 源码");
+            await switchDocumentMode(page, "源码");
             const source = page.getByRole("textbox", {
                 name: "Markdown 源码正文",
                 exact: true,

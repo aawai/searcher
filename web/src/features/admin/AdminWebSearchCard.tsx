@@ -36,7 +36,6 @@ import {
 import {
     AdminOpsCard,
     AdminOpsRow,
-    AdminPill,
     type AdminPillTone,
 } from "./admin-shared.tsx";
 
@@ -90,9 +89,9 @@ export function describeWebSearchPill(
 function summarizeConfiguredService(
     config: AiWebSearchConfigDto | null,
 ): string {
-    if (!config) return "正在读取…";
+    if (!config) return "加载中…";
     if (config.source === "none" || !config.providerType) {
-        return "尚未配置外置搜索引擎";
+        return "未配置";
     }
     if (config.providerType === "searxng") {
         return config.baseUrl
@@ -365,7 +364,6 @@ export function AdminWebSearchCard({
         }
     }
 
-    const pill = describeWebSearchPill(config);
     const dialogBusy = dialogSaving || dialogTesting || clearing;
     const reusingSavedKey = Boolean(
         config?.source === "db" &&
@@ -380,11 +378,6 @@ export function AdminWebSearchCard({
                 title="AI 联网搜索"
                 icon={<Globe size="1.05em" />}
                 iconTone="accent"
-                badge={
-                    <AdminPill tone={pill.tone} dot={pill.dot}>
-                        <span>{pill.label}</span>
-                    </AdminPill>
-                }
             >
                 <div className="admin-ops-card-body">
                     <AdminOpsRow
@@ -392,7 +385,7 @@ export function AdminWebSearchCard({
                         labelFor="admin-web-search-enabled"
                         description={config?.source === "env"
                             ? "当前由环境变量 SEARXNG_URL 提供"
-                            : "为全站 AI 问答提供外置检索能力"}
+                            : undefined}
                     >
                         <div className="admin-ops-row-control">
                             <Switch
@@ -469,11 +462,7 @@ export function AdminWebSearchCard({
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>
-                                    {hasConfiguredService
-                                        ? "配置"
-                                        : "配置搜索源"}
-                                </span>
+                                <span>配置</span>
                             </Button>
                         </div>
                     </AdminOpsRow>
@@ -587,12 +576,11 @@ export function AdminWebSearchCard({
 
                             {providerType === "google_cse" && (
                                 <FormField
-                                    label="搜索引擎 ID（CX）"
+                                    label="引擎 ID（CX）"
                                     labelFor="admin-ws-dialog-google-cx"
                                 >
                                     <Input
                                         id="admin-ws-dialog-google-cx"
-                                        placeholder="请输入 CX"
                                         value={googleCseCx}
                                         disabled={dialogBusy}
                                         onChange={(e) =>
@@ -618,10 +606,8 @@ export function AdminWebSearchCard({
                                     value={apiKey}
                                     onChange={(e) => setApiKey(e.target.value)}
                                     placeholder={reusingSavedKey
-                                        ? "留空保留当前密钥"
-                                        : providerType === "searxng"
-                                        ? undefined
-                                        : "请输入 API Key"}
+                                        ? "留空则不修改"
+                                        : undefined}
                                     showLabel="显示密钥"
                                     hideLabel="隐藏密钥"
                                 />
@@ -660,7 +646,7 @@ export function AdminWebSearchCard({
                                         aria-hidden="true"
                                     />
                                     <span>
-                                        {dialogTesting ? "测试中…" : "测试连接"}
+                                        {dialogTesting ? "测试中…" : "测试"}
                                     </span>
                                 </Button>
                                 {config?.source === "db" && (
@@ -709,7 +695,7 @@ export function AdminWebSearchCard({
                 open={confirmClearOpen}
                 onOpenChange={setConfirmClearOpen}
                 title="清除外置搜索配置？"
-                description="将删除已保存的搜索源与密钥；若存在 SEARXNG_URL 环境变量将自动回退。"
+                description="删除已保存的搜索源与密钥；如有 SEARXNG_URL 将自动回退。"
                 confirmLabel={clearing ? "清除中…" : "清除"}
                 agentConfirm="永久清除数据库中保存的外置联网搜索配置"
                 busy={clearing}

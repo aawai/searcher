@@ -154,7 +154,7 @@ function UserMessageEditComposer({
 
             <Textarea
                 aria-label="编辑提问内容"
-                placeholder="编辑提问内容"
+                placeholder="输入问题…"
                 className="ask-user-edit-textarea"
                 rows={3}
                 autoFocus
@@ -186,7 +186,7 @@ function UserMessageEditComposer({
                     size="sm"
                     disabled={!canSubmit}
                 >
-                    保存并发送
+                    发送
                 </Button>
             </div>
         </form>
@@ -293,7 +293,7 @@ export function SearcherUserMessage() {
                             aria-hidden="true"
                         />
                         <span className="ask-user-ref-notes__summary">
-                            引用了 {parsed.notes.length} 篇笔记
+                            引用 {parsed.notes.length} 篇笔记
                         </span>
                         <span className="ask-user-ref-notes__titles">
                             {parsed.notes.map((note) => (
@@ -425,9 +425,7 @@ export function SearcherUserMessage() {
                                                     !prev
                                                 )}
                                         >
-                                            {promptExpanded
-                                                ? "收起提问"
-                                                : "展开完整提问"}
+                                            {promptExpanded ? "收起" : "展开"}
                                         </Button>
                                     </div>
                                 )}

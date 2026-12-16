@@ -18,7 +18,7 @@ export const DOCK_SYSTEM_ITEMS: Record<
     home: { label: "首页", icon: Home },
     apps: { label: "应用", icon: LayoutGrid },
     notes: { label: "笔记", icon: NotebookPen },
-    ai: { label: "AI 问答", icon: Sparkles },
+    ai: { label: "AI", icon: Sparkles },
     settings: { label: "设置", icon: Settings },
     trash: { label: "回收站", icon: Trash2 },
 };

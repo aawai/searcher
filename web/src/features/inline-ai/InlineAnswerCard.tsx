@@ -39,8 +39,8 @@ const AssistantMarkdown = lazy(() =>
 );
 
 const STATUS_LABEL = {
-    pending: "正在生成回答",
-    streaming: "正在生成回答",
+    pending: "生成中",
+    streaming: "生成中",
     done: "回答完成",
     interrupted: "回答已中断",
     failed: "回答失败",
@@ -196,7 +196,7 @@ export function InlineAnswerCard(
                             >
                                 <X size="1em" className="icon-md" />
                             </TooltipTrigger>
-                            <TooltipContent>关闭回答（Esc）</TooltipContent>
+                            <TooltipContent>关闭（Esc）</TooltipContent>
                         </Tooltip>
                     </div>
                 </header>
@@ -229,7 +229,7 @@ export function InlineAnswerCard(
                         )}
                         {shown.status === "interrupted" && (
                             <p className="inline-ai-notice">
-                                已保留当前内容，展开后可继续生成。
+                                回答已中断，展开后可继续。
                             </p>
                         )}
                     </div>
@@ -239,7 +239,7 @@ export function InlineAnswerCard(
                             aria-label="参考来源"
                         >
                             <h2 className="inline-ai-sources-title">
-                                参考来源
+                                来源
                             </h2>
                             <ul>
                                 {shown.sources.map((source) => (
@@ -320,7 +320,7 @@ export function InlineAnswerCard(
                             ? "已复制"
                             : copyState === "failed"
                             ? "复制失败"
-                            : "复制回答"}
+                            : "复制"}
                     </Button>
                     <Button
                         type="button"
@@ -345,7 +345,7 @@ export function InlineAnswerCard(
                     onClick={() => void expand()}
                 >
                     <Maximize2 size="1em" className="icon-sm" />
-                    展开到完整对话
+                    继续对话
                 </Button>
             </footer>
             <SaveToNoteDialog

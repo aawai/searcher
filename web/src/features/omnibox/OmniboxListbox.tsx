@@ -118,7 +118,7 @@ function itemLabel(item: OmniboxItem): string {
         case "calculator":
             return `= ${item.result.formatted}`;
         case "ai":
-            return `问 AI：${item.query}`;
+            return item.query;
         case "document":
             return item.document.displayTitle;
         case "folder":
@@ -133,15 +133,6 @@ function itemLabel(item: OmniboxItem): string {
     }
 }
 
-const COMMAND_BADGES: Record<SearchQuickCommand["target"]["type"], string> = {
-    engine: "搜索引擎",
-    mode: "AI",
-    theme: "主题",
-    library: "前往",
-    apps: "前往",
-    route: "前往",
-};
-
 function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
     switch (item.kind) {
         case "calculator":
@@ -151,21 +142,21 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
         case "document":
             return item.document.isHomeFixed ? "已固定" : null;
         case "folder":
-            return "文件夹";
+            return null;
         case "app":
             return item.app.url.replace(/^https?:\/\//, "").replace(
                 /\/$/,
                 "",
-            ) || "网站";
+            ) || null;
         case "history":
-            return "历史";
+            return null;
         case "online":
             return item.engine && item.engine !== engine
                 ? (SEARCH_ENGINES.find((entry) => entry.id === item.engine)
                     ?.label ?? item.engine)
                 : null;
         case "command":
-            return COMMAND_BADGES[item.command.target.type];
+            return null;
     }
 }
 

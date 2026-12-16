@@ -1,4 +1,4 @@
-import { AccountPanel, useAccountHeaderActions } from "./AccountPage.tsx";
+import { AccountPanel } from "./AccountPage.tsx";
 import { NotFoundContent } from "./NotFoundPage.tsx";
 import type { PageHost } from "./page-host.tsx";
 import { routes, settingsTab } from "./routes.ts";
@@ -11,7 +11,6 @@ import { type SettingsSection, SettingsShell } from "./SettingsShell.tsx";
  * never unmounts the sidebar or loses focus.
  */
 export function SettingsWindowContent({ host }: { host: PageHost }) {
-    const accountActions = useAccountHeaderActions(host);
     const isAccount = host.location.pathname === routes.account;
     const current: SettingsSection | null = isAccount
         ? "account"
@@ -30,7 +29,6 @@ export function SettingsWindowContent({ host }: { host: PageHost }) {
     return (
         <SettingsShell
             current={current}
-            actions={current === "account" ? accountActions : undefined}
             host={host}
         >
             {current === "account"

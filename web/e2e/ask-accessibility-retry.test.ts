@@ -376,7 +376,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await selectModel(page, /无工具模型/);
             await moreSettings.click();
             await page.getByText(
-                "当前模型不支持检索工具，切换模型后可用。",
+                "当前模型不支持工具",
                 { exact: true },
             ).waitFor({ state: "visible" });
             assertEquals(await documentSwitch.isDisabled(), true);

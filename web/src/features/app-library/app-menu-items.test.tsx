@@ -38,7 +38,7 @@ function mockDockFetch(pinnedIds: string[]): typeof fetch {
         );
 }
 
-Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups with 3 separators, and nests move-to-folder submenu", () =>
+Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups with 2 separators, and nests move-to-folder submenu", () =>
     withMockFetch(mockDockFetch(["app-1"]), () =>
         withUi(
             async (
@@ -100,16 +100,15 @@ Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups 
 
                 assertEquals(labels, [
                     "打开",
-                    "从任务栏移除",
-                    "整理布局",
+                    "取消固定",
                     "编辑",
-                    "移至文件夹",
                     "更换图标",
+                    "移至文件夹",
                     "移至回收站",
                 ]);
                 assertEquals(
                     menu.querySelectorAll('[role="separator"]').length,
-                    3,
+                    2,
                 );
 
                 // Open "移至文件夹" submenu and choose "Design"
@@ -195,15 +194,15 @@ Deno.test("AppMenuItems (ContextMenu): supports move-to-folder submenu and exclu
                         "打开",
                         "固定到任务栏",
                         "编辑",
-                        "移出文件夹",
-                        "移至文件夹",
                         "更换图标",
+                        "移至文件夹",
+                        "移出文件夹",
                         "移至回收站",
                     ],
                 );
                 assertEquals(
                     menu.querySelectorAll('[role="separator"]').length,
-                    3,
+                    2,
                 );
 
                 const moveSubTrigger = topItems[4];
