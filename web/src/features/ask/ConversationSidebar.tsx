@@ -10,6 +10,13 @@ import {
 import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/searcher/semantic.tsx";
 import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger,
+} from "../../components/ui/context-menu.tsx";
+import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
@@ -62,6 +69,130 @@ function bucket(time: number) {
         : days < 7
         ? "最近 7 天"
         : "更早";
+}
+
+function ConversationSidebarItem({
+    item,
+    isSelected,
+    filter,
+    onSelect,
+    onRename,
+    onDelete,
+}: {
+    item: AiConversationDto;
+    isSelected: boolean;
+    filter: string;
+    onSelect: () => void;
+    onRename: () => void;
+    onDelete: () => void;
+}) {
+    const [contextMenuOpen, setContextMenuOpen] = useState(false);
+    const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
+    const menuOpen = contextMenuOpen || dropdownMenuOpen;
+    const titleSegments = splitHighlightSegments(item.title, filter);
+
+    const renderMenuItems = (kind: "context" | "dropdown") => {
+        const Item = kind === "context" ? ContextMenuItem : DropdownMenuItem;
+        const Separator = kind === "context"
+            ? ContextMenuSeparator
+            : DropdownMenuSeparator;
+        return (
+            <>
+                <Item onClick={onRename}>
+                    <Pencil
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>重命名</span>
+                </Item>
+                <Separator />
+                <Item
+                    variant="destructive"
+                    data-agent-confirm="删除该 AI 历史对话"
+                    onClick={onDelete}
+                >
+                    <Trash2
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>删除</span>
+                </Item>
+            </>
+        );
+    };
+
+    return (
+        <ContextMenu
+            open={contextMenuOpen}
+            onOpenChange={(open) => {
+                setContextMenuOpen(open);
+                if (open) setDropdownMenuOpen(false);
+            }}
+        >
+            <ContextMenuTrigger
+                className={`ask-sidebar__item ${isSelected ? "is-active" : ""}`}
+                data-menu-open={menuOpen ? "true" : undefined}
+            >
+                <Button
+                    type="button"
+                    variant="content"
+                    className="ask-sidebar__item-title"
+                    onClick={onSelect}
+                    aria-current={isSelected ? "page" : undefined}
+                    title={item.title}
+                >
+                    <span className="ask-sidebar__item-text">
+                        {titleSegments.map((segment, idx) =>
+                            segment.match
+                                ? (
+                                    <mark
+                                        key={idx}
+                                        className="ask-sidebar__highlight"
+                                    >
+                                        {segment.text}
+                                    </mark>
+                                )
+                                : segment.text
+                        )}
+                    </span>
+                </Button>
+
+                <DropdownMenu
+                    open={dropdownMenuOpen}
+                    onOpenChange={(open) => {
+                        setDropdownMenuOpen(open);
+                        if (open) setContextMenuOpen(false);
+                    }}
+                >
+                    <DropdownMenuTrigger
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="ask-sidebar__item-menu-btn"
+                                aria-label={`操作 ${item.title}`}
+                                onContextMenu={(e) => e.stopPropagation()}
+                            />
+                        }
+                    >
+                        <MoreHorizontal size="1em" className="icon-sm" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                        sideOffset={4}
+                        aria-label={`操作 ${item.title}`}
+                    >
+                        {renderMenuItems("dropdown")}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </ContextMenuTrigger>
+            <ContextMenuContent aria-label={`操作 ${item.title}`}>
+                {renderMenuItems("context")}
+            </ContextMenuContent>
+        </ContextMenu>
+    );
 }
 
 export function ConversationSidebar({
@@ -160,113 +291,25 @@ export function ConversationSidebar({
                                     {group}
                                 </h3>
                                 <div className="ask-sidebar__group-items">
-                                    {items.map((item) => {
-                                        const isSelected = item.id === activeId;
-                                        const titleSegments =
-                                            splitHighlightSegments(
-                                                item.title,
-                                                filter,
-                                            );
-                                        return (
-                                            <div
-                                                key={item.id}
-                                                className={`ask-sidebar__item ${
-                                                    isSelected
-                                                        ? "is-active"
-                                                        : ""
-                                                }`}
-                                            >
-                                                <Button
-                                                    type="button"
-                                                    variant="content"
-                                                    className="ask-sidebar__item-title"
-                                                    onClick={() => {
-                                                        onSelectConversation(
-                                                            item.id,
-                                                        );
-                                                        onDrawerOpenChange(
-                                                            false,
-                                                        );
-                                                    }}
-                                                    aria-current={isSelected
-                                                        ? "page"
-                                                        : undefined}
-                                                    title={item.title}
-                                                >
-                                                    <span className="ask-sidebar__item-text">
-                                                        {titleSegments.map(
-                                                            (segment, idx) =>
-                                                                segment.match
-                                                                    ? (
-                                                                        <mark
-                                                                            key={idx}
-                                                                            className="ask-sidebar__highlight"
-                                                                        >
-                                                                            {segment
-                                                                                .text}
-                                                                        </mark>
-                                                                    )
-                                                                    : segment
-                                                                        .text,
-                                                        )}
-                                                    </span>
-                                                </Button>
-
-                                                <DropdownMenu>
-                                                    <DropdownMenuTrigger
-                                                        render={
-                                                            <Button
-                                                                type="button"
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="ask-sidebar__item-menu-btn"
-                                                                aria-label={`操作 ${item.title}`}
-                                                            />
-                                                        }
-                                                    >
-                                                        <MoreHorizontal
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                        />
-                                                    </DropdownMenuTrigger>
-                                                    <DropdownMenuContent
-                                                        sideOffset={4}
-                                                    >
-                                                        <DropdownMenuItem
-                                                            onClick={() =>
-                                                                setRenamingTarget(
-                                                                    item,
-                                                                )}
-                                                        >
-                                                            <Pencil
-                                                                size="1em"
-                                                                className="icon-sm"
-                                                                aria-hidden="true"
-                                                            />
-                                                            <span>重命名</span>
-                                                        </DropdownMenuItem>
-                                                        <DropdownMenuSeparator />
-                                                        <DropdownMenuItem
-                                                            variant="destructive"
-                                                            data-agent-confirm="删除该 AI 历史对话"
-                                                            onClick={() =>
-                                                                void onDeleteConversation(
-                                                                    item.id,
-                                                                    item.title,
-                                                                )}
-                                                        >
-                                                            <Trash2
-                                                                size="1em"
-                                                                className="icon-sm"
-                                                                aria-hidden="true"
-                                                            />
-                                                            <span>删除</span>
-                                                        </DropdownMenuItem>
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            </div>
-                                        );
-                                    })}
+                                    {items.map((item) => (
+                                        <ConversationSidebarItem
+                                            key={item.id}
+                                            item={item}
+                                            isSelected={item.id === activeId}
+                                            filter={filter}
+                                            onSelect={() => {
+                                                onSelectConversation(item.id);
+                                                onDrawerOpenChange(false);
+                                            }}
+                                            onRename={() =>
+                                                setRenamingTarget(item)}
+                                            onDelete={() =>
+                                                void onDeleteConversation(
+                                                    item.id,
+                                                    item.title,
+                                                )}
+                                        />
+                                    ))}
                                 </div>
                             </div>
                         );

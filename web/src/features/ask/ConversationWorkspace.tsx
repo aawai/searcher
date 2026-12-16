@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import type {
     AiConversationDto,
@@ -18,6 +18,10 @@ import {
     resolveLeafForSibling,
 } from "./tree-utils.ts";
 import { ConversationSearchDialog } from "./ConversationSearchDialog.tsx";
+import {
+    buildConversationMapTurns,
+    CONVERSATION_MAP_MIN_TURNS,
+} from "./conversation-map.ts";
 import {
     matchesShortcut,
     type ShortcutPlatform,
@@ -81,15 +85,16 @@ export function ConversationWorkspace({
 }: ConversationWorkspaceProps) {
     const { active } = usePageHost();
     const [searchOpen, setSearchOpen] = useState(false);
+    const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
     const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-    const clearScrollTimers = () => {
+    const clearScrollTimers = useCallback(() => {
         for (const timer of scrollTimersRef.current) {
             globalThis.clearTimeout(timer);
         }
         scrollTimersRef.current = [];
-    };
-    useEffect(() => clearScrollTimers, []);
+    }, []);
+    useEffect(() => clearScrollTimers, [clearScrollTimers]);
 
     const branchMessages = useMemo(
         () =>
@@ -98,6 +103,91 @@ export function ConversationWorkspace({
                 conversation?.activeLeafMessageId,
             ),
         [allMessages, conversation?.activeLeafMessageId],
+    );
+    const mapTurns = useMemo(
+        () => buildConversationMapTurns(branchMessages, allMessages),
+        [branchMessages, allMessages],
+    );
+
+    useEffect(() => {
+        if (mapTurns.length < CONVERSATION_MAP_MIN_TURNS) {
+            setActiveTurnId(null);
+            return;
+        }
+        setActiveTurnId((prev) =>
+            prev && mapTurns.some((t) => t.userMessageId === prev)
+                ? prev
+                : mapTurns[mapTurns.length - 1]?.userMessageId ?? null
+        );
+    }, [conversation?.id, mapTurns]);
+
+    const scrollToMessage = useCallback(
+        (
+            msgId: string,
+            options: { block: ScrollLogicalPosition; selectBranch: boolean },
+        ) => {
+            if (options.selectBranch) {
+                void onSelectLeafMessage(
+                    resolveLeafForSibling(allMessages, msgId),
+                );
+            } else {
+                setActiveTurnId(msgId);
+            }
+            clearScrollTimers();
+
+            const escapedId = typeof CSS !== "undefined" &&
+                    typeof CSS.escape === "function"
+                ? CSS.escape(msgId)
+                : msgId.replace(/"/g, '\\"');
+            const scrollToTarget = (attempt: number) => {
+                const el = document.querySelector<HTMLElement>(
+                    `[data-message-id="${escapedId}"]`,
+                );
+                if (el) {
+                    const reducedMotion = globalThis.matchMedia?.(
+                        "(prefers-reduced-motion: reduce)",
+                    ).matches;
+                    el.scrollIntoView({
+                        behavior: reducedMotion ? "auto" : "smooth",
+                        block: options.block,
+                    });
+                    el.classList.remove("is-search-target");
+                    void el.offsetWidth;
+                    el.classList.add("is-search-target");
+                    scrollTimersRef.current.push(
+                        globalThis.setTimeout(() => {
+                            el.classList.remove("is-search-target");
+                        }, 1800),
+                    );
+                    return;
+                }
+                if (attempt < 6) {
+                    scrollTimersRef.current.push(
+                        globalThis.setTimeout(
+                            () => scrollToTarget(attempt + 1),
+                            80,
+                        ),
+                    );
+                }
+            };
+            scrollTimersRef.current.push(
+                globalThis.setTimeout(
+                    () => scrollToTarget(0),
+                    options.selectBranch ? 80 : 0,
+                ),
+            );
+        },
+        [allMessages, clearScrollTimers, onSelectLeafMessage],
+    );
+
+    const handleSelectMapTurn = useCallback(
+        (userMessageId: string) => {
+            scrollToMessage(userMessageId, {
+                block: "start",
+                selectBranch: false,
+            });
+        },
+        [scrollToMessage],
     );
     const latestAssistantMessage = branchMessages.findLast((message) =>
         message.role === "assistant"
@@ -149,6 +239,9 @@ export function ConversationWorkspace({
                 <ConversationHeader
                     conversation={conversation}
                     messages={branchMessages}
+                    mapTurns={mapTurns}
+                    activeTurnId={activeTurnId}
+                    onSelectTurn={handleSelectMapTurn}
                     sidebarCollapsed={sidebarCollapsed}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
@@ -164,7 +257,12 @@ export function ConversationWorkspace({
 
                 <SearcherThread
                     {...composerProps}
+                    conversationId={conversation?.id ?? null}
                     handoffConversationId={handoffConversationId}
+                    mapTurns={mapTurns}
+                    activeTurnId={activeTurnId}
+                    onActiveTurnChange={setActiveTurnId}
+                    onSelectTurn={handleSelectMapTurn}
                     isStreaming={isStreaming}
                     isAwaitingMeta={isStreaming &&
                         latestAssistantMessage?.status !== "streaming"}
@@ -182,51 +280,11 @@ export function ConversationWorkspace({
                     onOpenChange={setSearchOpen}
                     messages={allMessages}
                     platform={platform}
-                    onSelectMessage={(msgId) => {
-                        void onSelectLeafMessage(
-                            resolveLeafForSibling(allMessages, msgId),
-                        );
-                        clearScrollTimers();
-
-                        const escapedId = typeof CSS !== "undefined" &&
-                                typeof CSS.escape === "function"
-                            ? CSS.escape(msgId)
-                            : msgId.replace(/"/g, '\\"');
-                        const scrollToTarget = (attempt: number) => {
-                            const el = document.querySelector<HTMLElement>(
-                                `[data-message-id="${escapedId}"]`,
-                            );
-                            if (el) {
-                                const reducedMotion = globalThis.matchMedia?.(
-                                    "(prefers-reduced-motion: reduce)",
-                                ).matches;
-                                el.scrollIntoView({
-                                    behavior: reducedMotion ? "auto" : "smooth",
-                                    block: "center",
-                                });
-                                el.classList.remove("is-search-target");
-                                void el.offsetWidth;
-                                el.classList.add("is-search-target");
-                                scrollTimersRef.current.push(
-                                    globalThis.setTimeout(() => {
-                                        el.classList.remove("is-search-target");
-                                    }, 1800),
-                                );
-                                return;
-                            }
-                            if (attempt < 6) {
-                                scrollTimersRef.current.push(
-                                    globalThis.setTimeout(
-                                        () => scrollToTarget(attempt + 1),
-                                        80,
-                                    ),
-                                );
-                            }
-                        };
-                        scrollTimersRef.current.push(
-                            globalThis.setTimeout(() => scrollToTarget(0), 80),
-                        );
-                    }}
+                    onSelectMessage={(msgId) =>
+                        scrollToMessage(msgId, {
+                            block: "center",
+                            selectBranch: true,
+                        })}
                 />
             </section>
         </SearcherAssistantRuntimeProvider>

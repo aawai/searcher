@@ -2,6 +2,7 @@ import { assertEquals, assertRejects } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { join } from "@std/path";
 import { createApp } from "../../app.ts";
+import { SystemSettingsStore } from "../system/settings-store.ts";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import {
     AVIF_HEADER,
@@ -264,6 +265,7 @@ Deno.test("wallpaper: upload, auth, mime, retrieval, and persistence contract", 
                 auth: ctx.auth,
                 origin: ctx.origin,
                 wallpaper: new WallpaperService(ctx.tempDir),
+                settings: new SystemSettingsStore(":memory:"),
                 now: () => Date.now(),
             });
             const getRestartedRes = await restartedApp.request(wallpaperUrl, {
