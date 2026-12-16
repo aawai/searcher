@@ -13,16 +13,15 @@ export function workspaceAppsTrigger(page: Page): Locator {
     return workspaceDock(page).locator('[data-dock-id="apps"]');
 }
 
-export type DocumentModeLabel = "连续" | "分页" | "Markdown 源码";
+export type DocumentModeLabel = "连续" | "分页" | "源码";
 
 export async function switchDocumentMode(
     scope: Page | Locator,
     mode: DocumentModeLabel,
 ): Promise<void> {
     const trigger = scope.getByRole("button", { name: /^视图模式，当前：/ });
-    const short = mode === "Markdown 源码" ? "源码" : mode;
     const label = await trigger.getAttribute("aria-label");
-    if (label?.endsWith(`当前：${short}`)) return;
+    if (label?.endsWith(`当前：${mode}`)) return;
     const page = "page" in scope ? scope.page() : scope;
     const menu = page.locator(
         '[role="menu"][aria-label="视图模式"]:not([data-ending-style])',

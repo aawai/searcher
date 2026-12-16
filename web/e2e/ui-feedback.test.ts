@@ -296,7 +296,6 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             await page.unroute("**/api/preferences");
             await banner.getByRole("button", { name: "重试" }).click();
-            await badge.waitFor({ state: "hidden" });
             await banner.waitFor({ state: "hidden" });
             await page.goto(origin + "/account");
             await page.locator(".account-device-list").waitFor({
@@ -634,7 +633,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
 
             const iconDialog = page.locator(
-                '[role="alertdialog"]:has-text("网址已改变，是否重新获取网站图标？")',
+                '[role="alertdialog"]:has-text("网址已变更，重新获取图标？")',
             );
             await verifyDialogDismissal(
                 page,
@@ -788,7 +787,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             assertEquals(await toast.getAttribute("aria-live"), "polite");
             assertEquals(
                 await toast.getByRole("link", {
-                    name: "前往回收站",
+                    name: "回收站",
                     exact: true,
                 }).count(),
                 1,

@@ -110,7 +110,7 @@ const waitCardDone = (page: Page) =>
 
 async function expandCard(page: Page) {
     await waitCardDone(page);
-    await card(page).getByRole("button", { name: "展开" }).click();
+    await card(page).getByRole("button", { name: "继续对话" }).click();
     await page.waitForURL(/\/ask\/[^/?]+$/);
 }
 
@@ -330,7 +330,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                             "true",
                         );
                         assertEquals(
-                            await answer.getByRole("button", { name: "展开" })
+                            await answer.getByRole("button", { name: "继续对话" })
                                 .isEnabled(),
                             true,
                             "expanding is enabled as soon as meta provides a conversationId",
@@ -371,7 +371,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         assertEquals(fake.abortCount(), beforeSwitch);
                         await answer.getByText(LAST_TOKENS).waitFor();
                         assertEquals(
-                            await answer.getByRole("button", { name: "展开" })
+                            await answer.getByRole("button", { name: "继续对话" })
                                 .isEnabled(),
                             true,
                         );

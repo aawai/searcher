@@ -407,7 +407,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     }).tap();
                     await page.getByRole("menuitem", { name: "左边" })
                         .tap();
-                    await frame.getByText("拖动标题栏或按方向键调整大小")
+                    await frame.getByText("拖动或按方向键调整大小")
                         .waitFor();
                 };
 

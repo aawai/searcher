@@ -197,7 +197,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
     }
 
     async function openSource() {
-        await switchDocumentMode(page, "Markdown 源码");
+        await switchDocumentMode(page, "源码");
         const source = page.getByRole("textbox", {
             name: "Markdown 源码正文",
             exact: true,
@@ -289,7 +289,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await empty.waitFor();
             assertStringIncludes(
                 await empty.textContent() ?? "",
-                "没有匹配的笔记",
+                "无匹配结果",
             );
             await waitForRowCount(0);
 

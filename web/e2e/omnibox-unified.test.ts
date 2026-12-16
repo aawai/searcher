@@ -425,7 +425,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     assert(undone.trashed.some((item) => item.id === note.id));
 
                     await captureNote(page, search, "快速记录二");
-                    await page.getByRole("button", { name: "固定到首页" })
+                    await page.getByRole("button", { name: "固定" })
                         .click();
                     await page.getByText("已固定笔记“快速记录二”")
                         .waitFor();

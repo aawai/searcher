@@ -1321,15 +1321,15 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await openMenu();
             assertEquals(
-                await radio("停靠左侧").getAttribute("aria-checked"),
+                await radio("左侧").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("停靠右侧").click();
+            await radio("右侧").click();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
 
             await openMenu();
             assertEquals(
-                await radio("停靠右侧").getAttribute("aria-checked"),
+                await radio("右侧").getAttribute("aria-checked"),
                 "true",
             );
             await radio("上").click();
@@ -1382,7 +1382,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await dispatchTouch(session, "touchEnd");
             const menu = page.getByRole("menu", { name: "悬浮球位置" });
             await menu.waitFor({ state: "visible" });
-            await menu.getByRole("menuitemradio", { name: "停靠右侧" }).tap();
+            await menu.getByRole("menuitemradio", { name: "右侧" }).tap();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
             assert(await ball.isVisible());
         },

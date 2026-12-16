@@ -291,7 +291,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await dismissDialog(
                     page,
                     "取消",
-                    "临时对话不会被保存，离开后内容将无法恢复",
+                    "临时对话离开后将清空且无法恢复。",
                 );
                 assertEquals(releases.length, 0);
                 await closeAiBtn(page).click();

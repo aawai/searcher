@@ -1051,7 +1051,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         markdown: string,
         expectedPages?: number,
     ) {
-        await switchDocumentMode(win, "Markdown 源码");
+        await switchDocumentMode(win, "源码");
         const source = win.getByRole("textbox", {
             name: "Markdown 源码正文",
             exact: true,
