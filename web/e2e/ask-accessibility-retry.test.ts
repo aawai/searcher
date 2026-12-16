@@ -491,7 +491,15 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             });
             await moreSettings.click();
             assertEquals(await documentSwitch.isDisabled(), true);
+            assertEquals(
+                await documentSwitch.getAttribute("aria-checked"),
+                "false",
+            );
             assertEquals(await appsSwitch.isDisabled(), false);
+            assertEquals(
+                await appsSwitch.getAttribute("aria-checked"),
+                "true",
+            );
             await page.keyboard.press("Escape");
             await sendPrompt(page, composer, "停下来后继续");
             await page.getByText("中断前的内容", { exact: true }).waitFor();
@@ -505,7 +513,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             assertEquals(requests[3].regenerateMessageId, "ask-assistant-3");
             assertEquals(requests[2].tools, {
                 documents: false,
-                apps: false,
+                apps: true,
                 webSearch: false,
             });
             assertEquals(requests[3].tools, requests[2].tools);
