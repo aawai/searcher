@@ -15,6 +15,11 @@ import {
     MAX_TEXT_SIZE,
 } from "./attachments.ts";
 import { fetchWebpage } from "./webpage-fetch.ts";
+import { buildSearxngSearchUrl } from "./web-search/adapters.ts";
+import type {
+    WebSearchCapabilitiesSummary,
+    WebSearchExecutionResult,
+} from "./web-search/types.ts";
 
 export const MAX_LOOKUP_DOCUMENTS = 5;
 export const DOC_LOOKUP_PER_ITEM_MAX_CHARS = 1_500;
@@ -69,13 +74,24 @@ export function isWebSearchEnabled(): boolean {
     return isValidHttpUrl(Deno.env.get("SEARXNG_URL"));
 }
 
-export function getAiCapabilities(): AiCapabilitiesDto {
+export function getAiCapabilities(
+    webSearchSummary?: WebSearchCapabilitiesSummary,
+): AiCapabilitiesDto {
+    const externalConfigured = webSearchSummary
+        ? webSearchSummary.externalConfigured
+        : isWebSearchEnabled();
+    const webSearch: WebSearchCapabilitiesSummary = webSearchSummary ?? {
+        externalConfigured,
+        externalProvider: externalConfigured ? "searxng" : null,
+        preferNative: true,
+    };
     return {
         tools: {
             documents: true,
             apps: true,
-            webSearch: isWebSearchEnabled(),
+            webSearch: externalConfigured,
         },
+        webSearch,
         attachments: {
             maxFiles: MAX_ATTACHMENTS,
             maxImageSize: MAX_IMAGE_SIZE,
@@ -109,6 +125,7 @@ function fnTool(
 export function buildToolDefinitions(
     tools?: ToolsConfig,
     supportsTools = true,
+    webSearchEnabled = isWebSearchEnabled(),
 ): ToolDefinition[] {
     if (!supportsTools || !tools) return [];
 
@@ -167,11 +184,11 @@ export function buildToolDefinitions(
         );
     }
 
-    if (tools.webSearch && isWebSearchEnabled()) {
+    if (tools.webSearch && webSearchEnabled) {
         defs.push(
             fnTool(
                 "web_search",
-                "Search the web using SearXNG for current or external information (read-only)",
+                "Search the web for current or external information (read-only)",
                 {
                     query: {
                         type: "string",
@@ -311,6 +328,10 @@ export interface ToolExecutionContext {
     store: DatabaseStore;
     allowedTools?: ToolsConfig;
     searxngUrl?: string;
+    webSearchExecutor?: (
+        query: string,
+        signal?: AbortSignal,
+    ) => Promise<WebSearchExecutionResult>;
     signal?: AbortSignal;
     fetchFn?: typeof fetch;
     allowDnsLookup?: boolean;
@@ -560,8 +581,9 @@ export async function executeToolCall(
         }
 
         if (canonicalName === "webSearch") {
+            const hasExecutor = typeof ctx.webSearchExecutor === "function";
             const searxngBase = ctx.searxngUrl ?? Deno.env.get("SEARXNG_URL");
-            if (!isValidHttpUrl(searxngBase)) {
+            if (!hasExecutor && !isValidHttpUrl(searxngBase)) {
                 return toolError(
                     "webSearch",
                     "当前服务器未配置或未启用联网搜索服务",
@@ -603,11 +625,18 @@ export async function executeToolCall(
                 return { toolName: "webSearch", result: [], sources: [] };
             }
 
-            const searchUrl = new URL("/search", searxngBase.trim());
-            searchUrl.searchParams.set("q", query);
-            searchUrl.searchParams.set("format", "json");
+            if (hasExecutor) {
+                const executed = await ctx.webSearchExecutor!(query, ctx.signal);
+                return {
+                    toolName: "webSearch",
+                    result: executed.results,
+                    sources: executed.sources,
+                };
+            }
 
-            const resp = await (ctx.fetchFn ?? fetch)(searchUrl.toString(), {
+            const searchUrl = buildSearxngSearchUrl(searxngBase!, query);
+
+            const resp = await (ctx.fetchFn ?? fetch)(searchUrl, {
                 method: "GET",
                 headers: {
                     "Accept": "application/json",

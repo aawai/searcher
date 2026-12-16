@@ -10,6 +10,7 @@ import {
 } from "@shared/dock.ts";
 import {
     type AiGenerationDefaultsDto,
+    type AskToolsPreference,
     type CustomIconStylePreset,
     DEFAULT_ACCENT,
     DEFAULT_DARK_WALLPAPER_MODE,
@@ -63,6 +64,7 @@ export type UpdateAiGenerationDefaultsInput = {
     default?: NullableUserGenerationConfigPatch | null;
     models?: Record<string, NullableUserGenerationConfigPatch | null> | null;
     iconGeneration?: UpdateIconGenerationInput | null;
+    tools?: AskToolsPreference | null;
 } | null;
 
 const defaults: PreferencesDto = {
@@ -126,6 +128,23 @@ function cleanConfig(raw?: unknown): UserGenerationConfig | undefined {
     return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function cleanToolsPreference(
+    raw?: unknown,
+): AskToolsPreference | undefined {
+    if (!isPlainObject(raw)) return undefined;
+    const result: AskToolsPreference = {};
+    if (typeof raw.documents === "boolean") {
+        result.documents = raw.documents;
+    }
+    if (typeof raw.apps === "boolean") {
+        result.apps = raw.apps;
+    }
+    if (typeof raw.webSearch === "boolean") {
+        result.webSearch = raw.webSearch;
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+}
+
 function parseAiGenerationDefaults(
     raw?: string | null,
 ): AiGenerationDefaultsDto {
@@ -141,10 +160,12 @@ function parseAiGenerationDefaults(
         const iconGeneration = normalizeIconGenerationPreferences(
             parsed.iconGeneration,
         );
+        const tools = cleanToolsPreference(parsed.tools);
         return {
             default: cleanConfig(parsed.default),
             models,
             ...(iconGeneration ? { iconGeneration } : {}),
+            ...(tools ? { tools } : {}),
         };
     });
 }
@@ -275,12 +296,20 @@ function mergeAiGenerationDefaults(
         mergedIconGeneration = normalizeIconGenerationPreferences(nextRaw);
     }
 
+    let mergedTools: AskToolsPreference | undefined = current.tools;
+    if (patch.tools === null) {
+        mergedTools = undefined;
+    } else if (patch.tools !== undefined) {
+        mergedTools = cleanToolsPreference({ ...current.tools, ...patch.tools });
+    }
+
     const merged: AiGenerationDefaultsDto = {
         ...(mergedDefault ? { default: mergedDefault } : {}),
         models: mergedModels,
         ...(mergedIconGeneration
             ? { iconGeneration: mergedIconGeneration }
             : {}),
+        ...(mergedTools ? { tools: mergedTools } : {}),
     };
     return JSON.stringify(merged);
 }

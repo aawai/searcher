@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import type {
     AiModelDto,
     AiProviderDto,
+    NativeWebSearchMode,
 } from "@shared/ai/types.ts";
 import type { ReasoningOverride } from "@shared/ai/model-capabilities.ts";
 import type { PageHost } from "./page-host.tsx";
@@ -32,6 +33,7 @@ import {
 } from "../features/ai-settings/ProviderDialog.tsx";
 import { ReasoningConfigDialog } from "../features/ai-settings/ReasoningConfigDialog.tsx";
 import { ProviderModelsSection } from "../features/ai-settings/ProviderModelsSection.tsx";
+import { WebSearchSettingsSection } from "../features/ai-settings/WebSearchSettingsSection.tsx";
 import "./settings.css";
 import "./ai-settings.css";
 
@@ -162,13 +164,19 @@ export function AiSettings({ host }: { host: PageHost }) {
         modelId: string,
         reasoningOverride: ReasoningOverride | null,
         successMessage: string,
+        nativeWebSearchMode?: NativeWebSearchMode,
     ): Promise<string | null> {
         setWorking(true);
         setStatus("");
         try {
             const result = await changeModel(
                 modelId,
-                { reasoningOverride },
+                {
+                    reasoningOverride,
+                    ...(nativeWebSearchMode !== undefined
+                        ? { nativeWebSearchMode }
+                        : {}),
+                },
                 { showPageError: false },
             );
             if (!result.ok) return result.message;
@@ -464,6 +472,11 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
+            <WebSearchSettingsSection
+                isAdmin={user.role === "admin"}
+                Link={Link}
+            />
+
             <AiIconPromptSettings onStatus={setStatus} onError={setError} />
 
             <ProviderDialog
@@ -480,21 +493,28 @@ export function AiSettings({ host }: { host: PageHost }) {
             <ReasoningConfigDialog
                 open={host.active && configuringModel !== null}
                 model={configuringModel}
+                providerDiscoveryMode={configuringModel
+                    ? providers.find((p) =>
+                        p.id === configuringModel.providerId
+                    )?.discoveryMode
+                    : undefined}
                 working={working}
                 onClose={() => {
                     if (!working) setConfiguringModel(null);
                 }}
-                onSave={(modelId, override) =>
+                onSave={(modelId, override, nativeWebSearchMode) =>
                     updateModelReasoning(
                         modelId,
                         override,
-                        "模型推理配置已保存",
+                        "模型能力配置已保存",
+                        nativeWebSearchMode,
                     )}
                 onRevert={(modelId) =>
                     updateModelReasoning(
                         modelId,
                         null,
                         "已恢复该模型的自动识别配置",
+                        "disabled",
                     )}
             />
 

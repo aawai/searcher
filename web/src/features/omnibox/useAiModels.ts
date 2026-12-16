@@ -20,10 +20,25 @@ export function hasUsableModel(models: readonly AiModelDto[]): boolean {
 
 const NO_MODELS: AiModelDto[] = [];
 const AI_MODELS_CHANGED_EVENT = "searcher:ai-models-changed";
+const AI_CAPABILITIES_CHANGED_EVENT = "searcher:ai-capabilities-changed";
 
 /** Signals that AI providers or models were modified and subscribers should reload. */
 export function notifyAiModelsChanged(): void {
     globalThis.dispatchEvent(new CustomEvent(AI_MODELS_CHANGED_EVENT));
+}
+
+/** Signals that AI runtime capabilities (e.g. web search settings) changed. */
+export function notifyAiCapabilitiesChanged(): void {
+    globalThis.dispatchEvent(new CustomEvent(AI_CAPABILITIES_CHANGED_EVENT));
+}
+
+/** Subscribes to AI runtime capabilities change notifications. */
+export function subscribeAiCapabilitiesChanged(
+    listener: () => void,
+): () => void {
+    globalThis.addEventListener(AI_CAPABILITIES_CHANGED_EVENT, listener);
+    return () =>
+        globalThis.removeEventListener(AI_CAPABILITIES_CHANGED_EVENT, listener);
 }
 
 export interface AiModelsState {

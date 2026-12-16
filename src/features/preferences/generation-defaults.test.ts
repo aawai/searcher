@@ -294,3 +294,44 @@ Deno.test("Preferences: iconGeneration defaults, partial merge, clear and valida
         });
     });
 });
+
+Deno.test("aiGenerationDefaults.tools persists, merges, validates, and clears without clobbering models", async () => {
+    await withTestApp(async (ctx) => {
+        const { token } = await ctx.registerUser("tools_prefs_user");
+
+        await patchPrefs(ctx, token, {
+            aiGenerationDefaults: {
+                models: { "gpt-4o": { temperature: 0.5 } },
+                tools: { documents: true, webSearch: true },
+            },
+        });
+
+        const merged = await patchPrefs(ctx, token, {
+            aiGenerationDefaults: {
+                tools: { apps: true, webSearch: false },
+            },
+        });
+        assertEquals(merged.aiGenerationDefaults?.models?.["gpt-4o"], {
+            temperature: 0.5,
+        });
+        assertEquals(merged.aiGenerationDefaults?.tools, {
+            documents: true,
+            apps: true,
+            webSearch: false,
+        });
+
+        const bad = await ctx.request("/api/preferences", {
+            method: "PATCH",
+            token,
+            body: { aiGenerationDefaults: { tools: { webSearch: "yes" } } },
+        });
+        assertEquals(bad.status, 400);
+
+        const cleared = await patchPrefs(ctx, token, {
+            aiGenerationDefaults: { tools: null },
+        });
+        assertEquals(cleared.aiGenerationDefaults, {
+            models: { "gpt-4o": { temperature: 0.5 } },
+        });
+    });
+});

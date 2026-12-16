@@ -56,6 +56,12 @@ const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
     },
     "ai.provider.refresh": { label: "刷新模型列表", category: "ai" },
     "ai.model.update": { label: "修改模型", category: "ai" },
+    "ai.web_search.update": { label: "修改联网搜索配置", category: "ai" },
+    "ai.web_search.delete": {
+        label: "清除联网搜索配置",
+        category: "ai",
+        danger: true,
+    },
 };
 
 function isAuditAction(action: string): action is AuditAction {

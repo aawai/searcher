@@ -28,6 +28,7 @@ import { api, json } from "../lib/api.ts";
 import { errorMessage } from "./state.tsx";
 import type { SystemSettingsDto } from "./AdminOverview.tsx";
 import { normalizeTheme } from "@shared/contracts.ts";
+import type { AiWebSearchConfigDto } from "@shared/ai/types.ts";
 import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { AdminPanelHeader } from "./AdminShell.tsx";
 import { ConfirmAlertDialog, useAutoClear } from "./shared-ui.tsx";
@@ -36,6 +37,10 @@ import {
     AdminOpsRow,
     AdminPill,
 } from "../features/admin/admin-shared.tsx";
+import {
+    AdminWebSearchCard,
+    describeWebSearchPill,
+} from "../features/admin/AdminWebSearchCard.tsx";
 import {
     DESTRUCTIVE_ACTION_KEY,
     useNavigationGuard,
@@ -83,6 +88,10 @@ export function AdminSystemSettings() {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const [savedAt, setSavedAt] = useState<number | null>(null);
+    const [webSearchConfig, setWebSearchConfig] = useState<
+        AiWebSearchConfigDto | null
+    >(null);
+    const [webSearchNotice, setWebSearchNotice] = useState("");
 
     const parsedRetention = parseRetentionDays(retentionInput);
     const retentionSummary = parsedRetention !== null
@@ -143,6 +152,18 @@ export function AdminSystemSettings() {
                 ? "新标签页"
                 : "当前标签页",
         },
+        {
+            label: "AI 联网搜索",
+            changed: false,
+            value: (() => {
+                const pill = describeWebSearchPill(webSearchConfig);
+                return (
+                    <AdminPill tone={pill.tone} dot={pill.dot}>
+                        <span>{pill.label}</span>
+                    </AdminPill>
+                );
+            })(),
+        },
     ];
     const changedCount = summaryItems.filter((item) => item.changed).length;
     const isDirty = changedCount > 0;
@@ -165,6 +186,11 @@ export function AdminSystemSettings() {
     });
 
     useAutoClear(savedAt !== null, () => setSavedAt(null), SAVED_NOTICE_MS);
+    useAutoClear(
+        webSearchNotice !== "",
+        () => setWebSearchNotice(""),
+        SAVED_NOTICE_MS,
+    );
 
     function applySettings(next: SystemSettingsDto) {
         setSettings(next);
@@ -277,9 +303,9 @@ export function AdminSystemSettings() {
             <StatusBanner
                 tone="success"
                 presentation="floating"
-                open={savedAt !== null}
+                open={savedAt !== null || webSearchNotice !== ""}
             >
-                系统设置已保存
+                {webSearchNotice || "系统设置已保存"}
             </StatusBanner>
 
             <div className="admin-settings-layout">
@@ -524,6 +550,11 @@ export function AdminSystemSettings() {
                             </div>
                         </div>
                     )}
+
+                    <AdminWebSearchCard
+                        onConfigChange={setWebSearchConfig}
+                        onNotify={setWebSearchNotice}
+                    />
                 </div>
 
                 <aside

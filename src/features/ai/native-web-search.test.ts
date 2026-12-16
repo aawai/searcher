@@ -1,0 +1,340 @@
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import {
+    resolveResponsesEndpoint,
+    streamOpenAIResponses,
+} from "./responses-client.ts";
+import {
+    resolveGeminiStreamEndpoint,
+    streamGeminiSearch,
+} from "./gemini-search-client.ts";
+import { ADMIN_USER, TEST_KEY, withAiTestStore } from "./test-helpers.ts";
+import { AiService } from "./service.ts";
+
+function sseResponse(events: string[]): Response {
+    const payload = events.join("\n\n") + "\n\n";
+    return new Response(
+        new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode(payload));
+                controller.close();
+            },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+}
+
+Deno.test("Native Web Search: endpoint resolvers support CLIProxyAPI and official base URLs", () => {
+    assertEquals(
+        resolveResponsesEndpoint("http://127.0.0.1:8317/v1"),
+        "http://127.0.0.1:8317/v1/responses",
+    );
+    assertEquals(
+        resolveResponsesEndpoint("https://api.openai.com/v1/chat/completions"),
+        "https://api.openai.com/v1/responses",
+    );
+    assertEquals(
+        resolveGeminiStreamEndpoint("http://127.0.0.1:8317/v1", "gemini-2.5-pro"),
+        "http://127.0.0.1:8317/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+    );
+    assertEquals(
+        resolveGeminiStreamEndpoint(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "models/gemini-2.5-flash",
+        ),
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+    );
+});
+
+Deno.test("Native Web Search: streamOpenAIResponses parses tokens, web_search_call, url_citation, and function_call", async () => {
+    let capturedBody = "";
+    const fakeFetch: typeof fetch = (_input, init) => {
+        capturedBody = String(init?.body ?? "");
+        return Promise.resolve(
+            sseResponse([
+                `event: response.output_item.added\ndata: ${
+                    JSON.stringify({
+                        type: "response.output_item.added",
+                        item: { id: "ws_1", type: "web_search_call" },
+                    })
+                }`,
+                `event: response.web_search_call.completed\ndata: ${
+                    JSON.stringify({
+                        type: "response.web_search_call.completed",
+                        item_id: "ws_1",
+                    })
+                }`,
+                `event: response.output_text.delta\ndata: ${
+                    JSON.stringify({
+                        type: "response.output_text.delta",
+                        delta: "Deno 2 is fast.",
+                    })
+                }`,
+                `event: response.output_text.annotation.added\ndata: ${
+                    JSON.stringify({
+                        type: "response.output_text.annotation.added",
+                        annotation: {
+                            type: "url_citation",
+                            title: "Deno Official",
+                            url: "https://deno.com",
+                        },
+                    })
+                }`,
+                `event: response.completed\ndata: ${
+                    JSON.stringify({
+                        type: "response.completed",
+                        response: {
+                            usage: { input_tokens: 12, output_tokens: 6 },
+                            output: [{
+                                type: "message",
+                                content: [{
+                                    type: "output_text",
+                                    annotations: [{
+                                        type: "url_citation",
+                                        title: "Deno Official",
+                                        url: "https://deno.com",
+                                    }],
+                                }],
+                            }],
+                        },
+                    })
+                }`,
+            ]),
+        );
+    };
+
+    const collected = [];
+    for await (
+        const evt of streamOpenAIResponses(
+            "http://127.0.0.1:8317/v1",
+            "cli-key",
+            {
+                model: "gpt-5",
+                messages: [{ role: "user", content: "What is Deno?" }],
+            },
+            fakeFetch,
+        )
+    ) {
+        collected.push(evt);
+    }
+
+    assertStringIncludes(capturedBody, '"type":"web_search"');
+    assertEquals(
+        collected.some((e) => e.type === "native_tool_start"),
+        true,
+    );
+    assertEquals(
+        collected.some((e) => e.type === "native_tool_end"),
+        true,
+    );
+    assertEquals(
+        collected.filter((e) => e.type === "token").map((e) => e.token).join(
+            "",
+        ),
+        "Deno 2 is fast.",
+    );
+    const sourceEvents = collected.filter((e) => e.type === "sources");
+    assertEquals(sourceEvents.length, 1);
+    assertEquals(sourceEvents[0].sources?.[0].title, "Deno Official");
+    const done = collected.find((e) => e.type === "done");
+    assertEquals(done?.inputTokens, 12);
+    assertEquals(done?.outputTokens, 6);
+});
+
+Deno.test("Native Web Search: streamGeminiSearch parses groundingChunks and usageMetadata", async () => {
+    let capturedUrl = "";
+    let capturedBody = "";
+    const fakeFetch: typeof fetch = (input, init) => {
+        capturedUrl = String(input);
+        capturedBody = String(init?.body ?? "");
+        return Promise.resolve(
+            sseResponse([
+                `data: ${
+                    JSON.stringify({
+                        candidates: [{
+                            content: { parts: [{ text: "Gemini grounded answer." }] },
+                            groundingMetadata: {
+                                groundingChunks: [{
+                                    web: {
+                                        uri: "https://ai.google.dev",
+                                        title: "Google AI",
+                                    },
+                                }],
+                            },
+                        }],
+                        usageMetadata: {
+                            promptTokenCount: 20,
+                            candidatesTokenCount: 10,
+                        },
+                    })
+                }`,
+            ]),
+        );
+    };
+
+    const collected = [];
+    for await (
+        const evt of streamGeminiSearch(
+            "http://127.0.0.1:8317/v1",
+            "cli-key",
+            {
+                model: "gemini-2.5-pro",
+                messages: [{ role: "user", content: "Latest Gemini?" }],
+            },
+            fakeFetch,
+        )
+    ) {
+        collected.push(evt);
+    }
+
+    assertStringIncludes(
+        capturedUrl,
+        "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+    );
+    assertStringIncludes(capturedBody, '"google_search":{}');
+    assertEquals(
+        collected.filter((e) => e.type === "token").map((e) => e.token).join(
+            "",
+        ),
+        "Gemini grounded answer.",
+    );
+    const sourceEvt = collected.find((e) => e.type === "sources");
+    assertEquals(sourceEvt?.sources?.[0].title, "Google AI");
+    const done = collected.find((e) => e.type === "done");
+    assertEquals(done?.inputTokens, 20);
+    assertEquals(done?.outputTokens, 10);
+});
+
+Deno.test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back to external when Gemini conflicts with local tools", async () => {
+    const calledUrls: string[] = [];
+    const fakeFetch: typeof fetch = (input) => {
+        const url = String(input);
+        calledUrls.push(url);
+        if (url.endsWith("/models")) {
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        data: [{ id: "gemini-2.5-pro" }],
+                    }),
+                    { status: 200 },
+                ),
+            );
+        }
+        if (url.includes("/v1/responses")) {
+            return Promise.resolve(
+                sseResponse([
+                    `event: response.output_text.delta\ndata: ${
+                        JSON.stringify({
+                            type: "response.output_text.delta",
+                            delta: "From responses",
+                        })
+                    }`,
+                    `event: response.completed\ndata: ${
+                        JSON.stringify({
+                            type: "response.completed",
+                            response: {
+                                usage: { input_tokens: 5, output_tokens: 3 },
+                            },
+                        })
+                    }`,
+                ]),
+            );
+        }
+        if (url.includes("/chat/completions")) {
+            return Promise.resolve(
+                sseResponse([
+                    `data: ${
+                        JSON.stringify({
+                            choices: [{ delta: { content: "From chat" } }],
+                        })
+                    }`,
+                    "data: [DONE]",
+                ]),
+            );
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+
+    await withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            encryptionKey: TEST_KEY,
+            fetchFn: fakeFetch,
+        });
+        const provider = await service.createProvider(
+            ADMIN_USER.id,
+            {
+                name: "CLIProxy",
+                baseUrl: "http://127.0.0.1:8317/v1",
+                apiKey: "proxy-key",
+                scope: "system",
+                discoveryMode: "cliproxyapi",
+            },
+            true,
+        );
+        const models = await service.listModels(ADMIN_USER.id, provider.id, true);
+        const model = models[0];
+
+        // Configure model to openai_responses and stream with webSearch
+        await service.updateModel(
+            ADMIN_USER.id,
+            model.id,
+            { nativeWebSearchMode: "openai_responses" },
+            true,
+        );
+
+        const events1 = [];
+        for await (
+            const ev of service.streamChat(ADMIN_USER.id, {
+                providerId: provider.id,
+                modelId: model.modelId,
+                message: "hello",
+                tools: { webSearch: true },
+            })
+        ) {
+            events1.push(ev);
+        }
+        assertEquals(
+            calledUrls.some((u) => u.includes("/v1/responses")),
+            true,
+        );
+        assertEquals(
+            events1.some((e) => e.event === "token" && e.data === "From responses"),
+            true,
+        );
+
+        // Configure external Serper + Gemini native; with documents+webSearch it should prefer external chat/completions to avoid Gemini conflict
+        await service.saveWebSearchConfig(ADMIN_USER.id, {
+            providerType: "serper",
+            enabled: true,
+            apiKey: "serper-key",
+            preferNative: true,
+        });
+        await service.updateModel(
+            ADMIN_USER.id,
+            model.id,
+            { nativeWebSearchMode: "gemini_native" },
+            true,
+        );
+
+        calledUrls.length = 0;
+        const events2 = [];
+        for await (
+            const ev of service.streamChat(ADMIN_USER.id, {
+                providerId: provider.id,
+                modelId: model.modelId,
+                message: "search docs and web",
+                tools: { documents: true, webSearch: true },
+            })
+        ) {
+            events2.push(ev);
+        }
+        assertEquals(
+            calledUrls.some((u) => u.includes("/chat/completions")),
+            true,
+        );
+        assertEquals(
+            events2.some((e) => e.event === "token" && e.data === "From chat"),
+            true,
+        );
+    });
+});

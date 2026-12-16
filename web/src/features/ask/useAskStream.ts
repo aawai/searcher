@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
+import type { AiStreamTimingDto } from "@shared/contracts.ts";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -36,6 +37,7 @@ export interface StreamDoneState {
     variantGroupId?: string | null;
     inputTokens?: number | null;
     outputTokens?: number | null;
+    timing?: AiStreamTimingDto;
     updatedAt?: number;
     activeLeafMessageId?: string;
 }
@@ -267,6 +269,24 @@ export function applySseEvent(
                     data.outputTokens,
                     usage?.outputTokens,
                 );
+                const rawTiming = isRecord(data.timing) ? data.timing : null;
+                const timing: AiStreamTimingDto | undefined = rawTiming &&
+                        typeof rawTiming.durationMs === "number" &&
+                        Number.isFinite(rawTiming.durationMs)
+                    ? {
+                        durationMs: rawTiming.durationMs,
+                        firstTokenMs:
+                            typeof rawTiming.firstTokenMs === "number" &&
+                                Number.isFinite(rawTiming.firstTokenMs)
+                                ? rawTiming.firstTokenMs
+                                : null,
+                        toolDurationMs:
+                            typeof rawTiming.toolDurationMs === "number" &&
+                                Number.isFinite(rawTiming.toolDurationMs)
+                                ? rawTiming.toolDurationMs
+                                : 0,
+                    }
+                    : undefined;
                 acc.donePayload = {
                     ...(typeof data.assistantMessageId === "string"
                         ? { assistantMessageId: data.assistantMessageId }
@@ -283,6 +303,7 @@ export function applySseEvent(
                         : {}),
                     ...(inputTokens !== undefined ? { inputTokens } : {}),
                     ...(outputTokens !== undefined ? { outputTokens } : {}),
+                    ...(timing ? { timing } : {}),
                     ...(typeof data.updatedAt === "number"
                         ? { updatedAt: data.updatedAt }
                         : {}),
@@ -315,6 +336,7 @@ export function applySseEvent(
                     toolName: "documents" | "apps" | "webSearch";
                     result: unknown;
                     error?: string;
+                    durationMs?: number;
                 };
                 acc.liveParts.push({
                     type: "tool-result",
@@ -322,6 +344,10 @@ export function applySseEvent(
                     toolName: res.toolName,
                     result: res.result,
                     error: res.error,
+                    ...(typeof res.durationMs === "number" &&
+                            Number.isFinite(res.durationMs)
+                        ? { durationMs: res.durationMs }
+                        : {}),
                 });
             }
             return;
@@ -365,6 +391,7 @@ export function createOptimisticStreamSnapshot(params: {
     isDone?: boolean;
     inputTokens?: number | null;
     outputTokens?: number | null;
+    timing?: AiStreamTimingDto;
     updatedAt?: number;
     variantGroupId?: string | null;
     failureReason?: string;
@@ -388,6 +415,7 @@ export function createOptimisticStreamSnapshot(params: {
         isDone,
         inputTokens,
         outputTokens,
+        timing,
         updatedAt,
         variantGroupId,
         failureReason,
@@ -436,13 +464,26 @@ export function createOptimisticStreamSnapshot(params: {
     };
 
     const terminalComplete = Boolean(isDone) && !isAborted && !isFailed;
+    const hasMetricsPart = liveParts.some((p) => p.type === "metrics");
+    const assistantParts: MessageContentPart[] = [
+        { type: "text", text: liveText },
+        ...liveParts,
+        ...(terminalComplete && timing && !hasMetricsPart
+            ? [{
+                type: "metrics" as const,
+                durationMs: timing.durationMs,
+                firstTokenMs: timing.firstTokenMs,
+                toolDurationMs: timing.toolDurationMs,
+            }]
+            : []),
+    ];
     const assistantMessage: AskMessageDto = {
         id: assistantMessageId,
         conversationId: meta.conversationId,
         parentMessageId: userMessageId,
         role: "assistant",
         content: liveText,
-        parts: [{ type: "text", text: liveText }, ...liveParts],
+        parts: assistantParts,
         providerId,
         modelId,
         status: isAborted
@@ -660,6 +701,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         isDone: acc.receivedDone,
                         inputTokens: donePayload?.inputTokens,
                         outputTokens: donePayload?.outputTokens,
+                        timing: donePayload?.timing,
                         updatedAt: donePayload?.updatedAt,
                         variantGroupId: donePayload?.variantGroupId,
                         failureReason: acc.errorMessage,

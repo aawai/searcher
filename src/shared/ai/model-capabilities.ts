@@ -47,6 +47,24 @@ export interface ReasoningOverride {
 
 export type DiscoveryMode = "auto" | "openai-compatible" | "cliproxyapi";
 
+export const NATIVE_WEB_SEARCH_MODES = [
+    "disabled",
+    "openai_responses",
+    "gemini_native",
+] as const;
+export type NativeWebSearchMode = (typeof NATIVE_WEB_SEARCH_MODES)[number];
+
+export interface NativeWebSearchOverride {
+    mode: NativeWebSearchMode;
+}
+
+export function isValidNativeWebSearchMode(
+    val: unknown,
+): val is NativeWebSearchMode {
+    return typeof val === "string" &&
+        (NATIVE_WEB_SEARCH_MODES as readonly string[]).includes(val);
+}
+
 export type ReasoningTransport =
     | { type: "openai_reasoning_effort" }
     | { type: "boolean"; parameter: string }
@@ -66,6 +84,7 @@ export interface ModelMetadata {
         overrides?: {
             reasoning?: ReasoningOverride;
             transport?: ReasoningTransport;
+            nativeWebSearch?: NativeWebSearchOverride;
         };
         transport?: ReasoningTransport;
     };
@@ -278,6 +297,17 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                 capabilities.overrides = {
                     ...capabilities.overrides,
                     transport: overTransport,
+                };
+            }
+            if (
+                isRecord(overRecord.nativeWebSearch) &&
+                isValidNativeWebSearchMode(overRecord.nativeWebSearch.mode)
+            ) {
+                capabilities.overrides = {
+                    ...capabilities.overrides,
+                    nativeWebSearch: {
+                        mode: overRecord.nativeWebSearch.mode,
+                    },
                 };
             }
         }
@@ -641,4 +671,57 @@ export function populateModelDtoCapabilities(
         reasoningCapabilitySource: cap.source,
         isReasoningStrict: isStrict,
     };
+}
+
+/**
+ * Resolve configured native web search mode from model metadata.
+ * Defaults conservatively to "disabled" unless explicitly enabled.
+ */
+export function resolveNativeWebSearchMode(
+    metadataJson?: string | null,
+): NativeWebSearchMode {
+    const metadata = parseModelMetadata(metadataJson);
+    const mode = metadata.capabilities?.overrides?.nativeWebSearch?.mode;
+    return isValidNativeWebSearchMode(mode) ? mode : "disabled";
+}
+
+/**
+ * Apply or clear native web search mode in metadata JSON string without
+ * clobbering reasoning overrides or discovered capabilities.
+ */
+export function applyNativeWebSearchOverride(
+    existingMetadataJson: string | null | undefined,
+    mode: NativeWebSearchMode,
+): string {
+    const metadata = parseModelMetadata(existingMetadataJson);
+    metadata.capabilities = metadata.capabilities || {};
+    metadata.capabilities.overrides = metadata.capabilities.overrides || {};
+
+    if (mode === "disabled") {
+        delete metadata.capabilities.overrides.nativeWebSearch;
+    } else {
+        metadata.capabilities.overrides.nativeWebSearch = { mode };
+    }
+
+    return JSON.stringify(metadata);
+}
+
+/**
+ * Suggest a native web search protocol for UI hints based on model name and provider discovery mode.
+ */
+export function recommendNativeWebSearchMode(
+    modelId: string,
+    discoveryMode?: DiscoveryMode,
+): NativeWebSearchMode | null {
+    const normalized = modelId.trim().toLowerCase();
+    if (!normalized) return null;
+    if (/gemini/i.test(normalized)) {
+        return discoveryMode === "cliproxyapi"
+            ? "openai_responses"
+            : "gemini_native";
+    }
+    if (/(?:^|\/)(?:gpt-|o[134](?:$|-)|codex)/i.test(normalized)) {
+        return "openai_responses";
+    }
+    return null;
 }

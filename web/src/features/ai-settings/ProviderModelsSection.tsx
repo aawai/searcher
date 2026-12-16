@@ -156,6 +156,18 @@ export function ProviderModelsSection({
                             <span title={reasoning.title}>
                                 {reasoning.label}
                             </span>
+                            {model.nativeWebSearchMode &&
+                                model.nativeWebSearchMode !== "disabled" && (
+                                <>
+                                    {" · "}
+                                    <span>
+                                        {model.nativeWebSearchMode ===
+                                                "gemini_native"
+                                            ? "原生联网（Gemini）"
+                                            : "原生联网（Responses）"}
+                                    </span>
+                                </>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -214,7 +226,7 @@ export function ProviderModelsSection({
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>推理设置</span>
+                            <span>能力设置</span>
                         </Button>
                     </div>
                 )}

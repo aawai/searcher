@@ -628,6 +628,76 @@ Deno.test("useAskStream: M4.4 done payload populates terminal complete status an
     });
 });
 
+Deno.test("useAskStream: tool-result durationMs and done timing propagate to optimistic metrics part", () => {
+    const acc: StreamAccumulator = {
+        meta: null,
+        liveText: "",
+        liveParts: [],
+        receivedDone: false,
+        streamFailed: false,
+    };
+
+    applySseEvent(acc, "meta", {
+        conversationId: "conv-timing",
+        userMessageId: "u-timing",
+        assistantMessageId: "a-timing",
+    });
+    applySseEvent(acc, "tool-call", {
+        callId: "tc-1",
+        toolName: "webSearch",
+        args: { query: "deno" },
+    });
+    applySseEvent(acc, "tool-result", {
+        callId: "tc-1",
+        toolName: "webSearch",
+        result: { hits: 2 },
+        durationMs: 640,
+    });
+    applySseEvent(acc, "token", "Here are the results.");
+    applySseEvent(acc, "done", {
+        assistantMessageId: "a-timing",
+        inputTokens: 50,
+        outputTokens: 20,
+        timing: {
+            durationMs: 2450,
+            firstTokenMs: 920,
+            toolDurationMs: 640,
+        },
+    });
+
+    assertEquals(acc.liveParts[1], {
+        type: "tool-result",
+        callId: "tc-1",
+        toolName: "webSearch",
+        result: { hits: 2 },
+        error: undefined,
+        durationMs: 640,
+    });
+    assertEquals(acc.donePayload?.timing, {
+        durationMs: 2450,
+        firstTokenMs: 920,
+        toolDurationMs: 640,
+    });
+
+    const completed = makeSnapshot({
+        meta: acc.meta!,
+        liveText: acc.liveText,
+        liveParts: acc.liveParts,
+        isDone: true,
+        inputTokens: acc.donePayload?.inputTokens,
+        outputTokens: acc.donePayload?.outputTokens,
+        timing: acc.donePayload?.timing,
+    });
+    const asst = completed.messages.find((m) => m.id === "a-timing")!;
+    const metricsPart = asst.parts?.find((p) => p.type === "metrics");
+    assertEquals(metricsPart, {
+        type: "metrics",
+        durationMs: 2450,
+        firstTokenMs: 920,
+        toolDurationMs: 640,
+    });
+});
+
 Deno.test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on control frames, and degrades synchronously when hidden or without rAF", () => {
     // 1. Visible browser with rAF: coalesces multiple read batches into 1 animation frame
     let flushes = 0;

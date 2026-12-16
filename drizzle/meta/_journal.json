@@ -351,6 +351,13 @@
       "when": 1797383851630,
       "tag": "0049_windy_archangel",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797394851124,
+      "tag": "0050_cheerful_wendell_rand",
+      "breakpoints": true
     }
   ]
 }

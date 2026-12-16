@@ -154,3 +154,35 @@ export const aiBlobs = sqliteTable("ai_blobs", {
     index("ai_blobs_user_idx").on(t.userId),
     index("ai_blobs_conversation_idx").on(t.conversationId),
 ]);
+
+export const aiWebSearchConfigs = sqliteTable("ai_web_search_configs", {
+    id: text("id").primaryKey(),
+    scope: text("scope", { enum: ["system", "user"] }).notNull().default(
+        "system",
+    ),
+    ownerUserId: text("owner_user_id").references(() => users.id, {
+        onDelete: "cascade",
+    }),
+    providerType: text("provider_type", {
+        enum: ["searxng", "brave", "serper", "google_cse"],
+    }).notNull(),
+    baseUrl: text("base_url"),
+    extraConfigJson: text("extra_config_json"),
+    encryptedApiKey: text("encrypted_api_key"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    preferNative: integer("prefer_native", { mode: "boolean" }).notNull()
+        .default(true),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+    index("ai_web_search_configs_owner_idx").on(t.ownerUserId),
+    index("ai_web_search_configs_scope_idx").on(t.scope),
+    check(
+        "ai_web_search_configs_scope_check",
+        sql`${t.scope} in ('system', 'user')`,
+    ),
+    check(
+        "ai_web_search_configs_provider_type_check",
+        sql`${t.providerType} in ('searxng', 'brave', 'serper', 'google_cse')`,
+    ),
+]);

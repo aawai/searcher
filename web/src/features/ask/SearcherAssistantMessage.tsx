@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import {
     ActionBarPrimitive,
@@ -34,6 +34,12 @@ import { orderSources } from "../inline-ai/inline-answer.ts";
 import { routes } from "../../app/routes.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 import { useStreamingCadence } from "./streaming-cadence.ts";
+import {
+    extractMessageMetrics,
+    formatDurationMs,
+    formatLiveElapsedMs,
+    formatTimingSummary,
+} from "./timing.ts";
 
 const TOOL_LABELS: Record<string, string> = {
     webSearch: "联网搜索",
@@ -137,6 +143,25 @@ export function SearcherAssistantMessage() {
     const isThinking = isStreamingMessage && !hasContent;
     const thinkingLabel = hasPendingTool ? "正在调用工具…" : "正在思考…";
     const canSaveToNote = !isStreamingMessage && hasContent;
+    const messageMetrics = extractMessageMetrics(rawMessage?.parts);
+    const [liveElapsedMs, setLiveElapsedMs] = useState(0);
+
+    useEffect(() => {
+        if (!isThinking) {
+            setLiveElapsedMs(0);
+            return;
+        }
+        const startedAt = rawMessage?.createdAt &&
+                Math.abs(Date.now() - rawMessage.createdAt) < 3_600_000
+            ? rawMessage.createdAt
+            : Date.now();
+        const tick = () => {
+            setLiveElapsedMs(Math.max(0, Date.now() - startedAt));
+        };
+        tick();
+        const timer = globalThis.setInterval(tick, 100);
+        return () => globalThis.clearInterval(timer);
+    }, [isThinking, rawMessage?.id, rawMessage?.createdAt]);
 
     const {
         exitingThinkingLabel,
@@ -219,6 +244,17 @@ export function SearcherAssistantMessage() {
                                                     : matchingResult
                                                     ? "执行完成"
                                                     : "调用中…"}
+                                                {matchingResult &&
+                                                        typeof matchingResult
+                                                                .durationMs ===
+                                                            "number"
+                                                    ? ` · ${
+                                                        formatDurationMs(
+                                                            matchingResult
+                                                                .durationMs,
+                                                        )
+                                                    }`
+                                                    : ""}
                                             </span>
                                         </div>
                                         <div className="ask-tool-item__payload">
@@ -277,6 +313,9 @@ export function SearcherAssistantMessage() {
                                 aria-hidden="true"
                             />
                             <span>{thinkingLabel}</span>
+                            <span className="ask-thinking-indicator__elapsed">
+                                {formatLiveElapsedMs(liveElapsedMs)}
+                            </span>
                         </div>
                     )
                     : (
@@ -478,6 +517,31 @@ export function SearcherAssistantMessage() {
                             icon={<Info size="1em" className="icon-sm" />}
                             onClick={() => setDetailsOpen(true)}
                         />
+                    )}
+                    {!isStreamingMessage && messageMetrics && (
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <button
+                                        type="button"
+                                        className="ask-duration-meta"
+                                        aria-label={`耗时 ${
+                                            formatDurationMs(
+                                                messageMetrics.durationMs,
+                                            )
+                                        }，点击查看消息详情`}
+                                        onClick={() => setDetailsOpen(true)}
+                                    >
+                                        {formatDurationMs(
+                                            messageMetrics.durationMs,
+                                        )}
+                                    </button>
+                                }
+                            />
+                            <TooltipContent>
+                                {formatTimingSummary(messageMetrics)}
+                            </TooltipContent>
+                        </Tooltip>
                     )}
                 </ActionBarPrimitive.Root>
             </div>

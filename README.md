@@ -77,7 +77,7 @@ deno task dev:lan
 | `DATABASE_PATH` | `./data/searcher.sqlite` | SQLite 路径；壁纸文件存于数据库旁的 `wallpapers/` |
 | `NODE_ENV` | — | `production` 时要求设置 `APP_ORIGIN` 且已构建 `web/dist` |
 | `ENCRYPTION_KEY` | — | 加密 AI Provider API Key；配置 Provider 前必须设置，之后保持不变，否则既有 Key 无法解密 |
-| `SEARXNG_URL` | — | 可选，启用 JSON 输出的 SearXNG 实例地址；未设置时 AI 联网搜索禁用 |
+| `SEARXNG_URL` | — | 可选，启用 JSON 输出的 SearXNG 实例地址（支持子路径），作为未在「管理后台 → 设置」配置外置搜索源时的默认回退；也可直接在管理后台可视化配置 SearXNG / Brave / Serper / Google CSE，或在 AI 设置中按模型启用原生联网 |
 
 ## 常用命令
 

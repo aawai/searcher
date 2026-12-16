@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import type { SourceCitation } from "./types.ts";
 
 // Searcher 的文本聊天边界；SDK 类型仅存在于 adapter 内部。
 export type OpenAIChatMessageContent =
@@ -89,11 +90,23 @@ function createClient(
 }
 
 export interface StreamEvent {
-    type: "token" | "tool_calls" | "done" | "error";
+    type:
+        | "token"
+        | "tool_calls"
+        | "sources"
+        | "native_tool_start"
+        | "native_tool_end"
+        | "done"
+        | "error";
     token?: string;
     error?: string;
     inputTokens?: number;
     outputTokens?: number;
+    sources?: SourceCitation[];
+    callId?: string;
+    toolName?: "webSearch";
+    args?: Record<string, unknown>;
+    result?: unknown;
     toolCalls?: Array<{
         id: string;
         name: string;
