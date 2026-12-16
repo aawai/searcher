@@ -159,6 +159,15 @@ export function SearcherComposer({
     const activeModel = models.find((m) => m.id === selectedModelId);
     const supportsVision = activeModel?.supportsVision ?? false;
     const supportsTools = activeModel?.supportsTools ?? false;
+    const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
+    const hasNativeWebSearch = nativeWebSearchMode !== "disabled";
+    const hasExternalWebSearch = capabilities?.tools.webSearch === true;
+    const webSearchAvailable = (supportsTools && hasExternalWebSearch) ||
+        hasNativeWebSearch;
+    const showGeminiConflictHint = nativeWebSearchMode === "gemini_native" &&
+        !hasExternalWebSearch &&
+        Boolean(toolsConfig.webSearch) &&
+        Boolean(toolsConfig.documents || toolsConfig.apps);
     const availableReasoningLevels = activeModel?.supportsReasoning
         ? (activeModel.reasoningEfforts ?? [])
         : [];
@@ -269,12 +278,12 @@ export function SearcherComposer({
         }
     };
 
-    const activeTools = supportsTools
-        ? TOOL_OPTIONS.filter((opt) =>
-            toolsConfig[opt.key] &&
-            (!opt.capability || capabilities?.tools[opt.capability] !== false)
-        )
-        : [];
+    const activeTools = TOOL_OPTIONS.filter((opt) => {
+        if (!toolsConfig[opt.key]) return false;
+        if (opt.key === "webSearch") return webSearchAvailable;
+        return supportsTools &&
+            (!opt.capability || capabilities?.tools[opt.capability] !== false);
+    });
     const sendTooltip = isResolvingMentions
         ? "正在读取引用笔记…"
         : "发送（Enter）";
@@ -532,7 +541,7 @@ export function SearcherComposer({
                             >
                                 <section className="ask-composer__tools-panel">
                                     <h3>扩展检索</h3>
-                                    {!supportsTools && (
+                                    {!supportsTools && !hasNativeWebSearch && (
                                         <p
                                             className="ask-composer__tools-unavailable"
                                             role="status"
@@ -542,11 +551,35 @@ export function SearcherComposer({
                                     )}
                                     <div className="ask-composer__tool-options">
                                         {TOOL_OPTIONS.map((opt) => {
-                                            const unconfigured =
-                                                opt.capability !== undefined &&
-                                                capabilities?.tools[
-                                                        opt.capability
-                                                    ] === false;
+                                            const isWebSearch = opt.key ===
+                                                "webSearch";
+                                            const unconfigured = isWebSearch
+                                                ? !webSearchAvailable
+                                                : opt.capability !==
+                                                        undefined &&
+                                                    capabilities?.tools[
+                                                            opt.capability
+                                                        ] === false;
+                                            const optionDisabled = isWebSearch
+                                                ? !webSearchAvailable
+                                                : !supportsTools ||
+                                                    unconfigured;
+                                            const toolNote = isWebSearch
+                                                ? !webSearchAvailable
+                                                    ? "未配置"
+                                                    : hasNativeWebSearch &&
+                                                            !hasExternalWebSearch
+                                                    ? "模型原生"
+                                                    : hasNativeWebSearch &&
+                                                            hasExternalWebSearch &&
+                                                            capabilities
+                                                                ?.webSearch
+                                                                ?.preferNative
+                                                    ? "原生优先"
+                                                    : null
+                                                : unconfigured
+                                                ? "未配置"
+                                                : null;
                                             return (
                                                 <div
                                                     key={opt.key}
@@ -561,10 +594,10 @@ export function SearcherComposer({
                                                                 >
                                                                     {opt.label}
                                                                 </label>
-                                                                {unconfigured &&
+                                                                {toolNote &&
                                                                     (
                                                                         <span className="ask-composer__tool-note">
-                                                                            未配置
+                                                                            {toolNote}
                                                                         </span>
                                                                     )}
                                                             </div>
@@ -580,13 +613,13 @@ export function SearcherComposer({
                                                         id={opt.id}
                                                         aria-label={opt.label}
                                                         size="sm"
-                                                        disabled={!supportsTools ||
-                                                            unconfigured}
-                                                        checked={Boolean(
-                                                            toolsConfig[
-                                                                opt.key
-                                                            ],
-                                                        )}
+                                                        disabled={optionDisabled}
+                                                        checked={!optionDisabled &&
+                                                            Boolean(
+                                                                toolsConfig[
+                                                                    opt.key
+                                                                ],
+                                                            )}
                                                         onCheckedChange={(
                                                             checked,
                                                         ) => onChangeToolsConfig(
@@ -601,6 +634,14 @@ export function SearcherComposer({
                                             );
                                         })}
                                     </div>
+                                    {showGeminiConflictHint && (
+                                        <p
+                                            className="ask-composer__tools-unavailable"
+                                            role="status"
+                                        >
+                                            当前模型使用 Gemini 原生联网，同时开启本地工具时本次仅执行联网搜索。
+                                        </p>
+                                    )}
                                 </section>
 
                                 <ReasoningSelector

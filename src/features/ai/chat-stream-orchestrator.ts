@@ -8,7 +8,13 @@ import {
     aiProviders,
 } from "../../db/ai-schema.ts";
 import { decryptApiKey } from "./crypto.ts";
-import { type OpenAIChatMessage, streamOpenAIChat } from "./client.ts";
+import {
+    type OpenAIChatMessage,
+    type StreamEvent,
+    streamOpenAIChat,
+} from "./client.ts";
+import { streamOpenAIResponses } from "./responses-client.ts";
+import { streamGeminiSearch } from "./gemini-search-client.ts";
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
 import {
     buildProviderGenerationParams,
@@ -18,6 +24,7 @@ import {
     isStrictReasoningModel,
     parseModelMetadata,
     resolveEffectiveCapability,
+    resolveNativeWebSearchMode,
     resolveReasoningTransport,
 } from "./model-capabilities.ts";
 import {
@@ -29,7 +36,11 @@ import {
     executeToolCall,
     resolveCanonicalToolName,
 } from "./tools.ts";
-import type { ChatStreamRequest, MessageContentPart } from "./types.ts";
+import type {
+    ChatStreamRequest,
+    MessageContentPart,
+    ToolsConfig,
+} from "./types.ts";
 import type { ActiveStreamTracker } from "./active-stream-tracker.ts";
 import type { AiProviderService } from "./provider-service.ts";
 import type { AiConversationService } from "./conversation-service.ts";
@@ -37,6 +48,14 @@ import {
     type AiTemporaryLeaseService,
     TEMP_LEASE_TTL_MS,
 } from "./temporary-lease-service.ts";
+import type { AiWebSearchService } from "./web-search/service.ts";
+import type { WebSearchCapabilitiesSummary } from "./web-search/types.ts";
+import {
+    buildFinalSynthesisMessages,
+    type CollectedToolEvidence,
+    RawToolMarkupStreamGuard,
+    stripRawToolMarkup,
+} from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
 
 export type ChatStreamEvent =
@@ -64,7 +83,14 @@ export interface AiChatStreamOrchestratorDeps {
     providers: AiProviderService;
     conversations: AiConversationService;
     temporaryLeases: AiTemporaryLeaseService;
+    webSearch: AiWebSearchService;
 }
+
+type ActiveWebSearchChannel =
+    | "none"
+    | "external"
+    | "openai_responses"
+    | "gemini_native";
 
 export class AiChatStreamOrchestrator {
     readonly #store: DatabaseStore;
@@ -75,6 +101,7 @@ export class AiChatStreamOrchestrator {
     readonly #providers: AiProviderService;
     readonly #conversations: AiConversationService;
     readonly #temporaryLeases: AiTemporaryLeaseService;
+    readonly #webSearch: AiWebSearchService;
 
     constructor(deps: AiChatStreamOrchestratorDeps) {
         this.#store = deps.store;
@@ -85,6 +112,43 @@ export class AiChatStreamOrchestrator {
         this.#providers = deps.providers;
         this.#conversations = deps.conversations;
         this.#temporaryLeases = deps.temporaryLeases;
+        this.#webSearch = deps.webSearch;
+    }
+
+    #resolveWebSearchChannel(
+        model: typeof aiModels.$inferSelect,
+        requestTools: ToolsConfig | undefined,
+        externalSummary: WebSearchCapabilitiesSummary,
+    ): ActiveWebSearchChannel {
+        if (!requestTools?.webSearch) return "none";
+
+        const nativeMode = resolveNativeWebSearchMode(model.metadataJson);
+        const canUseExternal = model.supportsTools &&
+            externalSummary.externalConfigured;
+        const canUseNative = nativeMode !== "disabled";
+        const hasLocalTools = Boolean(
+            requestTools.documents || requestTools.apps,
+        );
+
+        // Gemini native grounding cannot safely mix custom functionDeclarations
+        // in the same request; prefer external search when available.
+        if (
+            nativeMode === "gemini_native" &&
+            hasLocalTools &&
+            canUseExternal
+        ) {
+            return "external";
+        }
+        if (
+            canUseNative &&
+            (!canUseExternal || externalSummary.preferNative)
+        ) {
+            return nativeMode;
+        }
+        if (canUseExternal) {
+            return "external";
+        }
+        return "none";
     }
 
     async #buildLlmMessages(params: {
@@ -174,9 +238,15 @@ export class AiChatStreamOrchestrator {
                     // fallback
                 }
             }
+            const sanitizedContent = m.role === "assistant"
+                ? stripRawToolMarkup(m.content)
+                : m.content;
+            if (m.role === "assistant" && !sanitizedContent) {
+                continue;
+            }
             llmMessages.push({
                 role: m.role as "system" | "user" | "assistant",
-                content: m.content,
+                content: sanitizedContent,
             });
         }
 
@@ -524,10 +594,34 @@ export class AiChatStreamOrchestrator {
                 attachmentParts,
             });
 
-            const toolDefs = buildToolDefinitions(
+            const webSearchSummary = await this.#webSearch
+                .getCapabilitiesSummary();
+            const searchChannel = this.#resolveWebSearchChannel(
+                model,
                 request.tools,
-                model.supportsTools,
+                webSearchSummary,
             );
+            const effectiveToolDefs = searchChannel === "gemini_native"
+                ? []
+                : searchChannel === "openai_responses"
+                ? buildToolDefinitions(
+                    {
+                        documents: request.tools?.documents,
+                        apps: request.tools?.apps,
+                        webSearch: false,
+                    },
+                    model.supportsTools,
+                    false,
+                )
+                : buildToolDefinitions(
+                    request.tools,
+                    model.supportsTools,
+                    searchChannel === "external",
+                );
+            const externalSearchExecutor = searchChannel === "external"
+                ? (query: string, toolSignal?: AbortSignal) =>
+                    this.#webSearch.executeSearch(query, toolSignal)
+                : undefined;
 
             // 7. Stream and multi-round tool loop
             const apiKey = await decryptApiKey(
@@ -540,8 +634,17 @@ export class AiChatStreamOrchestrator {
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
             const assistantParts: MessageContentPart[] = [];
-            const MAX_TOOL_ROUNDS = 3;
+            const MAX_TOOL_ROUNDS = searchChannel === "gemini_native" ? 1 : 5;
+            const baseMessages: OpenAIChatMessage[] = llmMessages.map((m) => ({
+                ...m,
+            }));
+            const collectedEvidence: CollectedToolEvidence[] = [];
+            const streamStartedAt = Date.now();
+            let firstTokenMs: number | null = null;
+            let totalToolDurationMs = 0;
+            const nativeToolStarts = new Map<string, number>();
             let hadToolCalls = false;
+            let rawMarkupLeaked = false;
             const recordUsage = (
                 chunk: { inputTokens?: number; outputTokens?: number },
             ) => {
@@ -555,28 +658,75 @@ export class AiChatStreamOrchestrator {
 
             try {
                 // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
-                // if tool calls occurred without producing any textual answer.
+                // if tool calls occurred (or raw tool markup leaked) without producing any textual answer.
                 for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
                     const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
-                    if (isFinalForcedRound && (!hadToolCalls || fullContent)) {
+                    if (
+                        isFinalForcedRound &&
+                        ((!hadToolCalls && !rawMarkupLeaked) ||
+                            fullContent.trim().length > 0)
+                    ) {
                         break;
                     }
-                    const stream = streamOpenAIChat(
-                        provider.baseUrl,
-                        apiKey,
-                        {
-                            model: model.modelId,
-                            messages: llmMessages,
-                            ...generationParams,
-                            tools: !isFinalForcedRound && toolDefs.length > 0
-                                ? toolDefs
-                                : undefined,
-                        },
-                        this.#fetchFn,
-                        signal,
-                    );
+                    const roundMessages = isFinalForcedRound
+                        ? buildFinalSynthesisMessages(
+                            baseMessages,
+                            collectedEvidence,
+                        )
+                        : llmMessages;
+                    const requestPayload = {
+                        model: model.modelId,
+                        messages: roundMessages,
+                        ...generationParams,
+                        tools: !isFinalForcedRound &&
+                                effectiveToolDefs.length > 0
+                            ? effectiveToolDefs
+                            : undefined,
+                    };
+                    const stream: AsyncGenerator<StreamEvent, void, unknown> =
+                        searchChannel === "openai_responses" &&
+                            !isFinalForcedRound
+                            ? streamOpenAIResponses(
+                                provider.baseUrl,
+                                apiKey,
+                                requestPayload,
+                                this.#fetchFn,
+                                signal,
+                            )
+                            : searchChannel === "gemini_native" &&
+                                    !isFinalForcedRound
+                            ? streamGeminiSearch(
+                                provider.baseUrl,
+                                apiKey,
+                                requestPayload,
+                                this.#fetchFn,
+                                signal,
+                            )
+                            : streamOpenAIChat(
+                                provider.baseUrl,
+                                apiKey,
+                                requestPayload,
+                                this.#fetchFn,
+                                signal,
+                            );
 
                     let roundHadToolCalls = false;
+                    const markupGuard = new RawToolMarkupStreamGuard();
+                    const emitSafeToken = function* (
+                        rawToken: string,
+                    ): Generator<ChatStreamEvent, void, unknown> {
+                        const safe = markupGuard.push(rawToken);
+                        if (safe) {
+                            if (firstTokenMs === null) {
+                                firstTokenMs = Math.max(
+                                    0,
+                                    Date.now() - streamStartedAt,
+                                );
+                            }
+                            fullContent += safe;
+                            yield { event: "token", data: safe };
+                        }
+                    };
                     for await (const chunk of stream) {
                         if (signal?.aborted) {
                             finalStatus = "interrupted";
@@ -585,8 +735,74 @@ export class AiChatStreamOrchestrator {
                         }
 
                         if (chunk.type === "token" && chunk.token) {
-                            fullContent += chunk.token;
-                            yield { event: "token", data: chunk.token };
+                            yield* emitSafeToken(chunk.token);
+                        } else if (
+                            chunk.type === "native_tool_start" &&
+                            chunk.callId
+                        ) {
+                            nativeToolStarts.set(chunk.callId, Date.now());
+                            const args = chunk.args ?? {};
+                            yield {
+                                event: "tool-call",
+                                data: {
+                                    callId: chunk.callId,
+                                    toolName: "webSearch",
+                                    args,
+                                },
+                            };
+                            assistantParts.push({
+                                type: "tool-call",
+                                callId: chunk.callId,
+                                toolName: "webSearch",
+                                args,
+                            });
+                        } else if (
+                            chunk.type === "native_tool_end" &&
+                            chunk.callId
+                        ) {
+                            const started = nativeToolStarts.get(chunk.callId);
+                            const durationMs = started !== undefined
+                                ? Math.max(0, Date.now() - started)
+                                : undefined;
+                            if (durationMs !== undefined) {
+                                totalToolDurationMs += durationMs;
+                                nativeToolStarts.delete(chunk.callId);
+                            }
+                            yield {
+                                event: "tool-result",
+                                data: {
+                                    callId: chunk.callId,
+                                    toolName: "webSearch",
+                                    result: chunk.result,
+                                    error: chunk.error,
+                                    ...(durationMs !== undefined
+                                        ? { durationMs }
+                                        : {}),
+                                },
+                            };
+                            assistantParts.push({
+                                type: "tool-result",
+                                callId: chunk.callId,
+                                toolName: "webSearch",
+                                result: chunk.result,
+                                error: chunk.error,
+                                ...(durationMs !== undefined
+                                    ? { durationMs }
+                                    : {}),
+                            });
+                        } else if (
+                            chunk.type === "sources" &&
+                            chunk.sources &&
+                            chunk.sources.length > 0
+                        ) {
+                            yield {
+                                event: "sources",
+                                data: { sources: chunk.sources },
+                            };
+                            assistantParts.push({
+                                type: "sources",
+                                sources: chunk.sources,
+                            });
                         } else if (
                             !isFinalForcedRound &&
                             chunk.type === "tool_calls" &&
@@ -629,6 +845,7 @@ export class AiChatStreamOrchestrator {
                                     },
                                 };
 
+                                const toolStartedAt = Date.now();
                                 const execResult = await executeToolCall(
                                     tc.name,
                                     parsedArgs,
@@ -636,9 +853,17 @@ export class AiChatStreamOrchestrator {
                                         userId,
                                         store: this.#store,
                                         allowedTools: request.tools,
+                                        webSearchExecutor:
+                                            externalSearchExecutor,
                                         signal,
+                                        fetchFn: this.#fetchFn,
                                     },
                                 );
+                                const toolDurationMs = Math.max(
+                                    0,
+                                    Date.now() - toolStartedAt,
+                                );
+                                totalToolDurationMs += toolDurationMs;
 
                                 yield {
                                     event: "tool-result",
@@ -647,6 +872,7 @@ export class AiChatStreamOrchestrator {
                                         toolName: canonicalName,
                                         result: execResult.result,
                                         error: execResult.error,
+                                        durationMs: toolDurationMs,
                                     },
                                 };
 
@@ -677,6 +903,7 @@ export class AiChatStreamOrchestrator {
                                         toolName: canonicalName,
                                         result: execResult.result,
                                         error: execResult.error,
+                                        durationMs: toolDurationMs,
                                     },
                                 );
 
@@ -689,17 +916,23 @@ export class AiChatStreamOrchestrator {
                                     },
                                 });
 
+                                const serializedToolOutput =
+                                    typeof execResult.result === "string"
+                                        ? execResult.result
+                                        : JSON.stringify(
+                                            execResult.result ?? {
+                                                error: execResult.error,
+                                            },
+                                        );
+                                collectedEvidence.push({
+                                    toolName: tc.name,
+                                    args: parsedArgs,
+                                    output: serializedToolOutput,
+                                });
                                 llmMessages.push({
                                     role: "tool",
                                     tool_call_id: tc.id,
-                                    content:
-                                        typeof execResult.result === "string"
-                                            ? execResult.result
-                                            : JSON.stringify(
-                                                execResult.result ?? {
-                                                    error: execResult.error,
-                                                },
-                                            ),
+                                    content: serializedToolOutput,
                                 });
                             }
 
@@ -715,6 +948,17 @@ export class AiChatStreamOrchestrator {
 
                             break; // re-invoke next round
                         } else if (chunk.type === "done") {
+                            const flushed = markupGuard.flush();
+                            if (flushed) {
+                                if (firstTokenMs === null) {
+                                    firstTokenMs = Math.max(
+                                        0,
+                                        Date.now() - streamStartedAt,
+                                    );
+                                }
+                                fullContent += flushed;
+                                yield { event: "token", data: flushed };
+                            }
                             recordUsage(chunk);
                             finalStatus = "complete";
                             break;
@@ -727,6 +971,10 @@ export class AiChatStreamOrchestrator {
                         }
                     }
 
+                    if (markupGuard.suppressed) {
+                        rawMarkupLeaked = true;
+                    }
+
                     if (
                         finalStatus !== "complete" ||
                         signal?.aborted ||
@@ -735,7 +983,10 @@ export class AiChatStreamOrchestrator {
                         break;
                     }
                     if (!roundHadToolCalls) {
-                        if (hadToolCalls && !fullContent) {
+                        if (
+                            (hadToolCalls || rawMarkupLeaked) &&
+                            fullContent.trim().length === 0
+                        ) {
                             round = MAX_TOOL_ROUNDS;
                             continue;
                         }
@@ -744,7 +995,9 @@ export class AiChatStreamOrchestrator {
                 }
 
                 if (
-                    hadToolCalls && !fullContent && finalStatus === "complete"
+                    (hadToolCalls || rawMarkupLeaked) &&
+                    fullContent.trim().length === 0 &&
+                    finalStatus === "complete"
                 ) {
                     finalStatus = "failed";
                     fullContent = "工具调用次数过多，未能生成完整回答，请重试";
@@ -759,6 +1012,7 @@ export class AiChatStreamOrchestrator {
                 };
             } finally {
                 const finishedNow = this.#now();
+                const durationMs = Math.max(0, Date.now() - streamStartedAt);
                 if (signal?.aborted) {
                     finalStatus = "interrupted";
                 }
@@ -766,6 +1020,15 @@ export class AiChatStreamOrchestrator {
                 if (fullContent) {
                     assistantParts.unshift({ type: "text", text: fullContent });
                 }
+                const timingMetrics = {
+                    durationMs,
+                    firstTokenMs,
+                    toolDurationMs: totalToolDurationMs,
+                };
+                assistantParts.push({
+                    type: "metrics",
+                    ...timingMetrics,
+                });
 
                 // Commit to DB BEFORE yielding done!
                 await this.#store.run(async (db: SearchDatabase) => {
@@ -816,6 +1079,7 @@ export class AiChatStreamOrchestrator {
                             inputTokens: finalInputTokens,
                             outputTokens: finalOutputTokens,
                         },
+                        timing: timingMetrics,
                         updatedAt: finishedNow,
                         activeLeafMessageId: assistantMsgId,
                     };

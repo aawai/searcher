@@ -1206,3 +1206,179 @@ Deno.test("createApp wires shared icons into pre-created AiService when icons wa
         }, { store, ai, icons });
     });
 });
+
+Deno.test("AI Route: web search config admin-only routes, capabilities sync, and model native web search test", async () => {
+    const prevSearxng = Deno.env.get("SEARXNG_URL");
+    Deno.env.delete("SEARXNG_URL");
+    try {
+        const mockFetch: typeof fetch = (input) => {
+            const url = String(input);
+            if (url.endsWith("/models")) {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({ data: [{ id: "gpt-5" }] }),
+                        { status: 200 },
+                    ),
+                );
+            }
+            if (url.includes("google.serper.dev")) {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            organic: [{
+                                title: "Example",
+                                link: "https://example.com",
+                                snippet: "Test",
+                            }],
+                        }),
+                        { status: 200 },
+                    ),
+                );
+            }
+            if (url.includes("/v1/responses")) {
+                const body = [
+                    `event: response.output_text.delta\ndata: ${
+                        JSON.stringify({
+                            type: "response.output_text.delta",
+                            delta: "Example.com is a reserved domain.",
+                        })
+                    }`,
+                    `event: response.output_text.annotation.added\ndata: ${
+                        JSON.stringify({
+                            type: "response.output_text.annotation.added",
+                            annotation: {
+                                type: "url_citation",
+                                title: "Example Domain",
+                                url: "https://example.com",
+                            },
+                        })
+                    }`,
+                    `event: response.completed\ndata: ${
+                        JSON.stringify({
+                            type: "response.completed",
+                            response: {
+                                usage: { input_tokens: 8, output_tokens: 6 },
+                            },
+                        })
+                    }`,
+                ].join("\n\n") + "\n\n";
+                return Promise.resolve(
+                    new Response(body, {
+                        status: 200,
+                        headers: { "Content-Type": "text/event-stream" },
+                    }),
+                );
+            }
+            return Promise.resolve(new Response("{}", { status: 404 }));
+        };
+
+        await withAiTestStore(async (store) => {
+            const { app: adminApp } = buildRouteApp(
+                store,
+                ADMIN_USER,
+                mockFetch,
+            );
+            const { app: userApp } = buildRouteApp(store, TEST_USER, mockFetch);
+
+            // Non-admin blocked on /api/ai/web-search
+            const forbidden = await reqJson(userApp, "GET", "/api/ai/web-search");
+            assertEquals(forbidden.status, 403);
+
+            // Capabilities starts unconfigured
+            const cap0 = await (await reqJson(
+                userApp,
+                "GET",
+                "/api/ai/capabilities",
+            )).json();
+            assertEquals(cap0.data.tools.webSearch, false);
+
+            // Admin saves Serper config
+            const putRes = await reqJson(adminApp, "PUT", "/api/ai/web-search", {
+                providerType: "serper",
+                enabled: true,
+                apiKey: "serper-key-9999",
+                preferNative: true,
+            });
+            assertEquals(putRes.status, 200);
+            const putJson = await putRes.json();
+            assertEquals(putJson.data.providerType, "serper");
+            assertEquals(putJson.data.hasApiKey, true);
+
+            // Capabilities reflects DB config
+            const cap1 = await (await reqJson(
+                userApp,
+                "GET",
+                "/api/ai/capabilities",
+            )).json();
+            assertEquals(cap1.data.tools.webSearch, true);
+            assertEquals(cap1.data.webSearch.externalProvider, "serper");
+
+            // Admin tests external search
+            const testExt = await (await reqJson(
+                adminApp,
+                "POST",
+                "/api/ai/web-search/test",
+                {},
+            )).json();
+            assertEquals(testExt.data.ok, true);
+            assertEquals(testExt.data.resultCount, 1);
+
+            // Create provider & model, update reasoning + nativeWebSearchMode without clobbering
+            const provRes = await (await reqJson(
+                adminApp,
+                "POST",
+                "/api/ai/providers",
+                {
+                    name: "CLIProxy",
+                    baseUrl: "https://proxy.example.com/v1",
+                    apiKey: "proxy-key",
+                    scope: "system",
+                },
+            )).json();
+            const modelsRes = await (await reqJson(
+                adminApp,
+                "GET",
+                `/api/ai/models?providerId=${provRes.data.id}`,
+            )).json();
+            const modelId = modelsRes.data[0].id;
+
+            const patch1 = await (await reqJson(
+                adminApp,
+                "PATCH",
+                `/api/ai/models/${modelId}`,
+                {
+                    reasoningOverride: {
+                        enabled: true,
+                        levels: ["low", "high"],
+                        defaultLevel: "high",
+                    },
+                    nativeWebSearchMode: "openai_responses",
+                },
+            )).json();
+            assertEquals(patch1.data.nativeWebSearchMode, "openai_responses");
+            assertEquals(patch1.data.supportsReasoning, true);
+
+            // Non-admin cannot test system model native web search
+            const userTestDenied = await reqJson(
+                userApp,
+                "POST",
+                `/api/ai/models/${modelId}/test-web-search`,
+                { mode: "openai_responses" },
+            );
+            assertEquals(userTestDenied.status, 403);
+
+            // Admin tests native web search on model
+            const nativeTest = await (await reqJson(
+                adminApp,
+                "POST",
+                `/api/ai/models/${modelId}/test-web-search`,
+                { mode: "openai_responses" },
+            )).json();
+            assertEquals(nativeTest.data.ok, true);
+            assertEquals(nativeTest.data.resultCount, 1);
+        });
+    } finally {
+        if (prevSearxng === undefined) Deno.env.delete("SEARXNG_URL");
+        else Deno.env.set("SEARXNG_URL", prevSearxng);
+    }
+});

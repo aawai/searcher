@@ -8,6 +8,11 @@ import {
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
 import type { AiMessageDto } from "./types.ts";
+import {
+    computeTokensPerSecond,
+    extractMessageMetrics,
+    formatDurationMs,
+} from "./timing.ts";
 
 interface MessageDetailsDialogProps {
     message: AiMessageDto | null;
@@ -36,6 +41,29 @@ export function MessageDetailsDialog({
         ["输出", message.outputTokens ?? 0],
         ["总计", (message.inputTokens ?? 0) + (message.outputTokens ?? 0)],
     ];
+    const timing = extractMessageMetrics(message.parts);
+    const tokensPerSec = computeTokensPerSecond(message.outputTokens, timing);
+    const timingMetrics: readonly [string, string][] = timing
+        ? [
+            ["总耗时", formatDurationMs(timing.durationMs)],
+            [
+                "首字响应",
+                typeof timing.firstTokenMs === "number"
+                    ? formatDurationMs(timing.firstTokenMs)
+                    : "—",
+            ],
+            ...(typeof timing.toolDurationMs === "number" &&
+                    timing.toolDurationMs > 0
+                ? [[
+                    "检索耗时",
+                    formatDurationMs(timing.toolDurationMs),
+                ] as [string, string]]
+                : []),
+            ...(tokensPerSec !== null
+                ? [["生成速度", `${tokensPerSec} tok/s`] as [string, string]]
+                : []),
+        ]
+        : [];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -66,6 +94,28 @@ export function MessageDetailsDialog({
                         <dd>{new Date(message.createdAt).toLocaleString()}</dd>
                     </div>
                 </dl>
+
+                {timingMetrics.length > 0 && (
+                    <div className="ask-message-details__usage">
+                        <div className="ask-message-details__usage-title">
+                            耗时统计
+                        </div>
+                        <dl
+                            className="ask-message-details__metrics"
+                            data-columns={timingMetrics.length}
+                        >
+                            {timingMetrics.map(([label, value]) => (
+                                <div
+                                    key={label}
+                                    className="ask-message-details__metric"
+                                >
+                                    <dt>{label}</dt>
+                                    <dd>{value}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </div>
+                )}
 
                 <div className="ask-message-details__usage">
                     <div className="ask-message-details__usage-title">

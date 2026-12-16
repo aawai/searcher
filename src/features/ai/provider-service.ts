@@ -5,8 +5,10 @@ import { auditLogs, preferences } from "../../db/schema.ts";
 import { decryptApiKey, encryptApiKey, maskApiKey } from "./crypto.ts";
 import {
     applyManualOverride,
+    applyNativeWebSearchOverride,
     mergeModelMetadata,
     populateModelDtoCapabilities,
+    resolveNativeWebSearchMode,
 } from "./model-capabilities.ts";
 import type {
     AiGenerationDefaultsDto,
@@ -125,6 +127,7 @@ export class AiProviderService {
             defaultReasoningEffort: caps.defaultReasoningEffort,
             reasoningCapabilitySource: caps.reasoningCapabilitySource,
             isReasoningStrict: caps.isReasoningStrict,
+            nativeWebSearchMode: resolveNativeWebSearchMode(r.metadataJson),
             metadataJson: sanitizePublicMetadataJson(r.metadataJson),
             updatedAt: r.updatedAt,
         };
@@ -625,6 +628,12 @@ export class AiProviderService {
             } else if (input.metadataJson !== undefined) {
                 updatedMetadata = input.metadataJson;
             }
+            if (input.nativeWebSearchMode !== undefined) {
+                updatedMetadata = applyNativeWebSearchOverride(
+                    updatedMetadata,
+                    input.nativeWebSearchMode,
+                );
+            }
 
             await db.update(aiModels)
                 .set({
@@ -649,6 +658,39 @@ export class AiProviderService {
                 updated ?? { ...model, metadataJson: updatedMetadata },
                 provider.enabled,
             );
+        });
+    }
+
+    async getEditableModelWithProvider(
+        userId: string,
+        modelPk: string,
+        isAdmin = false,
+    ): Promise<{
+        provider: typeof aiProviders.$inferSelect;
+        model: typeof aiModels.$inferSelect;
+    }> {
+        return await this.#store.run(async (db: SearchDatabase) => {
+            const [model] = await db
+                .select()
+                .from(aiModels)
+                .where(eq(aiModels.id, modelPk))
+                .limit(1)
+                .all();
+
+            if (!model) {
+                throw new AiServiceError("模型配置不存在", 404);
+            }
+
+            const provider = await this.#requireEditableProvider(
+                db,
+                model.providerId,
+                userId,
+                isAdmin,
+                "普通用户无权操作该系统模型",
+                "模型配置不存在",
+            );
+
+            return { provider, model };
         });
     }
 

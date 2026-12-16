@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
-import { RotateCcw } from "lucide-react";
-import type { AiModelDto } from "@shared/ai/types.ts";
+import { Play, RotateCcw } from "lucide-react";
+import type {
+    AiModelDto,
+    DiscoveryMode,
+    NativeWebSearchMode,
+    TestWebSearchResultDto,
+} from "@shared/ai/types.ts";
 import {
     CANONICAL_REASONING_EFFORTS,
+    NATIVE_WEB_SEARCH_MODES,
     type ReasoningEffort,
     type ReasoningOverride,
+    recommendNativeWebSearchMode,
     resolveEffectiveCapability,
 } from "@shared/ai/model-capabilities.ts";
+import { api, json } from "../../lib/api.ts";
+import { errorMessage } from "../../app/state.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import {
@@ -37,14 +46,22 @@ import {
     toggleReasoningLevel,
 } from "./ai-settings-helpers.ts";
 
+const NATIVE_SEARCH_LABELS: Readonly<Record<NativeWebSearchMode, string>> = {
+    disabled: "关闭（仅走外置搜索源）",
+    openai_responses: "OpenAI Responses（OpenAI / CLIProxyAPI）",
+    gemini_native: "Gemini 原生 Grounding",
+};
+
 interface ReasoningConfigDialogProps {
     open: boolean;
     model: AiModelDto | null;
+    providerDiscoveryMode?: DiscoveryMode;
     working: boolean;
     onClose: () => void;
     onSave: (
         modelId: string,
         override: ReasoningOverride,
+        nativeWebSearchMode: NativeWebSearchMode,
     ) => Promise<string | null>;
     onRevert: (modelId: string) => Promise<string | null>;
 }
@@ -52,6 +69,7 @@ interface ReasoningConfigDialogProps {
 export function ReasoningConfigDialog({
     open,
     model,
+    providerDiscoveryMode,
     working,
     onClose,
     onSave,
@@ -64,23 +82,34 @@ export function ReasoningConfigDialog({
     const [defaultLevel, setDefaultLevel] = useState<ReasoningEffort | null>(
         "medium",
     );
+    const [nativeWebSearchMode, setNativeWebSearchMode] = useState<
+        NativeWebSearchMode
+    >("disabled");
+    const [testingSearch, setTestingSearch] = useState(false);
+    const [searchTestResult, setSearchTestResult] = useState<
+        TestWebSearchResultDto | null
+    >(null);
     const [error, setError] = useState("");
 
     useEffect(() => {
         if (!model) {
             setError("");
+            setSearchTestResult(null);
             return;
         }
         const initial = resolveInitialReasoningConfig(model);
         setManualReasoningEnabled(initial.enabled);
         setSelectedLevels(initial.levels);
         setDefaultLevel(initial.defaultLevel);
+        setNativeWebSearchMode(model.nativeWebSearchMode ?? "disabled");
+        setSearchTestResult(null);
         setError("");
     }, [model]);
 
     function handleClose() {
-        if (working) return;
+        if (working || testingSearch) return;
         setError("");
+        setSearchTestResult(null);
         onClose();
     }
 
@@ -91,27 +120,56 @@ export function ReasoningConfigDialog({
     }
 
     async function handleSave() {
-        if (!model || working) return;
+        if (!model || working || testingSearch) return;
         setError("");
         const override = buildReasoningOverride(
             manualReasoningEnabled,
             selectedLevels,
             defaultLevel,
         );
-        const err = await onSave(model.id, override);
+        const err = await onSave(model.id, override, nativeWebSearchMode);
         if (err) {
             setError(err);
         }
     }
 
+    async function handleTestNativeSearch() {
+        if (!model || working || testingSearch) return;
+        if (nativeWebSearchMode === "disabled") return;
+        setTestingSearch(true);
+        setSearchTestResult(null);
+        setError("");
+        try {
+            const res = await api<TestWebSearchResultDto>(
+                `/api/ai/models/${encodeURIComponent(model.id)}/test-web-search`,
+                json("POST", { mode: nativeWebSearchMode }),
+            );
+            setSearchTestResult(res);
+        } catch (err) {
+            setSearchTestResult({
+                ok: false,
+                mode: nativeWebSearchMode,
+                latencyMs: 0,
+                resultCount: 0,
+                message: errorMessage(err),
+            });
+        } finally {
+            setTestingSearch(false);
+        }
+    }
+
     async function handleRevert() {
-        if (!model || working) return;
+        if (!model || working || testingSearch) return;
         setError("");
         const err = await onRevert(model.id);
         if (err) {
             setError(err);
         }
     }
+
+    const recommendedMode = model
+        ? recommendNativeWebSearchMode(model.modelId, providerDiscoveryMode)
+        : null;
 
     const configuringSource = model
         ? getCapabilitySourceLabel(
@@ -129,10 +187,10 @@ export function ReasoningConfigDialog({
         >
             <DialogContent aria-label="推理设置">
                 <DialogHeader>
-                    <DialogTitle>推理设置</DialogTitle>
+                    <DialogTitle>模型能力设置</DialogTitle>
                     <DialogDescription>
                         {model
-                            ? `${model.displayName} · 来源：${configuringSource}`
+                            ? `${model.displayName} · 推理来源：${configuringSource}`
                             : ""}
                     </DialogDescription>
                 </DialogHeader>
@@ -215,20 +273,7 @@ export function ReasoningConfigDialog({
                                             id="ai-reasoning-default-level"
                                             aria-label="默认强度"
                                         >
-                                            <SelectValue>
-                                                {(
-                                                    value:
-                                                        | ReasoningEffort
-                                                        | null,
-                                                ) => value &&
-                                                        selectedLevels.includes(
-                                                            value,
-                                                        )
-                                                    ? getReasoningEffortLabel(
-                                                        value,
-                                                    )
-                                                    : "请先选择支持的强度"}
-                                            </SelectValue>
+                                            <SelectValue placeholder="请先选择支持的强度" />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {selectedLevels.map((lvl) => (
@@ -246,6 +291,87 @@ export function ReasoningConfigDialog({
                                 </FormField>
                             </FormFields>
                         )}
+                        <FormFields>
+                            <FormField
+                                label="原生联网搜索"
+                                labelFor="ai-native-web-search-mode"
+                                hint={recommendedMode
+                                    ? `建议尝试：${NATIVE_SEARCH_LABELS[recommendedMode]}。开启后即使未配置外置搜索引擎也可直接联网。`
+                                    : "适用于通过 OpenAI / Gemini 官方或 CLIProxyAPI 代理接入的订阅模型。"}
+                            >
+                                <div className="native-search-row">
+                                    <Select
+                                        items={NATIVE_WEB_SEARCH_MODES.map(
+                                            (mode) => ({
+                                                value: mode,
+                                                label:
+                                                    NATIVE_SEARCH_LABELS[mode],
+                                            }),
+                                        )}
+                                        value={nativeWebSearchMode}
+                                        disabled={working || testingSearch}
+                                        onValueChange={(next) => {
+                                            if (next) {
+                                                setNativeWebSearchMode(
+                                                    next as NativeWebSearchMode,
+                                                );
+                                                setSearchTestResult(null);
+                                            }
+                                        }}
+                                    >
+                                        <SelectTrigger
+                                            id="ai-native-web-search-mode"
+                                            aria-label="原生联网协议"
+                                        >
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {NATIVE_WEB_SEARCH_MODES.map(
+                                                (mode) => (
+                                                    <SelectItem
+                                                        key={mode}
+                                                        value={mode}
+                                                    >
+                                                        {NATIVE_SEARCH_LABELS[
+                                                            mode
+                                                        ]}
+                                                    </SelectItem>
+                                                ),
+                                            )}
+                                        </SelectContent>
+                                    </Select>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={working || testingSearch ||
+                                            nativeWebSearchMode === "disabled"}
+                                        onClick={() =>
+                                            void handleTestNativeSearch()}
+                                    >
+                                        <Play
+                                            size="1em"
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                        <span>
+                                            {testingSearch
+                                                ? "测试中…"
+                                                : "测试联网"}
+                                        </span>
+                                    </Button>
+                                </div>
+                            </FormField>
+                            {searchTestResult && (
+                                <StatusBanner
+                                    tone={searchTestResult.ok
+                                        ? "success"
+                                        : "error"}
+                                >
+                                    {searchTestResult.message}
+                                </StatusBanner>
+                            )}
+                        </FormFields>
                         {error && (
                             <StatusBanner tone="error">
                                 {error}

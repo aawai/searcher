@@ -1,6 +1,7 @@
 import type { GenerationConfig, ReasoningEffort } from "./reasoning.ts";
 import type {
     DiscoveryMode,
+    NativeWebSearchMode,
     ReasoningCapabilitySource,
     ReasoningOverride,
 } from "./model-capabilities.ts";
@@ -12,6 +13,9 @@ export {
 } from "./reasoning.ts";
 export {
     type DiscoveryMode,
+    NATIVE_WEB_SEARCH_MODES,
+    type NativeWebSearchMode,
+    type NativeWebSearchOverride,
     type ReasoningCapability,
     type ReasoningCapabilitySource,
     type ReasoningCapabilityStatus,
@@ -26,6 +30,45 @@ export type ImageProtocol = typeof IMAGE_PROTOCOLS[number];
 export const LOGO_STYLES = ICON_STYLE_IDS;
 
 export type LogoStyle = string;
+
+export const WEB_SEARCH_PROVIDER_TYPES = [
+    "searxng",
+    "brave",
+    "serper",
+    "google_cse",
+] as const;
+export type WebSearchProviderType = (typeof WEB_SEARCH_PROVIDER_TYPES)[number];
+
+export interface AiWebSearchConfigDto {
+    source: "db" | "env" | "none";
+    enabled: boolean;
+    providerType: WebSearchProviderType | null;
+    baseUrl: string | null;
+    googleCseCx: string | null;
+    hasApiKey: boolean;
+    apiKeyMasked: string;
+    preferNative: boolean;
+    updatedAt: number | null;
+}
+
+export interface UpdateAiWebSearchConfigInput {
+    providerType: WebSearchProviderType;
+    enabled: boolean;
+    baseUrl?: string | null;
+    apiKey?: string | null;
+    googleCseCx?: string | null;
+    preferNative?: boolean;
+}
+
+export interface TestWebSearchResultDto {
+    ok: boolean;
+    mode: string;
+    latencyMs: number;
+    resultCount: number;
+    sampleTitles?: string[];
+    snippet?: string;
+    message: string;
+}
 
 export interface AiProviderDto {
     id: string;
@@ -58,6 +101,7 @@ export interface AiModelDto {
     defaultReasoningEffort: ReasoningEffort | null;
     reasoningCapabilitySource: ReasoningCapabilitySource;
     isReasoningStrict?: boolean;
+    nativeWebSearchMode?: NativeWebSearchMode;
     metadataJson?: string | null;
     updatedAt: number;
 }
@@ -85,6 +129,7 @@ export interface UpdateModelInput {
     visibleToUsers?: boolean;
     isDefault?: boolean;
     reasoningOverride?: ReasoningOverride | null;
+    nativeWebSearchMode?: NativeWebSearchMode;
     metadataJson?: string | null;
 }
 
@@ -156,6 +201,7 @@ export interface ToolResultPart {
     toolName: "documents" | "apps" | "webSearch";
     result: unknown;
     error?: string;
+    durationMs?: number;
 }
 
 export interface SourcesPart {
@@ -163,12 +209,20 @@ export interface SourcesPart {
     sources: SourceCitation[];
 }
 
+export interface MetricsPart {
+    type: "metrics";
+    durationMs: number;
+    firstTokenMs?: number | null;
+    toolDurationMs?: number;
+}
+
 export type MessageContentPart =
     | TextContentPart
     | AttachmentPart
     | ToolCallPart
     | ToolResultPart
-    | SourcesPart;
+    | SourcesPart
+    | MetricsPart;
 export interface AiMessageDto {
     id: string;
     conversationId: string;
@@ -219,6 +273,11 @@ export interface AiCapabilitiesDto {
         documents: boolean;
         apps: boolean;
         webSearch: boolean;
+    };
+    webSearch?: {
+        externalConfigured: boolean;
+        externalProvider: WebSearchProviderType | null;
+        preferNative: boolean;
     };
     attachments: {
         maxFiles: number;

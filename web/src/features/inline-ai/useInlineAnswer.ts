@@ -23,6 +23,7 @@ import {
     publishInlineAnswerLive,
 } from "./inline-answer.ts";
 import { emitBotanicalResonance } from "../../components/wallpaper/botanical-resonance.ts";
+import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 
 interface AnswerSettings {
     capabilities: AiCapabilitiesDto;
@@ -82,16 +83,27 @@ export function useInlineAnswer(
 
     const model = models.find((candidate) => candidate.isDefault) ??
         models[0] ?? null;
+    const hasNativeWebSearch = Boolean(
+        model?.nativeWebSearchMode &&
+            model.nativeWebSearchMode !== "disabled",
+    );
     const toolsConfig = useMemo<ToolsConfig>(
         () =>
-            model?.supportsTools && settings
+            settings
                 ? {
-                    documents: settings.capabilities.tools.documents,
+                    documents: Boolean(
+                        model?.supportsTools &&
+                            settings.capabilities.tools.documents,
+                    ),
                     apps: false,
-                    webSearch: settings.capabilities.tools.webSearch,
+                    webSearch: Boolean(
+                        (model?.supportsTools &&
+                            settings.capabilities.tools.webSearch) ||
+                            hasNativeWebSearch,
+                    ),
                 }
                 : NO_TOOLS,
-        [model?.supportsTools, settings],
+        [model?.supportsTools, hasNativeWebSearch, settings],
     );
     const generationConfig = useMemo<GenerationConfig>(
         () =>
@@ -227,6 +239,12 @@ export function useInlineAnswer(
     useEffect(() => {
         close();
     }, [userId, hasModel]);
+
+    useEffect(() => {
+        return subscribeAiCapabilitiesChanged(() => {
+            setSettings(null);
+        });
+    }, []);
 
     // Escape closes the card (and aborts the request) only once nothing above
     // it consumed the key: the suggestion list closes first and open menus or

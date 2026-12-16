@@ -17,10 +17,11 @@ import {
     AttachmentValidationError,
     validateAttachments,
 } from "./attachments.ts";
-import { getAiCapabilities } from "./tools.ts";
+import { withAdmin } from "../auth/middleware.ts";
 import {
     CANONICAL_REASONING_EFFORTS,
     isStrictReasoningModel,
+    NATIVE_WEB_SEARCH_MODES,
     parseModelMetadata,
     resolveEffectiveCapability,
     resolveReasoningTransport,
@@ -35,7 +36,10 @@ import {
     ICON_PROMPT_MAX_LENGTH,
 } from "@shared/icon-prompts.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
-import { IMAGE_PROTOCOLS } from "./types.ts";
+import {
+    IMAGE_PROTOCOLS,
+    WEB_SEARCH_PROVIDER_TYPES,
+} from "./types.ts";
 import type { ChatStreamRequest, ReasoningOverride } from "./types.ts";
 
 const ProviderNameSchema = v.pipe(
@@ -89,7 +93,42 @@ const UpdateModelFields = {
     visibleToUsers: BooleanSchema,
     isDefault: BooleanSchema,
     reasoningOverride: v.optional(v.nullable(v.unknown())),
+    nativeWebSearchMode: v.optional(v.picklist(NATIVE_WEB_SEARCH_MODES)),
     metadataJson: v.optional(v.nullable(v.string())),
+};
+
+const WebSearchProviderSchema = v.picklist(
+    WEB_SEARCH_PROVIDER_TYPES,
+    "不支持的联网搜索服务商",
+);
+
+const UpdateWebSearchFields = {
+    providerType: WebSearchProviderSchema,
+    enabled: v.boolean("启用状态必须为布尔值"),
+    baseUrl: v.optional(
+        v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(2048))),
+    ),
+    apiKey: v.optional(v.nullable(v.string())),
+    googleCseCx: v.optional(
+        v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(200))),
+    ),
+    preferNative: BooleanSchema,
+};
+
+const TestWebSearchFields = {
+    providerType: v.optional(WebSearchProviderSchema),
+    baseUrl: v.optional(
+        v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(2048))),
+    ),
+    apiKey: v.optional(v.nullable(v.string())),
+    googleCseCx: v.optional(
+        v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(200))),
+    ),
+    preferNative: BooleanSchema,
+};
+
+const TestModelWebSearchFields = {
+    mode: v.optional(v.picklist(NATIVE_WEB_SEARCH_MODES)),
 };
 
 const IdParamSchema = v.pipe(
@@ -316,6 +355,28 @@ export function registerAiRoutes(
         },
     );
 
+    // 7.5. POST /api/ai/models/:id/test-web-search - 测试模型原生联网
+    routes.post(
+        "/api/ai/models/:id/test-web-search",
+        validator({
+            id: param(IdParamSchema),
+            ...jsonFields(TestModelWebSearchFields),
+        }),
+        (c, data) => {
+            const user = c.get("user");
+            return aiResponse(
+                c,
+                () =>
+                    service.testModelNativeWebSearch(
+                        user.id,
+                        data.id,
+                        data.mode,
+                        user.role === "admin",
+                    ),
+            );
+        },
+    );
+
     // 8. GET /api/ai/conversations - 获取对话历史列表
     routes.get("/api/ai/conversations", async (c) => {
         return c.success(await service.listConversations(c.get("user").id));
@@ -408,7 +469,50 @@ export function registerAiRoutes(
     });
 
     // 11.8. GET /api/ai/capabilities - 获取 AI 运行时能力与工具配置
-    routes.get("/api/ai/capabilities", (c) => c.success(getAiCapabilities()));
+    routes.get(
+        "/api/ai/capabilities",
+        async (c) => c.success(await service.getAiCapabilities()),
+    );
+
+    // 11.8.1. GET /api/ai/web-search - 管理员获取外置联网搜索配置
+    routes.get(
+        "/api/ai/web-search",
+        (c) =>
+            withAdmin(c, () =>
+                aiResponse(c, () => service.getWebSearchConfig())),
+    );
+
+    // 11.8.2. PUT /api/ai/web-search - 管理员保存外置联网搜索配置
+    routes.put(
+        "/api/ai/web-search",
+        validator(jsonFields(UpdateWebSearchFields)),
+        (c, data) =>
+            withAdmin(c, () =>
+                aiResponse(
+                    c,
+                    () => service.saveWebSearchConfig(c.get("user").id, data),
+                )),
+    );
+
+    // 11.8.3. DELETE /api/ai/web-search - 管理员清除数据库联网搜索配置
+    routes.delete(
+        "/api/ai/web-search",
+        (c) =>
+            withAdmin(c, () =>
+                aiResponse(
+                    c,
+                    () => service.deleteWebSearchConfig(c.get("user").id),
+                )),
+    );
+
+    // 11.8.4. POST /api/ai/web-search/test - 管理员测试外置联网搜索连接
+    routes.post(
+        "/api/ai/web-search/test",
+        validator(jsonFields(TestWebSearchFields)),
+        (c, data) =>
+            withAdmin(c, () =>
+                aiResponse(c, () => service.testWebSearchConfig(data))),
+    );
 
     // 11.9. GET /api/ai/blobs/:id - 获取持久化附件
     routes.get("/api/ai/blobs/:id", idParam, async (c, data) => {

@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertExists, assertRejects } from "@std/assert";
 import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
+import type { AiStreamTimingDto } from "../../shared/contracts.ts";
 import { jsonResponse } from "../../testing/helpers.ts";
 import { DocumentsService } from "../documents/service.ts";
 import {
@@ -304,13 +305,32 @@ Deno.test("AskWorkspace Phase 5: Multi-round tools execution and sources persist
                 })?.toolName,
                 "documents",
             );
-            assertEquals(
-                (events.find((e) => e.event === "tool-result")?.data as {
-                    toolName: string;
-                })?.toolName,
-                "documents",
+            const toolResultEvent = events.find((e) =>
+                e.event === "tool-result"
+            )?.data as {
+                toolName: string;
+                durationMs?: number;
+            };
+            assertEquals(toolResultEvent?.toolName, "documents");
+            assert(
+                typeof toolResultEvent?.durationMs === "number" &&
+                    toolResultEvent.durationMs >= 0,
             );
             assertEquals([done.inputTokens, done.outputTokens], [55, 25]);
+            const timing = done.timing as AiStreamTimingDto | undefined;
+            assertExists(timing);
+            assert(
+                typeof timing.durationMs === "number" &&
+                    timing.durationMs >= 0,
+            );
+            assert(
+                typeof timing.firstTokenMs === "number" &&
+                    timing.firstTokenMs >= 0,
+            );
+            assert(
+                typeof timing.toolDurationMs === "number" &&
+                    timing.toolDurationMs >= 0,
+            );
 
             const conv = await service.getConversation(
                 "u1",
@@ -321,9 +341,24 @@ Deno.test("AskWorkspace Phase 5: Multi-round tools execution and sources persist
             );
             assertExists(asst?.parts);
             assertEquals(asst.parts.some((p) => p.type === "tool-call"), true);
-            assertEquals(
-                asst.parts.some((p) => p.type === "tool-result"),
-                true,
+            const persistedToolResult = asst.parts.find((p) =>
+                p.type === "tool-result"
+            );
+            assertExists(persistedToolResult);
+            assert(
+                persistedToolResult.type === "tool-result" &&
+                    typeof persistedToolResult.durationMs === "number" &&
+                    persistedToolResult.durationMs >= 0,
+            );
+            const persistedMetrics = asst.parts.find((p) =>
+                p.type === "metrics"
+            );
+            assertExists(persistedMetrics);
+            assert(
+                persistedMetrics.type === "metrics" &&
+                    persistedMetrics.durationMs === timing.durationMs &&
+                    persistedMetrics.firstTokenMs === timing.firstTokenMs &&
+                    persistedMetrics.toolDurationMs === timing.toolDurationMs,
             );
             assertEquals(
                 asst.content,

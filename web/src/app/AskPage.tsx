@@ -38,7 +38,10 @@ import {
     getInlineAnswerLive,
     subscribeInlineAnswerLive,
 } from "../features/inline-ai/inline-answer.ts";
-import { usableModels } from "../features/omnibox/useAiModels.ts";
+import {
+    subscribeAiCapabilitiesChanged,
+    usableModels,
+} from "../features/omnibox/useAiModels.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
 import { useAppOutletContext } from "./outlet-context.ts";
 import { errorMessage, useAppState } from "./state.tsx";
@@ -238,9 +241,30 @@ function AskWorkspaceContent(
 
     // Generation epoch counter to prevent old stream callbacks from hijacking switched conversation
     const generationEpochRef = useRef(0);
+    const toolsSaveSeqRef = useRef(0);
     const draftsRef = useRef<Record<string, string>>({});
     const convRef = useRef<ConversationFullData | null>(null);
     convRef.current = conversation;
+
+    const selectedModel = models.find((m) => m.id === selectedModelId) ?? null;
+    const effectiveToolsConfig: ToolsConfig = {
+        documents: Boolean(
+            selectedModel?.supportsTools &&
+                capabilities?.tools.documents !== false &&
+                toolsConfig.documents,
+        ),
+        apps: Boolean(selectedModel?.supportsTools && toolsConfig.apps),
+        webSearch: Boolean(
+            toolsConfig.webSearch && (
+                (selectedModel?.supportsTools &&
+                    capabilities?.tools.webSearch === true) ||
+                Boolean(
+                    selectedModel?.nativeWebSearchMode &&
+                        selectedModel.nativeWebSearchMode !== "disabled",
+                )
+            ),
+        ),
+    };
 
     const {
         isStreaming,
@@ -259,7 +283,7 @@ function AskWorkspaceContent(
         setInput: replaceDraft,
         newConvHistoryEnabled,
         newConvSystemInstruction,
-        toolsConfig,
+        toolsConfig: effectiveToolsConfig,
         generationConfig,
         generationEpochRef,
         onTemporaryLease: (id, lease, active) => {
@@ -384,8 +408,12 @@ function AskWorkspaceContent(
 
     // Initial data load (reuses shared aiModels and AppState preferences when available)
     useEffect(() => {
-        if (!user) return;
+        if (!user) {
+            setToolsConfig(NO_TOOLS);
+            return;
+        }
         let alive = true;
+        setToolsConfig(NO_TOOLS);
 
         Promise.all([
             api<AiProviderDto[]>("/api/ai/providers"),
@@ -402,7 +430,13 @@ function AskWorkspaceContent(
                 if (m !== null) setFetchedModels(usableModels(m));
                 setHistory(h);
                 setCapabilities(caps);
-                setUserDefaults(preferences?.aiGenerationDefaults ?? {});
+                const defaults = preferences?.aiGenerationDefaults ?? {};
+                setUserDefaults(defaults);
+                setToolsConfig({
+                    documents: Boolean(defaults.tools?.documents),
+                    apps: Boolean(defaults.tools?.apps),
+                    webSearch: Boolean(defaults.tools?.webSearch),
+                });
                 setBaseLoaded(true);
             })
             .catch((e) => {
@@ -413,6 +447,23 @@ function AskWorkspaceContent(
             alive = false;
         };
     }, [user?.id, usesSharedModels, loadPreferences]);
+
+    // Refresh runtime capabilities when admin updates web search settings
+    useEffect(() => {
+        if (!user) return;
+        let alive = true;
+        const unsubscribe = subscribeAiCapabilitiesChanged(() => {
+            void api<AiCapabilitiesDto>("/api/ai/capabilities")
+                .then((caps) => {
+                    if (alive) setCapabilities(caps);
+                })
+                .catch(() => {});
+        });
+        return () => {
+            alive = false;
+            unsubscribe();
+        };
+    }, [user?.id]);
 
     // Select default model as soon as models are ready, and keep selection valid
     // if the available model list changes.
@@ -533,7 +584,34 @@ function AskWorkspaceContent(
                 userDefaults,
             }),
         );
-        if (!newModel.supportsTools) setToolsConfig(NO_TOOLS);
+    }
+
+    async function handleChangeToolsConfig(next: ToolsConfig) {
+        const normalized: ToolsConfig = {
+            documents: Boolean(next.documents),
+            apps: Boolean(next.apps),
+            webSearch: Boolean(next.webSearch),
+        };
+        setToolsConfig(normalized);
+        if (!user) return;
+        const seq = ++toolsSaveSeqRef.current;
+        try {
+            const preferences = await api<PreferencesDto>(
+                "/api/preferences",
+                json("PATCH", {
+                    aiGenerationDefaults: {
+                        tools: normalized,
+                    },
+                }),
+            );
+            if (seq !== toolsSaveSeqRef.current) return;
+            updatePreferencesCache(preferences);
+            setUserDefaults(preferences.aiGenerationDefaults ?? {});
+        } catch (err) {
+            if (seq === toolsSaveSeqRef.current) {
+                setError(errorMessage(err));
+            }
+        }
     }
 
     async function saveGenerationDefault(config: GenerationConfig | null) {
@@ -864,7 +942,8 @@ function AskWorkspaceContent(
                                 ),
                             )}
                             toolsConfig={toolsConfig}
-                            onChangeToolsConfig={setToolsConfig}
+                            onChangeToolsConfig={(cfg) =>
+                                void handleChangeToolsConfig(cfg)}
                             capabilities={capabilities}
                             onSend={(text, atts) =>
                                 sendChatRequest(text, atts, {

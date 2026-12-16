@@ -214,6 +214,8 @@ export const AUDIT_ACTIONS = [
     "ai.provider.delete",
     "ai.provider.refresh",
     "ai.model.update",
+    "ai.web_search.update",
+    "ai.web_search.delete",
 ] as const;
 export type AuditAction = typeof AUDIT_ACTIONS[number];
 export const AUDIT_TARGET_TYPES = ["user", "system", "ai_provider"] as const;
@@ -269,6 +271,12 @@ export interface UserGenerationConfig {
     reasoningEffort?: ReasoningEffort;
 }
 
+export interface AskToolsPreference {
+    documents?: boolean;
+    apps?: boolean;
+    webSearch?: boolean;
+}
+
 export interface AiGenerationDefaultsDto {
     /** Global fallback generation defaults */
     default?: UserGenerationConfig;
@@ -276,6 +284,8 @@ export interface AiGenerationDefaultsDto {
     models?: Record<string, UserGenerationConfig>;
     /** Global app icon generation defaults, custom prompt templates and style presets */
     iconGeneration?: IconGenerationPreferences;
+    /** Remembered Ask extended retrieval toggles synced across devices */
+    tools?: AskToolsPreference;
 }
 
 export interface PreferencesDto {
@@ -333,6 +343,12 @@ export interface AiStreamUsageDto {
     outputTokens: number | null;
 }
 
+export interface AiStreamTimingDto {
+    durationMs: number;
+    firstTokenMs: number | null;
+    toolDurationMs: number;
+}
+
 export interface AiStreamDonePayload {
     conversationId: string;
     assistantMessageId: string;
@@ -343,6 +359,7 @@ export interface AiStreamDonePayload {
     inputTokens: number | null;
     outputTokens: number | null;
     usage: AiStreamUsageDto;
+    timing?: AiStreamTimingDto;
     updatedAt: number;
     activeLeafMessageId: string;
 }

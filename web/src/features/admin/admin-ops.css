@@ -227,6 +227,40 @@
     justify-content: flex-start;
 }
 
+.admin-web-search-inline-banner {
+    padding: 0 var(--space-5) var(--space-4);
+}
+
+.admin-web-search-dialog-tabs {
+    width: 100%;
+    flex-wrap: wrap;
+}
+
+.admin-web-search-dialog-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    gap: var(--space-1);
+}
+
+.admin-web-search-active-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--success);
+    flex: 0 0 auto;
+}
+
+.admin-web-search-dialog-footer {
+    justify-content: space-between;
+}
+
+.admin-web-search-dialog-footer-left,
+.admin-web-search-dialog-footer-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
 .admin-ops-retention-stack {
     align-items: flex-start;
     gap: var(--space-3);

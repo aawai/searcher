@@ -1256,6 +1256,42 @@
 .ask-user-actions,
 .ask-assistant-actions {
     gap: var(--space-1);
+    align-items: center;
+}
+
+.ask-thinking-indicator__elapsed {
+    margin-inline-start: var(--space-1);
+    font-size: var(--font-metadata-size);
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    opacity: 0.82;
+}
+
+.ask-duration-meta {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: var(--space-1-5);
+    padding: 0 var(--space-1-5);
+    height: var(--control-compact-height);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: var(--font-metadata-size);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+        color var(--motion-fast) var(--ease-standard),
+        opacity var(--motion-fast) var(--ease-standard);
+}
+
+.ask-duration-meta:hover,
+.ask-duration-meta:focus-visible {
+    color: var(--foreground);
+    opacity: 1;
 }
 
 /* Assistant messages */
@@ -1779,6 +1815,11 @@
     grid-template-columns: repeat(3, 1fr);
     gap: var(--space-2);
     margin: 0;
+}
+
+.ask-message-details__metrics[data-columns="2"],
+.ask-message-details__metrics[data-columns="4"] {
+    grid-template-columns: repeat(2, 1fr);
 }
 
 .ask-message-details__metric {

@@ -182,6 +182,11 @@ const PatchPreferencesFields = {
         default: optNullable(GenerationConfig),
         models: optNullable(v.record(v.string(), v.nullable(GenerationConfig))),
         iconGeneration: optNullable(IconGenerationDefaultsSchema),
+        tools: optNullable(v.object({
+            documents: v.optional(v.boolean("搜索笔记开关必须为布尔值")),
+            apps: v.optional(v.boolean("搜索应用开关必须为布尔值")),
+            webSearch: v.optional(v.boolean("联网搜索开关必须为布尔值")),
+        })),
     })),
     wallpaperCompositions: WallpaperCompositions,
     dock: optNullable(v.object({
