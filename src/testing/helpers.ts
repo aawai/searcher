@@ -6,6 +6,7 @@ import { type DatabaseStore, openDatabase } from "../db/database.ts";
 import { migrateDatabase } from "../db/migrate.ts";
 import { users } from "../db/schema.ts";
 import { AuthService, SESSION_COOKIE_NAME } from "../features/auth/service.ts";
+import { SystemSettingsStore } from "../features/system/settings-store.ts";
 import type { AppDeps, AppEnv } from "../serve/env.ts";
 
 export const TEST_ORIGIN = "http://localhost:8000";
@@ -271,6 +272,7 @@ export async function createTestApp(
     const store = options.store ?? (await createTestStore());
     const auth = options.auth ??
         new AuthService({ store, origin, now: options.now });
+    const settings = options.settings ?? new SystemSettingsStore(":memory:");
     const app = createApp(
         {
             store,
@@ -278,7 +280,7 @@ export async function createTestApp(
             origin,
             wallpaper: options.wallpaper,
             icons: options.icons,
-            settings: options.settings,
+            settings,
             ai: options.ai,
             now: options.now,
         },
