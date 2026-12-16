@@ -1,26 +1,44 @@
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import {
     type FormEvent,
+    lazy,
     type RefObject,
+    Suspense,
     useCallback,
     useEffect,
     useId,
+    useMemo,
     useRef,
     useState,
 } from "react";
 import {
     AlertCircle,
+    ArrowDownToLine,
     Check,
     Copy,
     CornerDownLeft,
+    ExternalLink,
+    Hash,
+    Link2,
     Replace,
+    RotateCcw,
     Sparkles,
     Square,
+    TextCursorInput,
     X,
 } from "lucide-react";
 import type { AiModelDto } from "@shared/ai/types.ts";
+import type { DocumentPageDto } from "@shared/documents.ts";
+import { api } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import {
     Tooltip,
     TooltipContent,
@@ -29,6 +47,47 @@ import {
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { parseSseBlock } from "../ask/useAskStream.ts";
 import { useAiModels } from "../omnibox/useAiModels.ts";
+import {
+    buildEditorAiPrompt,
+    buildEditorAiPromptDetail,
+    buildTagAndLinkPrompt,
+    computeTextDiff,
+    EDITOR_AI_NOTE_PRESETS,
+    EDITOR_AI_PRESETS,
+    EDITOR_AI_SELECTION_PRESETS,
+    EDITOR_AI_SYSTEM_INSTRUCTION,
+    type EditorAiContext,
+    type EditorAiPreset,
+    type EditorAiPresetId,
+    type EditorAiPresetKind,
+    extractExistingBodyTagsAndLinks,
+    formatTagsAndLinksInsert,
+    MAX_EDITOR_AI_CONTEXT_CHARS,
+    parseTagAndLinkSuggestions,
+    parseTitleSuggestions,
+    pickDefaultAiModel,
+    readPreferredEditorAiModelId,
+    resolveEditorAiModel,
+    type TagAndLinkCandidates,
+    writePreferredEditorAiModelId,
+} from "./editor-ai-helpers.ts";
+
+export {
+    buildEditorAiPrompt,
+    EDITOR_AI_NOTE_PRESETS,
+    EDITOR_AI_PRESETS,
+    EDITOR_AI_SELECTION_PRESETS,
+    EDITOR_AI_SYSTEM_INSTRUCTION,
+    MAX_EDITOR_AI_CONTEXT_CHARS,
+    pickDefaultAiModel,
+};
+export type {
+    EditorAiContext,
+    EditorAiPreset,
+    EditorAiPresetId,
+    EditorAiPresetKind,
+    TagAndLinkCandidates,
+};
 
 // Exception (Bundler-only asset):
 // CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
@@ -36,85 +95,47 @@ if (typeof Deno === "undefined") {
     void import("./editor-ai-assist.css");
 }
 
-export type EditorAiPresetId = "summarize" | "polish" | "expand" | "translate";
+const LazyNoteMarkdown = lazy(async () => ({
+    default: (await import("../../components/searcher/NoteMarkdown.tsx"))
+        .NoteMarkdown,
+}));
 
-export interface EditorAiPreset {
-    id: EditorAiPresetId;
-    label: string;
-    instruction: string;
-}
-
-export const EDITOR_AI_PRESETS: readonly EditorAiPreset[] = [
-    {
-        id: "summarize",
-        label: "总结",
-        instruction: "请提炼以下内容的核心要点，输出简洁清晰的 Markdown 摘要。",
-    },
-    {
-        id: "polish",
-        label: "润色",
-        instruction:
-            "请在不改变原意的前提下润色以下文字，使其表达更自然、流畅、专业，直接输出修改后的正文。",
-    },
-    {
-        id: "expand",
-        label: "扩写",
-        instruction:
-            "请在保持原有逻辑和语气的前提下适度扩写以下内容，补充细节与清晰度，直接输出扩写后的正文。",
-    },
-    {
-        id: "translate",
-        label: "翻译",
-        instruction:
-            "请将以下内容在中英文之间互译（中文译为地道英文，英文或其他语言译为流畅中文），直接输出译文。",
-    },
-];
-
-export const EDITOR_AI_SYSTEM_INSTRUCTION =
-    "你是笔记编辑器内的写作助手。请直接输出可直接插入或替换到 Markdown 笔记中的内容，避免多余的寒暄或元解释。";
-
-export const MAX_EDITOR_AI_CONTEXT_CHARS = 6_000;
-
-export interface EditorAiContext {
-    /** Selected text when user has an active selection; empty string otherwise. */
-    selectedText: string;
-    /** Display title of the current note. */
-    noteTitle: string;
-    /** Full Markdown body of the current note (used as fallback when no selection). */
-    noteBody: string;
-}
+const LEASE_RENEW_INTERVAL_MS = 10 * 60 * 1000;
 
 export type StreamFetchFn = (
     input: RequestInfo | URL,
     init?: RequestInit,
 ) => Promise<Response>;
 
-export function pickDefaultAiModel(
-    models: readonly AiModelDto[],
-): AiModelDto | null {
-    return models.find((m) => m.isDefault) ?? models[0] ?? null;
+const defaultStreamFetch: StreamFetchFn = (input, init) =>
+    globalThis.fetch(input, init);
+
+async function defaultFetchTagAndLinkCandidates(): Promise<TagAndLinkCandidates> {
+    const [tagsRes, docsRes] = await Promise.allSettled([
+        api<Array<{ tag: string; count: number }>>("/api/documents/tags"),
+        api<DocumentPageDto>("/api/documents?limit=50"),
+    ]);
+    const knownTags = tagsRes.status === "fulfilled" &&
+            Array.isArray(tagsRes.value)
+        ? tagsRes.value.map((t) => t.tag)
+        : [];
+    const knownNoteTitles = docsRes.status === "fulfilled" &&
+            Array.isArray(docsRes.value?.items)
+        ? docsRes.value.items.map((d) => d.displayTitle || d.title || "").filter(
+            Boolean,
+        )
+        : [];
+    return { knownTags, knownNoteTitles };
 }
 
-export function buildEditorAiPrompt(
-    instruction: string,
-    context: EditorAiContext,
-    maxContextChars = MAX_EDITOR_AI_CONTEXT_CHARS,
-): string {
-    const cleanInstruction = instruction.trim();
-    const hasSelection = context.selectedText.trim().length > 0;
-    const rawSource = (hasSelection ? context.selectedText : context.noteBody)
-        .trim();
-    const title = context.noteTitle || "无标题笔记";
-    if (!rawSource) {
-        return `${cleanInstruction}\n\n（当前笔记暂无正文，标题：${title}）`;
+function getSafeStorage(): Storage | null {
+    try {
+        return typeof globalThis.localStorage !== "undefined"
+            ? globalThis.localStorage
+            : null;
+    } catch {
+        return null;
     }
-    const truncated = rawSource.length > maxContextChars;
-    const source = truncated ? rawSource.slice(0, maxContextChars) : rawSource;
-    const scopeLabel = hasSelection ? "选区文本" : `当前笔记「${title}」`;
-    const suffix = truncated
-        ? `\n[内容已截断，仅包含前 ${maxContextChars} 字符]`
-        : "";
-    return `${cleanInstruction}\n\n以下是${scopeLabel}：\n\n${source}${suffix}`;
 }
 
 function extractSseError(data: unknown): string {
@@ -148,6 +169,26 @@ function releaseTemporaryConversation(
         ).catch(() => {});
     } catch {
         // Best-effort cleanup; server lease expiry handles fallback.
+    }
+}
+
+function renewTemporaryLease(
+    conversationId: string,
+    leaseId: string,
+    fetchFn: StreamFetchFn,
+): void {
+    try {
+        void fetchFn(
+            `/api/ai/conversations/${
+                encodeURIComponent(conversationId)
+            }/temporary/leases/${encodeURIComponent(leaseId)}`,
+            {
+                method: "PUT",
+                credentials: "same-origin",
+            },
+        ).catch(() => {});
+    } catch {
+        // Best-effort renewal.
     }
 }
 
@@ -201,6 +242,8 @@ export function EditorAiAssistTrigger({
     );
 }
 
+type PreviewViewMode = "rendered" | "source" | "diff";
+
 export interface EditorAiAssistPanelProps {
     open: boolean;
     anchorRef?: RefObject<HTMLElement | null>;
@@ -208,15 +251,29 @@ export interface EditorAiAssistPanelProps {
     context: EditorAiContext;
     editorOwner?: string;
     signedIn?: boolean;
+    userId?: string;
     modelsOverride?: readonly AiModelDto[];
     fetchFn?: StreamFetchFn;
+    fetchCandidatesFn?: () => Promise<TagAndLinkCandidates>;
+    hasCursor?: boolean;
+    targetStale?: boolean;
     onAppendToEnd: (text: string) => void;
     onReplaceSelection: (text: string) => void;
+    onInsertAtCursor?: (text: string) => void;
+    onInsertBelow?: (text: string) => void;
+    onApplyTitle?: (title: string) => void;
+    onAskWithNote?: (draft?: string) => void | Promise<void>;
+}
+
+interface LastRunMeta {
+    instruction: string;
+    kind: EditorAiPresetKind;
+    isFollowUp: boolean;
 }
 
 /**
- * Floating AI writing assist panel with streaming preview and explicit
- * user-confirmed actions (replace selection / append to end / copy).
+ * Floating AI writing assist panel with multi-turn refinement, model selection,
+ * Markdown/Diff preview, structured note actions, and explicit user-confirmed writes.
  */
 export function EditorAiAssistPanel({
     open,
@@ -225,38 +282,69 @@ export function EditorAiAssistPanel({
     context,
     editorOwner,
     signedIn = true,
+    userId,
     modelsOverride,
-    fetchFn = globalThis.fetch.bind(globalThis),
+    fetchFn = defaultStreamFetch,
+    fetchCandidatesFn = defaultFetchTagAndLinkCandidates,
+    hasCursor = false,
+    targetStale = false,
     onAppendToEnd,
     onReplaceSelection,
+    onInsertAtCursor,
+    onInsertBelow,
+    onApplyTitle,
+    onAskWithNote,
 }: EditorAiAssistPanelProps) {
-    const activeModel = pickDefaultAiModel(
-        useResolvedAiModels(signedIn, modelsOverride),
+    const models = useResolvedAiModels(signedIn, modelsOverride);
+    const [preferredModelId, setPreferredModelId] = useState<string | null>(
+        () => readPreferredEditorAiModelId(getSafeStorage(), userId),
     );
+    const activeModel = resolveEditorAiModel(models, preferredModelId);
+
     const [customInstruction, setCustomInstruction] = useState("");
     const [output, setOutput] = useState("");
     const [isStreaming, setIsStreaming] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
+    const [turnCount, setTurnCount] = useState(0);
+    const [activeKind, setActiveKind] = useState<EditorAiPresetKind>("generate");
+    const [previewMode, setPreviewMode] = useState<PreviewViewMode>("rendered");
+    const [truncatedNotice, setTruncatedNotice] = useState(false);
+    const [hasTempLease, setHasTempLease] = useState(false);
+    const [candidates, setCandidates] = useState<TagAndLinkCandidates>({
+        knownTags: [],
+        knownNoteTitles: [],
+    });
+    const [selectedTags, setSelectedTags] = useState<string[]>([]);
+    const [selectedLinks, setSelectedLinks] = useState<string[]>([]);
 
     const inputId = useId();
     const customInputRef = useRef<HTMLInputElement | null>(null);
+    const fetchFnRef = useRef<StreamFetchFn>(fetchFn);
+    fetchFnRef.current = fetchFn;
+    const fetchCandidatesRef = useRef(fetchCandidatesFn);
+    fetchCandidatesRef.current = fetchCandidatesFn;
+    const wasOpenRef = useRef(open);
     const abortRef = useRef<AbortController | null>(null);
     const tempLeaseRef = useRef<
         { conversationId: string; leaseId?: string } | null
     >(null);
+    const lastAssistantMsgIdRef = useRef<string | null>(null);
+    const lastRunRef = useRef<LastRunMeta | null>(null);
 
     const cleanupTempConversation = useCallback(() => {
         const current = tempLeaseRef.current;
         tempLeaseRef.current = null;
+        lastAssistantMsgIdRef.current = null;
+        setHasTempLease(false);
         if (current) {
             releaseTemporaryConversation(
                 current.conversationId,
                 current.leaseId,
-                fetchFn,
+                fetchFnRef.current,
             );
         }
-    }, [fetchFn]);
+    }, []);
 
     const stopStream = useCallback(() => {
         abortRef.current?.abort();
@@ -264,16 +352,35 @@ export function EditorAiAssistPanel({
         setIsStreaming(false);
     }, []);
 
-    const handleClose = useCallback(() => {
+    const resetSession = useCallback(() => {
         stopStream();
         cleanupTempConversation();
+        lastRunRef.current = null;
         setError(null);
         setOutput("");
         setCopied(false);
+        setTurnCount(0);
+        setPreviewMode("rendered");
+        setTruncatedNotice(false);
+        setSelectedTags([]);
+        setSelectedLinks([]);
+    }, [stopStream, cleanupTempConversation]);
+
+    const handleClose = useCallback(() => {
+        resetSession();
+        setCustomInstruction("");
         onClose();
-    }, [stopStream, cleanupTempConversation, onClose]);
+    }, [resetSession, onClose]);
 
     useEscapeLayer(open, handleClose, "overlay");
+
+    useEffect(() => {
+        if (wasOpenRef.current && !open) {
+            resetSession();
+            setCustomInstruction("");
+        }
+        wasOpenRef.current = open;
+    }, [open, resetSession]);
 
     useEffect(() => {
         if (!open || !activeModel) return;
@@ -288,24 +395,101 @@ export function EditorAiAssistPanel({
         return () => clearTimeout(timer);
     }, [open, activeModel]);
 
+    // Periodically renew the active temporary conversation lease while open.
+    useEffect(() => {
+        if (!open || !hasTempLease) return;
+        const timer = setInterval(() => {
+            const lease = tempLeaseRef.current;
+            if (lease?.conversationId && lease.leaseId) {
+                renewTemporaryLease(
+                    lease.conversationId,
+                    lease.leaseId,
+                    fetchFnRef.current,
+                );
+            }
+        }, LEASE_RENEW_INTERVAL_MS);
+        return () => clearInterval(timer);
+    }, [open, hasTempLease]);
+
     useEffect(() => () => {
         abortRef.current?.abort();
+        abortRef.current = null;
         cleanupTempConversation();
     }, [cleanupTempConversation]);
 
     const hasSelection = context.selectedText.trim().length > 0;
+    const presets = hasSelection
+        ? EDITOR_AI_SELECTION_PRESETS
+        : EDITOR_AI_NOTE_PRESETS;
 
-    const runInstruction = useCallback(
-        async (instruction: string) => {
+    const existingBodyMeta = useMemo(
+        () => extractExistingBodyTagsAndLinks(context.noteBody),
+        [context.noteBody],
+    );
+
+    const titleSuggestions = useMemo(
+        () =>
+            activeKind === "title" && !isStreaming && output
+                ? parseTitleSuggestions(output)
+                : [],
+        [activeKind, isStreaming, output],
+    );
+
+    const tagLinkSuggestions = useMemo(
+        () =>
+            activeKind === "tags-links" && !isStreaming && output
+                ? parseTagAndLinkSuggestions(output, {
+                    existingBodyTags: existingBodyMeta.tags,
+                    existingBodyLinks: existingBodyMeta.links,
+                    knownTags: candidates.knownTags,
+                    knownNoteTitles: candidates.knownNoteTitles,
+                    currentNoteTitle: context.noteTitle,
+                })
+                : { tags: [], links: [] },
+        [
+            activeKind,
+            isStreaming,
+            output,
+            existingBodyMeta,
+            candidates,
+            context.noteTitle,
+        ],
+    );
+
+    // Pre-select suggested tags & links when tags-links generation finishes.
+    useEffect(() => {
+        if (activeKind !== "tags-links" || isStreaming) return;
+        setSelectedTags(tagLinkSuggestions.tags.map((t) => t.value));
+        setSelectedLinks(tagLinkSuggestions.links.map((l) => l.title));
+    }, [activeKind, isStreaming, tagLinkSuggestions]);
+
+    const diffSegments = useMemo(
+        () =>
+            previewMode === "diff" && hasSelection && output
+                ? computeTextDiff(context.selectedText.trim(), output)
+                : [],
+        [previewMode, hasSelection, context.selectedText, output],
+    );
+
+    const executeStream = useCallback(
+        async (params: {
+            message: string;
+            kind: EditorAiPresetKind;
+            conversationId?: string;
+            regenerateMessageId?: string;
+            truncated?: boolean;
+            isFollowUp?: boolean;
+            rawInstruction: string;
+        }): Promise<"ok" | "not-found" | "error"> => {
             if (!activeModel) {
                 setError("暂无可用模型，请先在设置中配置。");
-                return;
+                return "error";
             }
-            const trimmed = instruction.trim();
-            if (!trimmed) return;
 
             stopStream();
-            cleanupTempConversation();
+            if (!params.conversationId) {
+                cleanupTempConversation();
+            }
 
             const controller = new AbortController();
             abortRef.current = controller;
@@ -313,23 +497,53 @@ export function EditorAiAssistPanel({
             setError(null);
             setOutput("");
             setCopied(false);
+            setActiveKind(params.kind);
+            if (!params.isFollowUp) {
+                setPreviewMode("rendered");
+            }
+            if (params.truncated !== undefined) {
+                setTruncatedNotice(params.truncated);
+            }
+
+            let statusResult: "ok" | "not-found" | "error" = "ok";
 
             try {
-                const response = await fetchFn("/api/ai/chat/stream", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    credentials: "same-origin",
-                    signal: controller.signal,
-                    body: JSON.stringify({
-                        providerId: activeModel.providerId,
-                        modelId: activeModel.modelId,
-                        message: buildEditorAiPrompt(trimmed, context),
-                        historyEnabled: false,
-                        systemInstruction: EDITOR_AI_SYSTEM_INSTRUCTION,
-                    }),
-                });
+                const payload: Record<string, unknown> = {
+                    providerId: activeModel.providerId,
+                    modelId: activeModel.modelId,
+                    historyEnabled: false,
+                };
+                if (params.conversationId) {
+                    payload.conversationId = params.conversationId;
+                } else {
+                    payload.systemInstruction = EDITOR_AI_SYSTEM_INSTRUCTION;
+                }
+                if (params.regenerateMessageId) {
+                    payload.regenerateMessageId = params.regenerateMessageId;
+                } else {
+                    payload.message = params.message;
+                }
+
+                const response = await fetchFnRef.current(
+                    "/api/ai/chat/stream",
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "same-origin",
+                        signal: controller.signal,
+                        body: JSON.stringify(payload),
+                    },
+                );
 
                 if (!response.ok) {
+                    if (response.status === 401) {
+                        globalThis.dispatchEvent(
+                            new Event("searcher:auth-expired"),
+                        );
+                    }
+                    if (response.status === 404 && params.conversationId) {
+                        return "not-found";
+                    }
                     let message = `请求失败（HTTP ${response.status}）`;
                     try {
                         const errJson = await response.json() as {
@@ -349,68 +563,225 @@ export function EditorAiAssistPanel({
                 let buffer = "";
                 let accumulated = "";
 
+                const consumeSseBlock = (block: string) => {
+                    if (controller.signal.aborted) return;
+                    const parsed = parseSseBlock(block);
+                    if (!parsed || !parsed.ok) return;
+
+                    if (
+                        parsed.event === "meta" && parsed.data &&
+                        typeof parsed.data === "object"
+                    ) {
+                        const meta = parsed.data as {
+                            conversationId?: unknown;
+                            assistantMessageId?: unknown;
+                            temporaryLease?: { id?: unknown };
+                        };
+                        if (typeof meta.conversationId === "string") {
+                            const prevLease = tempLeaseRef.current;
+                            tempLeaseRef.current = {
+                                conversationId: meta.conversationId,
+                                leaseId: typeof meta.temporaryLease?.id ===
+                                        "string"
+                                    ? meta.temporaryLease.id
+                                    : prevLease?.conversationId ===
+                                            meta.conversationId
+                                    ? prevLease.leaseId
+                                    : undefined,
+                            };
+                            setHasTempLease(true);
+                        }
+                        if (typeof meta.assistantMessageId === "string") {
+                            lastAssistantMsgIdRef.current =
+                                meta.assistantMessageId;
+                        }
+                    } else if (
+                        parsed.event === "token" &&
+                        typeof parsed.data === "string"
+                    ) {
+                        accumulated += parsed.data;
+                        setOutput(accumulated);
+                    } else if (parsed.event === "error") {
+                        statusResult = "error";
+                        setError(extractSseError(parsed.data));
+                    }
+                };
+
                 while (true) {
                     const { value, done } = await reader.read();
                     if (done) break;
                     buffer += decoder.decode(value, { stream: true });
 
-                    for (
-                        let boundary = buffer.indexOf("\n\n");
-                        boundary !== -1;
-                        boundary = buffer.indexOf("\n\n")
-                    ) {
-                        const parsed = parseSseBlock(buffer.slice(0, boundary));
-                        buffer = buffer.slice(boundary + 2);
-                        if (!parsed || !parsed.ok) continue;
+                    const blocks = buffer.split(/\r?\n\r?\n/);
+                    buffer = blocks.pop() ?? "";
+                    for (const block of blocks) {
+                        consumeSseBlock(block);
+                    }
+                }
+                buffer += decoder.decode();
+                if (buffer.trim()) {
+                    consumeSseBlock(buffer);
+                }
 
-                        if (
-                            parsed.event === "meta" && parsed.data &&
-                            typeof parsed.data === "object"
-                        ) {
-                            const meta = parsed.data as {
-                                conversationId?: unknown;
-                                temporaryLease?: { id?: unknown };
-                            };
-                            if (typeof meta.conversationId === "string") {
-                                tempLeaseRef.current = {
-                                    conversationId: meta.conversationId,
-                                    leaseId: typeof meta.temporaryLease?.id ===
-                                            "string"
-                                        ? meta.temporaryLease.id
-                                        : undefined,
-                                };
-                            }
-                        } else if (
-                            parsed.event === "token" &&
-                            typeof parsed.data === "string"
-                        ) {
-                            accumulated += parsed.data;
-                            setOutput(accumulated);
-                        } else if (parsed.event === "error") {
-                            setError(extractSseError(parsed.data));
-                        }
+                if (statusResult === "ok" && !controller.signal.aborted) {
+                    lastRunRef.current = {
+                        instruction: params.rawInstruction,
+                        kind: params.kind,
+                        isFollowUp: Boolean(params.isFollowUp),
+                    };
+                    if (!params.regenerateMessageId) {
+                        setTurnCount((prev) =>
+                            params.isFollowUp ? prev + 1 : 1
+                        );
                     }
                 }
             } catch (err: unknown) {
+                statusResult = "error";
                 if (!(err instanceof Error && err.name === "AbortError")) {
                     setError(
                         err instanceof Error ? err.message : "AI 生成失败",
                     );
                 }
             } finally {
-                if (abortRef.current === controller) abortRef.current = null;
-                setIsStreaming(false);
-                cleanupTempConversation();
+                if (abortRef.current === controller) {
+                    abortRef.current = null;
+                    setIsStreaming(false);
+                }
             }
+            return statusResult;
         },
-        [activeModel, context, fetchFn, stopStream, cleanupTempConversation],
+        [activeModel, stopStream, cleanupTempConversation],
     );
+
+    const runPreset = useCallback(
+        async (preset: EditorAiPreset) => {
+            if (preset.kind === "tags-links") {
+                setSelectedTags([]);
+                setSelectedLinks([]);
+                let fetchedCandidates: TagAndLinkCandidates = {
+                    knownTags: [],
+                    knownNoteTitles: [],
+                };
+                try {
+                    fetchedCandidates = await fetchCandidatesRef.current();
+                } catch {
+                    // Continue with empty candidate pools on network error.
+                }
+                setCandidates(fetchedCandidates);
+                const built = buildTagAndLinkPrompt(context, fetchedCandidates);
+                await executeStream({
+                    message: built.prompt,
+                    kind: preset.kind,
+                    truncated: built.truncated,
+                    rawInstruction: preset.instruction,
+                });
+                return;
+            }
+
+            const built = buildEditorAiPromptDetail(
+                preset.instruction,
+                context,
+            );
+            await executeStream({
+                message: built.prompt,
+                kind: preset.kind,
+                truncated: built.truncated,
+                rawInstruction: preset.instruction,
+            });
+        },
+        [context, executeStream],
+    );
+
+    const runCustomOrFollowUp = useCallback(
+        async (instruction: string) => {
+            const trimmed = instruction.trim();
+            if (!trimmed) return;
+
+            const existingConvId = tempLeaseRef.current?.conversationId;
+            if (turnCount > 0 && existingConvId) {
+                setCustomInstruction("");
+                const result = await executeStream({
+                    message: trimmed,
+                    kind: activeKind,
+                    conversationId: existingConvId,
+                    isFollowUp: true,
+                    rawInstruction: trimmed,
+                });
+                if (result === "not-found") {
+                    cleanupTempConversation();
+                    const built = buildEditorAiPromptDetail(trimmed, context);
+                    await executeStream({
+                        message: built.prompt,
+                        kind: hasSelection ? "rewrite" : "generate",
+                        truncated: built.truncated,
+                        rawInstruction: trimmed,
+                    });
+                }
+                return;
+            }
+
+            const built = buildEditorAiPromptDetail(trimmed, context);
+            const nextKind: EditorAiPresetKind = hasSelection
+                ? "rewrite"
+                : "generate";
+            setCustomInstruction("");
+            await executeStream({
+                message: built.prompt,
+                kind: nextKind,
+                truncated: built.truncated,
+                rawInstruction: trimmed,
+            });
+        },
+        [
+            turnCount,
+            activeKind,
+            hasSelection,
+            context,
+            executeStream,
+            cleanupTempConversation,
+        ],
+    );
+
+    const handleRetry = useCallback(async () => {
+        if (isStreaming) return;
+        const convId = tempLeaseRef.current?.conversationId;
+        const msgId = lastAssistantMsgIdRef.current;
+        const lastRun = lastRunRef.current;
+        if (!lastRun) return;
+
+        if (convId && msgId) {
+            const result = await executeStream({
+                message: "",
+                kind: lastRun.kind,
+                conversationId: convId,
+                regenerateMessageId: msgId,
+                isFollowUp: lastRun.isFollowUp,
+                rawInstruction: lastRun.instruction,
+            });
+            if (result !== "not-found") return;
+            cleanupTempConversation();
+        }
+
+        const built = buildEditorAiPromptDetail(lastRun.instruction, context);
+        await executeStream({
+            message: built.prompt,
+            kind: lastRun.kind,
+            truncated: built.truncated,
+            rawInstruction: lastRun.instruction,
+        });
+    }, [isStreaming, context, executeStream, cleanupTempConversation]);
 
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
         if (customInstruction.trim() && !isStreaming) {
-            void runInstruction(customInstruction);
+            void runCustomOrFollowUp(customInstruction);
         }
+    };
+
+    const handleModelChange = (nextModelId: string | null) => {
+        if (!nextModelId || nextModelId === activeModel?.id) return;
+        setPreferredModelId(nextModelId);
+        writePreferredEditorAiModelId(getSafeStorage(), userId, nextModelId);
     };
 
     const handleCopy = async () => {
@@ -430,11 +801,43 @@ export function EditorAiAssistPanel({
         handleClose();
     };
 
+    const applyTagsAndLinks = () => {
+        if (isStreaming) return;
+        const formatted = formatTagsAndLinksInsert(selectedTags, selectedLinks);
+        if (!formatted) return;
+        onAppendToEnd(formatted);
+        handleClose();
+    };
+
+    const toggleTag = (tag: string) => {
+        setSelectedTags((prev) =>
+            prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+        );
+    };
+
+    const toggleLink = (title: string) => {
+        setSelectedLinks((prev) =>
+            prev.includes(title)
+                ? prev.filter((t) => t !== title)
+                : [...prev, title]
+        );
+    };
+
     const getInitialFocus = useCallback(() => customInputRef.current, []);
 
     if (!activeModel) return null;
 
     const CopyIcon = copied ? Check : Copy;
+    const isRefining = turnCount > 0 && !error;
+    const canShowDiff = hasSelection && activeKind === "rewrite" &&
+        !isStreaming && output.length > 0;
+    const canShowStructuredTitles = activeKind === "title" &&
+        !isStreaming && titleSuggestions.length > 0 && onApplyTitle !== undefined;
+    const canShowStructuredTagsLinks = activeKind === "tags-links" &&
+        !isStreaming && output.length > 0;
+    const showDefaultWriteActions = output.length > 0 &&
+        !(canShowStructuredTitles && previewMode === "rendered") &&
+        !(canShowStructuredTagsLinks && previewMode === "rendered");
 
     return (
         <Popover
@@ -452,6 +855,15 @@ export function EditorAiAssistPanel({
                         return;
                     }
                     const target = (details as { event?: Event }).event?.target;
+                    if (
+                        target instanceof Element &&
+                        target.closest(
+                            '[data-slot="select-content"], [data-slot="select-item"]',
+                        )
+                    ) {
+                        details.cancel();
+                        return;
+                    }
                     if (
                         target instanceof Node &&
                         anchorRef?.current?.contains(target)
@@ -488,52 +900,128 @@ export function EditorAiAssistPanel({
                         <span className="editor-ai-assist__scope">
                             {hasSelection ? "选区" : "全文"}
                         </span>
+                        {turnCount > 1 && (
+                            <span className="editor-ai-assist__turn">
+                                第 {turnCount} 轮
+                            </span>
+                        )}
                     </div>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label="关闭 AI 辅助"
-                        onClick={handleClose}
-                    >
-                        <X size="1em" className="icon-sm" aria-hidden="true" />
-                    </Button>
+                    <div className="editor-ai-assist__header-actions">
+                        {models.length > 1
+                            ? (
+                                <Select
+                                    value={activeModel.id}
+                                    onValueChange={handleModelChange}
+                                    disabled={isStreaming}
+                                >
+                                    <SelectTrigger
+                                        size="sm"
+                                        className="editor-ai-assist__model-select"
+                                        aria-label="选择 AI 模型"
+                                    >
+                                        <SelectValue>
+                                            {activeModel.displayName}
+                                        </SelectValue>
+                                    </SelectTrigger>
+                                    <SelectContent align="end">
+                                        {models.map((m) => (
+                                            <SelectItem key={m.id} value={m.id}>
+                                                {m.displayName}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            )
+                            : (
+                                <span
+                                    className="editor-ai-assist__model-badge"
+                                    title={activeModel.displayName}
+                                >
+                                    {activeModel.displayName}
+                                </span>
+                            )}
+                        {onAskWithNote && (
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label="转到 AI 问答"
+                                            disabled={isStreaming}
+                                            onClick={() => {
+                                                const draft =
+                                                    customInstruction.trim() ||
+                                                    undefined;
+                                                void onAskWithNote(draft);
+                                            }}
+                                        />
+                                    }
+                                >
+                                    <ExternalLink
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                </TooltipTrigger>
+                                <TooltipContent>转到 AI 问答</TooltipContent>
+                            </Tooltip>
+                        )}
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="关闭 AI 辅助"
+                            onClick={handleClose}
+                        >
+                            <X
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        </Button>
+                    </div>
                 </div>
 
-                <div
-                    className="editor-ai-assist__presets"
-                    role="group"
-                    aria-label="快捷写作指令"
-                >
-                    {EDITOR_AI_PRESETS.map((preset) => (
-                        <Button
-                            key={preset.id}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="editor-ai-assist__preset-btn"
-                            disabled={isStreaming}
-                            onClick={() => void runInstruction(preset.instruction)}
-                        >
-                            {preset.label}
-                        </Button>
-                    ))}
-                </div>
+                {!isRefining && (
+                    <div
+                        className="editor-ai-assist__presets"
+                        role="group"
+                        aria-label="快捷写作指令"
+                    >
+                        {presets.map((preset) => (
+                            <Button
+                                key={preset.id}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="editor-ai-assist__preset-btn"
+                                disabled={isStreaming}
+                                onClick={() => void runPreset(preset)}
+                            >
+                                {preset.label}
+                            </Button>
+                        ))}
+                    </div>
+                )}
 
                 <form
                     className="editor-ai-assist__custom-form"
                     onSubmit={handleCustomSubmit}
                 >
                     <label className="sr-only" htmlFor={inputId}>
-                        自定义 AI 指令
+                        {isRefining ? "继续微调 AI 结果" : "自定义 AI 指令"}
                     </label>
                     <Input
                         ref={customInputRef}
                         id={inputId}
                         type="text"
                         value={customInstruction}
-                        onChange={(e) => setCustomInstruction(e.target.value)}
-                        placeholder="输入指令，如「改成要点列表」…"
+                        onValueChange={setCustomInstruction}
+                        placeholder={isRefining
+                            ? "继续微调，如「再精简一半」「换正式语气」…"
+                            : "输入指令，如「改成要点列表」…"}
                         className="editor-ai-assist__custom-input"
                         disabled={isStreaming}
                     />
@@ -561,10 +1049,22 @@ export function EditorAiAssistPanel({
                                 size="sm"
                                 disabled={!customInstruction.trim()}
                             >
-                                生成
+                                {isRefining ? "微调" : "生成"}
                             </Button>
                         )}
                 </form>
+
+                {truncatedNotice && (
+                    <div className="editor-ai-assist__notice" role="status">
+                        长笔记已按大纲与摘要范围截断
+                    </div>
+                )}
+
+                {targetStale && (output.length > 0 || isStreaming) && (
+                    <div className="editor-ai-assist__notice" role="status">
+                        正文已变动，仅支持复制或插入末尾
+                    </div>
+                )}
 
                 {error && (
                     <div className="editor-ai-assist__error" role="alert">
@@ -579,68 +1079,421 @@ export function EditorAiAssistPanel({
 
                 {(isStreaming || output.length > 0) && (
                     <div className="editor-ai-assist__preview-wrap">
-                        {isStreaming && (
-                            <div
+                        <div className="editor-ai-assist__preview-bar">
+                            <span
                                 className="editor-ai-assist__status"
                                 role="status"
                             >
-                                <span>生成中…</span>
-                            </div>
-                        )}
-                        <div
-                            className="editor-ai-assist__preview"
-                            aria-label="AI 生成结果预览"
-                        >
-                            {output}
+                                {isStreaming ? "生成中…" : "结果预览"}
+                            </span>
+                            {!isStreaming && output.length > 0 && (
+                                <div
+                                    className="editor-ai-assist__view-switch"
+                                    role="group"
+                                    aria-label="预览视图"
+                                >
+                                    <Button
+                                        type="button"
+                                        variant={previewMode === "rendered"
+                                            ? "outline"
+                                            : "ghost"}
+                                        size="sm"
+                                        className="editor-ai-assist__view-btn"
+                                        aria-pressed={previewMode ===
+                                            "rendered"}
+                                        onClick={() =>
+                                            setPreviewMode("rendered")}
+                                    >
+                                        预览
+                                    </Button>
+                                    {canShowDiff && (
+                                        <Button
+                                            type="button"
+                                            variant={previewMode === "diff"
+                                                ? "outline"
+                                                : "ghost"}
+                                            size="sm"
+                                            className="editor-ai-assist__view-btn"
+                                            aria-pressed={previewMode ===
+                                                "diff"}
+                                            onClick={() =>
+                                                setPreviewMode("diff")}
+                                        >
+                                            对比
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        variant={previewMode === "source"
+                                            ? "outline"
+                                            : "ghost"}
+                                        size="sm"
+                                        className="editor-ai-assist__view-btn"
+                                        aria-pressed={previewMode === "source"}
+                                        onClick={() => setPreviewMode("source")}
+                                    >
+                                        源码
+                                    </Button>
+                                </div>
+                            )}
                         </div>
+
+                        {canShowStructuredTitles && previewMode === "rendered"
+                            ? (
+                                <div
+                                    className="editor-ai-assist__title-choices"
+                                    aria-label="推荐标题候选"
+                                >
+                                    {titleSuggestions.map((title) => (
+                                        <Button
+                                            key={title}
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="editor-ai-assist__title-choice"
+                                            onClick={() => {
+                                                onApplyTitle?.(title);
+                                                handleClose();
+                                            }}
+                                        >
+                                            <span>{title}</span>
+                                        </Button>
+                                    ))}
+                                </div>
+                            )
+                            : canShowStructuredTagsLinks &&
+                                    previewMode === "rendered"
+                            ? (
+                                <div
+                                    className="editor-ai-assist__structured-box"
+                                    aria-label="推荐标签与双链"
+                                >
+                                    {tagLinkSuggestions.tags.length === 0 &&
+                                            tagLinkSuggestions.links.length ===
+                                                0
+                                        ? (
+                                            <div className="editor-ai-assist__empty-hint">
+                                                未找到可新增的合法标签或已有笔记关联。
+                                            </div>
+                                        )
+                                        : (
+                                            <>
+                                                {tagLinkSuggestions.tags
+                                                    .length > 0 && (
+                                                    <div className="editor-ai-assist__chip-group">
+                                                        <span className="editor-ai-assist__chip-label">
+                                                            <Hash
+                                                                size="1em"
+                                                                className="icon-xs"
+                                                                aria-hidden="true"
+                                                            />
+                                                            推荐标签
+                                                        </span>
+                                                        <div className="editor-ai-assist__chips">
+                                                            {tagLinkSuggestions
+                                                                .tags.map(
+                                                                    (tag) => {
+                                                                        const checked =
+                                                                            selectedTags
+                                                                                .includes(
+                                                                                    tag
+                                                                                        .value,
+                                                                                );
+                                                                        return (
+                                                                            <Button
+                                                                                key={tag
+                                                                                    .value}
+                                                                                type="button"
+                                                                                variant={checked
+                                                                                    ? "default"
+                                                                                    : "outline"}
+                                                                                size="sm"
+                                                                                className="editor-ai-assist__chip"
+                                                                                aria-pressed={checked}
+                                                                                onClick={() =>
+                                                                                    toggleTag(
+                                                                                        tag
+                                                                                            .value,
+                                                                                    )}
+                                                                            >
+                                                                                #{tag
+                                                                                    .value}
+                                                                                {tag
+                                                                                    .isExisting &&
+                                                                                    (
+                                                                                        <span className="editor-ai-assist__chip-badge">
+                                                                                            已有
+                                                                                        </span>
+                                                                                    )}
+                                                                            </Button>
+                                                                        );
+                                                                    },
+                                                                )}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                {tagLinkSuggestions.links
+                                                    .length > 0 && (
+                                                    <div className="editor-ai-assist__chip-group">
+                                                        <span className="editor-ai-assist__chip-label">
+                                                            <Link2
+                                                                size="1em"
+                                                                className="icon-xs"
+                                                                aria-hidden="true"
+                                                            />
+                                                            关联笔记
+                                                        </span>
+                                                        <div className="editor-ai-assist__chips">
+                                                            {tagLinkSuggestions
+                                                                .links.map(
+                                                                    (link) => {
+                                                                        const checked =
+                                                                            selectedLinks
+                                                                                .includes(
+                                                                                    link
+                                                                                        .title,
+                                                                                );
+                                                                        return (
+                                                                            <Button
+                                                                                key={link
+                                                                                    .title}
+                                                                                type="button"
+                                                                                variant={checked
+                                                                                    ? "default"
+                                                                                    : "outline"}
+                                                                                size="sm"
+                                                                                className="editor-ai-assist__chip"
+                                                                                aria-pressed={checked}
+                                                                                onClick={() =>
+                                                                                    toggleLink(
+                                                                                        link
+                                                                                            .title,
+                                                                                    )}
+                                                                            >
+                                                                                [[{link
+                                                                                    .title}]]
+                                                                            </Button>
+                                                                        );
+                                                                    },
+                                                                )}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </>
+                                        )}
+                                </div>
+                            )
+                            : previewMode === "diff" && canShowDiff
+                            ? (
+                                <div
+                                    className="editor-ai-assist__preview editor-ai-assist__diff"
+                                    aria-label="原文与改写对比"
+                                >
+                                    {diffSegments.map((seg, idx) =>
+                                        seg.type === "delete"
+                                            ? (
+                                                <del
+                                                    key={idx}
+                                                    className="editor-ai-assist__diff-del"
+                                                >
+                                                    {seg.text}
+                                                </del>
+                                            )
+                                            : seg.type === "insert"
+                                            ? (
+                                                <ins
+                                                    key={idx}
+                                                    className="editor-ai-assist__diff-ins"
+                                                >
+                                                    {seg.text}
+                                                </ins>
+                                            )
+                                            : (
+                                                <span key={idx}>
+                                                    {seg.text}
+                                                </span>
+                                            )
+                                    )}
+                                </div>
+                            )
+                            : !isStreaming && previewMode === "rendered"
+                            ? (
+                                <div
+                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown"
+                                    aria-label="AI 生成结果预览"
+                                >
+                                    <Suspense fallback={<>{output}</>}>
+                                        <LazyNoteMarkdown body={output} />
+                                    </Suspense>
+                                </div>
+                            )
+                            : (
+                                <div
+                                    className="editor-ai-assist__preview"
+                                    aria-label="AI 生成结果预览"
+                                >
+                                    {output}
+                                </div>
+                            )}
                     </div>
                 )}
 
                 {output.length > 0 && (
                     <div className="editor-ai-assist__actions">
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void handleCopy()}
-                        >
-                            <CopyIcon
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>{copied ? "已复制" : "复制"}</span>
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={isStreaming}
-                            onClick={() => applyOutput(onAppendToEnd)}
-                        >
-                            <CornerDownLeft
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>插入末尾</span>
-                        </Button>
-                        {hasSelection && (
+                        <div className="editor-ai-assist__actions-secondary">
                             <Button
                                 type="button"
-                                variant="default"
+                                variant="ghost"
                                 size="sm"
                                 disabled={isStreaming}
-                                onClick={() => applyOutput(onReplaceSelection)}
+                                onClick={() => void handleRetry()}
+                                aria-label="重新生成"
                             >
-                                <Replace
+                                <RotateCcw
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>替换选区</span>
+                                <span>重试</span>
                             </Button>
-                        )}
+                            {isRefining && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={isStreaming}
+                                    onClick={resetSession}
+                                >
+                                    重来
+                                </Button>
+                            )}
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void handleCopy()}
+                            >
+                                <CopyIcon
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>{copied ? "已复制" : "复制"}</span>
+                            </Button>
+                        </div>
+
+                        <div className="editor-ai-assist__actions-primary">
+                            {canShowStructuredTagsLinks &&
+                                    previewMode === "rendered"
+                                ? (
+                                    <Button
+                                        type="button"
+                                        variant="default"
+                                        size="sm"
+                                        disabled={isStreaming ||
+                                            (selectedTags.length === 0 &&
+                                                selectedLinks.length === 0)}
+                                        onClick={applyTagsAndLinks}
+                                    >
+                                        <span>应用所选</span>
+                                    </Button>
+                                )
+                                : showDefaultWriteActions && (
+                                    <>
+                                        {hasSelection && !targetStale
+                                            ? (
+                                                <>
+                                                    {onInsertBelow && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            disabled={isStreaming}
+                                                            onClick={() =>
+                                                                applyOutput(
+                                                                    onInsertBelow,
+                                                                )}
+                                                        >
+                                                            <ArrowDownToLine
+                                                                size="1em"
+                                                                className="icon-sm"
+                                                                aria-hidden="true"
+                                                            />
+                                                            <span>
+                                                                插入下方
+                                                            </span>
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        variant="default"
+                                                        size="sm"
+                                                        disabled={isStreaming}
+                                                        onClick={() =>
+                                                            applyOutput(
+                                                                onReplaceSelection,
+                                                            )}
+                                                    >
+                                                        <Replace
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <span>替换选区</span>
+                                                    </Button>
+                                                </>
+                                            )
+                                            : (
+                                                <>
+                                                    <Button
+                                                        type="button"
+                                                        variant={!targetStale &&
+                                                                hasCursor &&
+                                                                onInsertAtCursor
+                                                            ? "outline"
+                                                            : "default"}
+                                                        size="sm"
+                                                        disabled={isStreaming}
+                                                        onClick={() =>
+                                                            applyOutput(
+                                                                onAppendToEnd,
+                                                            )}
+                                                    >
+                                                        <CornerDownLeft
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <span>插入末尾</span>
+                                                    </Button>
+                                                    {!targetStale &&
+                                                        hasCursor &&
+                                                        onInsertAtCursor && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="default"
+                                                            size="sm"
+                                                            disabled={isStreaming}
+                                                            onClick={() =>
+                                                                applyOutput(
+                                                                    onInsertAtCursor,
+                                                                )}
+                                                        >
+                                                            <TextCursorInput
+                                                                size="1em"
+                                                                className="icon-sm"
+                                                                aria-hidden="true"
+                                                            />
+                                                            <span>
+                                                                插入光标处
+                                                            </span>
+                                                        </Button>
+                                                    )}
+                                                </>
+                                            )}
+                                    </>
+                                )}
+                        </div>
                     </div>
                 )}
             </PopoverContent>

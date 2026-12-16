@@ -891,7 +891,19 @@
     }
 }
 
+.document-ai-locked-selection {
+    background: var(--accent-soft);
+    border-radius: 2px;
+    box-decoration-break: clone;
+}
+
 @media (forced-colors: active) {
+    .document-ai-locked-selection {
+        background: Mark;
+        color: MarkText;
+        forced-color-adjust: none;
+    }
+
     .document-title-input:focus-visible:not([data-focus-origin="pointer"]) {
         border-color: Highlight;
         outline: var(--space-half) solid Highlight;

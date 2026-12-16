@@ -42,6 +42,14 @@ export interface MentionedNoteItem {
     snippet?: string;
 }
 
+export interface AskNoteHandoffState {
+    noteHandoff: {
+        id: number;
+        note: MentionedNoteItem;
+        draft?: string;
+    };
+}
+
 export interface ResolvedNoteMention {
     id: string;
     title: string;

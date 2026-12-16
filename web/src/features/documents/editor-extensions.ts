@@ -8,7 +8,12 @@ import {
     TextSelection,
     type Transaction,
 } from "@milkdown/prose/state";
-import type { EditorView, NodeView } from "@milkdown/prose/view";
+import {
+    Decoration,
+    DecorationSet,
+    type EditorView,
+    type NodeView,
+} from "@milkdown/prose/view";
 import { type Node as ProseNode, Slice } from "@milkdown/prose/model";
 
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
@@ -456,6 +461,82 @@ export async function uploadAndInsertDocumentImage(
     return await uploadAndInsertFile(handle.view, file, from, to, options);
 }
 
+export interface AiSelectionHighlightRange {
+    from: number;
+    to: number;
+}
+
+export const aiSelectionHighlightKey = new PluginKey<
+    AiSelectionHighlightRange | null
+>("aiSelectionHighlight");
+
+/** Keeps a subtle visual highlight on the locked AI target selection while editor focus moves to the AI panel. */
+export function createAiSelectionHighlightPlugin(): MilkdownPlugin {
+    return $prose(() =>
+        new Plugin<AiSelectionHighlightRange | null>({
+            key: aiSelectionHighlightKey,
+            state: {
+                init: () => null,
+                apply(tr, value) {
+                    const meta = tr.getMeta(aiSelectionHighlightKey) as
+                        | AiSelectionHighlightRange
+                        | null
+                        | undefined;
+                    if (meta !== undefined) return meta;
+                    if (tr.docChanged) return null;
+                    return value;
+                },
+            },
+            props: {
+                decorations(state) {
+                    const range = aiSelectionHighlightKey.getState(state);
+                    if (!range) return null;
+                    const docSize = state.doc.content.size;
+                    if (range.from < 0 || range.from >= range.to || range.to > docSize) {
+                        return null;
+                    }
+                    return DecorationSet.create(state.doc, [
+                        Decoration.inline(range.from, range.to, {
+                            class: "document-ai-locked-selection",
+                        }),
+                    ]);
+                },
+            },
+        })
+    );
+}
+
+/** Updates or clears the locked AI selection highlight without polluting undo history. */
+export function setAiSelectionHighlight(
+    handle: MarkdownEditorHandle | null | undefined,
+    range: AiSelectionHighlightRange | null,
+): void {
+    if (!handle?.view || isEditorDead(handle.view)) return;
+    handle.view.dispatch(
+        handle.view.state.tr
+            .setMeta(aiSelectionHighlightKey, range)
+            .setMeta("addToHistory", false),
+    );
+}
+
+function parseMarkdownToSlice(
+    handle: MarkdownEditorHandle,
+    markdown: string,
+    forceClosedBlocks = false,
+): Slice | null {
+    const parsedDoc = handle.parseMarkdown(markdown);
+    if (!parsedDoc || parsedDoc.content.size === 0) return null;
+    const isSingleParagraph = parsedDoc.childCount === 1 &&
+        parsedDoc.firstChild?.type.name === "paragraph";
+    const hasContent = parsedDoc.textContent.length > 0 ||
+        !isSingleParagraph ||
+        (parsedDoc.firstChild?.childCount ?? 0) > 0;
+    if (!hasContent && markdown.length > 0) return null;
+    return !forceClosedBlocks && isSingleParagraph
+        ? Slice.maxOpen(parsedDoc.content)
+        : new Slice(parsedDoc.content, 0, 0);
+}
+
 /**
  * Replaces `[from, to]` in a rich Milkdown editor with parsed Markdown nodes in a
  * single ProseMirror transaction so Mod+Z reverts the entire AI replacement at once.
@@ -475,23 +556,13 @@ export function replaceSelectionWithMarkdown(
     if (from < 0 || from >= to || to > docSize) return false;
 
     try {
-        const parsedDoc = handle.parseMarkdown(markdown);
-        if (parsedDoc && parsedDoc.content.size > 0) {
-            const isSingleParagraph = parsedDoc.childCount === 1 &&
-                parsedDoc.firstChild?.type.name === "paragraph";
-            const hasContent = parsedDoc.textContent.length > 0 ||
-                !isSingleParagraph ||
-                (parsedDoc.firstChild?.childCount ?? 0) > 0;
-            if (hasContent || markdown.length === 0) {
-                const slice = isSingleParagraph
-                    ? Slice.maxOpen(parsedDoc.content)
-                    : new Slice(parsedDoc.content, 0, 0);
-                const tr = view.state.tr
-                    .replaceRange(from, to, slice)
-                    .scrollIntoView();
-                view.dispatch(tr);
-                return true;
-            }
+        const slice = parseMarkdownToSlice(handle, markdown);
+        if (slice) {
+            const tr = view.state.tr
+                .replaceRange(from, to, slice)
+                .scrollIntoView();
+            view.dispatch(tr);
+            return true;
         }
     } catch {
         // Fall through to plain-text replacement in a single transaction.
@@ -501,6 +572,129 @@ export function replaceSelectionWithMarkdown(
         view.state.tr.insertText(markdown, from, to).scrollIntoView(),
     );
     return true;
+}
+
+/**
+ * Inserts parsed Markdown at `pos` in a single ProseMirror transaction (Mod+Z undoable).
+ */
+export function insertMarkdownAtPosition(
+    handle: MarkdownEditorHandle,
+    pos: number,
+    markdown: string,
+): boolean {
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { view } = handle;
+    const docSize = view.state.doc.content.size;
+    if (pos < 0 || pos > docSize) return false;
+
+    try {
+        const slice = parseMarkdownToSlice(handle, markdown);
+        if (slice) {
+            const tr = view.state.tr
+                .replaceRange(pos, pos, slice)
+                .scrollIntoView();
+            view.dispatch(tr);
+            return true;
+        }
+    } catch {
+        // Fall through to plain-text insertion in a single transaction.
+    }
+
+    view.dispatch(
+        view.state.tr.insertText(markdown, pos, pos).scrollIntoView(),
+    );
+    return true;
+}
+
+/**
+ * Inserts parsed Markdown as closed block(s) immediately after the top-level block
+ * containing `toPos` (safe even when selection is inside a table, list, or code block).
+ */
+export function insertMarkdownAfterBlock(
+    handle: MarkdownEditorHandle,
+    toPos: number,
+    markdown: string,
+): boolean {
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { view } = handle;
+    const docSize = view.state.doc.content.size;
+    const safeTo = Math.max(0, Math.min(toPos, docSize));
+    const $to = view.state.doc.resolve(safeTo);
+    const insertPos = $to.depth >= 1 ? $to.after(1) : docSize;
+
+    try {
+        const slice = parseMarkdownToSlice(handle, markdown, true);
+        if (slice) {
+            const tr = view.state.tr
+                .replaceRange(insertPos, insertPos, slice)
+                .scrollIntoView();
+            view.dispatch(tr);
+            return true;
+        }
+    } catch {
+        // Fall through to paragraph/plain-text insertion in a single transaction.
+    }
+
+    const paragraphType = view.state.schema.nodes.paragraph;
+    if (paragraphType) {
+        const para = paragraphType.create(
+            null,
+            markdown ? view.state.schema.text(markdown) : undefined,
+        );
+        view.dispatch(
+            view.state.tr.insert(insertPos, para).scrollIntoView(),
+        );
+        return true;
+    }
+
+    view.dispatch(
+        view.state.tr.insertText(markdown, safeTo, safeTo).scrollIntoView(),
+    );
+    return true;
+}
+
+/**
+ * Appends parsed Markdown as closed block(s) at the end of the document in a single
+ * ProseMirror transaction so Mod+Z undoes it cleanly without resetting editor history.
+ */
+export function appendMarkdownToEnd(
+    handle: MarkdownEditorHandle,
+    markdown: string,
+): boolean {
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { view } = handle;
+    const docSize = view.state.doc.content.size;
+    const isEffectivelyEmpty = view.state.doc.childCount === 1 &&
+        view.state.doc.firstChild?.type.name === "paragraph" &&
+        view.state.doc.firstChild.content.size === 0;
+
+    try {
+        const slice = parseMarkdownToSlice(handle, markdown, true);
+        if (slice) {
+            const tr = isEffectivelyEmpty
+                ? view.state.tr.replaceRange(0, docSize, slice).scrollIntoView()
+                : view.state.tr.replaceRange(docSize, docSize, slice)
+                    .scrollIntoView();
+            view.dispatch(tr);
+            return true;
+        }
+    } catch {
+        // Fall through to paragraph/plain-text insertion.
+    }
+
+    const paragraphType = view.state.schema.nodes.paragraph;
+    if (paragraphType) {
+        const para = paragraphType.create(
+            null,
+            markdown ? view.state.schema.text(markdown) : undefined,
+        );
+        const tr = isEffectivelyEmpty
+            ? view.state.tr.replaceRangeWith(0, docSize, para).scrollIntoView()
+            : view.state.tr.insert(docSize, para).scrollIntoView();
+        view.dispatch(tr);
+        return true;
+    }
+    return false;
 }
 
 /** Inserts an atomic PageBreak block at current selection and ensures a trailing editable paragraph. */
@@ -549,6 +743,7 @@ export function createDocumentExtensions(
         trailingPageBreakNormalizerPlugin,
         createDocumentImageNodeViewPlugin(() => options.documentId),
         createDocumentImageUploadPlugin(options),
+        createAiSelectionHighlightPlugin(),
         ...(options.onToolbarStateChange
             ? [createDocumentToolbarStatePlugin(options.onToolbarStateChange)]
             : []),

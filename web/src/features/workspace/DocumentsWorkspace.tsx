@@ -35,6 +35,7 @@ import {
     writeSidebarWidth,
 } from "../documents/device-preferences.ts";
 import { BREAKPOINTS } from "../../design-system/breakpoints.ts";
+import type { MentionedNoteItem } from "../ask/NoteMentionPicker.tsx";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import type {
     DocumentEditorDraftSync,
@@ -98,6 +99,10 @@ export interface DocumentsWorkspaceProps {
         toggles: readonly PendingTaskToggle[],
     ) => void;
     onTaskConflict?: (document: DocumentDto) => void;
+    onAskWithNote?: (payload: {
+        note: MentionedNoteItem;
+        draft?: string;
+    }) => void;
 }
 
 function EditorPanePlaceholder({
@@ -492,6 +497,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     ? focusTitleSignal
                                     : undefined}
                                 eventSubscriptions={props.eventSubscriptions}
+                                onAskWithNote={props.onAskWithNote}
                             />
                         </Suspense>
                     )}

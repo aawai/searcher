@@ -82,6 +82,7 @@ import {
     Printer,
     RefreshCw,
     Settings,
+    Sparkles,
     Type,
 } from "lucide-react";
 import type {
@@ -90,13 +91,21 @@ import type {
 } from "../markdown-editor/types.ts";
 import { createDocumentSession } from "./document-session.ts";
 import {
+    appendMarkdownToEnd,
     createDocumentExtensions,
     insertDocumentPageBreak,
+    insertMarkdownAfterBlock,
+    insertMarkdownAtPosition,
     MAX_DOCUMENT_ASSET_BYTES,
     replaceSelectionWithMarkdown,
+    setAiSelectionHighlight,
     uploadAndInsertDocumentImage,
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
+import { SELECTION_SURROUNDING_CHARS } from "./editor-ai-helpers.ts";
+import { useAiModels } from "../omnibox/useAiModels.ts";
+import { matchesShortcut, SHORTCUTS } from "../shortcuts/shortcut-catalog.ts";
+import type { MentionedNoteItem } from "../ask/NoteMentionPicker.tsx";
 import {
     deviceStorage,
     effectivePaneWidth,
@@ -348,6 +357,10 @@ export interface DocumentEditorProps {
     eventSubscriptions?: DocumentEventSubscriptions;
     /** Leads the header row, before the title: the host's navigation toggle. */
     leading?: ReactNode;
+    onAskWithNote?: (payload: {
+        note: MentionedNoteItem;
+        draft?: string;
+    }) => void;
 }
 
 export function DocumentEditor({
@@ -372,6 +385,7 @@ export function DocumentEditor({
     focusTitleSignal,
     leading,
     eventSubscriptions,
+    onAskWithNote,
 }: DocumentEditorProps) {
     // 1. Session Setup & useSyncExternalStore
     const documentEditorOwner = useId();
@@ -754,6 +768,7 @@ export function DocumentEditor({
         }));
     };
 
+    const aiModels = useAiModels(Boolean(userId));
     const [historyOpen, setHistoryOpen] = useState(false);
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
     const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
@@ -762,10 +777,25 @@ export function DocumentEditor({
         noteTitle: "",
         noteBody: "",
     });
-    const aiAssistSelectionRef = useRef<
-        | { mode: "rich"; from: number; to: number }
-        | { mode: "source"; start: number; end: number }
+    const [aiAssistTarget, setAiAssistTarget] = useState<
+        | {
+            mode: "rich";
+            from: number;
+            to: number;
+            hasSelection: boolean;
+            docRef: ProseMirrorNode;
+        }
+        | {
+            mode: "source";
+            start: number;
+            end: number;
+            hasSelection: boolean;
+            bodySnapshot: string;
+        }
         | null
+    >(null);
+    const [selectionTriggerPos, setSelectionTriggerPos] = useState<
+        { top: number; left: number } | null
     >(null);
     const [activeCommands, setActiveCommands] = useState<ToolbarCommandState>(
         {},
@@ -1326,45 +1356,175 @@ export function DocumentEditor({
         URL.revokeObjectURL(url);
     };
 
+    const isAiTargetStale = Boolean(
+        aiAssistOpen &&
+            aiAssistTarget &&
+            (aiAssistTarget.mode === "rich"
+                ? !richMode ||
+                    editorHandleRef.current?.view.state.doc !==
+                        aiAssistTarget.docRef
+                : viewMode !== "source" ||
+                    snapshot.body !== aiAssistTarget.bodySnapshot),
+    );
+
+    useEffect(() => {
+        const handle = editorHandleRef.current;
+        if (
+            aiAssistOpen &&
+            !isAiTargetStale &&
+            aiAssistTarget?.mode === "rich" &&
+            aiAssistTarget.hasSelection
+        ) {
+            setAiSelectionHighlight(handle, {
+                from: aiAssistTarget.from,
+                to: aiAssistTarget.to,
+            });
+        } else {
+            setAiSelectionHighlight(handle, null);
+        }
+    }, [aiAssistOpen, isAiTargetStale, aiAssistTarget]);
+
+    useEffect(() => {
+        if (aiAssistOpen || !richMode || aiModels.length === 0) {
+            setSelectionTriggerPos(null);
+        }
+    }, [aiAssistOpen, richMode, aiModels.length]);
+
+    const updateSelectionTrigger = useCallback(() => {
+        if (
+            !richMode ||
+            aiAssistOpen ||
+            aiModels.length === 0 ||
+            typeof globalThis.matchMedia !== "function" ||
+            !globalThis.matchMedia("(hover: hover) and (pointer: fine)").matches
+        ) {
+            setSelectionTriggerPos(null);
+            return;
+        }
+        const handle = editorHandleRef.current;
+        if (!handle?.view) {
+            setSelectionTriggerPos(null);
+            return;
+        }
+        const { state } = handle.view;
+        const { from, to, empty } = state.selection;
+        if (empty || from >= to) {
+            setSelectionTriggerPos(null);
+            return;
+        }
+        const text = state.doc.textBetween(from, to, "\n").trim();
+        if (!text) {
+            setSelectionTriggerPos(null);
+            return;
+        }
+        try {
+            const startCoords = handle.view.coordsAtPos(from);
+            const endCoords = handle.view.coordsAtPos(to);
+            const rawTop = Math.min(startCoords.top, endCoords.top) - 36;
+            const top = rawTop < 12
+                ? Math.min(
+                    globalThis.innerHeight - 44,
+                    Math.max(startCoords.bottom, endCoords.bottom) + 8,
+                )
+                : rawTop;
+            const left = Math.max(
+                12,
+                Math.min(globalThis.innerWidth - 88, endCoords.right - 24),
+            );
+            setSelectionTriggerPos({ top, left });
+        } catch {
+            setSelectionTriggerPos(null);
+        }
+    }, [richMode, aiAssistOpen, aiModels.length]);
+
     const handleOpenAiAssist = () => {
         if (aiAssistOpen) {
             setAiAssistOpen(false);
             return;
         }
+        setSelectionTriggerPos(null);
         let selectedText = "";
-        aiAssistSelectionRef.current = null;
+        let beforeSelection: string | undefined;
+        let afterSelection: string | undefined;
+        let cursorOffset: number | undefined;
+        let nextTarget: typeof aiAssistTarget = null;
+
         if (richMode && editorHandleRef.current) {
             const { state } = editorHandleRef.current.view;
             const { from, to, empty } = state.selection;
-            if (!empty && from < to) {
+            const docSize = state.doc.content.size;
+            const hasSelection = !empty && from < to;
+            if (hasSelection) {
                 selectedText = state.doc.textBetween(from, to, "\n").trim();
-                if (selectedText) {
-                    aiAssistSelectionRef.current = { mode: "rich", from, to };
-                }
+                const beforeText = state.doc.textBetween(
+                    Math.max(0, from - SELECTION_SURROUNDING_CHARS * 2),
+                    from,
+                    "\n",
+                ).trim();
+                const afterText = state.doc.textBetween(
+                    to,
+                    Math.min(docSize, to + SELECTION_SURROUNDING_CHARS * 2),
+                    "\n",
+                ).trim();
+                beforeSelection = beforeText.slice(-SELECTION_SURROUNDING_CHARS);
+                afterSelection = afterText.slice(0, SELECTION_SURROUNDING_CHARS);
+            } else {
+                cursorOffset = state.doc.textBetween(0, from, "\n").length;
             }
+            nextTarget = {
+                mode: "rich",
+                from,
+                to,
+                hasSelection: Boolean(selectedText),
+                docRef: state.doc,
+            };
         } else if (viewMode === "source" && sourceTextareaRef.current) {
             const { selectionStart: start, selectionEnd: end, value } =
                 sourceTextareaRef.current;
-            if (end > start) {
+            const hasSelection = end > start;
+            if (hasSelection) {
                 selectedText = value.slice(start, end).trim();
-                if (selectedText) {
-                    aiAssistSelectionRef.current = {
-                        mode: "source",
-                        start,
-                        end,
-                    };
-                }
+                beforeSelection = value.slice(
+                    Math.max(0, start - SELECTION_SURROUNDING_CHARS),
+                    start,
+                );
+                afterSelection = value.slice(
+                    end,
+                    end + SELECTION_SURROUNDING_CHARS,
+                );
+            } else {
+                cursorOffset = start;
             }
+            nextTarget = {
+                mode: "source",
+                start,
+                end,
+                hasSelection: Boolean(selectedText),
+                bodySnapshot: snapshot.body,
+            };
         }
+
+        setAiAssistTarget(nextTarget);
         setAiAssistContext({
             selectedText,
             noteTitle: documentDisplayTitle(snapshot.title, snapshot.body),
             noteBody: snapshot.body,
+            beforeSelection,
+            afterSelection,
+            outline: analysis.outline,
+            cursorOffset,
+            documentId,
         });
         setAiAssistOpen(true);
     };
 
     const handleAiAppendToEnd = (text: string) => {
+        if (richMode && editorHandleRef.current) {
+            if (appendMarkdownToEnd(editorHandleRef.current, text)) {
+                editorHandleRef.current.focus();
+                return;
+            }
+        }
         const currentBody = session.getSnapshot().body;
         session.edit({
             body: currentBody.trim().length > 0
@@ -1374,8 +1534,14 @@ export function DocumentEditor({
     };
 
     const handleAiReplaceSelection = (text: string) => {
-        const range = aiAssistSelectionRef.current;
-        if (range?.mode === "rich" && richMode && editorHandleRef.current) {
+        if (isAiTargetStale) return;
+        const range = aiAssistTarget;
+        if (
+            range?.mode === "rich" &&
+            range.hasSelection &&
+            richMode &&
+            editorHandleRef.current
+        ) {
             if (
                 replaceSelectionWithMarkdown(
                     editorHandleRef.current,
@@ -1387,7 +1553,11 @@ export function DocumentEditor({
                 editorHandleRef.current.focus();
                 return;
             }
-        } else if (range?.mode === "source" && viewMode === "source") {
+        } else if (
+            range?.mode === "source" &&
+            range.hasSelection &&
+            viewMode === "source"
+        ) {
             const current = session.getSnapshot().body;
             if (range.start < range.end && range.end <= current.length) {
                 spliceSource(range.start, range.end, text, current);
@@ -1395,6 +1565,76 @@ export function DocumentEditor({
             }
         }
         handleAiAppendToEnd(text);
+    };
+
+    const handleAiInsertBelow = (text: string) => {
+        if (isAiTargetStale) return;
+        const range = aiAssistTarget;
+        if (range?.mode === "rich" && richMode && editorHandleRef.current) {
+            if (
+                insertMarkdownAfterBlock(
+                    editorHandleRef.current,
+                    range.to,
+                    text,
+                )
+            ) {
+                editorHandleRef.current.focus();
+                return;
+            }
+        } else if (range?.mode === "source" && viewMode === "source") {
+            const current = session.getSnapshot().body;
+            const lineEndIdx = current.indexOf("\n", range.end);
+            const insertAt = lineEndIdx === -1 ? current.length : lineEndIdx;
+            spliceSource(insertAt, insertAt, `\n\n${text}`, current);
+            return;
+        }
+        handleAiAppendToEnd(text);
+    };
+
+    const handleAiInsertAtCursor = (text: string) => {
+        if (isAiTargetStale) return;
+        const range = aiAssistTarget;
+        if (range?.mode === "rich" && richMode && editorHandleRef.current) {
+            if (
+                insertMarkdownAtPosition(
+                    editorHandleRef.current,
+                    range.from,
+                    text,
+                )
+            ) {
+                editorHandleRef.current.focus();
+                return;
+            }
+        } else if (range?.mode === "source" && viewMode === "source") {
+            const current = session.getSnapshot().body;
+            const pos = Math.max(0, Math.min(range.start, current.length));
+            spliceSource(pos, pos, text, current);
+            return;
+        }
+        handleAiAppendToEnd(text);
+    };
+
+    const handleAiApplyTitle = (title: string) => {
+        session.edit({ title });
+    };
+
+    const handleAiAskWithNote = async (draft?: string) => {
+        if (!onAskWithNote) return;
+        let latest = session.getSnapshot();
+        if (!latest.document?.id || latest.saveStatus === "dirty") {
+            await session.save("manual");
+            latest = session.getSnapshot();
+        }
+        const id = latest.document?.id ?? documentId;
+        if (!id) return;
+        setAiAssistOpen(false);
+        onAskWithNote({
+            note: {
+                id,
+                displayTitle: documentDisplayTitle(latest.title, latest.body),
+            },
+            draft,
+        });
     };
 
     const handleResolveConflict = async (
@@ -1455,6 +1695,14 @@ export function DocumentEditor({
     };
 
     const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        if (
+            aiModels.length > 0 &&
+            matchesShortcut(e.nativeEvent, SHORTCUTS.noteAiAssist.binding)
+        ) {
+            e.preventDefault();
+            handleOpenAiAssist();
+            return;
+        }
         if (!e.ctrlKey && !e.metaKey) return;
         const key = e.key.toLowerCase();
         if (key === "s") {
@@ -1666,6 +1914,7 @@ export function DocumentEditor({
                             signedIn={Boolean(userId)}
                             open={aiAssistOpen}
                             onOpen={handleOpenAiAssist}
+                            modelsOverride={aiModels}
                         />
                         <EditorIconButton
                             buttonRef={outlineButtonRef}
@@ -1830,6 +2079,7 @@ export function DocumentEditor({
                     tabIndex={0}
                     role="region"
                     aria-label="笔记内容"
+                    onScroll={() => setSelectionTriggerPos(null)}
                 >
                     <div
                         ref={paginationViewportRef}
@@ -1845,6 +2095,8 @@ export function DocumentEditor({
                             className={`document-continuous-editor ${
                                 richMode ? "block" : "hidden"
                             }`}
+                            onMouseUp={updateSelectionTrigger}
+                            onKeyUp={updateSelectionTrigger}
                             onKeyDown={(event) => {
                                 if (
                                     event.key !== "Escape" ||
@@ -1971,6 +2223,30 @@ export function DocumentEditor({
                 onOpenChange={setPaperOpen}
                 onSaved={setPaperSettings}
             />
+            {selectionTriggerPos && typeof document !== "undefined" &&
+                createPortal(
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="editor-ai-selection-trigger"
+                        style={{
+                            top: `${selectionTriggerPos.top}px`,
+                            left: `${selectionTriggerPos.left}px`,
+                        }}
+                        aria-label="对选中内容使用 AI 辅助"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleOpenAiAssist}
+                    >
+                        <Sparkles
+                            size="1em"
+                            className="icon-xs"
+                            aria-hidden="true"
+                        />
+                        <span>AI</span>
+                    </Button>,
+                    document.body,
+                )}
             <EditorAiAssistPanel
                 open={aiAssistOpen}
                 anchorRef={aiAssistButtonRef}
@@ -1978,8 +2254,16 @@ export function DocumentEditor({
                 context={aiAssistContext}
                 editorOwner={documentEditorOwner}
                 signedIn={Boolean(userId)}
+                userId={userId}
+                modelsOverride={aiModels}
+                hasCursor={Boolean(aiAssistTarget && !aiAssistTarget.hasSelection)}
+                targetStale={isAiTargetStale}
                 onAppendToEnd={handleAiAppendToEnd}
                 onReplaceSelection={handleAiReplaceSelection}
+                onInsertAtCursor={handleAiInsertAtCursor}
+                onInsertBelow={handleAiInsertBelow}
+                onApplyTitle={handleAiApplyTitle}
+                onAskWithNote={onAskWithNote ? handleAiAskWithNote : undefined}
             />
             <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
                 <DialogContent aria-describedby={undefined}>

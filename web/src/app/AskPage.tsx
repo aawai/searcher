@@ -20,6 +20,10 @@ import {
 } from "../components/searcher/semantic.tsx";
 import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
+import type {
+    AskNoteHandoffState,
+    MentionedNoteItem,
+} from "../features/ask/NoteMentionPicker.tsx";
 import { ConversationSidebar } from "../features/ask/ConversationSidebar.tsx";
 import { ConversationWorkspace } from "../features/ask/ConversationWorkspace.tsx";
 import type { ComposerDraftCommand } from "../features/ask/assistant-runtime.tsx";
@@ -219,6 +223,10 @@ function AskWorkspaceContent(
     );
     const [toolsConfig, setToolsConfig] = useState<ToolsConfig>(NO_TOOLS);
     const [draftKey, setDraftKey] = useState(0);
+    const [mentionCommand, setMentionCommand] = useState<
+        { note: MentionedNoteItem; version: number } | undefined
+    >(undefined);
+    const handledNoteHandoffIdRef = useRef<number>(0);
 
     // Pending new conversation state (before first message sent)
     const [newConvHistoryEnabled, setNewConvHistoryEnabled] = useState(true);
@@ -716,6 +724,31 @@ function AskWorkspaceContent(
         }
     }
 
+    const incomingNoteHandoff =
+        (location.state as Partial<AskNoteHandoffState> | null)?.noteHandoff;
+    useEffect(() => {
+        if (
+            !incomingNoteHandoff ||
+            incomingNoteHandoff.id === handledNoteHandoffIdRef.current
+        ) return;
+        handledNoteHandoffIdRef.current = incomingNoteHandoff.id;
+
+        if (streamingRef.current || handedOverStreaming) {
+            setError("当前回答生成中，请在完成后再带入笔记。");
+            return;
+        }
+        if (convRef.current !== null) {
+            startNewConversation();
+        }
+        setMentionCommand({
+            note: incomingNoteHandoff.note,
+            version: incomingNoteHandoff.id,
+        });
+        if (incomingNoteHandoff.draft?.trim()) {
+            replaceDraft(incomingNoteHandoff.draft);
+        }
+    }, [incomingNoteHandoff, handedOverStreaming]);
+
     function startNewConversation() {
         generationEpochRef.current += 1;
         resetStream();
@@ -921,6 +954,7 @@ function AskWorkspaceContent(
                             isStreaming={isStreaming || handedOverStreaming}
                             draftCommand={draftCommand}
                             draftKey={draftKey}
+                            mentionCommand={mentionCommand}
                             onDraftChange={handleDraftChange}
                             models={models}
                             modelsLoaded={modelsLoaded}
