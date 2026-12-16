@@ -26,7 +26,6 @@ import {
     DEFAULT_WALLPAPER_PRESENTATION,
     wallpaperPresentation,
 } from "@shared/wallpaper-presentation.ts";
-import { SearchHome } from "./app/SearchHome.tsx";
 import {
     type AdminTab,
     adminTab,
@@ -207,6 +206,44 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
     );
 }
 
+/** The top bar's settings entry toggles the guest settings window when already open. */
+function SettingsTopbarLink({ active }: { active: boolean }) {
+    const windowManager = useWindowManager();
+    const settingsOpen = windowManager?.activeId === "settings";
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <Link
+                        to={routes.settings()}
+                        viewTransition
+                        className={active
+                            ? "topbar-link topbar-link--active"
+                            : "topbar-link"}
+                        aria-label="设置"
+                        onClick={(event) => {
+                            if (!settingsOpen || !windowManager) return;
+                            event.preventDefault();
+                            windowManager.close("settings");
+                        }}
+                    />
+                }
+            >
+                <span
+                    className="topbar-icon-chip"
+                    aria-hidden="true"
+                >
+                    <Settings
+                        size="1em"
+                        className="icon-sm"
+                    />
+                </span>
+            </TooltipTrigger>
+            <TooltipContent>设置</TooltipContent>
+        </Tooltip>
+    );
+}
+
 function Layout() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -233,15 +270,14 @@ function Layout() {
         connectionError,
         retryConnection,
     } = useAppState();
-    const hasVisibleDesktop = isHomePage ||
-        Boolean(user && windowForLocation(location) !== null);
-    const desktopOccluded = Boolean(
-        user && windowForLocation(location) !== null,
-    );
+    const authenticated = Boolean(user);
+    const activeWindowId = windowForLocation(location, authenticated);
+    const hasVisibleDesktop = isHomePage || activeWindowId !== null;
+    const desktopOccluded = activeWindowId !== null;
     const showWallpaper = hasVisibleDesktop || isAuthPage;
     // Signed-in desktops reach AI and settings through the dock and the user
     // menu; the top bar keeps only theme and identity whichever window is open.
-    const desktopTopbar = Boolean(user) && hasVisibleDesktop;
+    const desktopTopbar = authenticated && hasVisibleDesktop;
     const online = useOnline();
     const serviceWorker = useServiceWorkerUpdate();
     // Coming back online re-checks the session the offline start could not.
@@ -417,31 +453,7 @@ function Layout() {
                                 void setAppearance(patch)}
                         />
                         {!desktopTopbar && (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <Link
-                                            to={routes.settings()}
-                                            viewTransition
-                                            className={isSettingsPage
-                                                ? "topbar-link topbar-link--active"
-                                                : "topbar-link"}
-                                            aria-label="设置"
-                                        />
-                                    }
-                                >
-                                    <span
-                                        className="topbar-icon-chip"
-                                        aria-hidden="true"
-                                    >
-                                        <Settings
-                                            size="1em"
-                                            className="icon-sm"
-                                        />
-                                    </span>
-                                </TooltipTrigger>
-                                <TooltipContent>设置</TooltipContent>
-                            </Tooltip>
+                            <SettingsTopbarLink active={isSettingsPage} />
                         )}
                         {(user || !isAuthPage) && (
                             <Separator
@@ -674,8 +686,7 @@ function Layout() {
 }
 
 function HomeRoute() {
-    const { user } = useAppState();
-    return user ? null : <SearchHome />;
+    return null;
 }
 
 function AskRoute() {
@@ -684,9 +695,8 @@ function AskRoute() {
 }
 
 function SettingsRoute() {
-    const { user } = useAppState();
     const { pathname } = useLocation();
-    return user && settingsTab(pathname) !== null ? null : <SettingsPage />;
+    return settingsTab(pathname) !== null ? null : <SettingsPage />;
 }
 
 function AccountRoute() {

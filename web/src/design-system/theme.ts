@@ -37,6 +37,17 @@ export function isHighContrastTheme(theme: ThemeId): boolean {
 }
 
 /**
+ * Resolves `system` to the active `light` or `dark` theme id while keeping
+ * explicit themes unchanged (used by the top-bar toggle icon).
+ */
+export function resolvedThemeId(
+    theme: ThemeId,
+    prefersDark: boolean,
+): Exclude<ThemeId, "system"> {
+    return theme === "system" ? (prefersDark ? "dark" : "light") : theme;
+}
+
+/**
  * 主题偏好在 `<html>` 上的呈现：`data-theme` 只表示基础明暗，现有明暗消费者不受高对比影响；
  * 高对比另以 `data-contrast="more"` 叠加。“跟随系统”只按 `prefers-color-scheme` 解析。
  */

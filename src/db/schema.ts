@@ -88,10 +88,6 @@ export const preferences = sqliteTable("preferences", {
         .notNull().default("same"),
     searchHistoryEnabled: integer("search_history_enabled", { mode: "boolean" })
         .notNull().default(false),
-    showHomeApps: integer("show_home_apps", { mode: "boolean" })
-        .notNull().default(false),
-    showHomeAppPlate: integer("show_home_app_plate", { mode: "boolean" })
-        .notNull().default(true),
     showHomeDate: integer("show_home_date", { mode: "boolean" })
         .notNull().default(true),
     showHomeTime: integer("show_home_time", { mode: "boolean" })
@@ -171,8 +167,6 @@ export const webappGroups = sqliteTable("webapp_groups", {
     }),
     name: text("name").notNull(),
     sortOrder: integer("sort_order").notNull().default(0),
-    isHomeFixed: integer("is_home_fixed", { mode: "boolean" }).notNull()
-        .default(false),
     folderSize: text("folder_size", {
         enum: ["small", "large"],
     }).notNull().default("small"),
@@ -201,8 +195,6 @@ export const webapps = sqliteTable("webapps", {
         enum: ["website", "upload", "url", "ai", "default"],
     }).notNull().default("website"),
     sortOrder: integer("sort_order").notNull().default(0),
-    isHomeFixed: integer("is_home_fixed", { mode: "boolean" }).notNull()
-        .default(false),
     openMode: text("open_mode", {
         enum: ["global", "current", "new_tab"],
     }).notNull().default("global"),

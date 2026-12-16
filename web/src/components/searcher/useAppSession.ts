@@ -25,8 +25,6 @@ export interface AppSessionOptions {
     sessionKey: string;
     editingApp: ExtendedWebApp | null;
     defaultGroupId: string;
-    /** A new app starts pinned to home from every create entry. */
-    defaultHomeFixed: boolean;
     groups: WebAppGroup[];
     appearance: Appearance;
     existingApps: ExtendedWebApp[];
@@ -121,7 +119,6 @@ export function useAppSession(options: AppSessionOptions) {
     const [appUrl, setAppUrl] = useState("");
     const [appName, setAppName] = useState("");
     const [appGroupId, setAppGroupId] = useState("");
-    const [appHomeFixed, setAppHomeFixed] = useState(false);
     const [appOpenMode, setAppOpenMode] = useState<
         "global" | "current" | "new_tab"
     >("global");
@@ -236,11 +233,6 @@ export function useAppSession(options: AppSessionOptions) {
         setAppUrl(editingApp?.url ?? "");
         setAppName(editingApp?.name ?? "");
         setAppGroupId(editingApp ? editingApp.groupId || "" : defaultGroupId);
-        setAppHomeFixed(
-            editingApp
-                ? Boolean(editingApp.isHomeFixed)
-                : options.defaultHomeFixed,
-        );
         setAppOpenMode(editingApp?.openMode ?? "global");
         setAppIconAssetId(editingApp?.iconAssetId || null);
         setAppIconSource(initialSource);
@@ -279,7 +271,6 @@ export function useAppSession(options: AppSessionOptions) {
             Boolean(appUrl.trim()) ||
             Boolean(appName.trim()) ||
             appGroupId !== defaultGroupId ||
-            appHomeFixed !== options.defaultHomeFixed ||
             appOpenMode !== "global" ||
             appIconAssetId !== null ||
             Boolean(iconImageUrl)
@@ -294,8 +285,6 @@ export function useAppSession(options: AppSessionOptions) {
         appIconSource,
         iconImageUrl,
         defaultGroupId,
-        appHomeFixed,
-        options.defaultHomeFixed,
     ]);
 
     function clearDebounce() {
@@ -543,7 +532,6 @@ export function useAppSession(options: AppSessionOptions) {
                 "/api/webapps",
                 json("POST", {
                     ...payload,
-                    isHomeFixed: appHomeFixed,
                     sortOrder: nextAppSortOrder(existingApps, groups, groupId),
                 }),
             );
@@ -700,7 +688,6 @@ export function useAppSession(options: AppSessionOptions) {
         appUrl,
         appName,
         appGroupId,
-        appHomeFixed,
         appOpenMode,
         iconTab,
         appIconSource,
@@ -736,7 +723,6 @@ export function useAppSession(options: AppSessionOptions) {
         setIconExpanded,
         setAppName,
         setAppGroupId,
-        setAppHomeFixed,
         setAppOpenMode,
         setIconTab,
         setAppIconAssetId,

@@ -1,30 +1,6 @@
 import type { Locator, Page, Response } from "playwright";
 import { settlePresentation } from "./browser.ts";
 
-/**
- * 更多（N） opens the library app view (it is no longer a popup). Returns the
- * apps view surface so callers can assert the full library.
- */
-export async function openMoreApps(
-    page: Page,
-    trigger: Locator,
-): Promise<Locator> {
-    await trigger.click();
-    const view = page.locator('[data-library-view="apps"][data-library-apps]');
-    await view.waitFor();
-    await view.locator(".launcher-grid--library").waitFor();
-    return view;
-}
-
-export const homeGrid = (page: Page): Locator =>
-    page.locator(".launcher-grid--home");
-
-export const homeTiles = (page: Page): Locator =>
-    page.locator(".launcher-grid--home > .launcher-tile[data-tile-id]");
-
-export const homeTile = (page: Page, id: string): Locator =>
-    homeGrid(page).locator(`.launcher-tile[data-tile-id="${id}"]`);
-
 export function readTileIds(scope: Locator): Promise<(string | null)[]> {
     return scope.evaluateAll((elements) =>
         elements.map((element) => element.getAttribute("data-tile-id"))
@@ -52,7 +28,7 @@ export async function blankPoint(
                 if (
                     !hit || !wrap.contains(hit) ||
                     hit.closest(
-                        ".launcher-tile, .launcher-app, .launcher-folder-item, .home-managing-bar, button",
+                        ".launcher-tile, .launcher-app, .launcher-folder-item, button",
                     )
                 ) continue;
                 const distance = tiles.length === 0 ? Infinity : Math.min(

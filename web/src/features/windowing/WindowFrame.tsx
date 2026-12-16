@@ -37,6 +37,7 @@ import {
     backgroundLayer,
     useBackgroundTabSkip,
 } from "./background-tab-order.ts";
+import { useWindowPointerActivation } from "./window-pointer-activation.ts";
 import {
     prefersReducedMotion,
     runPresetFlipAnimation,
@@ -163,7 +164,7 @@ export interface WindowFrameProps {
     /** Dock item the window first opens beside; a moved window keeps its place. */
     anchorTo?: string;
     onActivate: () => void;
-    onMinimize: () => void;
+    onMinimize?: () => void;
     onClose: () => void;
     /** An apps or notes window: marks the frame while it is open. */
     libraryView?: "apps" | "notes";
@@ -426,6 +427,7 @@ export function WindowFrame(
     useBackgroundTabSkip(frame, inBackground, (target) => {
         lastFocus.current = target;
     });
+    useWindowPointerActivation(frame, open && !minimized && !active, onActivate);
 
     useLayoutEffect(() => {
         if (!active || !open || minimized) return;
@@ -746,19 +748,6 @@ export function WindowFrame(
                 style={style}
                 aria-hidden={active && !presence.ending ? undefined : true}
                 aria-label={title}
-                onPointerDownCapture={(event) => {
-                    if (active) return;
-                    // Closing or minimizing a background window must not
-                    // activate it, change history, or steal the current focus.
-                    if (
-                        event.target instanceof Element &&
-                        event.target.closest("[data-window-dismiss]")
-                    ) {
-                        event.preventDefault();
-                        return;
-                    }
-                    onActivate();
-                }}
             >
                 <header
                     ref={titlebar}
@@ -799,13 +788,15 @@ export function WindowFrame(
                         onDoubleClick={(event) => event.stopPropagation()}
                     >
                         {windowMenu}
-                        <FrameActionButton
-                            label={`最小化${title}`}
-                            tooltip="最小化"
-                            icon={Minus}
-                            dismiss
-                            onClick={onMinimize}
-                        />
+                        {onMinimize && (
+                            <FrameActionButton
+                                label={`最小化${title}`}
+                                tooltip="最小化"
+                                icon={Minus}
+                                dismiss
+                                onClick={onMinimize}
+                            />
+                        )}
                         {geometry?.wide && (
                             <FrameActionButton
                                 label={`${

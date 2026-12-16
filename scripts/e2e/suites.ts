@@ -9,10 +9,8 @@ export const suites = {
         "dock",
         "desktop-windows",
         "library-windows",
-        "launcher",
         "ai-window",
         "apps-ordering",
-        "apps-pinning",
     ],
     routing: ["navigation", "auth", "share", "guest-ai-auth"],
     documents: [
@@ -62,9 +60,7 @@ export const documentPartitions = {
 // Workspace CI shards, balanced by per-file JUnit time.
 const workspaceShardB = new Set<string>([
     "desktop-windows",
-    "launcher",
     "ai-window",
-    "apps-pinning",
 ]);
 
 export const workspacePartitions = {

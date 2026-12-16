@@ -1,6 +1,10 @@
 import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import type { ThemeId } from "@shared/contracts.ts";
-import { THEME_LABELS, toggleThemeScheme } from "../../design-system/theme.ts";
+import {
+    resolvedThemeId,
+    THEME_LABELS,
+    toggleThemeScheme,
+} from "../../design-system/theme.ts";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { accentLabel } from "./AccentSwatches.tsx";
 import type { AppearancePickerBodyProps } from "./AppearancePickerBody.tsx";
@@ -25,6 +29,7 @@ function usePrefersDark(): boolean {
             return () => media.removeEventListener("change", onChange);
         },
         () => globalThis.matchMedia(PREFERS_DARK_QUERY).matches,
+        () => globalThis.matchMedia?.(PREFERS_DARK_QUERY)?.matches ?? false,
     );
 }
 
@@ -39,7 +44,9 @@ export function ThemeToggle(
         onValueChange: (next: ThemeId) => void;
     },
 ) {
-    const next = toggleThemeScheme(value, usePrefersDark());
+    const prefersDark = usePrefersDark();
+    const next = toggleThemeScheme(value, prefersDark);
+    const iconTheme = resolvedThemeId(value, prefersDark);
     const label = `切换到${THEME_LABELS[next]}`;
     return (
         <Tooltip>
@@ -61,7 +68,7 @@ export function ThemeToggle(
                     />
                 }
             >
-                <ThemeCelestialIcon theme={value} />
+                <ThemeCelestialIcon theme={iconTheme} />
             </TooltipTrigger>
             <TooltipContent>{label}</TooltipContent>
         </Tooltip>

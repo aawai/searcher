@@ -405,6 +405,7 @@ export const fernSpecies: BotanicalSpeciesModule = {
             archetype,
             rng,
             rand,
+            portraitX,
             rootX,
             rootY,
             branches,
@@ -418,7 +419,7 @@ export const fernSpecies: BotanicalSpeciesModule = {
             ? { x: rootX + 8 * S, y: rootY - 10 * S }
             : { x: rootX - 4 * S, y: rootY - 22 * S };
         const g3 = isPortraitNarrow
-            ? { x: w * rand(0.63, 0.69), y: h * rand(0.160, 0.185) }
+            ? { x: portraitX(rand(0.63, 0.69)), y: h * rand(0.160, 0.185) }
             : isNarrow
             ? { x: w - rand(105, 132) * S, y: rootY - rand(168, 192) * S }
             : { x: w - rand(115, 148) * S, y: h - rand(425, 465) * S };
@@ -471,7 +472,7 @@ export const fernSpecies: BotanicalSpeciesModule = {
             ? { x: rootX + 6 * S, y: rootY + 10 * S }
             : { x: rootX - rand(16, 26) * S, y: rootY };
         const c3 = isPortraitNarrow
-            ? { x: w * rand(0.54, 0.60), y: h * rand(0.345, 0.372) }
+            ? { x: portraitX(rand(0.54, 0.60)), y: h * rand(0.345, 0.372) }
             : isNarrow
             ? { x: w - rand(132, 158) * S, y: rootY - compH }
             : { x: w - rand(170, 205) * S, y: h - compH };
@@ -552,7 +553,7 @@ export const fernSpecies: BotanicalSpeciesModule = {
             ? { x: rootX + 4 * S, y: rootY }
             : { x: rootX - rand(68, 84) * S, y: rootY };
         const h3 = isPortraitNarrow
-            ? { x: w * rand(0.24, 0.30), y: h * rand(0.328, 0.356) }
+            ? { x: portraitX(rand(0.24, 0.30)), y: h * rand(0.328, 0.356) }
             : isNarrow
             ? { x: w - rand(238, 268) * S, y: rootY - rand(180, 202) * S }
             : {

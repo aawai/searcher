@@ -44,10 +44,6 @@ export interface BookmarkImportResultDto {
     truncated: boolean;
 }
 
-export interface ImportBookmarksOptions {
-    isHomeFixed?: boolean;
-}
-
 const SAMPLE_PREVIEW_LIMIT = 20;
 const MAX_FILENAME_LENGTH = 80;
 const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
@@ -232,10 +228,8 @@ export class PortabilityService {
     async importBookmarks(
         userId: string,
         html: string,
-        options: ImportBookmarksOptions = {},
     ): Promise<BookmarkImportResultDto> {
         const parsed = parseBookmarksHtml(html);
-        const isHomeFixed = options.isHomeFixed ?? false;
         const now = this.#now();
 
         return await this.#store.run(async (db) => {
@@ -273,7 +267,6 @@ export class PortabilityService {
                                 userId,
                                 name: item.folder,
                                 sortOrder: nextGroupSort++,
-                                isHomeFixed: false,
                                 folderSize: "small",
                                 createdAt: now,
                                 updatedAt: now,
@@ -296,7 +289,6 @@ export class PortabilityService {
                         iconAssetId: null,
                         iconSource: "website",
                         sortOrder: nextAppSort++,
-                        isHomeFixed,
                         openMode: "global",
                         deletedAt: null,
                         createdAt: now,

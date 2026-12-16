@@ -20,52 +20,9 @@
     padding: var(--space-home-hero-inset) var(--space-4) 0;
 }
 
-.pinned-area {
-    width: calc(100% - 2 * var(--space-4));
-    max-width: var(--layout-home-content-max);
-    margin: var(--space-5) auto var(--space-9);
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    transition: opacity var(--motion-panel) var(--ease-out-expo);
-}
-
-.pinned-area[data-masthead-sheet="open"] {
-    opacity: 0;
-    pointer-events: none;
-}
-
-/* Arranging apps capsule */
-.home-managing-bar {
-    align-self: center;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    margin-block-end: var(--space-4);
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
-    background: var(--material-regular-sheen), var(--material-regular);
-    -webkit-backdrop-filter: var(--material-regular-filter);
-    backdrop-filter: var(--material-regular-filter);
-    border-radius: var(--radius-pill);
-    box-shadow: var(--shadow-elevation-material);
-}
-
-.home-managing-text {
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
-    color: var(--foreground);
-}
-
-@media (forced-colors: none) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .home:has(.hero .search-form-wrap:focus-within) .pinned-area:not([data-masthead-sheet="open"]):not(:hover):not(:focus-within) {
-        opacity: 0.85;
-    }
-}
-
 @media (max-width: 767px) {
     .hero {
-        --hero-rest-inset: var(--home-hero-inset);
+        --hero-rest-inset: var(--home-hero-inset-zen);
         --hero-engaged-shift: min(
             0px,
             calc(var(--home-hero-inset-engaged) - var(--hero-rest-inset))
@@ -75,31 +32,13 @@
         transition: transform var(--motion-panel) var(--ease-out-expo);
     }
 
-    .hero[data-home-zen="true"] {
-        --hero-rest-inset: var(--home-hero-inset-zen);
-    }
-
     .hero:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
         transform: translate3d(0, var(--hero-engaged-shift), 0);
-    }
-
-    .pinned-area {
-        margin: var(--space-4) auto var(--space-8);
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .hero {
         transition: none;
-    }
-
-    .pinned-area {
-        transition: opacity var(--motion-fast) linear;
-    }
-}
-
-@media (forced-colors: active) {
-    .home-managing-bar {
-        outline: 1px solid CanvasText;
     }
 }

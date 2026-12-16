@@ -170,8 +170,6 @@
     }
 
     [data-theme="dark"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day {
-        padding-block-end: 0.12em;
-        margin-block-end: -0.12em;
         padding-inline-end: 0.08em;
         margin-inline-end: -0.08em;
         background: linear-gradient(
@@ -214,8 +212,6 @@
     }
 
     :root:not([data-contrast="more"]):not([data-glass="off"]) .home-masthead[data-mode="side"][data-backdrop-tone="clean"] .home-masthead__column[data-ink-polarity="dark"] .home-masthead__day {
-        padding-block-end: 0.12em;
-        margin-block-end: -0.12em;
         padding-inline-end: 0.08em;
         margin-inline-end: -0.08em;
         background: linear-gradient(
@@ -449,13 +445,14 @@
     font-weight: var(--font-body-weight);
     letter-spacing: -0.05em;
     font-variant-numeric: tabular-nums;
+    padding-block-end: 0.14em;
 }
 
 .home-masthead__date-side {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    padding-block-end: var(--space-1);
+    padding-block-end: var(--space-2);
 }
 
 .home-masthead__weekday {
@@ -745,7 +742,7 @@
 
 /* 2. Rule + dek */
 .home-masthead__dek {
-    margin-block-start: var(--space-4);
+    margin-block-start: var(--space-2);
     border-block-start: 2px solid var(--foreground);
 }
 

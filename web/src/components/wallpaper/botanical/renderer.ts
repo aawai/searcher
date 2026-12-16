@@ -8,7 +8,6 @@ import {
     syncBotanicalCache,
 } from "./cache.ts";
 import {
-    applyWorkspaceClearance,
     clamp,
     computeBranchWorldPoints,
     createBounds,
@@ -47,7 +46,6 @@ import type {
     BotanicalScene,
     BotanicalSceneBounds,
     BotanicalSceneGenContext,
-    BotanicalSoftClearRect,
     BotanicalSpeciesModule,
     BranchData,
     FireflySeed,
@@ -71,6 +69,9 @@ import {
     drawSparrow,
     spawnDrifter,
 } from "./visitors.ts";
+
+const DESKTOP_SCALE_SOFT_SPAN = 1.40;
+const DESKTOP_SCALE_MAX = 1.80;
 
 interface FlyingVisitorSpec {
     kind: FlyingVisitorKind;
@@ -336,11 +337,21 @@ export function generateBotanicalScene(
             desktopS + (tabletS - desktopS) * Math.pow(tabletBlend, 0.72),
         )
         : desktopS;
+    const curvedDesktopS = resolvedDesktopS > 1
+        ? 1 +
+            (DESKTOP_SCALE_SOFT_SPAN * (resolvedDesktopS - 1)) /
+                (DESKTOP_SCALE_SOFT_SPAN + (resolvedDesktopS - 1))
+        : resolvedDesktopS;
+    const portraitS = clamp(Math.min(w / 420, h / 820), 0.72, 0.96);
     const S = isLandscapeCompact
         ? clamp(Math.min(w / 960, h / 540), 0.44, 0.58)
         : isPortraitNarrow
-        ? clamp(Math.min(w / 420, h / 820), 0.72, 0.96)
-        : clamp(resolvedDesktopS, 0.68, 1.18);
+        ? portraitS
+        : clamp(curvedDesktopS, 0.68, DESKTOP_SCALE_MAX);
+    const portraitSpanW = w <= 430
+        ? w
+        : Math.min(w, (430 + (w - 430) * 0.30) * (portraitS / 0.96));
+    const portraitX = (ratio: number) => w - (1 - ratio) * portraitSpanW;
 
     const branches: BranchData[] = [];
     const ornaments: BotanicalOrnament[] = [];
@@ -373,6 +384,7 @@ export function generateBotanicalScene(
         solar,
         rng,
         rand,
+        portraitX,
         rootX,
         rootY,
         dockTop,
@@ -415,11 +427,6 @@ export function generateBotanicalScene(
     }
 
     speciesModule.generateMain(genCtx);
-
-    // Dual-envelope workspace clearance around central search bar & inline AI / app plate on wide desktop
-    if (!isNarrow && !embedded) {
-        applyWorkspaceClearance(branches, w, h, S);
-    }
 
     if (embedded) {
         return {
@@ -1103,15 +1110,25 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                 const dh = maxY - dy;
                 if (dw >= 2 && dh >= 2) {
                     const scratchDpr = activeCache.dpr;
+                    const swayHeadroom = Math.ceil(96 * scene.scale);
+                    const scratchNeedW = Math.min(
+                        Math.ceil(width * scratchDpr),
+                        Math.ceil((dw + swayHeadroom) * scratchDpr),
+                    );
+                    const scratchNeedH = Math.min(
+                        Math.ceil(height * scratchDpr),
+                        Math.ceil((dh + swayHeadroom) * scratchDpr),
+                    );
                     const scratch = acquireBranchScratch(
                         activeCache,
-                        Math.ceil(width * scratchDpr),
-                        Math.ceil(height * scratchDpr),
+                        scratchNeedW,
+                        scratchNeedH,
                     );
                     if (scratch) {
                         const sctx = scratch.ctx;
                         sctx.setTransform(scratchDpr, 0, 0, scratchDpr, 0, 0);
-                        sctx.clearRect(dx, dy, dw, dh);
+                        sctx.clearRect(0, 0, dw, dh);
+                        sctx.translate(-dx, -dy);
                         for (const b of fgBranches) {
                             drawTaperedBranch(
                                 sctx,
@@ -1156,8 +1173,8 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
                         }
                         ctx.drawImage(
                             scratch.canvas,
-                            dx * scratchDpr,
-                            dy * scratchDpr,
+                            0,
+                            0,
                             dw * scratchDpr,
                             dh * scratchDpr,
                             dx,
@@ -2111,39 +2128,5 @@ export function renderBotanicalFrame(params: BotanicalRenderParams): number {
         ctx.restore();
     }
 
-    if (params.softClearRect && !embedded) {
-        drawSoftClearanceFeather(ctx, params.softClearRect, width, height);
-    }
-
     return nextDriftSpawn;
-}
-
-function drawSoftClearanceFeather(
-    ctx: CanvasRenderingContext2D,
-    rect: BotanicalSoftClearRect,
-    width: number,
-    height: number,
-): void {
-    if (rect.width <= 4 || rect.height <= 4 || width <= 0 || height <= 0) {
-        return;
-    }
-    const padX = 28;
-    const padY = 24;
-    const cx = rect.x + rect.width * 0.5;
-    const cy = rect.y + rect.height * 0.5;
-    const rx = Math.max(12, rect.width * 0.5 + padX);
-    const ry = Math.max(12, rect.height * 0.5 + padY);
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.translate(cx, cy);
-    ctx.scale(1, ry / rx);
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    fillRadialWash(ctx, 0, 0, 0, 0, 0, rx, [
-        [0, "rgba(0,0,0,0.46)"],
-        [0.56, "rgba(0,0,0,0.44)"],
-        [0.82, "rgba(0,0,0,0.20)"],
-        [1, "rgba(0,0,0,0)"],
-    ]);
-    ctx.restore();
 }

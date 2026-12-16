@@ -10,7 +10,6 @@ import {
     type BotanicalPalette,
     type BotanicalPointerState,
     type BotanicalScene,
-    type BotanicalSoftClearRect,
     type BotanicalSpeciesModule,
     type BotanicalTexturePack,
     buildBotanicalPalette,
@@ -72,7 +71,7 @@ const TOUCH_TAP_MAX_MS = 260;
 const TOUCH_TAP_MAX_DIST_PX = 10;
 const COARSE_HEIGHT_JITTER_PX = 160;
 const INTERACTIVE_SELECTOR =
-    'button, a, input, textarea, select, label, [role="button"], [role="option"], [role="menuitem"], [contenteditable="true"], .search-form-wrap, .home-masthead__sheet, .home-masthead__stamp, .dock-container, .pinned-area, .dialog-panel';
+    'button, a, input, textarea, select, label, [role="button"], [role="option"], [role="menuitem"], [contenteditable="true"], .search-form-wrap, .home-masthead__sheet, .home-masthead__stamp, .dock-container, .dialog-panel';
 
 function readPlayedKey(): string {
     try {
@@ -116,33 +115,6 @@ function readDockInsets(
 function isInteractiveElement(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     return Boolean(target.closest(INTERACTIVE_SELECTOR));
-}
-
-function measurePinnedClearRect(
-    embedded: boolean,
-    viewportWidth: number,
-): BotanicalSoftClearRect | null {
-    if (embedded || viewportWidth <= 0 || viewportWidth >= 768) return null;
-    const pinned = document.querySelector<HTMLElement>(".pinned-area");
-    if (!pinned || pinned.dataset.mastheadSheet === "open") return null;
-    const rect = pinned.getBoundingClientRect();
-    if (rect.width <= 20 || rect.height <= 20) return null;
-    return {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-    };
-}
-
-function clearRectChanged(
-    a: BotanicalSoftClearRect | null,
-    b: BotanicalSoftClearRect | null,
-): boolean {
-    if (a === b) return false;
-    if (!a || !b) return true;
-    return Math.abs(a.x - b.x) > 4 || Math.abs(a.y - b.y) > 4 ||
-        Math.abs(a.width - b.width) > 4 || Math.abs(a.height - b.height) > 4;
 }
 
 function insetsChanged(
@@ -343,9 +315,7 @@ export default function BotanicalSceneCanvas({
         let rafId: number | null = null;
         let wakeTimerId: ReturnType<typeof setTimeout> | null = null;
         let focusRebuildTimerId: ReturnType<typeof setTimeout> | null = null;
-        let clearRectRafId: number | null = null;
         let dockInsets = readDockInsets(embedded, canvas.parentElement);
-        let softClearRect: BotanicalSoftClearRect | null = null;
         let lastTouchTapMs = -TOUCH_TAP_COOLDOWN_MS;
         let activeTouch: {
             id: number;
@@ -456,7 +426,6 @@ export default function BotanicalSceneCanvas({
                 cache: embedded ? undefined : renderCache,
                 textures: embedded ? null : textures,
                 dpr: dpr * viewport.renderScale,
-                softClearRect: embedded ? null : softClearRect,
             });
 
             if (staticMode || pageHidden) {
@@ -523,23 +492,6 @@ export default function BotanicalSceneCanvas({
             rafId = requestAnimationFrame(renderFrame);
         };
 
-        const syncSoftClearRect = (forceRedraw = false) => {
-            const nextRect = measurePinnedClearRect(embedded, width);
-            if (!clearRectChanged(softClearRect, nextRect)) return;
-            softClearRect = nextRect;
-            if (forceRedraw && scene && rafId === null) {
-                scheduleRender();
-            }
-        };
-
-        const scheduleClearRectSync = () => {
-            if (clearRectRafId !== null) return;
-            clearRectRafId = requestAnimationFrame(() => {
-                clearRectRafId = null;
-                syncSoftClearRect(true);
-            });
-        };
-
         const measureAndRebuild = () => {
             if (!speciesModule) return;
             const host = canvas.parentElement;
@@ -594,7 +546,6 @@ export default function BotanicalSceneCanvas({
             runtime.lightMotes.length = 0;
             runtime.nextLightMoteSec = -999;
             invalidateBotanicalCache(renderCache);
-            softClearRect = measurePinnedClearRect(embedded, width);
             paletteState = loadPalette(
                 effectiveSide,
                 new Date().getHours(),
@@ -874,8 +825,6 @@ export default function BotanicalSceneCanvas({
                                     COARSE_HEIGHT_JITTER_PX)
                         ) {
                             measureAndRebuild();
-                        } else {
-                            syncSoftClearRect(true);
                         }
                     }, 180);
                 }
@@ -886,43 +835,10 @@ export default function BotanicalSceneCanvas({
             listen(globalThis, "pointercancel", onPointerCancel, {
                 passive: true,
             });
-            listen(globalThis, "scroll", scheduleClearRectSync, {
-                passive: true,
-                capture: true,
-            });
-            if (typeof ResizeObserver !== "undefined") {
-                const pinnedRo = new ResizeObserver(scheduleClearRectSync);
-                let observedPinned: Element | null = null;
-                const bindPinnedObserver = () => {
-                    const el = document.querySelector(".pinned-area");
-                    if (el !== observedPinned) {
-                        if (observedPinned) pinnedRo.unobserve(observedPinned);
-                        observedPinned = el;
-                        if (el) pinnedRo.observe(el);
-                    }
-                    scheduleClearRectSync();
-                };
-                const pinnedMo = new MutationObserver(bindPinnedObserver);
-                pinnedMo.observe(document.body, {
-                    childList: true,
-                    subtree: true,
-                    attributes: true,
-                    attributeFilter: ["data-masthead-sheet"],
-                });
-                bindPinnedObserver();
-                cleanups.push(() => {
-                    pinnedRo.disconnect();
-                    pinnedMo.disconnect();
-                });
-            }
             cleanups.push(() => {
                 if (focusRebuildTimerId !== null) {
                     globalThis.clearTimeout(focusRebuildTimerId);
                     focusRebuildTimerId = null;
-                }
-                if (clearRectRafId !== null) {
-                    cancelAnimationFrame(clearRectRafId);
-                    clearRectRafId = null;
                 }
             });
         }

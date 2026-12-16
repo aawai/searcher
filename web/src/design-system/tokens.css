@@ -219,7 +219,7 @@
     --radius: 12px;
     --radius-lg: 14px;
     --radius-pill: 999px;
-    --search-radius: 12px;
+    --search-radius: 16px;
     --search-inner-radius: max(var(--control-radius), calc(var(--search-radius) - 5px));
     --radius-input: var(--input-radius);
     --radius-multiline: var(--multiline-radius);
@@ -351,7 +351,6 @@
             transparent 72%
         );
     --masthead-display-ink: #18181B;
-    --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 26%, transparent);
     --dock-light-glyph-edge: inset 0 0 0 0.5px rgb(0 0 0 / 0.07);
     --dock-dark-glyph-edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
     --dock-peek-bg: rgb(24 24 27 / 0.24);
@@ -474,7 +473,6 @@
     --masthead-direct-stroke: 0px transparent;
     --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86),
         0 2px 12px rgb(6 7 10 / 0.56);
-    --search-focus-halo: 0 0 0 2px color-mix(in srgb, var(--ring) 32%, transparent);
     --wallpaper-grain-opacity: 0.02;
     --wallpaper-scene-dark-grain-opacity: 0.11;
     --dock-peek-bg: rgb(255 255 255 / 0.26);
@@ -730,7 +728,6 @@
     --masthead-direct-shadow: none;
     --masthead-display-ink: var(--foreground);
     --wallpaper-canvas-ambient: none;
-    --search-focus-halo: none;
     --topbar-adaptive-hover-filter: none;
     --wallpaper-grain-opacity: 0;
     --wallpaper-scene-light-grain-opacity: 0;
@@ -845,7 +842,7 @@
 /* Shape preferences affect standalone controls, home top-bar chrome, dock and search suggestions. */
 :root,
 [data-shape="rounded"] {
-    --search-radius: 12px;
+    --search-radius: 16px;
     --shape-button-radius: var(--control-radius);
     --shape-field-radius: var(--radius-input);
     --shape-segment-radius: var(--control-radius);

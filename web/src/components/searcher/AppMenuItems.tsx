@@ -38,13 +38,6 @@ export interface AppMenuActions {
     onMove: (app: LauncherApp, groupId: string | null) => void;
     onDelete: (app: LauncherApp) => void;
     onToggleManaging?: () => void;
-    onSetHomeFixed?: (app: LauncherApp, isHomeFixed: boolean) => void;
-    onSetGroupHomeFixed?: (
-        group: LauncherGroup,
-        isHomeFixed: boolean,
-    ) => void;
-    /** Home only lists pinned tiles; the library offers both directions. */
-    homeSurface?: "home" | "library";
 }
 
 export function AppMenuItems(
@@ -74,7 +67,6 @@ export function AppMenuItems(
         ? ContextMenuSubContent
         : DropdownMenuSubContent;
     const DockPinIcon = dockPinned ? PinOff : Pin;
-    const HomePinIcon = app.isHomeFixed ? PinOff : Pin;
     const ManageIcon = managing ? Check : LayoutGrid;
     const targetGroups = groups.filter((group) => group.id !== app.groupId);
     return (
@@ -97,22 +89,6 @@ export function AppMenuItems(
                 />
                 <span>{dockPinned ? "从任务栏移除" : "固定到任务栏"}</span>
             </Item>
-            {actions.onSetHomeFixed && !app.groupId &&
-                (actions.homeSurface !== "home" || app.isHomeFixed) && (
-                <Item
-                    onClick={() =>
-                        actions.onSetHomeFixed!(app, !app.isHomeFixed)}
-                >
-                    <HomePinIcon
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
-                    <span>
-                        {app.isHomeFixed ? "从首页移除" : "固定到首页"}
-                    </span>
-                </Item>
-            )}
             <Separator />
             {actions.onToggleManaging && (
                 <Item onClick={actions.onToggleManaging}>

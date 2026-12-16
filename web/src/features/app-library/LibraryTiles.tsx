@@ -16,8 +16,6 @@ import {
     Maximize2,
     Minimize2,
     Pencil,
-    Pin,
-    PinOff,
     Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
@@ -76,7 +74,6 @@ type SimpleMenuItem = ComponentType<{
 
 export function buildLibraryTileActions(params: {
     actions: LibraryActions;
-    homeSurface: "home" | "library";
     showAppLabels: boolean;
     onOpen: (app: LauncherApp) => void;
     onEditApp: (app: LauncherApp, expandIcon?: boolean) => void;
@@ -94,11 +91,6 @@ export function buildLibraryTileActions(params: {
         onMove: (app, groupId) => void actions.moveApp(app, groupId),
         onDelete: params.onDelete,
         onToggleManaging: params.onToggleManaging,
-        onSetHomeFixed: (app, isHomeFixed) =>
-            void actions.setAppHomeFixed(app, isHomeFixed),
-        onSetGroupHomeFixed: (group, isHomeFixed) =>
-            void actions.setGroupHomeFixed(group, isHomeFixed),
-        homeSurface: params.homeSurface,
         showAppLabels: params.showAppLabels,
         onOpenFolder: params.onOpenFolder,
         onRenameFolder: params.onRenameFolder,
@@ -366,7 +358,6 @@ export function FolderTile({
     });
     const shape = tile.apps.length === 0 ? "empty" : "";
     const openFolder = () => actions.onOpenFolder(tile.group);
-    const PinIcon = tile.group.isHomeFixed ? PinOff : Pin;
     return (
         <ContextMenu>
             <ContextMenuTrigger
@@ -502,29 +493,6 @@ export function FolderTile({
                     />
                     <span>打开</span>
                 </ContextMenuItem>
-                {actions.onSetGroupHomeFixed &&
-                    (actions.homeSurface !== "home" ||
-                        tile.group.isHomeFixed) &&
-                    (
-                        <ContextMenuItem
-                            onClick={() =>
-                                actions.onSetGroupHomeFixed!(
-                                    tile.group,
-                                    !tile.group.isHomeFixed,
-                                )}
-                        >
-                            <PinIcon
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>
-                                {tile.group.isHomeFixed
-                                    ? "取消固定"
-                                    : "固定到首页"}
-                            </span>
-                        </ContextMenuItem>
-                    )}
                 <FolderManageMenuItems
                     group={tile.group}
                     onRename={actions.onRenameFolder}

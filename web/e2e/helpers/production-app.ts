@@ -267,7 +267,6 @@ export interface RegisterUserOptions {
     username: string;
     password?: string;
     displayName?: string;
-    showHomeApps?: boolean;
     theme?: "light" | "dark" | "system";
     waitForSelector?: string;
 }
@@ -290,9 +289,6 @@ export async function registerUser(
         state: "visible",
     });
     const prefs: Record<string, unknown> = {};
-    if (options.showHomeApps !== undefined) {
-        prefs.showHomeApps = options.showHomeApps;
-    }
     if (options.theme !== undefined) prefs.theme = options.theme;
     if (Object.keys(prefs).length > 0) {
         await apiRequest(page, "/api/preferences", "PATCH", prefs);
@@ -356,7 +352,6 @@ export async function createWebApp(
     data: {
         name: string;
         url: string;
-        isHomeFixed?: boolean;
         openMode?: string;
         groupId?: string | null;
     },
@@ -365,7 +360,6 @@ export async function createWebApp(
         headers: { Origin: origin },
         data: {
             openMode: "new_tab",
-            isHomeFixed: false,
             ...data,
         },
     });

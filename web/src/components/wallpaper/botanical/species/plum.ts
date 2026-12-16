@@ -328,10 +328,12 @@ export const plumSpecies: BotanicalSpeciesModule = {
             S,
             isNarrow,
             isPortraitNarrow,
+            isWide,
             archetype,
             solar,
             rng,
             rand,
+            portraitX,
             rootX,
             rootY,
             topShift,
@@ -339,20 +341,21 @@ export const plumSpecies: BotanicalSpeciesModule = {
             ornaments,
         } = gen;
         const plumScale = isPortraitNarrow ? 0.96 : isNarrow ? 0.86 : 1;
-        const isHanging = !isNarrow && archetype === 2;
+        const isHanging = isWide && w >= h && archetype === 2;
+        const hangOriginY = Math.max(150 * S, h * 0.20) + topShift;
         const g0 = isPortraitNarrow
             ? { x: w + 10 * S, y: h * rand(0.090, 0.100) }
             : isNarrow
             ? { x: rootX + 4 * S, y: rootY - 30 * S }
             : isHanging
-            ? { x: w + 14 * S, y: Math.max(110 * S, h * 0.14) + topShift }
+            ? { x: w + 14 * S, y: Math.max(110 * S, hangOriginY - 54 * S) }
             : { x: rootX - 10 * S, y: rootY - 95 * S };
         const g3 = isPortraitNarrow
-            ? { x: w * rand(0.64, 0.70), y: h * rand(0.155, 0.178) }
+            ? { x: portraitX(rand(0.64, 0.70)), y: h * rand(0.155, 0.178) }
             : isNarrow
             ? { x: w - rand(120, 150) * S, y: rootY - rand(195, 225) * S }
             : isHanging
-            ? { x: w - rand(210, 260) * S, y: h * 0.44 }
+            ? { x: w - rand(210, 260) * S, y: g0.y + 270 * S }
             : { x: w - rand(195, 250) * S, y: h - rand(460, 525) * S };
         const ghost = sampleBranch(
             g0,
@@ -416,15 +419,15 @@ export const plumSpecies: BotanicalSpeciesModule = {
             : isHanging
             ? {
                 x: rootX + 18 * S,
-                y: Math.max(150 * S, h * 0.20) + topShift,
+                y: hangOriginY,
             }
             : { x: rootX - rand(40, 72) * S, y: rootY - rand(6, 26) * S };
         const mid1 = isPortraitNarrow
-            ? { x: w * rand(0.75, 0.80), y: h * rand(0.162, 0.182) }
+            ? { x: portraitX(rand(0.75, 0.80)), y: h * rand(0.162, 0.182) }
             : isNarrow
             ? { x: w - rand(110, 132) * S, y: rootY - rand(72, 92) * S }
             : isHanging
-            ? { x: w - rand(165, 200) * S, y: h * 0.31 + topShift }
+            ? { x: w - rand(165, 200) * S, y: hangOriginY + 99 * S }
             : {
                 x: w - rand(195, 232) * S,
                 y: h -
@@ -434,11 +437,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         ) * S,
             };
         const mid2 = isPortraitNarrow
-            ? { x: w * rand(0.50, 0.55), y: h * rand(0.264, 0.288) }
+            ? { x: portraitX(rand(0.50, 0.55)), y: h * rand(0.264, 0.288) }
             : isNarrow
             ? { x: w - rand(180, 208) * S, y: rootY - rand(148, 174) * S }
             : isHanging
-            ? { x: w - rand(275, 315) * S, y: h * 0.49 }
+            ? { x: w - rand(275, 315) * S, y: hangOriginY + 261 * S }
             : {
                 x: w - rand(285, 332) * S,
                 y: h -
@@ -448,11 +451,11 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         ) * S,
             };
         const tip = isPortraitNarrow
-            ? { x: w * rand(0.22, 0.27), y: h * rand(0.312, 0.336) }
+            ? { x: portraitX(rand(0.22, 0.27)), y: h * rand(0.312, 0.336) }
             : isNarrow
             ? { x: w - rand(252, 286) * S, y: rootY - rand(182, 210) * S }
             : isHanging
-            ? { x: w - rand(475, 535) * S, y: h * 0.59 }
+            ? { x: w - rand(475, 535) * S, y: hangOriginY + 351 * S }
             : {
                 x: w -
                     rand(
@@ -618,7 +621,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 {
                     parent: seg1,
                     u: 0.66,
-                    end: { x: w * rand(0.56, 0.62), y: h * rand(0.142, 0.162) },
+                    end: { x: portraitX(rand(0.56, 0.62)), y: h * rand(0.142, 0.162) },
                     spots: [
                         [0.52, "plumBlossom", 19, "sub", true],
                         [0.94, "plumBud", 5.2, "accent", false],
@@ -627,7 +630,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
                 {
                     parent: seg2,
                     u: 0.56,
-                    end: { x: w * rand(0.54, 0.60), y: h * rand(0.325, 0.352) },
+                    end: { x: portraitX(rand(0.54, 0.60)), y: h * rand(0.325, 0.352) },
                     spots: [
                         [0.48, "plumBlossom", 18, "accent", false],
                         [0.82, "plumBud", 5.0, "sub", false],
@@ -884,14 +887,14 @@ export const plumSpecies: BotanicalSpeciesModule = {
                         parent: seg2,
                         u: 0.72,
                         endX: w - 310 * S,
-                        endY: h * 0.72,
+                        endY: hangOriginY + 468 * S,
                         tSpan: 0.22,
                         minRightSide: true,
                     },
                     {
                         parent: seg3,
                         u: 0.78,
-                        endX: tip.x - 130 * S,
+                        endX: Math.max(w - 655 * S, tip.x - 130 * S),
                         endY: tip.y + 38 * S,
                         tSpan: 0.20,
                         minRightSide: false,
@@ -909,7 +912,7 @@ export const plumSpecies: BotanicalSpeciesModule = {
                     {
                         parent: seg3,
                         u: 0.76,
-                        endX: tip.x - 145 * S,
+                        endX: Math.max(w - 655 * S, tip.x - 145 * S),
                         endY: Math.max(438 * S, tip.y - 38 * S),
                         tSpan: 0.20,
                         minRightSide: false,

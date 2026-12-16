@@ -695,3 +695,14 @@ Deno.test("masthead layout constants and frameless ambient cushion tokens mirror
         );
     }
 });
+
+Deno.test("home masthead css: day numeral reserves bottom glyph room without negative block-end margin", async () => {
+    const css = await Deno.readTextFile(
+        new URL("./home-masthead.css", import.meta.url),
+    );
+    assertEquals(
+        /\.home-masthead__day\s*\{[^}]*padding-block-end:\s*0\.14em;/.test(css),
+        true,
+    );
+    assertEquals(css.includes("margin-block-end: -0.12em;"), false);
+});

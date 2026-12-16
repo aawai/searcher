@@ -25,8 +25,12 @@ export interface PendingWindowAction {
 /** The window an address shows; `/` shows none. */
 export function windowForLocation(
     location: Pick<Location, "pathname" | "search">,
+    authenticated = true,
 ): WindowId | null {
     const { pathname, search } = location;
+    if (!authenticated) {
+        return settingsTab(pathname) !== null ? "settings" : null;
+    }
     if (pathname === routes.home) {
         const view = new URLSearchParams(search).get("view");
         return view === "apps" || view === "notes" ? view : null;
@@ -93,6 +97,7 @@ export function stateForLocation(
     state: WindowState,
     location: Location,
     action: PendingWindowAction | null,
+    authenticated = true,
 ): WindowState {
     let windows = state.windows;
     if (
@@ -101,7 +106,7 @@ export function stateForLocation(
     ) {
         windows = applyWindowLeave(windows, action.id, action.kind);
     }
-    const id = windowForLocation(location);
+    const id = windowForLocation(location, authenticated);
     if (id) {
         const current: WindowRecord = { id, status: "visible", location };
         return {
@@ -111,6 +116,9 @@ export function stateForLocation(
             ],
             activeId: id,
         };
+    }
+    if (!authenticated) {
+        return { windows: [], activeId: null };
     }
     if (location.pathname === routes.home) {
         return {

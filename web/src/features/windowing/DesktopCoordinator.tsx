@@ -38,7 +38,11 @@ import {
     backgroundLayer,
     useBackgroundTabSkip,
 } from "./background-tab-order.ts";
-import { isLibraryWindow, type LibraryWindows } from "./library-windows.ts";
+import {
+    isLibraryWindow,
+    type LibraryWindows,
+    NO_LIBRARY_WINDOWS,
+} from "./library-windows.ts";
 import {
     type CloseGuard,
     type WindowId,
@@ -86,6 +90,7 @@ const WINDOW_IDS: readonly WindowId[] = [
     "settings",
     "trash",
 ];
+const GUEST_WINDOW_IDS: readonly WindowId[] = ["settings"];
 const WINDOW_TITLES: Record<WindowId, string> = {
     apps: "应用",
     notes: "笔记",
@@ -97,6 +102,7 @@ const WINDOW_TITLES: Record<WindowId, string> = {
 type DesktopFocus = "opener" | null;
 
 interface StageValue {
+    authenticated: boolean;
     host: PageHost;
     aiModels: AppOutletContext["aiModels"];
     aiModelsLoaded?: boolean;
@@ -119,14 +125,19 @@ export function DesktopCoordinator(
     },
 ) {
     const { user, ready, authSession } = useAuthState();
-    const epoch = useRef({ session: authSession, value: 0 });
-    if (epoch.current.session !== authSession) {
+    const authenticated = Boolean(user);
+    const epoch = useRef({ session: authSession, authenticated, value: 0 });
+    if (
+        epoch.current.session !== authSession ||
+        epoch.current.authenticated !== authenticated
+    ) {
         epoch.current = {
             session: authSession,
+            authenticated,
             value: epoch.current.value + 1,
         };
     }
-    if (!user || !ready) {
+    if (!ready) {
         return (
             <WindowManagerContext value={null}>
                 <StageContext value={null}>{children}</StageContext>
@@ -136,6 +147,7 @@ export function DesktopCoordinator(
     return (
         <WindowSession
             key={epoch.current.value}
+            authenticated={authenticated}
             aiModels={aiModels}
             aiModelsLoaded={aiModelsLoaded}
         >
@@ -145,7 +157,8 @@ export function DesktopCoordinator(
 }
 
 function WindowSession(
-    { aiModels, aiModelsLoaded, children }: {
+    { authenticated, aiModels, aiModelsLoaded, children }: {
+        authenticated: boolean;
         aiModels: AppOutletContext["aiModels"];
         aiModelsLoaded?: boolean;
         children: ReactNode;
@@ -160,6 +173,7 @@ function WindowSession(
             { windows: [], activeId: null },
             location,
             null,
+            authenticated,
         )
     );
     const [widths, setWidths] = useState<Record<WindowId, number>>(
@@ -184,7 +198,7 @@ function WindowSession(
         const action = pending.current;
         if (action && action.sourceKey !== location.key) pending.current = null;
         const askEntry = navigationType === "POP" &&
-                windowForLocation(location) === "ai" &&
+                windowForLocation(location, authenticated) === "ai" &&
                 stateRef.current.windows.some((window) => window.id === "ai")
             ? askEntries.current.get(location.key)
             : undefined;
@@ -197,24 +211,38 @@ function WindowSession(
         const shown: Location = aligned
             ? { ...location, ...parsePath(aligned.to), state: null }
             : location;
-        setState((current) => stateForLocation(current, shown, action));
+        setState((current) =>
+            stateForLocation(current, shown, action, authenticated)
+        );
         const focus = focusDesktop.current;
         if (focus && location.pathname === routes.home && !location.search) {
             focusDesktop.current = null;
             requestAnimationFrame(() => {
                 const opener = desktopFocus.current?.();
+                const guestSettingsTrigger = !authenticated
+                    ? document.querySelector<HTMLElement>(
+                        '.topbar a[aria-label="设置"]',
+                    )
+                    : null;
+                const isFocusable = (
+                    el: HTMLElement | null | undefined,
+                ): el is HTMLElement =>
+                    Boolean(
+                        el && el.id !== "search-query" && el.isConnected &&
+                            !el.closest("[inert]") && el.checkVisibility(),
+                    );
                 // A hidden or removed opener cannot receive focus.
-                const target = opener && opener.id !== "search-query" &&
-                        opener.isConnected && !opener.closest("[inert]") &&
-                        opener.checkVisibility()
+                const target = isFocusable(opener)
                     ? opener
+                    : isFocusable(guestSettingsTrigger)
+                    ? guestSettingsTrigger
                     : document.querySelector<HTMLElement>(".wordmark-small");
                 target?.focus();
             });
         } else if (location.pathname !== routes.home) {
             focusDesktop.current = null;
         }
-    }, [location, navigationType]);
+    }, [location, navigationType, authenticated]);
 
     const destination = useCallback((id: WindowId) => {
         const record = stateRef.current.windows.find((window) =>
@@ -224,13 +252,14 @@ function WindowSession(
     }, []);
 
     const activate = useCallback((id: WindowId) => {
+        if (!authenticated && id !== "settings") return;
         if (
             navigationPending ||
-            windowForLocation(locationRef.current) === id
+            windowForLocation(locationRef.current, authenticated) === id
         ) return;
         pending.current = null;
         navigate(destination(id));
-    }, [destination, navigate, navigationPending]);
+    }, [authenticated, destination, navigate, navigationPending]);
 
     const showDesktop = useCallback(() => {
         if (navigationPending) return;
@@ -247,13 +276,15 @@ function WindowSession(
         (
             id: WindowId,
             kind: "minimize" | "close",
-            focus: DesktopFocus = isLibraryWindow(id) ? "opener" : null,
+            focus: DesktopFocus = isLibraryWindow(id) || !authenticated
+                ? "opener"
+                : null,
         ) => {
             if (navigationPending) return;
             const current = stateRef.current;
             const record = current.windows.find((window) => window.id === id);
             if (!record) return;
-            if (windowForLocation(locationRef.current) !== id) {
+            if (windowForLocation(locationRef.current, authenticated) !== id) {
                 setState((previous) => ({
                     ...previous,
                     windows: applyWindowLeave(previous.windows, id, kind),
@@ -273,12 +304,13 @@ function WindowSession(
             focusDesktop.current = next ? null : focus;
             navigate(target);
         },
-        [navigate, navigationPending],
+        [authenticated, navigate, navigationPending],
     );
 
     const minimize = useCallback(
-        (id: WindowId) => leaveWindow(id, "minimize"),
-        [leaveWindow],
+        (id: WindowId) =>
+            leaveWindow(id, authenticated ? "minimize" : "close"),
+        [authenticated, leaveWindow],
     );
     const close = useCallback(
         (id: WindowId, options?: { confirmed?: boolean }) => {
@@ -292,11 +324,12 @@ function WindowSession(
         const current = stateRef.current;
         const record = current.windows.find((window) => window.id === id);
         if (record?.status === "visible" && current.activeId === id) {
-            minimize(id);
+            if (authenticated) minimize(id);
+            else close(id);
             return;
         }
         activate(id);
-    }, [activate, minimize]);
+    }, [activate, authenticated, close, minimize]);
     const registerCloseGuard = useCallback(
         (id: WindowId, guard: CloseGuard) => {
             closeGuards.current.set(id, guard);
@@ -319,7 +352,7 @@ function WindowSession(
             const record = stateRef.current.windows.find((w) => w.id === "ai");
             if (
                 !record || !options?.replace ||
-                windowForLocation(locationRef.current) === "ai"
+                windowForLocation(locationRef.current, authenticated) === "ai"
             ) return navigate(to, options);
             const target = typeof to === "string" ? parsePath(to) : to;
             const next: Location = {
@@ -329,7 +362,9 @@ function WindowSession(
                 hash: target.hash ?? "",
                 state: options.state ?? null,
             };
-            if (windowForLocation(next) !== "ai") return navigate(to, options);
+            if (windowForLocation(next, authenticated) !== "ai") {
+                return navigate(to, options);
+            }
             const key = record.location.key;
             askEntries.current.set(key, {
                 from: askEntries.current.get(key)?.from ??
@@ -343,7 +378,7 @@ function WindowSession(
                 ),
             }));
         },
-        [navigate],
+        [authenticated, navigate],
     );
     const navigateWindow = useCallback(
         (id: WindowId) => (id === "ai" ? aiNavigate : navigate),
@@ -392,6 +427,7 @@ function WindowSession(
     );
     const stageValue = useMemo<StageValue>(
         () => ({
+            authenticated,
             host,
             aiModels,
             aiModelsLoaded,
@@ -402,6 +438,7 @@ function WindowSession(
             navigateWindow,
         }),
         [
+            authenticated,
             host,
             aiModels,
             aiModelsLoaded,
@@ -425,11 +462,17 @@ function WindowSession(
 export function DesktopStage() {
     const stage = useContext(StageContext);
     if (!stage) return null;
+    if (
+        !stage.authenticated &&
+        stage.host.location.pathname !== routes.home &&
+        windowForLocation(stage.host.location, false) === null
+    ) return null;
     return <ActiveDesktopStage {...stage} />;
 }
 
 function ActiveDesktopStage(
     {
+        authenticated,
         host,
         aiModels,
         aiModelsLoaded,
@@ -441,7 +484,7 @@ function ActiveDesktopStage(
     }: StageValue,
 ) {
     const { location } = host;
-    const currentId = windowForLocation(location);
+    const currentId = windowForLocation(location, authenticated);
     const isHome = location.pathname === routes.home;
     const visible = isHome || currentId !== null;
     const desktopHost: PageHost = { ...host, active: isHome && !currentId };
@@ -464,28 +507,31 @@ function ActiveDesktopStage(
             "notes:toolbar": mount("notes:toolbar"),
         };
     }, []);
-    const libraryWindows = Object.fromEntries(
-        (["apps", "notes"] as const).map((id) => {
-            const record = state.windows.find((window) => window.id === id);
-            return [
-                id,
-                record
-                    ? {
-                        node: nodes[`${id}:content`] ?? null,
-                        toolbar: nodes[`${id}:toolbar`] ?? null,
-                        minimized: record.status === "minimized",
-                        active: visible && currentId === id &&
-                            record.status === "visible",
-                        narrow: widths[id] < BREAKPOINTS.medium,
-                        hostWidth: widths[id],
-                        persistentSidebar: hasPersistentNotesSidebar(
-                            widths[id],
-                        ),
-                    }
-                    : null,
-            ];
-        }),
-    ) as LibraryWindows;
+    const libraryWindows: LibraryWindows = authenticated
+        ? Object.fromEntries(
+            (["apps", "notes"] as const).map((id) => {
+                const record = state.windows.find((window) => window.id === id);
+                return [
+                    id,
+                    record
+                        ? {
+                            node: nodes[`${id}:content`] ?? null,
+                            toolbar: nodes[`${id}:toolbar`] ?? null,
+                            minimized: record.status === "minimized",
+                            active: visible && currentId === id &&
+                                record.status === "visible",
+                            narrow: widths[id] < BREAKPOINTS.medium,
+                            hostWidth: widths[id],
+                            persistentSidebar: hasPersistentNotesSidebar(
+                                widths[id],
+                            ),
+                        }
+                        : null,
+                ];
+            }),
+        ) as LibraryWindows
+        : NO_LIBRARY_WINDOWS;
+    const windowIds = authenticated ? WINDOW_IDS : GUEST_WINDOW_IDS;
     return (
         <>
             <div
@@ -515,7 +561,7 @@ function ActiveDesktopStage(
                 />
             </div>
             <div hidden={!visible}>
-                {WINDOW_IDS.map((id) => {
+                {windowIds.map((id) => {
                     const stackIndex = state.windows.findIndex((window) =>
                         window.id === id
                     );
@@ -587,7 +633,9 @@ function ActiveDesktopStage(
                                 : undefined}
                             anchorTo={id === "apps" ? "apps" : undefined}
                             onActivate={() => manager.activate(id)}
-                            onMinimize={() => manager.minimize(id)}
+                            onMinimize={authenticated
+                                ? () => manager.minimize(id)
+                                : undefined}
                             onClose={() => manager.close(id)}
                             onHostWidthChange={(width) => setWidth(id, width)}
                             libraryView={isLibraryWindow(id) ? id : undefined}

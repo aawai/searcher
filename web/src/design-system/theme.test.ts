@@ -1,5 +1,9 @@
 import { assertEquals } from "@std/assert";
-import { resolveTheme, toggleThemeScheme } from "./theme.ts";
+import {
+    resolvedThemeId,
+    resolveTheme,
+    toggleThemeScheme,
+} from "./theme.ts";
 
 Deno.test("theme: the top-bar toggle flips light and dark in one step and keeps the contrast level", () => {
     const pairs = [
@@ -38,5 +42,22 @@ Deno.test("theme: only 跟随系统 follows the system scheme; chosen themes ign
                 highContrast,
             });
         }
+    }
+});
+
+Deno.test("theme: resolvedThemeId maps system to light/dark and keeps explicit themes", () => {
+    assertEquals(resolvedThemeId("system", false), "light");
+    assertEquals(resolvedThemeId("system", true), "dark");
+    for (const prefersDark of [false, true]) {
+        assertEquals(resolvedThemeId("light", prefersDark), "light");
+        assertEquals(resolvedThemeId("dark", prefersDark), "dark");
+        assertEquals(
+            resolvedThemeId("high-contrast-light", prefersDark),
+            "high-contrast-light",
+        );
+        assertEquals(
+            resolvedThemeId("high-contrast-dark", prefersDark),
+            "high-contrast-dark",
+        );
     }
 });

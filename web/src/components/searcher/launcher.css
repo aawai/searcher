@@ -101,9 +101,6 @@
 .launcher-empty {
     padding: var(--space-5);
 }
-.launcher-popup .launcher-empty {
-    text-shadow: none;
-}
 
 /* Home application library: status lines, the arranging bar and the grid. */
 .launcher-library {
@@ -111,100 +108,6 @@
     flex-direction: column;
     align-items: stretch;
     width: 100%;
-}
-.launcher-plate {
-    --plate-sheen: linear-gradient(
-        180deg,
-        color-mix(
-            in srgb,
-            white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale) * 0.45),
-            transparent
-        ),
-        transparent 42%
-    );
-    --plate-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-edge-top) 56%, transparent),
-        inset 0 0 0 1px color-mix(in srgb, var(--glass-edge-ring) 68%, transparent),
-        inset 0 -1px 0 color-mix(in srgb, var(--glass-edge-bottom) 65%, transparent),
-        0 0 0 1px var(--border-subtle),
-        0 4px 14px -6px rgb(15 23 42 / 0.08),
-        0 1px 3px -1px rgb(15 23 42 / 0.04);
-    padding: var(--space-4);
-    border-radius: var(--shape-plate-radius);
-    background: var(--plate-sheen), var(--material-regular);
-    -webkit-backdrop-filter: var(--material-regular-filter);
-    backdrop-filter: var(--material-regular-filter);
-    box-shadow: var(--plate-shadow);
-}
-[data-theme="dark"] .launcher-plate {
-    --plate-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-edge-top) 62%, transparent),
-        inset 0 0 0 1px color-mix(in srgb, var(--glass-edge-ring) 72%, transparent),
-        inset 0 -1px 0 color-mix(in srgb, var(--glass-edge-bottom) 65%, transparent),
-        0 0 0 1px var(--border-subtle),
-        0 6px 18px -8px rgb(0 0 0 / 0.42),
-        0 1px 4px -1px rgb(0 0 0 / 0.24);
-}
-[data-contrast="more"] .launcher-plate:not([data-plate="hidden"]) {
-    box-shadow: var(--shadow-frame);
-}
-@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .launcher-plate:not([data-plate="hidden"]) {
-        background: var(--plate-sheen),
-            color-mix(in srgb, var(--material-regular) 84%, transparent);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .launcher-plate:not([data-plate="hidden"]) {
-        background: var(--material-obsidian-regular);
-        -webkit-backdrop-filter: var(--material-obsidian-filter);
-        backdrop-filter: var(--material-obsidian-filter);
-        box-shadow: var(--plate-shadow);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .launcher-plate:not([data-plate="hidden"]) {
-        background: var(--material-pearl-regular);
-        -webkit-backdrop-filter: var(--material-pearl-filter);
-        backdrop-filter: var(--material-pearl-filter);
-    }
-}
-/* 显示应用底板 off: the plate keeps its box (insets, radius, measured rect for
-   capacity and note obstacles) but paints nothing, so toggling never moves a
-   tile. Names then sit on the wallpaper and take a soft dual-layer halo. */
-.launcher-plate[data-plate="hidden"] {
-    background: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow: none;
-}
-/* The name clips for its ellipsis; the clip reaches past the box by the
-   halo's full reach (--space-2, its glow radius), so neither the solid core
-   nor the glow is cut off, even where a fallback font's glyphs overflow the
-   line box. Text past the ellipsis is not painted, so nothing else shows. */
-.launcher-plate[data-plate="hidden"] :is(.webapp-name, .launcher-folder-name) {
-    overflow: clip;
-    overflow-clip-margin: var(--space-2);
-    -webkit-text-stroke: 0px transparent;
-    text-shadow: var(--wallpaper-text-halo);
-}
-.app-shell:not([data-wallpaper-image="true"]) .launcher-plate[data-plate="hidden"] :is(.webapp-name, .launcher-folder-name) {
-    -webkit-text-stroke: 0px transparent;
-    text-shadow: none;
-}
-
-@media (forced-colors: none) {
-    :root:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .launcher-plate[data-plate="hidden"] :is(.webapp-name, .launcher-folder-name) {
-        color: light-dark(var(--foreground), var(--surface-solid));
-        -webkit-text-stroke: 0px transparent;
-        text-shadow: 0 1px 2px color-mix(in srgb,
-            var(--wallpaper-overlay-contrast) 92%, transparent),
-            0 0 8px color-mix(in srgb, var(--wallpaper-overlay-contrast) 80%,
-            transparent);
-    }
-
-    :root:not([data-contrast="more"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .launcher-plate[data-plate="hidden"] :is(.webapp-name, .launcher-folder-name) {
-        color: light-dark(var(--surface-solid), var(--foreground));
-        -webkit-text-stroke: 0px transparent;
-        text-shadow: 0 1px 3px rgb(0 0 0 / 0.65),
-            0 2px 10px rgb(0 0 0 / 0.45);
-    }
 }
 
 /* Grid metrics are the single presentation source for both CSS and ResizeObserver.
@@ -251,7 +154,7 @@
    icon gap and one label line centre as a stack in the cell, so the plate's
    top inset above the first icon matches its bottom inset below the last
    label; row-to-row spacing stays uniform. */
-:is(.launcher-grid--home, .launcher-grid--popup, .launcher-grid--library, .launcher-overlay--home, .launcher-overlay--popup) {
+:is(.launcher-grid--library, .launcher-overlay--popup) {
     --launcher-col-w: var(--home-grid-cell);
     --launcher-gap-x: var(--home-grid-gap);
     --launcher-pad-t: calc((var(--launcher-col-w) - var(--launcher-icon) -
@@ -260,17 +163,13 @@
     --space-launcher-pad-t: var(--launcher-pad-t);
     --space-launcher-pad-b: var(--launcher-pad-b);
 }
-/* Without names the glyph centres in its unchanged square cell: the hover box,
-   the large-folder surface (which frames the glyph edges) and the plate insets
-   stay symmetric. Only the top inset moves; col-w and row-h are untouched. */
+/* Without names the glyph centres in its unchanged square cell: the hover box
+   and the large-folder surface (which frames the glyph edges) stay symmetric.
+   Only the top inset moves; col-w and row-h are untouched. */
 :is(.launcher-grid, .launcher-overlay)[data-labels="hidden"] {
     --launcher-pad-t: calc((var(--launcher-col-w) - var(--launcher-icon)) / 2);
 }
-.launcher-grid--home,
-.launcher-grid--popup {
-    justify-content: center;
-}
-:is(.launcher-grid--home, .launcher-grid--popup, .launcher-grid--library, .launcher-overlay--home, .launcher-overlay--popup) .webapp-icon {
+:is(.launcher-grid--library, .launcher-overlay--popup) .webapp-icon {
     justify-content: flex-start;
 }
 /* Wide Home: Safari-start-page scale icons; narrow and touch keep denser cells. */
@@ -278,15 +177,6 @@
     .launcher-grid,
     .launcher-overlay {
         --launcher-icon: 48px;
-    }
-}
-@media (max-width: 767px) {
-    .launcher-plate {
-        padding: var(--space-2);
-    }
-    .launcher-grid--home {
-        width: fit-content;
-        margin: 0 auto;
     }
 }
 .launcher-tile,
@@ -435,28 +325,12 @@
     padding: 0 var(--space-2);
     transform: translateX(-50%);
 }
-/* Avoid stacking glass over glass: when the home plate is visible, folder and
-   action surfaces drop the second backdrop-filter and read through a subtle
-   translucent tint on the plate instead. */
-.launcher-plate:not([data-plate="hidden"]) .launcher-folder-surface,
-.launcher-plate:not([data-plate="hidden"]) .launcher-action-cell .launcher-action-glyph {
-    background: var(--surface-hover);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-}
 @media (hover: hover) and (pointer: fine) {
     .webapp-icon:hover {
         background: color-mix(in srgb, var(--foreground) 8%, transparent);
     }
     .webapp-icon:active {
         background: color-mix(in srgb, var(--foreground) 14%, transparent);
-    }
-    .launcher-plate:not([data-plate="hidden"]) .launcher-folder-item:hover .launcher-folder-surface {
-        background: color-mix(in srgb, var(--foreground) 12%, transparent);
-    }
-    .launcher-plate[data-plate="hidden"] .launcher-folder-item:hover .launcher-folder-surface {
-        background: var(--material-regular-sheen), color-mix(in srgb,
-            var(--foreground) 8%, var(--material-regular));
     }
     /* Solid library panel: hover mixes into the soft fill, not the glass. */
     .launcher-grid--library .launcher-folder-item:hover .launcher-folder-surface {
@@ -618,110 +492,10 @@
     text-overflow: clip;
 }
 
-/* Floating-material popup over the home grid: folder contents. 更多（N） opens
-   the library app view instead. Anchored popups hang from the grid's top edge. */
-.dialog-backdrop.launcher-popup-backdrop {
-    background: transparent;
-}
-.dialog-panel.launcher-popup {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    width: min(calc(100vw - 2 * var(--space-4)),
-        var(--layout-home-content-max));
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--material-thick-sheen), var(--material-thick);
-    -webkit-backdrop-filter: var(--material-thick-filter);
-    backdrop-filter: var(--material-thick-filter);
-    box-shadow: var(--shadow-elevation-floating);
-    overflow: hidden;
-}
-.dialog-panel.launcher-popup[data-anchored] {
-    transform: translate(-50%, 0);
-}
-.dialog-panel.launcher-popup[data-anchored][data-starting-style],
-.dialog-panel.launcher-popup[data-anchored][data-ending-style] {
-    transform: translate(-50%, var(--space-2));
-}
-/* The shared snapshot owns the folder's motion, not the dialog entrance. */
-:root.shared-element-transition .dialog-panel.launcher-popup {
-    transition: none;
-}
-:root.shared-element-transition .dialog-panel.launcher-popup[data-anchored][data-starting-style] {
-    opacity: 1;
-    transform: translate(-50%, 0);
-}
-@keyframes launcher-popup-grid-enter {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-/* Delay the inner app grid reveal by 50ms and mask it during the shared-element
-   morph snapshot to prevent stretched mini-icon ghosting. */
-.launcher-popup-grid-stage {
-    opacity: 1;
-    animation: launcher-popup-grid-enter var(--motion-base)
-        var(--ease-out-expo) 50ms backwards;
-}
-.launcher-popup-grid-stage[data-morphing="true"],
-:root.shared-element-transition .launcher-popup-grid-stage {
-    opacity: 0;
-    animation: none;
-}
 @media (prefers-reduced-motion: reduce) {
     .launcher-tile.is-folder-drop-target .launcher-folder-surface {
         transform: none;
     }
-    .dialog-panel.launcher-popup[data-anchored][data-starting-style],
-    .dialog-panel.launcher-popup[data-anchored][data-ending-style] {
-        transform: translate(-50%, 0);
-    }
-    .launcher-popup-grid-stage {
-        animation: launcher-popup-grid-enter var(--motion-fast) linear both;
-    }
-    .launcher-popup-grid-stage[data-morphing="true"],
-    :root.shared-element-transition .launcher-popup-grid-stage {
-        opacity: 1;
-        animation: none;
-    }
-}
-.launcher-popup-header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-}
-.launcher-popup-title {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.launcher-popup-count {
-    flex: none;
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-variant-numeric: tabular-nums;
-}
-.launcher-popup-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    margin-inline-start: auto;
-}
-.launcher-popup-body {
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-}
-.launcher-popup .launcher-surface-wrap {
-    min-height: calc(var(--launcher-touch-cell-size));
 }
 
 /* AI icon candidate generator (used by LogoCandidatePicker). */
@@ -835,7 +609,7 @@
     .launcher-overlay {
         --launcher-col-w: var(--launcher-touch-cell-size);
     }
-    :is(.launcher-grid--home, .launcher-grid--popup, .launcher-grid--library, .launcher-overlay--home, .launcher-overlay--popup) {
+    :is(.launcher-grid--library, .launcher-overlay--popup) {
         --launcher-col-w: var(--home-grid-cell);
     }
     .launcher-folder-item--small {
@@ -896,9 +670,6 @@
 /* Forced colours drop the shadows and fills that edge the plate, the icon
    tiles and the folder surface; a folder would read as loose letters (A7). */
 @media (forced-colors: active) {
-    .launcher-plate:not([data-plate="hidden"]) {
-        outline: 1px solid CanvasText;
-    }
     .webapp-glyph,
     .launcher-folder-surface {
         outline: 1px solid CanvasText;

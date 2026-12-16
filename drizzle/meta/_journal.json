@@ -344,6 +344,13 @@
       "when": 1795682933941,
       "tag": "0048_slippery_talos",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797383851630,
+      "tag": "0049_windy_archangel",
+      "breakpoints": true
     }
   ]
 }

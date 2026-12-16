@@ -23,7 +23,8 @@ Deno.test("icon size removal migrates every legacy tier without losing readable 
         for (const tier of tiers) {
             const result = await service.get(tier);
             assertEquals(result.showAppLabels, false);
-            assertEquals(result.showHomeApps, true);
+            assertEquals("showHomeApps" in result, false);
+            assertEquals("showHomeAppPlate" in result, false);
             assertEquals(result.accent, "violet");
             assertEquals("webAppIconSize" in result, false);
         }

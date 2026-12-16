@@ -22,11 +22,7 @@ import {
     useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-    type PageHost,
-    PageHostProvider,
-    usePagePresenter,
-} from "./page-host.tsx";
+import { type PageHost, PageHostProvider } from "./page-host.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { emitBotanicalResonance } from "../components/wallpaper/botanical-resonance.ts";
 import type { Reachability } from "../components/searcher/SearcherSearchInput.tsx";
@@ -101,10 +97,9 @@ import type {
     DocumentsAction,
     DocumentsRoute,
 } from "../features/workspace/workspace-state.ts";
-import {
-    type LibraryWindowId,
-    type LibraryWindows,
-    NO_LIBRARY_WINDOWS,
+import type {
+    LibraryWindowId,
+    LibraryWindows,
 } from "../features/windowing/library-windows.ts";
 import { useWindowManager } from "../features/windowing/window-context.tsx";
 import { api, ApiError, json } from "../lib/api.ts";
@@ -136,10 +131,7 @@ import {
     type SharedNote,
 } from "../features/share/share-capture.ts";
 import type { SearchQuickCommand } from "../features/shortcuts/shortcut-catalog.ts";
-import {
-    type AppOutletContext,
-    useAppOutletContext,
-} from "./outlet-context.ts";
+import type { AppOutletContext } from "./outlet-context.ts";
 import { undoErrorMessage, undoMessage } from "./undo-feedback.ts";
 import {
     undoRecordName,
@@ -176,19 +168,6 @@ type PendingAction =
     | { kind: "route"; intent: AppSessionRouteIntent }
     | { kind: "appForm" }
     | { kind: "closeNotes" };
-
-/** Current route presenter for visitors, who have no library windows. */
-export function SearchHome() {
-    const host = usePagePresenter();
-    const { aiModels } = useAppOutletContext();
-    return (
-        <DesktopHost
-            host={host}
-            libraryWindows={NO_LIBRARY_WINDOWS}
-            aiModels={aiModels}
-        />
-    );
-}
 
 export interface DesktopHostProps {
     host: PageHost;
@@ -259,7 +238,6 @@ export function DesktopHost(
     const [appsStatus, setAppsStatus] = useState<
         "loading" | "ready" | "offline" | "error"
     >("loading");
-    const [appsError, setAppsError] = useState("");
     const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
     const [appsOwnerId, setAppsOwnerId] = useState<string | null>(null);
     const [reloadApps, setReloadApps] = useState(0);
@@ -268,7 +246,6 @@ export function DesktopHost(
     const currentGroups = ownsCurrentUserData ? groups : EMPTY_GROUPS;
     const currentNotes = ownsCurrentUserData ? homeNotes : EMPTY_HOME_NOTES;
     const currentAppsStatus = ownsCurrentUserData ? appsStatus : "loading";
-    const currentAppsError = ownsCurrentUserData ? appsError : "";
     const currentNotesLoading = !ownsCurrentUserData || notesLoading;
     const appLayout = useAppsLayoutPersistence(user?.id, setApps, setGroups);
     const library = useAppLibraryActions({
@@ -438,7 +415,6 @@ export function DesktopHost(
         route?: DocumentsRoute,
     ) {
         if (!currentUserIdRef.current) return;
-        setIsManagingApps(false);
         void requestLibrary({ type: "select", selection, route }).then(
             (accepted) => {
                 if (accepted && activeLibrary !== selection.kind) {
@@ -499,9 +475,19 @@ export function DesktopHost(
     ]);
     function requestLibraryEntry(request: "notes" | "apps") {
         if (!currentUserIdRef.current) return;
-        setIsManagingApps(false);
         if (activeLibrary === request) return;
         navigate(`/?view=${request}`);
+    }
+    const [openAppFolderRequest, setOpenAppFolderRequest] = useState<
+        { id: string; seq: number } | null
+    >(null);
+    function openAppFolder(folderId: string) {
+        if (!currentUserIdRef.current) return;
+        setOpenAppFolderRequest((prev) => ({
+            id: folderId,
+            seq: (prev?.seq ?? 0) + 1,
+        }));
+        requestLibraryEntry("apps");
     }
     // Documents state follows the notes window: opening selects the notes
     // root, closing discards the open document.
@@ -577,14 +563,13 @@ export function DesktopHost(
         dispatchLibrary({ type: "reset" });
         cancelPendingAction();
         setAppForm(null);
-        setIsManagingApps(false);
+        setOpenAppFolderRequest(null);
         setApps([]);
         setGroups([]);
         setHomeNotes([]);
         setLoadedUserId(null);
         setAppsOwnerId(user?.id ?? null);
         setAppsStatus("loading");
-        setAppsError("");
         setHomeNotesLoading(Boolean(user));
         setHomeNotesError("");
         setError("");
@@ -774,7 +759,6 @@ export function DesktopHost(
         userId: user?.id ?? null,
         overlayActive,
     });
-    const [isManagingApps, setIsManagingApps] = useState(false);
     const appSessionOptions: AppSessionOptions = {
         sessionKey: user && appsOwnerId === user.id && appForm
             ? `${user.id}:${appForm.mode}:${
@@ -785,8 +769,6 @@ export function DesktopHost(
             ? currentApps.find((app) => app.id === appForm.id) ?? null
             : null,
         defaultGroupId: appForm?.mode === "create" ? appForm.groupId ?? "" : "",
-        // Every create entry (home empty "+", folder "+", library) pins by default.
-        defaultHomeFixed: appForm?.mode === "create",
         groups: currentGroups,
         appearance,
         existingApps: currentApps,
@@ -816,7 +798,6 @@ export function DesktopHost(
         let active = true;
         const userId = user.id;
         setAppsStatus("loading");
-        setAppsError("");
         Promise.all([
             loadWebApps({ force: reloadApps > 0 }),
             api<WebAppGroup[]>("/api/webapp-groups"),
@@ -847,7 +828,6 @@ export function DesktopHost(
                 }
             }
             if (active) {
-                setAppsError(errorMessage(cause));
                 setAppsStatus("error");
             }
         });
@@ -1378,6 +1358,7 @@ export function DesktopHost(
                         onDeleteApp: softDeleteApp,
                         onAddApp: openCreateApp,
                         showAppLabels: appearance.showAppLabels,
+                        openFolderRequest: openAppFolderRequest,
                     }}
                 />
             );
@@ -1572,18 +1553,10 @@ export function DesktopHost(
                         search={search}
                         apps={currentApps}
                         groups={currentGroups}
-                        appsStatus={currentAppsStatus}
-                        appsError={currentAppsError}
-                        onReloadApps={() => setReloadApps((count) => count + 1)}
-                        library={library}
                         homeNotes={currentNotes}
                         notesLoading={currentNotesLoading}
-                        isManagingApps={isManagingApps}
-                        setIsManagingApps={setIsManagingApps}
                         openApp={openApp}
-                        openEditApp={openEditApp}
-                        openCreateApp={openCreateApp}
-                        softDeleteApp={softDeleteApp}
+                        openFolder={openAppFolder}
                         openNote={(paper) => openDocument(paper.id)}
                         deleteNote={deleteNote}
                         updateNote={updateNote}

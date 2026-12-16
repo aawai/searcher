@@ -6,6 +6,7 @@ import { Button } from "../ui/button.tsx";
 import { DialogFooter } from "../ui/dialog.tsx";
 import { Input } from "../ui/input.tsx";
 import { Switch } from "../ui/switch.tsx";
+import { ThemeToggle } from "./AppearancePicker.tsx";
 import { ThemeCelestialIcon } from "./ThemeCelestialIcon.tsx";
 import {
     EmptyState,
@@ -179,5 +180,35 @@ Deno.test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", 
             'aria-hidden="true"',
             "var(--accent)",
         ]);
+    }
+});
+
+Deno.test("ThemeToggle: renders resolved light/dark icon when theme is system", () => {
+    const originalMatchMedia = globalThis.matchMedia;
+    const systemPath = "M14.95 5.05A7 7 0 0 1 5.05 14.95Z";
+    const moonPath = "M11.6 3.1a6.9 6.9 0 1 0 5.3 11.32 5.65 5.65 0 0 1-5.3-11.32Z";
+    try {
+        for (const prefersDark of [false, true]) {
+            globalThis.matchMedia = (() => ({
+                matches: prefersDark,
+                media: "(prefers-color-scheme: dark)",
+                onchange: null,
+                addEventListener: () => {},
+                removeEventListener: () => {},
+                addListener: () => {},
+                removeListener: () => {},
+                dispatchEvent: () => false,
+            })) as unknown as typeof globalThis.matchMedia;
+
+            assertHtml(
+                <ThemeToggle value="system" onValueChange={() => {}} />,
+                prefersDark
+                    ? ['aria-label="切换到浅色"', moonPath]
+                    : ['aria-label="切换到深色"', 'r="4.25"'],
+                [systemPath],
+            );
+        }
+    } finally {
+        globalThis.matchMedia = originalMatchMedia;
     }
 });

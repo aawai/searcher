@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
     closestCenter,
     type CollisionDetection,
@@ -20,17 +20,12 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type {
-    HomeLibraryPlan,
-    HomeLibraryVisibleItem,
-} from "../../components/searcher/homeLibraryLayout.ts";
-import type {
     LauncherApp,
     LauncherGroup,
     LauncherTile,
 } from "../../components/searcher/launcherTiles.ts";
 import { WebAppIcon } from "../../components/searcher/WebAppIcon.tsx";
 import { keyboardDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
-import { focusContainer } from "../../components/ui/focus-recovery.ts";
 import {
     ActionCell,
     AppTile,
@@ -43,53 +38,8 @@ const LAUNCHER_COLLISION_DETECTION: CollisionDetection = (args) => {
     return targets.length ? targets : closestCenter(args);
 };
 
-/**
- * Observe the real container, not the window: columns follow the grid's parent
- * width and the `--launcher-col-w` / column gap tokens in effect (desktop 6,
- * mobile 5 from the home width token).
- */
-export function useGridColumns(): {
-    gridRef: (element: HTMLDivElement | null) => void;
-    grid: HTMLDivElement | null;
-    columns: number;
-} {
-    const [grid, gridRef] = useState<HTMLDivElement | null>(null);
-    const [columns, setColumns] = useState(6);
-    useEffect(() => {
-        if (!grid) return;
-        const target = grid.parentElement || grid;
-        const contentWidth = () => {
-            const style = getComputedStyle(target);
-            return target.clientWidth - parseFloat(style.paddingLeft || "0") -
-                parseFloat(style.paddingRight || "0");
-        };
-        const measure = (width: number) => {
-            const style = getComputedStyle(grid);
-            const cellWidth = parseFloat(
-                style.getPropertyValue("--launcher-col-w"),
-            );
-            const gap = parseFloat(style.columnGap);
-            if (width > 0 && cellWidth > 0 && Number.isFinite(gap)) {
-                const next = Math.max(
-                    2,
-                    Math.floor((width + gap) / (cellWidth + gap)),
-                );
-                setColumns((previous) => previous === next ? previous : next);
-            }
-        };
-        const observer = new ResizeObserver((entries) =>
-            measure(entries[0]?.contentRect.width ?? contentWidth())
-        );
-        observer.observe(target);
-        measure(contentWidth());
-        return () => observer.disconnect();
-    }, [grid]);
-    return { gridRef, grid, columns };
-}
-
 function SortableTile({
     tile,
-    placement,
     groups,
     managing,
     actions,
@@ -99,7 +49,6 @@ function SortableTile({
     count,
 }: {
     tile: LauncherTile;
-    placement?: HomeLibraryVisibleItem;
     groups: LauncherGroup[];
     managing: boolean;
     actions: LibraryTileActions;
@@ -144,11 +93,10 @@ function SortableTile({
         transform: isDragging ? undefined : CSS.Transform.toString(transform),
         transition: isDragging ? undefined : transition,
     };
-    const tileRender = placement
-        ? undefined
-        : <div ref={setNodeRef} data-tile-id={tile.id} style={motionStyle} />;
-    const tileClassName = placement ? undefined : className;
-    const content = tile.type === "app"
+    const tileRender = (
+        <div ref={setNodeRef} data-tile-id={tile.id} style={motionStyle} />
+    );
+    return tile.type === "app"
         ? (
             <AppTile
                 app={tile.app}
@@ -166,7 +114,7 @@ function SortableTile({
                 dragListeners={dragListeners}
                 isDragging={isDragging}
                 tileRender={tileRender}
-                tileClassName={tileClassName}
+                tileClassName={className}
             />
         )
         : (
@@ -178,52 +126,9 @@ function SortableTile({
                 dragListeners={dragListeners}
                 isFolderDropTarget={isFolderDropTarget}
                 tileRender={tileRender}
-                tileClassName={tileClassName}
+                tileClassName={className}
             />
         );
-    if (!placement) return content;
-    return (
-        <div
-            ref={setNodeRef}
-            data-tile-id={tile.id}
-            data-folder-id={tile.type === "folder" ? tile.group.id : undefined}
-            className={className}
-            style={{
-                gridColumn: `${placement.col + 1} / span ${placement.colSpan}`,
-                gridRow: `${placement.row + 1} / span ${placement.rowSpan}`,
-                ...motionStyle,
-            }}
-        >
-            {content}
-        </div>
-    );
-}
-
-type GridCell =
-    | { kind: "tile"; col: number; row: number; item: HomeLibraryVisibleItem }
-    | { kind: "more"; col: number; row: number; count: number }
-    | { kind: "add"; col: number; row: number };
-
-/**
- * The "+" is the empty home grid's only content (callers pass `showAdd` only
- * for that grid); it is hidden while arranging.
- */
-export function planCells(
-    plan: HomeLibraryPlan,
-    managing: boolean,
-    showAdd: boolean,
-): GridCell[] {
-    const cells: GridCell[] = plan.visible.map((item) => ({
-        kind: "tile" as const,
-        col: item.col,
-        row: item.row,
-        item,
-    }));
-    if (plan.more) cells.push({ kind: "more", ...plan.more });
-    if (showAdd && !managing && cells.length === 0) {
-        cells.push({ kind: "add", col: 0, row: 0 });
-    }
-    return cells.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
 const ARROW_STEPS: Record<string, -1 | 1> = {
@@ -367,148 +272,6 @@ function LauncherDndShell({
                 document.body,
             )}
         </DndContext>
-    );
-}
-
-export interface WebAppLauncherProps {
-    plan: HomeLibraryPlan;
-    groups: LauncherGroup[];
-    managing: boolean;
-    actions: LibraryTileActions;
-    variant: "home" | "popup";
-    gridRef: (element: HTMLDivElement | null) => void;
-    onOpenMore?: (trigger: HTMLElement) => void;
-    onAdd?: (trigger: HTMLElement) => void;
-    /** `activeId` was dropped on `overId`, both visible tile ids. */
-    onReorder: (activeId: string, overId: string) => void;
-    onDropOnFolder: (app: LauncherApp, folderId: string) => void;
-    /** Drag one root app onto another to create a folder holding both. */
-    onDropOnApp?: (app: LauncherApp, target: LauncherApp) => void;
-    onMoveByKey: (id: string, direction: -1 | 1) => void;
-    label: string;
-}
-
-export function WebAppLauncher({
-    plan,
-    groups,
-    managing,
-    actions,
-    variant,
-    gridRef,
-    onOpenMore,
-    onAdd,
-    onReorder,
-    onDropOnFolder,
-    onDropOnApp,
-    onMoveByKey,
-    label,
-}: WebAppLauncherProps) {
-    const cells = useMemo(
-        () => planCells(plan, managing, Boolean(onAdd)),
-        [plan, managing, onAdd],
-    );
-    const visibleTiles = useMemo(
-        () => plan.visible.map((item) => item.tile),
-        [plan.visible],
-    );
-    const usedColumns = Math.max(
-        1,
-        ...cells.map((cell) =>
-            cell.col + (cell.kind === "tile" ? cell.item.colSpan : 1)
-        ),
-    );
-
-    return (
-        <LauncherDndShell
-            tiles={visibleTiles}
-            managing={managing}
-            actions={actions}
-            overlayVariant={variant}
-            onReorder={onReorder}
-            onDropOnFolder={onDropOnFolder}
-            onDropOnApp={onDropOnApp}
-        >
-            {(activeId) => (
-                <div
-                    ref={gridRef}
-                    role="group"
-                    aria-label={label}
-                    {...focusContainer}
-                    className={`launcher-grid launcher-grid--${variant}`}
-                    data-columns={usedColumns}
-                    data-labels={actions.showAppLabels ? undefined : "hidden"}
-                    onKeyDown={managing ? undefined : focusAdjacent}
-                >
-                    {cells.map((cell) => {
-                        if (cell.kind === "tile") {
-                            return (
-                                <SortableTile
-                                    key={cell.item.tile.id}
-                                    tile={cell.item.tile}
-                                    placement={cell.item}
-                                    groups={groups}
-                                    managing={managing}
-                                    actions={actions}
-                                    activeDragId={activeId}
-                                    onMoveByKey={onMoveByKey}
-                                    index={plan.visible.findIndex((item) =>
-                                        item.tile.id === cell.item.tile.id
-                                    )}
-                                    count={plan.visible.length}
-                                />
-                            );
-                        }
-                        return (
-                            <div
-                                key={cell.kind}
-                                className="launcher-tile"
-                                style={{
-                                    gridColumn: `${cell.col + 1}`,
-                                    gridRow: `${cell.row + 1}`,
-                                }}
-                            >
-                                {cell.kind === "more"
-                                    ? (
-                                        <ActionCell
-                                            cellId="more"
-                                            icon={
-                                                <Ellipsis
-                                                    size="1em"
-                                                    className="icon-lg"
-                                                />
-                                            }
-                                            label={`更多（${cell.count}）`}
-                                            showLabel={actions.showAppLabels}
-                                            onClick={(trigger) =>
-                                                onOpenMore?.(trigger)}
-                                        />
-                                    )
-                                    : (
-                                        <ActionCell
-                                            cellId="add"
-                                            icon={
-                                                <Plus
-                                                    size="1em"
-                                                    className="icon-lg"
-                                                />
-                                            }
-                                            label="添加应用"
-                                            showLabel={actions.showAppLabels}
-                                            onClick={(trigger) =>
-                                                onAdd?.(trigger)}
-                                        />
-                                    )}
-                            </div>
-                        );
-                    })}
-                    <div
-                        aria-hidden="true"
-                        className="launcher-grid-boundary"
-                        style={{ gridColumn: usedColumns }}
-                    />
-                </div>
-            )}
-        </LauncherDndShell>
     );
 }
 

@@ -14,7 +14,6 @@ const app = (
     url: `https://${id}.example/`,
     groupId,
     sortOrder,
-    isHomeFixed: false,
 });
 
 const group = (id: string, sortOrder: number, name = id): WebAppGroup => ({
@@ -23,7 +22,6 @@ const group = (id: string, sortOrder: number, name = id): WebAppGroup => ({
     name,
     folderSize: "small",
     sortOrder,
-    isHomeFixed: false,
     createdAt: 0,
     updatedAt: 0,
 });
@@ -65,7 +63,6 @@ function harness(
                 return Promise.resolve({
                     ...group("new", body.sortOrder),
                     name: body.name,
-                    isHomeFixed: body.isHomeFixed,
                 } as T);
             }
             if (init.method === "PATCH") {
@@ -186,41 +183,21 @@ Deno.test("folder create, delete, rename, resize, and pin mutations apply optimi
     assertEquals(addFolder.requests[0].body, {
         name: "新文件夹",
         sortOrder: 5,
-        isHomeFixed: false,
         appIds: [],
     });
     assertEquals(addFolder.state.groups.map((i) => i.id), ["g", "new"]);
 
-    const homeFolder = harness([app("a", null, 0), app("b", null, 1)], []);
-    await homeFolder.actions.createGroup("新建文件夹", {
-        isHomeFixed: true,
+    const memberFolder = harness([app("a", null, 0), app("b", null, 1)], []);
+    await memberFolder.actions.createGroup("新建文件夹", {
         memberIds: ["b", "a"],
     });
-    assertEquals(homeFolder.requests[0].body, {
+    assertEquals(memberFolder.requests[0].body, {
         name: "新建文件夹",
         sortOrder: 2,
-        isHomeFixed: true,
         appIds: ["b", "a"],
     });
-    assertEquals(homeFolder.state.groups[0].isHomeFixed, true);
     assertEquals(
-        homeFolder.state.apps.map((i) => [i.id, i.groupId, i.sortOrder]),
+        memberFolder.state.apps.map((i) => [i.id, i.groupId, i.sortOrder]),
         [["a", "new", 1], ["b", "new", 0]],
     );
-
-    const pinOk = harness([app("a", null, 0)], [group("dev", 1)]);
-    await pinOk.actions.setAppHomeFixed(pinOk.state.apps[0], true);
-    assertEquals(pinOk.state.apps[0].isHomeFixed, true);
-    assertEquals(pinOk.persisted, [{
-        path: "/api/webapps/a",
-        body: { isHomeFixed: true },
-    }]);
-    await pinOk.actions.setGroupHomeFixed(pinOk.state.groups[0], true);
-    assertEquals(pinOk.state.groups[0].isHomeFixed, true);
-    assertEquals(pinOk.requests[0].body, { isHomeFixed: true });
-
-    const pinBad = harness([app("a", null, 0)], [group("dev", 1)], true);
-    await pinBad.actions.setGroupHomeFixed(pinBad.state.groups[0], true);
-    assertEquals(pinBad.state.groups[0].isHomeFixed, false);
-    assertEquals(pinBad.errors.length, 1);
 });

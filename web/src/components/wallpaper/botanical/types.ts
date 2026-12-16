@@ -384,6 +384,7 @@ export interface BotanicalSceneGenContext {
     readonly solar: SolarTermInfo;
     readonly rng: () => number;
     readonly rand: (lo: number, hi: number) => number;
+    readonly portraitX: (ratio: number) => number;
     readonly rootX: number;
     readonly rootY: number;
     readonly dockTop: number;
@@ -461,13 +462,6 @@ export interface BotanicalScene {
     isSnowSeason?: boolean;
 }
 
-export interface BotanicalSoftClearRect {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-}
-
 export interface BotanicalRenderParams {
     ctx: CanvasRenderingContext2D;
     scene: BotanicalScene;
@@ -490,5 +484,4 @@ export interface BotanicalRenderParams {
     cache?: BotanicalRenderCache;
     textures?: BotanicalTexturePack | null;
     dpr?: number;
-    softClearRect?: BotanicalSoftClearRect | null;
 }
