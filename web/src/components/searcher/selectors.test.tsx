@@ -72,6 +72,13 @@ Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by defaul
                 .length,
             2,
         );
+        assertEquals(
+            document.querySelectorAll(
+                ".conflict-compare-grid .conflict-panel[hidden]",
+            ).length,
+            0,
+        );
+        assertEquals(document.querySelector('[role="tablist"]'), null);
 
         // Manual merge area is collapsed by default and opens on click.
         assertEquals(

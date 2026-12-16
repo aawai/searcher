@@ -1,5 +1,11 @@
-import { type ReactNode, useEffect, useState } from "react";
+import {
+    type ReactNode,
+    useEffect,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { ChevronDown } from "lucide-react";
+import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -64,6 +70,22 @@ function ConflictSnapshot({
     );
 }
 
+function useIsNarrowCompare(): boolean {
+    return useSyncExternalStore(
+        (onChange) => {
+            if (typeof globalThis.matchMedia !== "function") return () => {};
+            const media = globalThis.matchMedia(MEDIA_QUERIES.belowMedium);
+            media.addEventListener("change", onChange);
+            return () => media.removeEventListener("change", onChange);
+        },
+        () =>
+            typeof globalThis.matchMedia === "function"
+                ? globalThis.matchMedia(MEDIA_QUERIES.belowMedium).matches
+                : false,
+        () => false,
+    );
+}
+
 export function ConflictDialog({
     open,
     serverVersion,
@@ -106,6 +128,22 @@ export function ConflictDialog({
 
     const busy = submittingChoice !== null;
     const isServerConfirm = confirming === "server";
+    const narrowCompare = useIsNarrowCompare();
+    const localPanel = (
+        <>
+            <div className="conflict-panel-heading">本地修改</div>
+            <ConflictSnapshot title={localTitle} body={localBody} />
+        </>
+    );
+    const serverPanel = (
+        <>
+            <div className="conflict-panel-heading">云端版本</div>
+            <ConflictSnapshot
+                title={serverVersion?.title}
+                body={serverVersion?.body}
+            />
+        </>
+    );
 
     return (
         <Dialog
@@ -122,42 +160,50 @@ export function ConflictDialog({
                 </DialogHeader>
 
                 <div className="conflict-body">
-                    <Tabs defaultValue="local" className="conflict-tabs">
-                        <TabsList className="conflict-tabs-list">
-                            <TabsTrigger value="local">本地修改</TabsTrigger>
-                            <TabsTrigger value="server">云端版本</TabsTrigger>
-                        </TabsList>
-
-                        <div className="conflict-compare-grid">
-                            <TabsContent
-                                value="local"
-                                keepMounted
-                                className="conflict-panel conflict-panel--local"
+                    {narrowCompare
+                        ? (
+                            <Tabs
+                                defaultValue="local"
+                                className="conflict-tabs"
                             >
-                                <div className="conflict-panel-heading">
-                                    本地修改
-                                </div>
-                                <ConflictSnapshot
-                                    title={localTitle}
-                                    body={localBody}
-                                />
-                            </TabsContent>
+                                <TabsList className="conflict-tabs-list">
+                                    <TabsTrigger value="local">
+                                        本地修改
+                                    </TabsTrigger>
+                                    <TabsTrigger value="server">
+                                        云端版本
+                                    </TabsTrigger>
+                                </TabsList>
 
-                            <TabsContent
-                                value="server"
-                                keepMounted
-                                className="conflict-panel conflict-panel--server"
-                            >
-                                <div className="conflict-panel-heading">
-                                    云端版本
+                                <div className="conflict-compare-grid">
+                                    <TabsContent
+                                        value="local"
+                                        keepMounted
+                                        className="conflict-panel conflict-panel--local"
+                                    >
+                                        {localPanel}
+                                    </TabsContent>
+
+                                    <TabsContent
+                                        value="server"
+                                        keepMounted
+                                        className="conflict-panel conflict-panel--server"
+                                    >
+                                        {serverPanel}
+                                    </TabsContent>
                                 </div>
-                                <ConflictSnapshot
-                                    title={serverVersion?.title}
-                                    body={serverVersion?.body}
-                                />
-                            </TabsContent>
-                        </div>
-                    </Tabs>
+                            </Tabs>
+                        )
+                        : (
+                            <div className="conflict-compare-grid">
+                                <section className="conflict-panel conflict-panel--local">
+                                    {localPanel}
+                                </section>
+                                <section className="conflict-panel conflict-panel--server">
+                                    {serverPanel}
+                                </section>
+                            </div>
+                        )}
                     {mergeContent && (
                         <div
                             className="conflict-merge"
@@ -173,9 +219,7 @@ export function ConflictDialog({
                                     setMergeExpanded((prev) => !prev)}
                             >
                                 <span>
-                                    {mergeExpanded
-                                        ? "收起合并"
-                                        : "手动合并"}
+                                    {mergeExpanded ? "收起合并" : "手动合并"}
                                 </span>
                                 <ChevronDown
                                     size="1em"
@@ -245,9 +289,7 @@ export function ConflictDialog({
                         disabled={busy}
                         onClick={() => void handleChoice("new")}
                     >
-                        {submittingChoice === "new"
-                            ? "创建中…"
-                            : "另存副本"}
+                        {submittingChoice === "new" ? "创建中…" : "另存副本"}
                     </Button>
                 </DialogFooter>
             </DialogContent>
@@ -281,9 +323,7 @@ export function ConflictDialog({
                                     onClick={() =>
                                         void handleChoice(confirming)}
                                 >
-                                    {isServerConfirm
-                                        ? "采用云端"
-                                        : "覆盖云端"}
+                                    {isServerConfirm ? "采用云端" : "覆盖云端"}
                                 </AlertDialogAction>
                             </AlertDialogFooter>
                         </>

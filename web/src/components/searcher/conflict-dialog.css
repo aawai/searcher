@@ -99,7 +99,7 @@
 .conflict-action-primary {
     margin-inline-start: auto;
 }
-@media (min-width: 720px) {
+@media (min-width: 768px) {
     .conflict-tabs-list {
         display: none;
     }
@@ -109,16 +109,11 @@
         gap: var(--space-3);
         padding-top: var(--space-2);
     }
-    .conflict-panel,
-    .conflict-panel[hidden] {
+    .conflict-panel {
         display: flex;
         padding: var(--space-3);
-        border: 1px solid var(--border-subtle);
+        border: 1px solid var(--border);
         border-radius: var(--control-radius);
-        background: var(--surface-soft);
-    }
-    .conflict-panel:not([hidden]) {
-        border-color: var(--border);
         background: var(--surface-solid);
     }
     .conflict-panel-heading {

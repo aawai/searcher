@@ -708,7 +708,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         } finally {
             await page.unroute(`**/api/documents/${doc.id}`);
         }
-        await btn(page, "重试保存").click();
+        await btn(editor.locator(".document-editor-alert"), "重试").click();
         await saveStatus("saved").waitFor();
         assertEquals((await readDocument(doc.id)).body, "Offline draft body");
     });
@@ -723,7 +723,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await openEditor(doc.id);
             const source = await openSource();
             const conflict = page.getByRole("dialog", {
-                name: "发现版本冲突",
+                name: "版本冲突",
                 exact: true,
             });
             const remoteUpdate = async (body: string) => {
@@ -747,20 +747,27 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await remoteUpdate("Remote update performed on server");
             await conflict.waitFor();
             for (
-                const [tab, expected] of [
-                    ["云端版本", "Remote update performed on server"],
-                    ["本地修改", "Local conflicting edit body"],
+                const [selector, heading, expected] of [
+                    [
+                        ".conflict-panel--server",
+                        "云端版本",
+                        "Remote update performed on server",
+                    ],
+                    [
+                        ".conflict-panel--local",
+                        "本地修改",
+                        "Local conflicting edit body",
+                    ],
                 ] as const
             ) {
-                await conflict.getByRole("tab", { name: tab, exact: true })
-                    .click();
-                assertStringIncludes(
-                    await conflict.textContent() ?? "",
-                    expected,
-                );
+                const section = conflict.locator(selector);
+                await section.waitFor();
+                const text = await section.textContent() ?? "";
+                assertStringIncludes(text, heading);
+                assertStringIncludes(text, expected);
             }
 
-            await resolveConflict("用云端版本", "确认用云端版本");
+            await resolveConflict("用云端版本", "采用云端");
             await page.waitForFunction(() =>
                 document.querySelector<HTMLTextAreaElement>(
                     'textarea[aria-label="Markdown 源码正文"]',
@@ -771,7 +778,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await source.fill("Local override content will prevail");
             await remoteUpdate("Server update version three");
             await conflict.waitFor();
-            await resolveConflict("用本地修改", "确认覆盖云端");
+            await resolveConflict("用本地修改", "覆盖云端");
             await waitForDocument(
                 page,
                 doc.id,
@@ -820,7 +827,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await openHistory();
             await history.getByRole("button", { name: /^#2(?!\d)/ }).waitFor();
             await history.getByRole("button", { name: /^#1(?!\d)/ }).click();
-            await btn(history, "恢复此版本").click();
+            await btn(history, "恢复").click();
             await history.waitFor({ state: "detached" });
             const restored = await waitForDocument(
                 page,
