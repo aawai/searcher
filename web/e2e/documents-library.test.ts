@@ -650,7 +650,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             assertEquals(await titleBox.inputValue(), "首次保存失败仍保留");
             await page.unroute("**/api/documents");
             const created = waitForDocCreate();
-            await btn(page, "重试保存").click();
+            await btn(editor, "重试").click();
             await created;
         },
     );

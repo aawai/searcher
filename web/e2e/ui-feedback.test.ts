@@ -661,7 +661,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await submitBtn.click();
             await iconDialog.waitFor({ state: "visible" });
             try {
-                await iconDialog.getByRole("button", { name: "重新获取并保存" })
+                await iconDialog.getByRole("button", { name: "获取并保存" })
                     .click();
                 await page.waitForFunction(() =>
                     document.querySelector<HTMLButtonElement>(

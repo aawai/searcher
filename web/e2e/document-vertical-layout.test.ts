@@ -473,7 +473,7 @@ async function verifyPrintFixture(
         fixture.breaks,
         `${fixture.name} retains its canonical editor breaks`,
     );
-    await openMoreMenuItem(win, page, "打印或另存为 PDF");
+    await openMoreMenuItem(win, page, "打印 / PDF");
     const printRoot = page.locator(".document-print-root[data-print-active]");
     await printRoot.waitFor({ state: "attached" });
     const printLayout = await page.evaluate((f) => {
