@@ -297,6 +297,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             archetype,
             rng,
             rand,
+            portraitX,
             rootX,
             rootY,
             branches,
@@ -311,7 +312,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             ? { x: rootX - 4 * S, y: rootY - 22 * S }
             : { x: rootX - 10 * S, y: rootY - 56 * S };
         const g3 = isPortraitNarrow
-            ? { x: w * rand(0.65, 0.71), y: h * rand(0.152, 0.175) }
+            ? { x: portraitX(rand(0.65, 0.71)), y: h * rand(0.152, 0.175) }
             : isNarrow
             ? { x: w - rand(112, 140) * S, y: rootY - rand(182, 210) * S }
             : { x: w - rand(148, 190) * S, y: h - rand(430, 480) * S };
@@ -380,7 +381,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             ? { x: rootX + 4 * S, y: rootY }
             : { x: rootX - rand(62, 78) * S, y: rootY };
         const p3 = isPortraitNarrow
-            ? { x: w * rand(0.24, 0.29), y: h * rand(0.326, 0.352) }
+            ? { x: portraitX(rand(0.24, 0.29)), y: h * rand(0.326, 0.352) }
             : isNarrow
             ? { x: w - rand(208, 238) * S, y: rootY - rand(194, 216) * S }
             : {
@@ -395,9 +396,9 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             ? sampleWoodyBranch(
                 [
                     { x: w + 12 * S, y: h * rand(0.106, 0.122) },
-                    { x: w * rand(0.75, 0.79), y: h * rand(0.190, 0.210) },
-                    { x: w * rand(0.51, 0.56), y: h * rand(0.292, 0.314) },
-                    { x: w * rand(0.24, 0.29), y: h * rand(0.320, 0.344) },
+                    { x: portraitX(rand(0.75, 0.79)), y: h * rand(0.190, 0.210) },
+                    { x: portraitX(rand(0.51, 0.56)), y: h * rand(0.292, 0.314) },
+                    { x: portraitX(rand(0.24, 0.29)), y: h * rand(0.320, 0.344) },
                 ],
                 {
                     steps: 38,
@@ -446,7 +447,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             ? { x: rootX + 6 * S, y: rootY + 12 * S }
             : { x: rootX - rand(8, 18) * S, y: rootY };
         const c3 = isPortraitNarrow
-            ? { x: w * rand(0.57, 0.63), y: h * rand(0.352, 0.378) }
+            ? { x: portraitX(rand(0.57, 0.63)), y: h * rand(0.352, 0.378) }
             : isNarrow
             ? { x: w - rand(118, 144) * S, y: rootY - compH }
             : { x: w - rand(135, 170) * S, y: h - compH };
@@ -454,7 +455,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             ? sampleWoodyBranch(
                 [
                     c0,
-                    { x: w * rand(0.79, 0.84), y: h * rand(0.285, 0.305) },
+                    { x: portraitX(rand(0.79, 0.84)), y: h * rand(0.285, 0.305) },
                     c3,
                 ],
                 {
@@ -503,7 +504,7 @@ export const eucalyptusSpecies: BotanicalSpeciesModule = {
             const fAnc = main.points[fIdx];
             const fLen = 148 * S;
             const fp3 = isPortraitNarrow
-                ? { x: w * rand(0.59, 0.64), y: h * rand(0.142, 0.162) }
+                ? { x: portraitX(rand(0.59, 0.64)), y: h * rand(0.142, 0.162) }
                 : {
                     x: fAnc.x - fLen * 0.94,
                     y: Math.max(h * 0.48, fAnc.y - fLen * 0.30),

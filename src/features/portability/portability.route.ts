@@ -89,12 +89,7 @@ export function registerPortabilityRoutes(
         const parsed = await readBookmarkHtmlFile(c);
         if (!parsed.ok) return parsed.response;
 
-        const isHomeFixedRaw = parsed.formData.get("isHomeFixed");
-        const isHomeFixed = isHomeFixedRaw === "true" || isHomeFixedRaw === "1";
-
-        const result = await service.importBookmarks(user.id, parsed.html, {
-            isHomeFixed,
-        });
+        const result = await service.importBookmarks(user.id, parsed.html);
         return c.success(result);
     });
 

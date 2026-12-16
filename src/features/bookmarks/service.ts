@@ -14,7 +14,6 @@ export interface WebAppDto {
     iconAssetId: string | null;
     iconSource: WebAppIconSource;
     sortOrder: number;
-    isHomeFixed: boolean;
     openMode: WebAppOpenMode;
     deletedAt?: number | null;
     createdAt: number;
@@ -28,7 +27,6 @@ export interface WebAppGroupDto {
     userId: string;
     name: string;
     sortOrder: number;
-    isHomeFixed: boolean;
     folderSize: WebAppFolderSize;
     createdAt: number;
     updatedAt: number;
@@ -41,7 +39,6 @@ export interface CreateWebAppInput {
     iconAssetId?: string | null;
     iconSource?: WebAppIconSource;
     sortOrder?: number;
-    isHomeFixed?: boolean;
     openMode?: WebAppOpenMode;
 }
 
@@ -296,7 +293,6 @@ export class BookmarksService {
             iconAssetId: input.iconAssetId ?? null,
             iconSource: input.iconSource ?? "website",
             sortOrder: input.sortOrder ?? 0,
-            isHomeFixed: input.isHomeFixed ?? false,
             openMode: input.openMode ?? "global",
             deletedAt: null,
             createdAt: currentTime,
@@ -321,22 +317,6 @@ export class BookmarksService {
                 ? input.groupId
                 : current.groupId;
 
-            let nextIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
-            // A released member inherits the folder's pin state: it was on the
-            // home grid as part of the folder, so it stays there on its own.
-            if (
-                current.groupId !== null && nextGroupId === null &&
-                input.isHomeFixed === undefined
-            ) {
-                const [releasedFrom] = await db
-                    .select({ isHomeFixed: webappGroups.isHomeFixed })
-                    .from(webappGroups)
-                    .where(eq(webappGroups.id, current.groupId))
-                    .limit(1)
-                    .all();
-                nextIsHomeFixed = releasedFrom?.isHomeFixed ?? nextIsHomeFixed;
-            }
-
             let nextSortOrder = input.sortOrder ?? current.sortOrder;
             if (
                 input.sortOrder === undefined &&
@@ -360,7 +340,6 @@ export class BookmarksService {
                     : current.iconAssetId,
                 iconSource: input.iconSource ?? current.iconSource,
                 sortOrder: nextSortOrder,
-                isHomeFixed: nextIsHomeFixed,
                 openMode: input.openMode ?? current.openMode,
                 updatedAt: currentTime,
             };
@@ -501,7 +480,6 @@ export class BookmarksService {
         name: string,
         sortOrder = 0,
         folderSize: WebAppFolderSize = "small",
-        isHomeFixed = false,
         memberIds: readonly string[] = [],
     ): Promise<WebAppGroupDto> {
         const id = crypto.randomUUID();
@@ -514,7 +492,6 @@ export class BookmarksService {
                     userId,
                     name: name.trim(),
                     sortOrder,
-                    isHomeFixed,
                     folderSize,
                     createdAt: currentTime,
                     updatedAt: currentTime,
@@ -547,7 +524,6 @@ export class BookmarksService {
         name?: string,
         sortOrder?: number,
         folderSize?: WebAppFolderSize,
-        isHomeFixed?: boolean,
     ): Promise<WebAppGroupDto> {
         const currentTime = this.now();
         return await this.store.run(async (db) => {
@@ -556,7 +532,6 @@ export class BookmarksService {
                 name: name !== undefined ? name.trim() : existing.name,
                 sortOrder: sortOrder ?? existing.sortOrder,
                 folderSize: folderSize ?? existing.folderSize,
-                isHomeFixed: isHomeFixed ?? existing.isHomeFixed,
                 updatedAt: currentTime,
             };
             await db.update(webappGroups)
@@ -574,7 +549,7 @@ export class BookmarksService {
 
     async deleteGroup(userId: string, id: string): Promise<void> {
         await this.store.run(async (db) => {
-            const existing = await this.requireGroup(db, userId, id);
+            await this.requireGroup(db, userId, id);
             let baseSortOrder = await this.nextWebAppSortOrder(db, userId);
 
             const groupApps = await db
@@ -593,7 +568,6 @@ export class BookmarksService {
                     .set({
                         groupId: null,
                         sortOrder: baseSortOrder++,
-                        isHomeFixed: existing.isHomeFixed,
                     })
                     .where(
                         and(eq(webapps.id, app.id), eq(webapps.userId, userId)),

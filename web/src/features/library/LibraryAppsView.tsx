@@ -1,4 +1,11 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import { arrayMove } from "@dnd-kit/sortable";
 import type {
@@ -52,6 +59,8 @@ export interface LibraryAppsViewProps {
     /** Opens the create form, in `groupId` when given. */
     onAddApp: (groupId?: string) => void;
     showAppLabels: boolean;
+    /** Optional folder navigation request (e.g. from home search suggestions). */
+    openFolderRequest?: { id: string; seq: number } | null;
 }
 
 export function LibraryAppsView({
@@ -63,12 +72,27 @@ export function LibraryAppsView({
     onDeleteApp,
     onAddApp,
     showAppLabels,
+    openFolderRequest,
 }: LibraryAppsViewProps) {
     const [query, setQuery] = useState("");
     // Hover feedback waits for real pointer movement so a tile that lands
     // under a still pointer when the view swaps does not look selected.
     const [pointerActive, setPointerActive] = useState(false);
     const [folderId, setFolderId] = useState<string | null>(null);
+    const lastFolderSeq = useRef<number | null>(null);
+    useEffect(() => {
+        if (!openFolderRequest) return;
+        if (lastFolderSeq.current === openFolderRequest.seq) return;
+        if (!groups.some((group) => group.id === openFolderRequest.id)) return;
+        lastFolderSeq.current = openFolderRequest.seq;
+        folderReturn.current = {
+            id: openFolderRequest.id,
+            scroll: surface.current?.scrollTop ?? 0,
+        };
+        setQuery("");
+        setManaging(false);
+        setFolderId(openFolderRequest.id);
+    }, [openFolderRequest, groups]);
     const [managing, setManaging] = useState(false);
     const [creating, setCreating] = useState(false);
     const [renaming, setRenaming] = useState<LauncherGroup | null>(null);
@@ -214,7 +238,6 @@ export function LibraryAppsView({
 
     const actions = buildLibraryTileActions({
         actions: library.actions,
-        homeSurface: "library",
         showAppLabels,
         onOpen: onOpenApp,
         onEditApp,

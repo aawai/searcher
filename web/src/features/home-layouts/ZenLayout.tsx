@@ -12,10 +12,6 @@ import { usePageHost } from "../../app/page-host.tsx";
 import type { SafeRect } from "./home-viewport.ts";
 import type { HomeLayoutProps } from "./types.ts";
 import { SearcherSearchInput } from "../../components/searcher/SearcherSearchInput.tsx";
-import {
-    HomeAppLibrary,
-    type HomeAppLibraryHandle,
-} from "../app-library/HomeAppLibrary.tsx";
 import { HomeMasthead } from "../home-masthead/HomeMasthead.tsx";
 
 const LazyInlineAnswerCard = lazy(() =>
@@ -32,6 +28,7 @@ export function ZenLayout(props: HomeLayoutProps) {
         appearance,
         inlineAnswer,
         openApp,
+        openFolder,
         openLibrary,
         openDocument,
         viewport,
@@ -107,37 +104,14 @@ export function ZenLayout(props: HomeLayoutProps) {
         };
     }, [availableRect, viewportWidth]);
 
-    const libraryRef = useRef<HomeAppLibraryHandle>(null);
     const webFolders = useMemo(
         () => groups.map((group) => ({ id: group.id, name: group.name })),
         [groups],
-    );
-    const libraryView = user && (
-        <HomeAppLibrary
-            ref={libraryRef}
-            apps={apps}
-            groups={groups}
-            status={props.appsStatus}
-            error={props.appsError}
-            onRetry={props.onReloadApps}
-            showGrid={appearance.showHomeApps}
-            showPlate={appearance.showHomeAppPlate}
-            showAppLabels={appearance.showAppLabels}
-            managing={props.isManagingApps}
-            onManagingChange={props.setIsManagingApps}
-            library={props.library}
-            onOpenApp={openApp}
-            onEditApp={props.openEditApp}
-            onCreateApp={props.openCreateApp}
-            onDeleteApp={(app) => void props.softDeleteApp(app)}
-            onOpenLibraryApps={() => openLibrary("apps")}
-        />
     );
     // Distance from the search box's anchor to its dock above the open sheet.
     const dockShift = searchDock && searchRect
         ? searchDock.y - searchRect.y
         : null;
-    const isZenCanvas = !(user && appearance.showHomeApps);
 
     return (
         <>
@@ -145,7 +119,6 @@ export function ZenLayout(props: HomeLayoutProps) {
                 className="hero"
                 aria-label="搜索"
                 ref={heroRef}
-                data-home-zen={isZenCanvas ? "true" : undefined}
                 data-masthead-sheet={dockShift === null ? undefined : "open"}
                 data-inline-answer={inlineAnswer.open ? "open" : undefined}
                 style={dockShift === null ? undefined : {
@@ -159,7 +132,6 @@ export function ZenLayout(props: HomeLayoutProps) {
                     inputRef={searchInputRef}
                     onSubmit={props.search}
                     onAskAi={(text) => void inlineAnswer.ask(text)}
-                    disabled={props.isManagingApps}
                     reachability={props.reachability}
                     onCheck={props.onCheckConnections}
                     isChecking={props.isCheckingConnections}
@@ -168,7 +140,7 @@ export function ZenLayout(props: HomeLayoutProps) {
                     webApps={apps}
                     webFolders={webFolders}
                     onOpenApp={openApp}
-                    onOpenFolder={(id) => libraryRef.current?.openFolder(id)}
+                    onOpenFolder={openFolder}
                     onOpenDocument={openDocument}
                     onCommand={(command) => {
                         if (command.target.type === "apps") {
@@ -189,19 +161,6 @@ export function ZenLayout(props: HomeLayoutProps) {
                 )}
             </section>
 
-            {user && appearance.showHomeApps && (
-                <section
-                    className="pinned-area"
-                    aria-label="首页应用"
-                    data-masthead-sheet={dockShift === null
-                        ? undefined
-                        : "open"}
-                    inert={dockShift !== null}
-                >
-                    {libraryView}
-                </section>
-            )}
-            {user && !appearance.showHomeApps && libraryView}
             <HomeMasthead
                 user={user}
                 notes={props.homeNotes}

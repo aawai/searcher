@@ -21,7 +21,6 @@ const sampleApp: ExtendedWebApp = {
     url: "https://docs.example.com",
     openMode: "global",
     groupId: null,
-    isHomeFixed: true,
     sortOrder: 0,
 };
 

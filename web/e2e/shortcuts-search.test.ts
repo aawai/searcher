@@ -431,10 +431,6 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 url: "https://figma.example.test",
                 iconAssetId: icon.id,
                 iconSource: "upload",
-                isHomeFixed: true,
-            });
-            await apiRequest(page, "/api/preferences", "PATCH", {
-                showHomeApps: true,
             });
             await mockWebSearch(page, {
                 suggestions: [{ text: "Figma tutorial", source: "engine" }],
@@ -442,10 +438,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             });
             try {
                 await page.reload();
-                await page.getByRole("button", {
-                    name: "打开 Figma",
-                    exact: true,
-                }).waitFor();
+                await search.waitFor({ state: "visible" });
                 await search.fill("Figma");
                 const options = page.getByRole("option");
                 await options.nth(1).waitFor();
@@ -523,11 +516,9 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 async (mobile, touchContext) => {
                     await registerUser(mobile, origin, {
                         username: "mobile_search_return",
-                        showHomeApps: false,
                     });
                     await apiRequest(mobile, "/api/preferences", "PATCH", {
                         searchTarget: "new",
-                        showHomeApps: false,
                     });
                     await mobile.route(SUGGESTIONS_ROUTE, (route) =>
                         route.fulfill({

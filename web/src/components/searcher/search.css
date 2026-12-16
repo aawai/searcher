@@ -8,9 +8,15 @@
 /* Search is a calm macOS glass bar over the home canvas: single material layer,
    crisp hairline rim, restrained focus ring. */
 .search-frame {
-    --search-focus-edge-color: var(--ring);
-    --search-focus-halo-color: color-mix(in srgb, var(--ring) 10%, transparent);
-    --search-focus-top-sheen: inset 0 1px 0 var(--glass-edge-top);
+    --search-focus-glow-tint: color-mix(in oklab, var(--ring) 70%, white);
+    --search-focus-edge-color: color-mix(in oklab, var(--ring) 46%, transparent);
+    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 32%, transparent);
+    --search-focus-inner-glow: inset 0 0 0 0 transparent;
+    --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 22%, transparent);
+    --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 12%, transparent);
+    --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 12%, transparent);
+    --search-focus-elevation: 0 2px 5px -2px rgb(15 23 42 / 0.04),
+        0 10px 22px -8px rgb(15 23 42 / 0.07);
     --search-porcelain-border: 0 0 0 1px rgb(15 23 42 / 0.08);
     --search-porcelain-border-hover: 0 0 0 1px rgb(15 23 42 / 0.12);
     position: relative;
@@ -25,8 +31,11 @@
     -webkit-backdrop-filter: var(--material-regular-filter);
     backdrop-filter: var(--material-regular-filter);
     border-radius: var(--search-radius);
+    outline: 1px solid transparent;
+    outline-offset: 0;
     box-shadow: var(--shadow-elevation-material);
     transition: background-color var(--motion-fast) var(--ease-standard),
+        outline-color var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
 
@@ -38,18 +47,50 @@
 }
 
 [data-theme="dark"] .search-frame {
-    --search-focus-halo-color: color-mix(in srgb, var(--ring) 14%, transparent);
-    --search-focus-top-sheen: inset 0 1px 0 rgb(255 255 255 / 0.14);
+    --search-focus-glow-tint: var(--ring);
+    --search-focus-edge-color: color-mix(in oklab, var(--ring) 46%, transparent);
+    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 32%, transparent);
+    --search-focus-inner-glow: inset 0 0 12px -6px color-mix(in oklab, var(--ring) 20%, transparent);
+    --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 16%, transparent);
+    --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
+    --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 10%, transparent);
+    --search-focus-elevation: 0 2px 8px -2px rgb(0 0 0 / 0.40),
+        0 12px 28px -6px rgb(0 0 0 / 0.56);
+}
+
+:root:not([data-theme="dark"]):not([data-accent="mono"]) .app-shell[data-wallpaper-image="true"] .search-frame {
+    --search-focus-edge-color: color-mix(in oklab, var(--ring) 54%, transparent);
+    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 38%, transparent);
+    --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 16%, transparent);
+    --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 9%, transparent);
+    --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
+}
+
+[data-theme="dark"]:not([data-accent="mono"]) .app-shell[data-wallpaper-image="true"] .search-frame {
+    --search-focus-edge-color: color-mix(in oklab, var(--ring) 54%, transparent);
+    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 38%, transparent);
+    --search-focus-inner-glow: inset 0 0 10px -6px color-mix(in oklab, var(--ring) 16%, transparent);
+    --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 12%, transparent);
+    --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 7%, transparent);
+    --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
 }
 
 [data-accent="mono"] .search-frame {
-    --search-focus-edge-color: rgb(118 124 136 / 0.72);
-    --search-focus-halo-color: rgb(118 124 136 / 0.10);
+    --search-focus-edge-color: rgb(24 24 27 / 0.34);
+    --search-focus-edge-soft-color: rgb(24 24 27 / 0.22);
+    --search-focus-inner-glow: inset 0 0 0 0 transparent;
+    --search-focus-feather-color: rgb(24 24 27 / 0.08);
+    --search-focus-halo-color: rgb(24 24 27 / 0.05);
+    --search-focus-ambient-color: rgb(24 24 27 / 0.05);
 }
 
 [data-theme="dark"][data-accent="mono"] .search-frame {
-    --search-focus-edge-color: rgb(206 212 224 / 0.72);
-    --search-focus-halo-color: rgb(206 212 224 / 0.14);
+    --search-focus-edge-color: rgb(228 228 231 / 0.42);
+    --search-focus-edge-soft-color: rgb(228 228 231 / 0.28);
+    --search-focus-inner-glow: inset 0 0 10px -6px rgb(255 255 255 / 0.12);
+    --search-focus-feather-color: rgb(228 228 231 / 0.11);
+    --search-focus-halo-color: rgb(228 228 231 / 0.06);
+    --search-focus-ambient-color: rgb(228 228 231 / 0.07);
 }
 
 /* No-wallpaper light home: precision cold porcelain relief (near-solid white,
@@ -119,22 +160,27 @@
 }
 
 .search-frame:has(input:focus-visible) {
-    box-shadow: var(--search-focus-top-sheen),
-        inset 0 0 0 1px var(--search-focus-edge-color),
-        0 0 0 2px var(--search-focus-halo-color),
-        var(--shadow-l2);
+    outline-color: var(--search-focus-edge-color);
+    box-shadow: var(--search-focus-inner-glow),
+        0 0 3px 0 var(--search-focus-feather-color),
+        0 0 10px 0 var(--search-focus-halo-color),
+        0 6px 18px -3px var(--search-focus-ambient-color),
+        var(--search-focus-elevation);
 }
 
 .search-frame:focus-within:not(:has(input:focus-visible)) {
-    box-shadow: var(--search-focus-top-sheen),
-        inset 0 0 0 1px color-mix(in srgb, var(--search-focus-edge-color) 65%,
-        transparent),
-        0 0 0 2px var(--search-focus-halo-color),
-        var(--shadow-l2);
+    outline-color: var(--search-focus-edge-soft-color);
+    box-shadow: var(--search-focus-inner-glow),
+        0 0 3px 0 color-mix(in oklab, var(--search-focus-feather-color) 70%, transparent),
+        0 0 8px 0 color-mix(in oklab, var(--search-focus-halo-color) 70%, transparent),
+        0 5px 15px -3px color-mix(in oklab, var(--search-focus-ambient-color) 70%, transparent),
+        var(--search-focus-elevation);
 }
 
 [data-contrast="more"] .search-frame:has(input:focus-visible) {
-    box-shadow: 0 0 0 2px var(--ring), var(--shadow-elevation-material);
+    outline: 2px solid var(--ring);
+    outline-offset: 0;
+    box-shadow: var(--shadow-elevation-material);
 }
 
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {

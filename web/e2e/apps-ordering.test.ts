@@ -2,7 +2,6 @@ import { assert, assertEquals } from "@std/assert";
 import type { Locator, Route } from "playwright";
 import {
     chooseContextMenu,
-    homeTiles,
     readTileIds,
     waitForApiResponse,
 } from "./helpers/app-library.ts";
@@ -23,7 +22,6 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
         username: "apps_ordering",
         displayName: "Ordering tester",
         password: "Apps-ordering-password-141!",
-        showHomeApps: true,
     });
     for (let index = 0; index < 3; index++) {
         const res = await page.request.post(`${origin}/api/webapps`, {
@@ -32,16 +30,17 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
                 name: `Order ${index}`,
                 url: `https://order${index}.example/`,
                 sortOrder: index,
-                isHomeFixed: true,
             },
         });
         assertEquals(res.status(), 200);
     }
     await page.reload();
-    const tiles = homeTiles(page);
+    await openApps(page);
+    const grid = page.locator("[data-library-apps-grid]");
+    const tiles = grid.locator(".launcher-tile[data-tile-id]");
     await tiles.first().waitFor();
     await chooseContextMenu(page, tiles.first(), "整理布局");
-    await page.locator(".home-managing-bar").waitFor();
+    await page.getByRole("button", { name: "完成", exact: true }).waitFor();
 
     const initial = await readTileIds(tiles);
     assertEquals(initial.length, 3);
@@ -50,13 +49,13 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
         routes.push(route);
     });
 
-    const waitHomeOrder = (expected: (string | null)[]) =>
+    const waitLibraryOrder = (expected: (string | null)[]) =>
         page.waitForFunction(
             (order) =>
                 JSON.stringify(
                     Array.from(
                         document.querySelectorAll(
-                            ".launcher-grid--home > .launcher-tile[data-tile-id]",
+                            "[data-library-apps-grid] .launcher-tile[data-tile-id]",
                         ),
                         (node) => node.getAttribute("data-tile-id"),
                     ),
@@ -72,7 +71,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
         await tiles.nth(index).locator("button").first().focus();
         await page.keyboard.press("ArrowRight");
         await requested;
-        await waitHomeOrder(expected);
+        await waitLibraryOrder(expected);
     };
 
     const afterFirst = [initial[1], initial[0], initial[2]];
@@ -92,7 +91,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
             error: "Controlled ordering failure",
         }),
     });
-    await page.getByRole("alert").filter({ hasText: "布局保存失败" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "操作失败" }).waitFor();
     const server = await page.request.get(`${origin}/api/webapps`);
     const confirmed = (await server.json()).data
         .toSorted((a: { sortOrder: number }, b: { sortOrder: number }) =>
@@ -100,14 +99,14 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
         )
         .map((item: { id: string }) => item.id);
     assertEquals(confirmed, afterSecond);
-    await waitHomeOrder(confirmed);
+    await waitLibraryOrder(confirmed);
     await page.getByRole("button", { name: "完成", exact: true }).click();
     await page.reload();
     await tiles.first().waitFor();
     assertEquals(await readTileIds(tiles), confirmed);
 });
 
-Deno.test("app menu ordering persists on home, in the apps window and in folders", async () => {
+Deno.test("app menu ordering persists in the apps window and in folders", async () => {
     await using harness = await openE2eHarness();
     const { app, origin } = harness;
 
@@ -125,10 +124,6 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
             },
             async (page, context) => {
                 await loginAndVisit(page, origin, "/", credentials);
-                await page.request.patch(`${origin}/api/preferences`, {
-                    headers: { Origin: origin },
-                    data: { showHomeApps: true },
-                });
                 const post = async (
                     path: string,
                     data: unknown,
@@ -144,25 +139,21 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                     name: "排序甲",
                     url: "https://order-a.example/",
                     sortOrder: 0,
-                    isHomeFixed: true,
                 });
-                const hidden = await post("/api/webapps", {
-                    name: "排序未固定",
-                    url: "https://order-hidden.example/",
+                const middle = await post("/api/webapps", {
+                    name: "排序中",
+                    url: "https://order-mid.example/",
                     sortOrder: 1,
-                    isHomeFixed: false,
                 });
                 const last = await post("/api/webapps", {
                     name: "排序乙",
                     url: "https://order-b.example/",
                     sortOrder: 2,
-                    isHomeFixed: true,
                 });
                 const folder = await post("/api/webapp-groups", {
                     name: "排序文件夹",
                     folderSize: "small",
                     sortOrder: 3,
-                    isHomeFixed: true,
                 });
                 const memberA = await post("/api/webapps", {
                     name: "文件甲",
@@ -178,10 +169,6 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                 });
                 await page.reload();
 
-                const home = page.locator(".launcher-grid--home");
-                const homeTileList = home.locator(
-                    ".launcher-tile[data-tile-id]",
-                );
                 const cdp = touch ? await context.newCDPSession(page) : null;
                 const openMenu = async (tile: Locator) => {
                     if (!cdp) {
@@ -217,46 +204,6 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                     await saved;
                 };
 
-                await homeTileList.first().waitFor();
-                await openMenu(home.locator(`[data-tile-id="${first}"]`));
-                assert(
-                    await page.getByRole("menuitem", {
-                        name: "上移",
-                        exact: true,
-                    }).isDisabled(),
-                );
-                await choose("下移");
-                const expectedHome = [last, first, `folder:${folder}`];
-                assertEquals(await readTileIds(homeTileList), expectedHome);
-                await page.reload();
-                await homeTileList.first().waitFor();
-                assertEquals(await readTileIds(homeTileList), expectedHome);
-
-                await home.locator(
-                    `[data-folder-id="${folder}"] .launcher-folder-background`,
-                ).click();
-                const popup = page.locator(".launcher-popup");
-                const popupTiles = popup.locator(
-                    ".launcher-tile[data-tile-id]",
-                );
-                await popupTiles.first().waitFor();
-                await page.waitForFunction(() =>
-                    !document.documentElement.classList.contains(
-                        "shared-element-transition",
-                    )
-                );
-                await openMenu(popup.locator(`[data-tile-id="${memberB}"]`));
-                assert(
-                    await page.getByRole("menuitem", {
-                        name: "下移",
-                        exact: true,
-                    }).isDisabled(),
-                );
-                await choose("上移");
-                assertEquals(await readTileIds(popupTiles), [memberB, memberA]);
-                await page.keyboard.press("Escape");
-                await popup.waitFor({ state: "detached" });
-
                 await openApps(page);
                 const grid = page.locator("[data-library-apps-grid]");
                 const windowTiles = grid.locator(
@@ -264,17 +211,23 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                 );
                 await windowTiles.first().waitFor();
                 assertEquals(await readTileIds(windowTiles), [
-                    last,
-                    hidden,
                     first,
+                    middle,
+                    last,
                     `folder:${folder}`,
                 ]);
                 await openMenu(grid.locator(`[data-tile-id="${first}"]`));
-                await choose("上移");
+                assert(
+                    await page.getByRole("menuitem", {
+                        name: "上移",
+                        exact: true,
+                    }).isDisabled(),
+                );
+                await choose("下移");
                 const expectedWindow = [
-                    last,
+                    middle,
                     first,
-                    hidden,
+                    last,
                     `folder:${folder}`,
                 ];
                 assertEquals(await readTileIds(windowTiles), expectedWindow);
@@ -289,7 +242,7 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                 await openGridFolder();
                 const members = grid.locator(".launcher-tile[data-tile-id]");
                 await members.first().waitFor();
-                await openMenu(grid.locator(`[data-tile-id="${memberA}"]`));
+                await openMenu(grid.locator(`[data-tile-id="${memberB}"]`));
                 assert(
                     await page.getByRole("menuitem", {
                         name: "下移",
@@ -297,11 +250,11 @@ Deno.test("app menu ordering persists on home, in the apps window and in folders
                     }).isDisabled(),
                 );
                 await choose("上移");
-                assertEquals(await readTileIds(members), [memberA, memberB]);
+                assertEquals(await readTileIds(members), [memberB, memberA]);
                 await page.reload();
                 await openGridFolder();
                 await members.first().waitFor();
-                assertEquals(await readTileIds(members), [memberA, memberB]);
+                assertEquals(await readTileIds(members), [memberB, memberA]);
             },
         );
     }

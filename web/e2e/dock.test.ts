@@ -159,7 +159,6 @@ async function openDockUser(
         username,
         password,
         displayName: "Dock Tester",
-        showHomeApps: true,
     });
     return {
         context,
@@ -237,15 +236,12 @@ Deno.test("workspace dock contracts", async (t) => {
                         "dock_fresh_user_1",
                     );
                     const { page, context } = s;
-                    const homeOnly = await createWebApp(context, origin, {
-                        name: "首页固定但不复制到任务栏",
+                    const libraryOnly = await createWebApp(context, origin, {
+                        name: "应用库存在但不自动复制到任务栏",
                         url: "https://home-only.example.test/",
-                        isHomeFixed: true,
                     });
                     await page.reload();
-                    await page.locator(
-                        `.launcher-grid--home [data-app-id="${homeOnly.id}"]`,
-                    ).waitFor({ state: "visible" });
+                    assert(libraryOnly.id);
 
                     const dock = dockNav(page);
                     await dock.waitFor({ state: "visible" });
@@ -534,18 +530,16 @@ Deno.test("workspace dock contracts", async (t) => {
             const appA = await createWebApp(context, origin, {
                 name: "Dock App Alpha",
                 url: "https://alpha.dock.test/",
-                isHomeFixed: false,
             });
             const appB = await createWebApp(context, origin, {
                 name: "Dock App Beta",
                 url: "https://beta.dock.test/",
-                isHomeFixed: true,
             });
             await page.reload();
             await dockNav(page).waitFor({ state: "visible" });
 
             await t.step(
-                "pinning app to dock from app library context menu adds to dock and preserves home independence",
+                "pinning app to dock from app library context menu adds to dock",
                 async () => {
                     await pinFromAppsLibrary(page, appA.id);
                     await dockAppButton(page, "Dock App Alpha").waitFor({
@@ -555,14 +549,6 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.locator("main.home").waitFor({
                         state: "visible",
                     });
-                    assertEquals(
-                        await page.locator(
-                            `.launcher-grid--home [data-tile-id="${appA.id}"]`,
-                        )
-                            .count(),
-                        0,
-                        "pinning to dock must not pin to home",
-                    );
                 },
             );
 
@@ -684,11 +670,10 @@ Deno.test("workspace dock contracts", async (t) => {
                     );
                     assert(appsRes.ok());
                     const appList = (await appsRes.json()).data as Array<
-                        { id: string; isHomeFixed: boolean }
+                        { id: string }
                     >;
                     assertEquals(
-                        appList.find((item) => item.id === appB.id)
-                            ?.isHomeFixed,
+                        Boolean(appList.find((item) => item.id === appB.id)),
                         true,
                     );
 

@@ -138,21 +138,6 @@ Deno.test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, 
         ]);
     }
 
-    for (
-        const [key, def] of [
-            ["showHomeApps", false],
-            ["showHomeAppPlate", true],
-        ] as const
-    ) {
-        assertEquals(normalizeAppearance(undefined)[key], def);
-        assertEquals(normalizeAppearance({})[key], def);
-        assertEquals(normalizeAppearance({ [key]: false })[key], false);
-        assertEquals(normalizeAppearance({ [key]: true })[key], true);
-        for (const bad of ["false", 0, null, "off"]) {
-            assertEquals(normalizeAppearance({ [key]: bad })[key], def);
-        }
-    }
-
     const pickMasthead = (raw: unknown) => {
         const a = normalizeAppearance(raw);
         return [
@@ -641,7 +626,6 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
         homeMastheadCollapsed: false,
         wallpaper: "data:image/png;base64,AAAA",
         darkWallpaper: "data:image/png;base64,BBBB",
-        showHomeApps: true,
         showHomeContinue: false,
     }, { guest: true });
 
@@ -663,7 +647,6 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
     assertEquals("wallpaper" in extracted, false);
     assertEquals("backgroundImage" in extracted, false);
     assertEquals("darkBackgroundImage" in extracted, false);
-    assertEquals("showHomeApps" in extracted, false);
 
     assertEquals(appearanceFromInitialPreferences(extracted), {
         engine: "google",

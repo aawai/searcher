@@ -10,7 +10,6 @@ import {
     SelectTrigger,
     SelectValue,
 } from "../ui/select.tsx";
-import { Switch } from "../ui/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { LogoCandidatePicker } from "./LogoCandidatePicker.tsx";
 import { SettingsGroup, SettingsRow, StatusBanner } from "./semantic.tsx";
@@ -197,25 +196,6 @@ export function AppForm() {
                     </SettingsGroup>
 
                     <SettingsGroup title="行为" headingLevel={3}>
-                        {!editingApp && (
-                            <SettingsRow
-                                title="固定到首页"
-                                labelFor="app-home-fixed"
-                                description={appGroupId
-                                    ? "随所属文件夹显示"
-                                    : undefined}
-                            >
-                                <Switch
-                                    id="app-home-fixed"
-                                    aria-label="固定到首页"
-                                    checked={appGroupId
-                                        ? false
-                                        : s.appHomeFixed}
-                                    disabled={Boolean(appGroupId)}
-                                    onCheckedChange={s.setAppHomeFixed}
-                                />
-                            </SettingsRow>
-                        )}
                         <SettingsRow
                             title="打开方式"
                             description={appOpenMode === "global"

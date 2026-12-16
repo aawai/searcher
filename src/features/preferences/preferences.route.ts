@@ -165,8 +165,6 @@ const PatchPreferencesFields = {
     searchTarget: v.optional(v.picklist(["same", "new"])),
     searchHistoryEnabled: v.optional(v.boolean("搜索历史开关必须为布尔值")),
     showAppLabels: v.optional(v.boolean("显示应用名称必须为布尔值")),
-    showHomeApps: v.optional(v.boolean("首页显示应用必须为布尔值")),
-    showHomeAppPlate: v.optional(v.boolean("首页应用底板必须为布尔值")),
     showHomeDate: v.optional(v.boolean("首页显示日期必须为布尔值")),
     showHomeTime: v.optional(v.boolean("首页显示时间必须为布尔值")),
     showHomeContinue: v.optional(v.boolean("首页显示继续必须为布尔值")),

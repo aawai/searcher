@@ -5,7 +5,6 @@ export interface LauncherGroup {
     name: string;
     sortOrder?: number;
     folderSize?: "small" | "large";
-    isHomeFixed?: boolean;
 }
 
 export interface LauncherApp extends WebAppItem {
@@ -96,26 +95,4 @@ export function launcherTiles(
     });
 
     return candidates.map((c) => c.tile);
-}
-
-/**
- * Root tiles pinned to the home grid. Folder members follow their folder, so
- * only root tiles are considered; unpinned tiles stay in the library.
- */
-export function pinnedRootTiles(tiles: LauncherTile[]): LauncherTile[] {
-    return tiles.filter((tile) =>
-        tile.type === "app"
-            ? tile.app.isHomeFixed === true
-            : tile.group.isHomeFixed === true
-    );
-}
-
-/** Reorder only visible slots; filtered-out apps retain their canonical positions. */
-export function mergeVisibleOrder(
-    allIds: string[],
-    visibleIds: string[],
-): string[] {
-    const visible = new Set(visibleIds);
-    let index = 0;
-    return allIds.map((id) => visible.has(id) ? visibleIds[index++] : id);
 }

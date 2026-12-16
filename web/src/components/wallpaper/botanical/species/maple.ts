@@ -368,6 +368,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             solar,
             rng,
             rand,
+            portraitX,
             rootX,
             rootY,
             branches,
@@ -382,7 +383,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             ? { x: rootX - 6 * S, y: rootY - 24 * S }
             : { x: rootX - 14 * S, y: rootY - 64 * S };
         const g3 = isPortraitNarrow
-            ? { x: w * rand(0.64, 0.70), y: h * rand(0.155, 0.178) }
+            ? { x: portraitX(rand(0.64, 0.70)), y: h * rand(0.155, 0.178) }
             : isNarrow
             ? { x: w - rand(110, 140) * S, y: rootY - rand(185, 212) * S }
             : { x: w - rand(170, 220) * S, y: h - rand(420, 475) * S };
@@ -457,7 +458,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                 y: rootY,
             };
         const p3 = isPortraitNarrow
-            ? { x: w * rand(0.63, 0.68), y: h * rand(0.238, 0.260) }
+            ? { x: portraitX(rand(0.63, 0.68)), y: h * rand(0.238, 0.260) }
             : isNarrow
             ? { x: w - rand(214, 246) * S, y: rootY - rand(188, 212) * S }
             : {
@@ -505,10 +506,10 @@ export const mapleSpecies: BotanicalSpeciesModule = {
             const kneeIdx = main.points.length - 1;
             const kneePt = main.points[kneeIdx];
             const elbow2 = {
-                x: w * rand(0.42, 0.47),
+                x: portraitX(rand(0.42, 0.47)),
                 y: h * rand(0.296, 0.318),
             };
-            const tip = { x: w * rand(0.22, 0.27), y: h * rand(0.305, 0.330) };
+            const tip = { x: portraitX(rand(0.22, 0.27)), y: h * rand(0.305, 0.330) };
             foreMain = sampleWoodyBranch(
                 [{ x: kneePt.x, y: kneePt.y }, elbow2, tip],
                 {
@@ -571,7 +572,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     len: 0,
                     lift: 0,
                     flat: false,
-                    end: { x: w * rand(0.58, 0.64), y: h * rand(0.142, 0.162) },
+                    end: { x: portraitX(rand(0.58, 0.64)), y: h * rand(0.142, 0.162) },
                 },
                 {
                     host: tipBranch,
@@ -580,7 +581,7 @@ export const mapleSpecies: BotanicalSpeciesModule = {
                     len: 0,
                     lift: 0,
                     flat: false,
-                    end: { x: w * rand(0.40, 0.46), y: h * rand(0.338, 0.362) },
+                    end: { x: portraitX(rand(0.40, 0.46)), y: h * rand(0.338, 0.362) },
                 },
             ]
             : isNarrow

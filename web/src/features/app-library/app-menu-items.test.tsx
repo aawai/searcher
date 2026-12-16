@@ -9,8 +9,8 @@ import { DEFAULT_DOCK_PREFERENCES } from "@shared/dock.ts";
 import { DockProviderSession } from "../dock/DockProvider.tsx";
 
 const SAMPLE_GROUPS: LauncherGroup[] = [
-    { id: "g-1", name: "Dev Tools", sortOrder: 0, isHomeFixed: false },
-    { id: "g-2", name: "Design", sortOrder: 1, isHomeFixed: false },
+    { id: "g-1", name: "Dev Tools", sortOrder: 0 },
+    { id: "g-2", name: "Design", sortOrder: 1 },
 ];
 
 const SAMPLE_APP: LauncherApp = {
@@ -19,7 +19,6 @@ const SAMPLE_APP: LauncherApp = {
     url: "https://github.com",
     groupId: null,
     sortOrder: 0,
-    isHomeFixed: true,
     iconSource: "default",
     iconAssetId: null,
     openMode: "new_tab",
@@ -76,8 +75,6 @@ Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups 
                                                 moves.push([app.id, groupId]),
                                             onDelete: () => {},
                                             onToggleManaging: () => {},
-                                            onSetHomeFixed: () => {},
-                                            homeSurface: "library",
                                         }}
                                         Item={ui.DropdownMenuItem}
                                     />
@@ -104,7 +101,6 @@ Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups 
                 assertEquals(labels, [
                     "打开",
                     "从任务栏移除",
-                    "从首页移除",
                     "整理布局",
                     "编辑",
                     "移至文件夹",
@@ -117,7 +113,7 @@ Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups 
                 );
 
                 // Open "移至文件夹" submenu and choose "Design"
-                const moveSubTrigger = topItems[5];
+                const moveSubTrigger = topItems[4];
                 assertEquals(
                     moveSubTrigger.getAttribute("aria-haspopup"),
                     "menu",
@@ -154,7 +150,6 @@ Deno.test("AppMenuItems (ContextMenu): supports move-to-folder submenu and exclu
                 const appInFolder: LauncherApp = {
                     ...SAMPLE_APP,
                     groupId: "g-1",
-                    isHomeFixed: false,
                 };
 
                 await render(

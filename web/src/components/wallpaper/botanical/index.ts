@@ -18,7 +18,6 @@ export {
     type BotanicalScene,
     type BotanicalSceneBounds,
     type BotanicalSceneGenContext,
-    type BotanicalSoftClearRect,
     type BotanicalSpeciesModule,
     type BotanicalViewportMetrics,
     type BotanicalVisitorAnchor,

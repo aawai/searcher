@@ -1057,21 +1057,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     <SettingsGroup title="首页">
                         {user && (
                             <SwitchRow
-                                title="在首页显示应用"
-                                checked={appearance.showHomeApps}
-                                onCheckedChange={(v) => set("showHomeApps", v)}
-                            />
-                        )}
-                        {user && appearance.showHomeApps && (
-                            <SwitchRow
-                                title="显示应用底板"
-                                checked={appearance.showHomeAppPlate}
-                                onCheckedChange={(v) =>
-                                    set("showHomeAppPlate", v)}
-                            />
-                        )}
-                        {user && (
-                            <SwitchRow
                                 title="显示应用名称"
                                 checked={appearance.showAppLabels}
                                 onCheckedChange={(v) => set("showAppLabels", v)}

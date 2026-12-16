@@ -3,8 +3,6 @@ import {
     type LauncherApp,
     type LauncherGroup,
     launcherTiles,
-    mergeVisibleOrder,
-    pinnedRootTiles,
 } from "./launcherTiles.ts";
 
 const makeApp = (
@@ -36,16 +34,6 @@ Deno.test("grouped apps form one folder with every current member in app order",
     );
 });
 
-Deno.test("sorting a filtered desktop preserves hidden apps in canonical order", () => {
-    assertEquals(
-        mergeVisibleOrder(
-            ["A", "hidden1", "B", "hidden2", "C"],
-            ["C", "A", "B"],
-        ),
-        ["C", "hidden1", "A", "hidden2", "B"],
-    );
-});
-
 Deno.test("empty folders participate in root mixed layout and explicit sortOrder", () => {
     const groups: LauncherGroup[] = [
         { id: "empty-tools", name: "Tools", sortOrder: 0 },
@@ -64,20 +52,4 @@ Deno.test("empty folders participate in root mixed layout and explicit sortOrder
         "app-linear",
     ]);
     assertEquals(tiles.map((t) => t.type), ["folder", "app", "folder", "app"]);
-});
-
-Deno.test("only pinned root apps and folders enter the home grid", () => {
-    const groups: LauncherGroup[] = [
-        { id: "pinned", name: "Pinned", isHomeFixed: true },
-        { id: "hidden", name: "Hidden", isHomeFixed: false },
-    ];
-    const tiles = launcherTiles([
-        makeApp("pinned-app", { isHomeFixed: true, groupId: null }),
-        makeApp("library-app", { isHomeFixed: false, groupId: null }),
-        makeApp("member", { isHomeFixed: false, groupId: "pinned" }),
-    ], groups);
-    assertEquals(pinnedRootTiles(tiles).map((t) => t.id), [
-        "folder:pinned",
-        "pinned-app",
-    ]);
 });

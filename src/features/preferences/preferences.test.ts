@@ -30,12 +30,10 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
     await withTestApp(async (ctx) => {
         const first = await ctx.registerUser("appearance_a");
         assertObjectMatch(await getPrefs(ctx, first.token), {
-            showHomeApps: false,
             showHomeDate: true,
             showHomeTime: false,
             showHomeContinue: true,
             homeMastheadCollapsed: true,
-            showHomeAppPlate: true,
             tabIcon: "editorial",
         });
 
@@ -47,8 +45,6 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             glassIntensity: "clear",
             tabIcon: "keycap",
             defaultEngine: "google",
-            showHomeApps: true,
-            showHomeAppPlate: false,
             showHomeDate: false,
             showHomeTime: true,
             showHomeContinue: false,
@@ -65,7 +61,6 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
 
         assertObjectMatch(await getPrefs(ctx, first.token), {
             showHomeDate: false,
-            showHomeAppPlate: false,
             homeMastheadCollapsed: false,
             showHomeTime: true,
             showHomeContinue: false,
@@ -76,11 +71,6 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             (await patchPrefs(ctx, first.token, { accent: "wallpaper" }))
                 .accent,
             "wallpaper",
-        );
-        assertEquals(
-            (await patchPrefs(ctx, first.token, { showHomeApps: false }))
-                .showHomeApps,
-            false,
         );
 
         assertObjectMatch(
@@ -133,8 +123,6 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
         assertObjectMatch(await getPrefs(ctx, second.token), {
             defaultEngine: "bing",
             theme: "system",
-            showHomeApps: false,
-            showHomeAppPlate: true,
             homeMastheadCollapsed: true,
             searchShape: "rounded",
             glassIntensity: "regular",
@@ -174,9 +162,6 @@ Deno.test("preferences: invalid wallpaper and appearance values are rejected", a
             { backgroundImage: "scene:botanical:ginkgo" },
             { botanicalScene: "unknown" },
             { botanicalScene: "GINKGO" },
-            { showHomeApps: "yes" },
-            { showHomeApps: 1 },
-            { showHomeAppPlate: "yes" },
             { showHomeDate: "yes" },
             { showHomeTime: 1 },
             { showHomeContinue: null },
@@ -233,7 +218,6 @@ Deno.test("preferences: first partial PATCH with accent-only seeds full canonica
         };
         assertObjectMatch(await patchPrefs(ctx, token, { accent: "violet" }), {
             ...expected,
-            showHomeApps: false,
             homeMastheadCollapsed: true,
         });
         assertObjectMatch(await getPrefs(ctx, token), expected);

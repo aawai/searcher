@@ -135,11 +135,13 @@ export function acquireBranchScratch(
     ) {
         return cache.branchScratch;
     }
-    const created = cache.createSurface(safeW, safeH);
+    const allocW = Math.max(cache.branchScratchPixelW, safeW);
+    const allocH = Math.max(cache.branchScratchPixelH, safeH);
+    const created = cache.createSurface(allocW, allocH);
     if (!created) return null;
     cache.branchScratch = created;
-    cache.branchScratchPixelW = safeW;
-    cache.branchScratchPixelH = safeH;
+    cache.branchScratchPixelW = allocW;
+    cache.branchScratchPixelH = allocH;
     return created;
 }
 
@@ -340,12 +342,15 @@ export function drawCachedAtmosphere(
         return false;
     }
     if (!cache.atmosphereCanvas) {
+        const ATMOSPHERE_MAX_EDGE_PX = 1920;
+        const maxDim = Math.max(1, width, height);
+        const atmoScale = Math.min(cache.dpr, ATMOSPHERE_MAX_EDGE_PX / maxDim);
         const surf = cache.createSurface(
-            Math.ceil(width * cache.dpr),
-            Math.ceil(height * cache.dpr),
+            Math.max(2, Math.ceil(width * atmoScale)),
+            Math.max(2, Math.ceil(height * atmoScale)),
         );
         if (!surf) return false;
-        surf.ctx.setTransform(cache.dpr, 0, 0, cache.dpr, 0, 0);
+        surf.ctx.setTransform(atmoScale, 0, 0, atmoScale, 0, 0);
         drawAtmosphericStage(
             surf.ctx,
             width,

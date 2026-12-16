@@ -152,3 +152,50 @@ Deno.test("pending minimize/close and closing window location retention", () => 
         aiSettings,
     );
 });
+
+Deno.test("guest windowForLocation and stateForLocation only expose settings without minimizing", () => {
+    for (
+        const [path, id] of [
+            ["/settings", "settings"],
+            ["/settings/search", "settings"],
+            ["/settings/appearance", "settings"],
+            ["/settings/ai", "settings"],
+            ["/settings/data", "settings"],
+            ["/settings/shortcuts", "settings"],
+            ["/", null],
+            ["/?view=apps", null],
+            ["/?view=notes", null],
+            ["/account", null],
+            ["/ask", null],
+            ["/ask/abc", null],
+            ["/trash", null],
+            ["/settings/unknown", null],
+        ] as const
+    ) {
+        assertEquals(windowForLocation(at(path), false), id, path);
+    }
+
+    const opened = stateForLocation(
+        EMPTY,
+        at("/settings/appearance"),
+        null,
+        false,
+    );
+    assertEquals(summary(opened), {
+        active: "settings",
+        windows: [["settings", "visible"]],
+    });
+
+    assertEquals(
+        summary(stateForLocation(opened, at("/"), null, false)),
+        { active: null, windows: [] },
+    );
+    assertEquals(
+        summary(stateForLocation(opened, at("/login"), null, false)),
+        { active: null, windows: [] },
+    );
+    assertEquals(
+        summary(stateForLocation(opened, at("/account"), null, false)),
+        { active: null, windows: [] },
+    );
+});

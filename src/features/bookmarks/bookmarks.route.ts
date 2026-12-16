@@ -93,7 +93,6 @@ export function registerBookmarksRoutes(
             name: TitleSchema,
             sortOrder: v.optional(IntegerSchema, 0),
             folderSize: v.optional(FolderSizeSchema, "small"),
-            isHomeFixed: v.optional(v.boolean(), false),
             appIds: v.optional(v.array(IdParamSchema), []),
         })),
         (c, data) =>
@@ -104,7 +103,6 @@ export function registerBookmarksRoutes(
                         data.name,
                         data.sortOrder,
                         data.folderSize,
-                        data.isHomeFixed,
                         data.appIds,
                     ),
                 )),
@@ -118,7 +116,6 @@ export function registerBookmarksRoutes(
                 name: v.optional(TitleSchema),
                 sortOrder: v.optional(IntegerSchema),
                 folderSize: v.optional(FolderSizeSchema),
-                isHomeFixed: v.optional(v.boolean()),
             }),
         }),
         (c, data) =>
@@ -130,7 +127,6 @@ export function registerBookmarksRoutes(
                         data.name,
                         data.sortOrder,
                         data.folderSize,
-                        data.isHomeFixed,
                     ),
                 )),
     );
@@ -176,7 +172,6 @@ export function registerBookmarksRoutes(
             iconAssetId: v.optional(v.nullable(v.string())),
             iconSource: v.optional(IconSourceSchema, "website"),
             sortOrder: v.optional(IntegerSchema, 0),
-            isHomeFixed: v.optional(v.boolean(), false),
             openMode: v.optional(OpenModeSchema, "global"),
         })),
         async (c, data) =>
@@ -264,7 +259,6 @@ export function registerBookmarksRoutes(
                 iconAssetId: v.optional(v.nullable(v.string())),
                 iconSource: v.optional(IconSourceSchema),
                 sortOrder: v.optional(IntegerSchema),
-                isHomeFixed: v.optional(v.boolean()),
                 openMode: v.optional(OpenModeSchema),
             }),
         }),

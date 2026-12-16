@@ -288,6 +288,7 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
             solar,
             rng,
             rand,
+            portraitX,
             rootX,
             rootY,
             branches,
@@ -300,7 +301,7 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
             ? { x: rootX - 6 * S, y: rootY - 26 * S }
             : { x: rootX - 10 * S, y: rootY - 70 * S };
         const g3 = isPortraitNarrow
-            ? { x: w * rand(0.64, 0.70), y: h * rand(0.155, 0.178) }
+            ? { x: portraitX(rand(0.64, 0.70)), y: h * rand(0.155, 0.178) }
             : isNarrow
             ? { x: w - rand(105, 138) * S, y: rootY - rand(195, 225) * S }
             : { x: w - rand(160, 215) * S, y: h - rand(460, 525) * S };
@@ -374,7 +375,7 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                 y: rootY,
             };
         const p3 = isPortraitNarrow
-            ? { x: w * rand(0.24, 0.29), y: h * rand(0.318, 0.342) }
+            ? { x: portraitX(rand(0.24, 0.29)), y: h * rand(0.318, 0.342) }
             : isNarrow
             ? { x: w - rand(212, 246) * S, y: rootY - rand(195, 225) * S }
             : {
@@ -389,9 +390,9 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
             ? sampleWoodyBranch(
                 [
                     { x: w + 14 * S, y: h * rand(0.110, 0.124) },
-                    { x: w * rand(0.75, 0.79), y: h * rand(0.195, 0.215) },
-                    { x: w * rand(0.50, 0.55), y: h * rand(0.300, 0.320) },
-                    { x: w * rand(0.24, 0.28), y: h * rand(0.308, 0.330) },
+                    { x: portraitX(rand(0.75, 0.79)), y: h * rand(0.195, 0.215) },
+                    { x: portraitX(rand(0.50, 0.55)), y: h * rand(0.300, 0.320) },
+                    { x: portraitX(rand(0.24, 0.28)), y: h * rand(0.308, 0.330) },
                 ],
                 {
                     steps: 42,
@@ -441,14 +442,14 @@ export const ginkgoSpecies: BotanicalSpeciesModule = {
                     dir: -1,
                     len: 0,
                     lift: 0,
-                    end: { x: w * rand(0.59, 0.64), y: h * rand(0.145, 0.165) },
+                    end: { x: portraitX(rand(0.59, 0.64)), y: h * rand(0.145, 0.165) },
                 },
                 {
                     u: 0.58,
                     dir: 1,
                     len: 0,
                     lift: 0,
-                    end: { x: w * rand(0.46, 0.52), y: h * rand(0.335, 0.358) },
+                    end: { x: portraitX(rand(0.46, 0.52)), y: h * rand(0.335, 0.358) },
                 },
             ]
             : isNarrow

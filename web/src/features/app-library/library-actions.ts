@@ -28,8 +28,6 @@ export interface LibraryActionDeps {
  * `persist`, whose owner replaces local state with the confirmed snapshot.
  */
 export interface CreateGroupOptions {
-    /** Home creates pinned; the library creates unpinned. */
-    isHomeFixed?: boolean;
     /** Apps dropped onto another app join the new folder in this order. */
     memberIds?: string[];
 }
@@ -46,14 +44,6 @@ export interface LibraryActions {
     ) => Promise<void>;
     deleteGroup: (group: LauncherGroup) => Promise<void>;
     moveApp: (app: LauncherApp, groupId: string | null) => Promise<void>;
-    setAppHomeFixed: (
-        app: LauncherApp,
-        isHomeFixed: boolean,
-    ) => Promise<void>;
-    setGroupHomeFixed: (
-        group: LauncherGroup,
-        isHomeFixed: boolean,
-    ) => Promise<void>;
     reorderRoot: (tiles: LauncherTile[]) => Promise<void>;
     reorderFolder: (appIds: string[]) => Promise<void>;
 }
@@ -75,7 +65,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     async function patchGroup(
         group: LauncherGroup,
         patch: Partial<
-            Pick<WebAppGroup, "name" | "folderSize" | "isHomeFixed">
+            Pick<WebAppGroup, "name" | "folderSize">
         >,
         merge: (item: WebAppGroup, updated: WebAppGroup) => WebAppGroup = (
             _item,
@@ -120,7 +110,6 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
                         deps.getApps(),
                         deps.getGroups(),
                     ),
-                    isHomeFixed: options.isHomeFixed ?? false,
                     appIds: memberIds,
                 }),
             );
@@ -203,23 +192,6 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         );
     }
 
-    /** Home pin state of a root app; folder members inherit their folder. */
-    async function setAppHomeFixed(
-        app: LauncherApp,
-        isHomeFixed: boolean,
-    ): Promise<void> {
-        deps.clearError();
-        setApps((prev) =>
-            prev.map((item) =>
-                item.id === app.id ? { ...item, isHomeFixed } : item
-            )
-        );
-        await persist(
-            `/api/webapps/${app.id}`,
-            json("PATCH", { isHomeFixed }),
-        );
-    }
-
     /** Mixed root reorder: apps and folders share one sequential order. */
     async function reorderRoot(tiles: LauncherTile[]): Promise<void> {
         deps.clearError();
@@ -274,9 +246,6 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             patchGroup(group, { folderSize }),
         deleteGroup,
         moveApp,
-        setAppHomeFixed,
-        setGroupHomeFixed: (group, isHomeFixed) =>
-            patchGroup(group, { isHomeFixed }),
         reorderRoot,
         reorderFolder,
     };

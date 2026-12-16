@@ -315,11 +315,12 @@ function assertClearsSearchZone(
     label: string,
     opts: { yMin?: number; yMax?: number; skipGhost?: boolean } = {},
 ): void {
-    const { yMin = 315, yMax = 420, skipGhost = true } = opts;
+    // Actual 1440x900 desktop search bar: 580px wide centered at 720px, 50px tall centered at 36dvh (324px).
+    const { yMin = 299, yMax = 349, skipGhost = true } = opts;
     for (const b of scene.branches) {
         if (skipGhost && b.ghost) continue;
         for (const p of b.points) {
-            const inside = p.x >= 420 && p.x <= 1020 &&
+            const inside = p.x >= 430 && p.x <= 1010 &&
                 p.y >= yMin && p.y <= yMax;
             assert(
                 !inside,
@@ -1051,8 +1052,6 @@ Deno.test("museum polish: intrinsic species color harmony and search clearance",
 
     const mapleScene = desktopScene("maple", "2026-10-23");
     assertClearsSearchZone(mapleScene, "Maple", {
-        yMin: 320,
-        yMax: 410,
         skipGhost: false,
     });
     assert(mapleScene.bounds && mapleScene.visitorAnchor);
@@ -1067,8 +1066,6 @@ Deno.test("museum polish: intrinsic species color harmony and search clearance",
         );
     }
     assertClearsSearchZone(desktopScene("plum", "2026-02-04"), "Plum", {
-        yMin: 315,
-        yMax: 420,
         skipGhost: false,
     });
 });
@@ -3028,7 +3025,7 @@ Deno.test("Mobile vertical-scroll composition: unified 768px breakpoint, small/l
     }
 });
 
-Deno.test("Plan C softClearRect feather & compact overPhoto gongbi threshold", () => {
+Deno.test("compact overPhoto gongbi threshold and no destination-out compositing", () => {
     const mobilePlum = generateBotanicalScene(
         MODULES.plum,
         390,
@@ -3045,51 +3042,32 @@ Deno.test("Plan C softClearRect feather & compact overPhoto gongbi threshold", (
         "plum",
     );
 
-    const recordCompositeOps = (
-        softClearRect: RenderArgs["softClearRect"],
-    ): string[] => {
-        const ops: string[] = [];
-        const { ctx } = createMockCanvasContext();
-        const rawCtx = ctx as unknown as Record<string, unknown>;
-        let currentOp = "source-over";
-        Object.defineProperty(rawCtx, "globalCompositeOperation", {
-            get: () => currentOp,
-            set: (v: string) => {
-                currentOp = v;
-                ops.push(v);
-            },
-            configurable: true,
-        });
-        renderBotanicalFrame(
-            makeFrameArgs({
-                ctx,
-                scene: mobilePlum,
-                width: 390,
-                height: 844,
-                palette: lightPal,
-                rawProgress: 1,
-                reducedMotion: true,
-                softClearRect,
-            }),
-        );
-        return ops;
-    };
-
-    const withoutClear = recordCompositeOps(null);
-    assert(
-        !withoutClear.includes("destination-out"),
-        "Must not invoke destination-out when softClearRect is absent",
-    );
-
-    const withClear = recordCompositeOps({
-        x: 16,
-        y: 440,
-        width: 358,
-        height: 220,
+    const ops: string[] = [];
+    const { ctx } = createMockCanvasContext();
+    const rawCtx = ctx as unknown as Record<string, unknown>;
+    let currentOp = "source-over";
+    Object.defineProperty(rawCtx, "globalCompositeOperation", {
+        get: () => currentOp,
+        set: (v: string) => {
+            currentOp = v;
+            ops.push(v);
+        },
+        configurable: true,
     });
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx,
+            scene: mobilePlum,
+            width: 390,
+            height: 844,
+            palette: lightPal,
+            rawProgress: 1,
+            reducedMotion: true,
+        }),
+    );
     assert(
-        withClear.includes("destination-out"),
-        "Must apply destination-out soft feather when softClearRect is provided",
+        !ops.includes("destination-out"),
+        "renderBotanicalFrame must not invoke destination-out compositing",
     );
 
     // Compact overPhoto threshold: spread=0.13 switches to gongbi-line on compact, silk-wash on desktop
@@ -3479,7 +3457,7 @@ Deno.test("Woody branch realism: internode angularity, continuation seam cleanli
             assertFiniteCoords();
             assert(
                 !stats.compositeOps.includes("destination-out"),
-                `${species} (dark=${isDark}): must not use destination-out without softClearRect`,
+                `${species} (dark=${isDark}): must not use destination-out`,
             );
             assertEquals(stats.nonEmptyDash, 0);
             assertEquals(stats.fillText, 0);
@@ -3573,7 +3551,7 @@ Deno.test("generateBotanicalScene: tablet viewports (768x1024, 900x960, 1024x768
             assertFiniteCoords();
             assert(
                 !stats.compositeOps.includes("destination-out"),
-                `${species} ${w}x${h}: must not use destination-out without softClearRect`,
+                `${species} ${w}x${h}: must not use destination-out`,
             );
 
             const xMin = w / 2 - 220;
@@ -4421,5 +4399,325 @@ Deno.test("branch junction continuity: side branches stay narrower than host, sa
                 }
             }
         }
+    }
+});
+
+Deno.test("generateBotanicalScene: branches keep smooth curvature without post-generation kinks across desktop viewports", () => {
+    const viewports: readonly (readonly [number, number])[] = [
+        [1063, 945],
+        [1440, 900],
+    ];
+    const dates = ["2026-03-20", "2026-06-21", "2026-12-16"];
+    const archetypes: readonly BotanicalArchetype[] = [0, 1, 2];
+
+    for (const species of SPECIES) {
+        for (const [w, h] of viewports) {
+            for (const dateKey of dates) {
+                for (const arch of archetypes) {
+                    const scene = generateBotanicalScene(
+                        MODULES[species],
+                        w,
+                        h,
+                        dateKey,
+                        false,
+                        { top: 0, right: 64, bottom: 0, left: 0 },
+                        { archetype: arch },
+                    );
+                    for (let bi = 0; bi < scene.branches.length; bi++) {
+                        const b = scene.branches[bi];
+                        if (b.ghost) continue;
+                        for (let i = 1; i < b.points.length - 1; i++) {
+                            const p0 = b.points[i - 1];
+                            const p1 = b.points[i];
+                            const p2 = b.points[i + 1];
+                            const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+                            const a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+                            let diff = Math.abs(a2 - a1);
+                            if (diff > Math.PI) diff = 2 * Math.PI - diff;
+                            const deg = (diff * 180) / Math.PI;
+                            assert(
+                                deg < 30,
+                                `${species} ${w}x${h} ${dateKey} arch=${arch} branch#${bi}[${i}]: sharp kink ${
+                                    deg.toFixed(1)
+                                }deg`,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+});
+
+Deno.test("high-resolution scaling curve: 2K/ultrawide/4K/5K scale monotonically with soft saturation and clear centered search box", () => {
+    const dateKey = "2026-10-25";
+
+    const s1440 = generateBotanicalScene(MODULES.ginkgo, 1440, 900, dateKey, false).scale;
+    const sEmb = generateBotanicalScene(MODULES.ginkgo, 1440, 810, dateKey, true).scale;
+    const s1080 = generateBotanicalScene(MODULES.ginkgo, 1920, 1080, dateKey, false).scale;
+    const s2k125 = generateBotanicalScene(MODULES.ginkgo, 2048, 1152, dateKey, false).scale;
+    const s2k = generateBotanicalScene(MODULES.ginkgo, 2560, 1440, dateKey, false).scale;
+    const s4k = generateBotanicalScene(MODULES.ginkgo, 3840, 2160, dateKey, false).scale;
+    const s5k = generateBotanicalScene(MODULES.ginkgo, 5120, 2880, dateKey, false).scale;
+
+    assert(Math.abs(s1440 - 1.0) < 1e-6, `Expected 1440x900 scale 1.0, got ${s1440}`);
+    assert(Math.abs(sEmb - 0.9) < 1e-6, `Expected 1440x810 embedded scale 0.9, got ${sEmb}`);
+    assert(
+        s1440 < s1080 && s1080 < s2k125 && s2k125 < s2k && s2k < s4k && s4k < s5k,
+        `Expected strictly monotonic desktop scales: ${[s1440, s1080, s2k125, s2k, s4k, s5k].map((v) => v.toFixed(3)).join(" < ")}`,
+    );
+    assert(Math.abs(s1080 - 1.175) < 0.005, `Expected 1080p scale ~1.175, got ${s1080}`);
+    assert(Math.abs(s2k - 1.42) < 0.005, `Expected 2K scale ~1.42, got ${s2k}`);
+    assert(Math.abs(s4k - 1.70) < 0.005, `Expected 4K scale ~1.70, got ${s4k}`);
+    assert(Math.abs(s5k - 1.80) < 1e-6, `Expected 5K scale capped at 1.80, got ${s5k}`);
+
+    const highResViewports: readonly (readonly [number, number])[] = [
+        [2560, 1440],
+        [3440, 1440],
+        [3840, 2160],
+    ];
+    const archetypes: readonly BotanicalArchetype[] = [0, 1, 2];
+
+    for (const [w, h] of highResViewports) {
+        const searchW = Math.min(620, Math.max(580, w * 0.32));
+        const xMin = (w - searchW) / 2;
+        const xMax = (w + searchW) / 2;
+        const yMin = h * 0.36 - 25;
+        const yMax = h * 0.36 + 25;
+
+        for (const species of SPECIES) {
+            const pal = rosePalette(false, false, 14, species);
+            for (const arch of archetypes) {
+                const scene = generateBotanicalScene(
+                    MODULES[species],
+                    w,
+                    h,
+                    species === "plum" ? "2026-12-07" : dateKey,
+                    false,
+                    undefined,
+                    { archetype: arch },
+                );
+                renderCheckedFrame({
+                    scene,
+                    width: w,
+                    height: h,
+                    palette: pal,
+                });
+                for (const b of scene.branches) {
+                    if (b.ghost) continue;
+                    for (const p of b.points) {
+                        const inside = p.x >= xMin && p.x <= xMax &&
+                            p.y >= yMin && p.y <= yMax;
+                        assert(
+                            !inside,
+                            `${species} ${w}x${h} arch=${arch}: point (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) intruded search box`,
+                        );
+                    }
+                }
+            }
+        }
+    }
+});
+
+Deno.test("plum hanging archetype (archetype=2): preserves aspect ratio across 1024..4K and falls back to upright on portrait viewports", () => {
+    const measureFgBox = (scene: BotanicalScene, w: number, h: number) => {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const b of scene.branches) {
+            if (b.ghost) continue;
+            for (const p of b.points) {
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+        }
+        return {
+            bw: Math.min(w, maxX) - Math.max(0, minX),
+            bh: Math.min(h, maxY) - Math.max(0, minY),
+        };
+    };
+
+    for (
+        const [w, h] of [
+            [1024, 768],
+            [1440, 900],
+            [2560, 1440],
+            [3840, 2160],
+        ] as const
+    ) {
+        const scene = generateBotanicalScene(
+            MODULES.plum,
+            w,
+            h,
+            "2026-12-07",
+            false,
+            undefined,
+            { archetype: 2 },
+        );
+        const { bw, bh } = measureFgBox(scene, w, h);
+        const ratio = bh / Math.max(1, bw);
+        assert(
+            ratio >= 0.65 && ratio <= 0.85,
+            `plum(a=2) ${w}x${h}: expected H/W in [0.65, 0.85], got ${ratio.toFixed(3)} (${Math.round(bw)}x${Math.round(bh)})`,
+        );
+    }
+
+    // Portrait tablets and vertical desktop monitors must avoid hanging across centered search box
+    for (
+        const [w, h, xMin, xMax, yMin, yMax] of [
+            [768, 1024, 768 / 2 - 220, 768 / 2 + 220, 1024 * 0.35, 1024 * 0.44],
+            [820, 1180, 820 / 2 - 220, 820 / 2 + 220, 1180 * 0.35, 1180 * 0.44],
+            [1080, 1920, 1080 / 2 - 290, 1080 / 2 + 290, 1920 * 0.36 - 25, 1920 * 0.36 + 25],
+        ] as const
+    ) {
+        const scene = generateBotanicalScene(
+            MODULES.plum,
+            w,
+            h,
+            "2026-12-07",
+            false,
+            undefined,
+            { archetype: 2 },
+        );
+        for (const b of scene.branches) {
+            if (b.ghost) continue;
+            for (const p of b.points) {
+                const inside = p.x >= xMin && p.x <= xMax &&
+                    p.y >= yMin && p.y <= yMax;
+                assert(
+                    !inside,
+                    `plum(a=2) portrait ${w}x${h}: point (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) intruded search box`,
+                );
+            }
+        }
+    }
+});
+
+Deno.test("foldable / wide-portrait viewports (640x844, 740x844, 740x600): keep scale <= 0.96 and converge horizontal canopy span", () => {
+    const phone390 = generateBotanicalScene(MODULES.plum, 390, 844, "2026-11-22", false);
+    const phone430 = generateBotanicalScene(MODULES.plum, 430, 932, "2026-11-22", false);
+    assert(Math.abs(phone390.scale - 390 / 420) < 1e-6);
+    assert(Math.abs(phone430.scale - 0.96) < 1e-6);
+
+    for (
+        const [w, h] of [
+            [640, 844],
+            [740, 844],
+            [740, 600],
+        ] as const
+    ) {
+        for (const species of SPECIES) {
+            const scene = generateBotanicalScene(
+                MODULES[species],
+                w,
+                h,
+                "2026-11-22",
+                false,
+            );
+            assert(
+                scene.scale <= 0.96,
+                `${species} ${w}x${h}: expected portrait scale <= 0.96, got ${scene.scale}`,
+            );
+            let minX = Infinity;
+            for (const b of scene.branches) {
+                for (const p of b.points) {
+                    if (!b.ghost && p.x < minX) minX = p.x;
+                    assert(
+                        p.y <= h * 0.40,
+                        `${species} ${w}x${h}: branch escaped upper canopy at y=${p.y.toFixed(1)}`,
+                    );
+                }
+            }
+            assert(
+                minX > w * 0.30,
+                `${species} ${w}x${h}: expected converged horizontal span (minX > ${(w * 0.30).toFixed(1)}), got ${minX.toFixed(1)}`,
+            );
+        }
+    }
+});
+
+Deno.test("4K offscreen cache bounds: atmosphereCanvas caps long edge <= 1920 and branchScratch allocates tight bBox with frame-2 reuse", () => {
+    const washImg = { tag: "washMask" } as unknown as CanvasImageSource;
+    const dryImg = { tag: "dryBrushMask" } as unknown as CanvasImageSource;
+    const mockTextures: BotanicalTexturePack = {
+        washMask: washImg,
+        dryBrushMask: dryImg,
+        dryBrushProfile: null,
+    };
+
+    for (const species of ["plum", "ginkgo"] as const) {
+        const allocated: Array<{ w: number; h: number }> = [];
+        const factory: SurfaceFactory = (pw, ph) => {
+            allocated.push({ w: pw, h: ph });
+            const { ctx } = createMockCanvasContext();
+            const raw = ctx as unknown as Record<string, unknown>;
+            raw.createPattern = () => ({});
+            raw.fillRect = () => {};
+            raw.globalAlpha = 1;
+            return {
+                canvas: { width: pw, height: ph } as unknown as HTMLCanvasElement,
+                ctx,
+            };
+        };
+
+        const scene = generateBotanicalScene(
+            MODULES[species],
+            3840,
+            2160,
+            "2026-10-25",
+            false,
+        );
+        const pal = rosePalette(false, false, 14, species);
+        const cache = createBotanicalRenderCache(factory);
+        const { ctx: mainCtx } = createMockCanvasContext();
+
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene,
+                width: 3840,
+                height: 2160,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                dpr: 1,
+                frameSeq: 1,
+            }),
+        );
+
+        assert(cache.atmosphereCanvas !== null, `${species}: expected atmosphereCanvas`);
+        const atmo = cache.atmosphereCanvas as unknown as { width: number; height: number };
+        assert(
+            Math.max(atmo.width, atmo.height) <= 1920,
+            `${species}: atmosphereCanvas long edge must be <= 1920, got ${atmo.width}x${atmo.height}`,
+        );
+        assert(
+            cache.branchScratchPixelW > 0 && cache.branchScratchPixelW < 3840 &&
+                cache.branchScratchPixelH > 0 && cache.branchScratchPixelH < 2160,
+            `${species}: branchScratch should be smaller than 3840x2160, got ${cache.branchScratchPixelW}x${cache.branchScratchPixelH}`,
+        );
+
+        const countAfterFrame1 = allocated.length;
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene,
+                width: 3840,
+                height: 2160,
+                palette: pal,
+                cache,
+                textures: mockTextures,
+                dpr: 1,
+                frameSeq: 2,
+            }),
+        );
+        assertEquals(
+            allocated.length,
+            countAfterFrame1,
+            `${species}: frame 2 on 4K must reuse cached surfaces without reallocating`,
+        );
     }
 });

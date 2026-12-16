@@ -612,15 +612,17 @@ Deno.test("desktop windows contracts", async (t) => {
     );
 
     await t.step(
-        "访客设置保持独立页面并可从首页进入及返回",
+        "访客移动端设置以统一窗口打开并可从首页进入及返回",
         () =>
             harness.withPage(
                 { viewport: { width: 390, height: 844 } },
                 async (page) => {
+                    const settings = windowFrame(page, "settings");
                     await page.goto(`${origin}/`);
                     await page.getByRole("link", { name: "设置", exact: true })
                         .click();
                     await page.waitForURL(`${origin}/settings`);
+                    await settings.waitFor({ state: "visible" });
                     await page.locator(".settings-layout").waitFor({
                         state: "visible",
                     });
@@ -630,11 +632,18 @@ Deno.test("desktop windows contracts", async (t) => {
                     );
                     assertEquals(
                         await page.locator("[data-window-id]").count(),
+                        1,
+                    );
+                    assertEquals(
+                        await settings.getByRole("button", {
+                            name: "最小化设置",
+                        }).count(),
                         0,
                     );
                     await page.getByRole("link", { name: "Searcher 首页" })
                         .click();
                     await page.waitForURL(`${origin}/`);
+                    await settings.waitFor({ state: "hidden" });
                     await page.locator("main.home").waitFor({
                         state: "visible",
                     });
@@ -643,23 +652,23 @@ Deno.test("desktop windows contracts", async (t) => {
     );
 
     await t.step(
-        "回收站恢复后桌面与原撤销提示同步",
+        "回收站恢复后应用库与原撤销提示同步",
         () =>
             withUser("dw_step_9", "/", async (page) => {
-                await apiRequest(page, "/api/preferences", "PATCH", {
-                    showHomeApps: true,
-                });
                 await apiRequest(page, "/api/webapps", "POST", {
                     name: "窗口同步应用",
                     url: "https://example.invalid",
                     iconSource: "default",
                     openMode: "global",
-                    isHomeFixed: true,
                 });
                 await page.reload();
-                const tile = page.locator(".launcher-tile").filter({
+                await dockItem(page, "apps").click();
+                const tile = windowFrame(page, "apps").locator(
+                    ".launcher-tile",
+                ).filter({
                     hasText: "窗口同步应用",
                 });
+                await tile.waitFor({ state: "visible" });
                 await tile.click({ button: "right" });
                 await page.getByRole("menuitem", {
                     name: "移至回收站",
@@ -676,7 +685,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await row.getByRole("button", { name: "恢复", exact: true })
                     .click();
                 await row.waitFor({ state: "hidden" });
-                await dockItem(page, "home").click();
+                await dockItem(page, "apps").click();
                 await tile.waitFor({ state: "visible" });
                 await undo.waitFor({ state: "hidden" });
             }),
@@ -951,4 +960,258 @@ Deno.test("desktop windows contracts", async (t) => {
                 isMobile: true,
             },
         ));
+
+    await t.step(
+        "访客设置复用统一窗口：保留壁纸与顶栏开关，无最小化且关闭不闪 404",
+        () =>
+            harness.withPage(DESKTOP, async (page) => {
+                const settings = windowFrame(page, "settings");
+                const settingsTrigger = page.locator(
+                    '.topbar a[aria-label="设置"]',
+                );
+                const wallpaper = page.getByTestId("home-wallpaper-surface");
+
+                await page.goto(`${origin}/`);
+                await page.locator("main.home").waitFor();
+                assertEquals(await page.locator(".dock-container").count(), 0);
+                await settingsTrigger.waitFor({ state: "visible" });
+                assertEquals(await settings.isVisible(), false);
+
+                await settingsTrigger.click();
+                await page.waitForURL(`${origin}/settings`);
+                await settings.waitFor({ state: "visible" });
+                await wallpaper.waitFor({ state: "visible" });
+                assertEquals(
+                    await settings.getByRole("link", {
+                        name: "账户与安全",
+                        exact: true,
+                    }).count(),
+                    0,
+                );
+                assertEquals(
+                    await settings.getByRole("button", { name: "最小化设置" })
+                        .count(),
+                    0,
+                );
+                await settings.getByRole("button", { name: "最大化设置" })
+                    .waitFor({ state: "visible" });
+                await settings.getByRole("button", { name: "关闭设置" })
+                    .waitFor({ state: "visible" });
+
+                await settings.locator('a[href="/settings/appearance"]')
+                    .click();
+                await page.waitForURL(`${origin}/settings/appearance`);
+                await settings.getByRole("heading", {
+                    level: 1,
+                    name: "外观",
+                    exact: true,
+                }).waitFor({ state: "visible" });
+
+                await settingsTrigger.click();
+                await page.waitForURL(`${origin}/`);
+                await settings.waitFor({ state: "hidden" });
+
+                await page.goto(`${origin}/settings/appearance`);
+                await settings.waitFor({ state: "visible" });
+                await wallpaper.waitFor({ state: "visible" });
+                await page.evaluate(() => {
+                    const seen: string[] = [];
+                    Object.assign(globalThis, { __guestSettingsSeen: seen });
+                    const target = document.querySelector(
+                        '[data-window-id="settings"]',
+                    );
+                    if (!target) return;
+                    const observer = new MutationObserver(() => {
+                        seen.push(target.textContent ?? "");
+                    });
+                    observer.observe(target, {
+                        subtree: true,
+                        childList: true,
+                        characterData: true,
+                    });
+                });
+                await settings.getByRole("button", { name: "关闭设置" })
+                    .click();
+                await page.waitForURL(`${origin}/`);
+                await settings.waitFor({ state: "hidden" });
+                const seenTexts = await page.evaluate(() =>
+                    (globalThis as unknown as {
+                        __guestSettingsSeen?: string[];
+                    }).__guestSettingsSeen ?? []
+                );
+                assertEquals(
+                    seenTexts.some((text) => text.includes("页面不存在")),
+                    false,
+                    "closing guest settings window must not flash 404",
+                );
+
+                await page.keyboard.press("Control+k");
+                const palette = page.getByRole("dialog", {
+                    name: "全局快速启动器",
+                });
+                await palette.waitFor({ state: "visible" });
+                const settingsOption = palette.getByRole("option", {
+                    name: /设置/,
+                }).first();
+                await settingsOption.waitFor({ state: "visible" });
+                assertEquals(
+                    (await settingsOption.textContent())?.includes("已最小化"),
+                    false,
+                );
+                await page.keyboard.press("Escape");
+
+                await page.goto(`${origin}/settings/unknown`);
+                await page.getByRole("heading", {
+                    level: 1,
+                    name: "页面不存在",
+                    exact: true,
+                }).waitFor({ state: "visible" });
+                assertEquals(await settings.count(), 0);
+            }),
+    );
+
+    await t.step(
+        "点击下层应用或笔记窗口主体区域可激活至顶层，关闭/最小化按钮仍不抢焦点",
+        () =>
+            withUser("dw_step_14", "/", async (page) => {
+                const notes = windowFrame(page, "notes");
+                const apps = windowFrame(page, "apps");
+                const settings = windowFrame(page, "settings");
+                const zIndexOf = (frame: Locator) =>
+                    frame.evaluate((el) => Number(getComputedStyle(el).zIndex));
+                const chooseWindowPreset = async (
+                    frame: Locator,
+                    id: string,
+                    title: string,
+                    preset: "左半屏" | "右半屏",
+                ) => {
+                    const area = await workArea(page);
+                    const width = Math.floor((area.width - area.margin) / 2);
+                    const expected = preset === "左半屏"
+                        ? { ...area, width }
+                        : { ...area, x: area.x + area.width - width, width };
+                    const label = `${title}窗口菜单`;
+                    await frame.getByRole("button", { name: label }).click();
+                    await page.getByRole("menuitem", {
+                        name: preset,
+                        exact: true,
+                    }).click();
+                    await page.waitForFunction(
+                        (menuLabel) =>
+                            !document.querySelector(
+                                `[aria-label="${menuLabel}"]`,
+                            )?.getAttribute("aria-expanded")?.includes("true"),
+                        label,
+                    );
+                    await waitForFrame(page, id, expected);
+                    await settleAnimations(page, `[data-window-id="${id}"]`);
+                };
+                const clickSettingsBody = async () => {
+                    const content = settings.locator(".window-frame__content");
+                    const box = await content.boundingBox();
+                    assert(box);
+                    await content.click({
+                        position: {
+                            x: Math.floor(box.width) - 32,
+                            y: Math.floor(box.height) - 32,
+                        },
+                    });
+                };
+
+                // Open notes (centered) and settings (right half) so they overlap while notes body is exposed on the left.
+                await dockItem(page, "notes").click();
+                await page.waitForURL(`${origin}/?view=notes`);
+                await notes.locator(".library-window").waitFor({
+                    state: "visible",
+                });
+                await settleAnimations(page, '[data-window-id="notes"]');
+
+                await dockItem(page, "settings").click();
+                await page.waitForURL(`${origin}/settings`);
+                await settings.locator(".settings-layout").waitFor({
+                    state: "visible",
+                });
+                await chooseWindowPreset(settings, "settings", "设置", "右半屏");
+
+                assertEquals(await settings.getAttribute("data-active"), "true");
+                assertEquals(await notes.getAttribute("data-active"), "false");
+                assert(
+                    (await zIndexOf(settings)) > (await zIndexOf(notes)),
+                    "settings should initially stack above notes",
+                );
+
+                // Click inside background notes body (not its titlebar) -> notes rises to top.
+                await notes.locator(".library-window").click({
+                    position: { x: 32, y: 32 },
+                });
+                await page.waitForURL(`${origin}/?view=notes`);
+                await page.locator('[data-window-id="notes"][data-active="true"]')
+                    .waitFor();
+                assertEquals(
+                    await settings.getAttribute("data-active"),
+                    "false",
+                );
+                assert(
+                    (await zIndexOf(notes)) > (await zIndexOf(settings)),
+                    "clicking notes body should raise notes above settings",
+                );
+
+                // Click inside background settings body (not its titlebar) -> settings rises back to top.
+                await clickSettingsBody();
+                await page.waitForURL(`${origin}/settings`);
+                await page.locator(
+                    '[data-window-id="settings"][data-active="true"]',
+                ).waitFor();
+                assertEquals(await notes.getAttribute("data-active"), "false");
+                assert(
+                    (await zIndexOf(settings)) > (await zIndexOf(notes)),
+                    "clicking settings body should raise settings above notes",
+                );
+
+                // Open apps on left half, raise settings on right half, then click inside background apps body.
+                await dockItem(page, "apps").click();
+                await page.waitForURL(`${origin}/?view=apps`);
+                await apps.locator(".library-window").waitFor({
+                    state: "visible",
+                });
+                await chooseWindowPreset(apps, "apps", "应用", "左半屏");
+
+                await clickSettingsBody();
+                await page.waitForURL(`${origin}/settings`);
+                await page.locator(
+                    '[data-window-id="settings"][data-active="true"]',
+                ).waitFor();
+                assertEquals(await apps.getAttribute("data-active"), "false");
+                assert(
+                    (await zIndexOf(settings)) > (await zIndexOf(apps)),
+                    "settings should stack above apps",
+                );
+
+                await apps.locator(".library-window").click({
+                    position: { x: 32, y: 32 },
+                });
+                await page.waitForURL(`${origin}/?view=apps`);
+                await page.locator('[data-window-id="apps"][data-active="true"]')
+                    .waitFor();
+                assertEquals(
+                    await settings.getAttribute("data-active"),
+                    "false",
+                );
+                assert(
+                    (await zIndexOf(apps)) > (await zIndexOf(settings)),
+                    "clicking apps body should raise apps above settings",
+                );
+
+                // Clicking minimize on a background library window still hides it without activating it.
+                await clickSettingsBody();
+                await page.waitForURL(`${origin}/settings`);
+                await page.locator(
+                    '[data-window-id="settings"][data-active="true"]',
+                ).waitFor();
+                await apps.locator('button[aria-label="最小化应用"]').click();
+                await apps.waitFor({ state: "hidden" });
+                assertEquals(new URL(page.url()).pathname, "/settings");
+                assertEquals(await settings.getAttribute("data-active"), "true");
+            }),
+    );
 });

@@ -188,7 +188,6 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             username,
             displayName,
             password,
-            showHomeApps: true,
         });
         const record = (await store.run((db) => db.select().from(users).all()))
             .find((u) => u.username === username);
@@ -251,6 +250,15 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await page.waitForFunction(() =>
                 document.querySelector(".appearance-picker-trigger")
                     ?.getAttribute("aria-label")?.startsWith("外观：跟随系统")
+            );
+            // ThemeToggle displays resolved light/dark icon (never system split circle)
+            assertEquals(
+                await page.locator(".appearance-toggle svg").evaluate((svg) =>
+                    svg.innerHTML.includes(
+                        "M14.95 5.05A7 7 0 0 1 5.05 14.95Z",
+                    )
+                ),
+                false,
             );
             await page.route("**/api/preferences", async (route) => {
                 if (route.request().method() !== "PATCH") {
@@ -582,8 +590,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
 
             const page = await openAuthedPage();
-            await visit("/", page);
-            const addAppBtn = page.getByRole("button", { name: "添加应用" });
+            await visit("/?view=apps", page);
+            const addAppBtn = page.locator("[data-library-apps]").getByRole(
+                "button",
+                { name: "添加应用" },
+            ).first();
             await addAppBtn.waitFor({ state: "visible" });
             await addAppBtn.click();
 
@@ -721,7 +732,6 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                         name: "Undo Target WebApp",
                         url: "https://example.com/undo-target-app",
                         sortOrder: 20,
-                        isHomeFixed: true,
                         createdAt: now,
                         updatedAt: now,
                     },
@@ -729,7 +739,6 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                         ...item,
                         userId: user.id,
                         sortOrder: 21 + index,
-                        isHomeFixed: true,
                         createdAt: now,
                         updatedAt: now,
                     })),
@@ -745,11 +754,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
 
             const page = await openAuthedPage();
-            await visit("/", page);
+            await visit("/?view=apps", page);
 
-            // 1. Home library: App delete and UndoToast restoration
+            // 1. Apps library: App delete and UndoToast restoration
             const appTile = page.locator(
-                ".launcher-tile:has-text('Undo Target WebApp')",
+                "[data-library-apps-grid] .launcher-tile:has-text('Undo Target WebApp')",
             );
             await appTile.waitFor({ state: "visible" });
             let appRestored = false;
@@ -1089,28 +1098,34 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 true,
             );
 
-            // 2. Apps: initial loading and error states
-            const appsPage = await openAuthedPage(emptyUser);
-            const releaseApps = await gateGetRoute(appsPage, "**/api/webapps");
-            await visit("/", appsPage);
-            const appsLoading = appsPage.getByRole("status").filter({
-                hasText: "正在加载应用…",
+            // 2. Narrow guest home masthead: day numeral fits inside scroll/sheet without bottom clipping
+            const { page: narrowGuest } = await harness.newPage({
+                colorScheme: "light",
+                viewport: { width: 390, height: 844 },
             });
-            await appsLoading.waitFor({ state: "visible" });
-            releaseApps();
-            await appsLoading.waitFor({ state: "hidden" });
-
-            await failGetRoute(appsPage, "**/api/webapps", "网站服务连接失败");
-            await appsPage.reload();
-            const appsError = appsPage.getByRole("alert").filter({
-                hasText: "网站服务连接失败",
+            await narrowGuest.goto(origin + "/");
+            const dayEl = narrowGuest.locator(".home-masthead__day");
+            await dayEl.waitFor({ state: "visible" });
+            const geometry = await narrowGuest.evaluate(() => {
+                const day = document.querySelector(".home-masthead__day");
+                const scroll = document.querySelector(".home-masthead__scroll");
+                const sheet = document.querySelector(".home-masthead__sheet");
+                if (!day || !scroll || !sheet) return null;
+                const d = day.getBoundingClientRect();
+                const sc = scroll.getBoundingClientRect();
+                const sh = sheet.getBoundingClientRect();
+                const cs = getComputedStyle(day);
+                return {
+                    paddingBottom: parseFloat(cs.paddingBottom),
+                    dayBottom: d.bottom,
+                    scrollBottom: sc.bottom,
+                    sheetBottom: sh.bottom,
+                };
             });
-            await appsError.waitFor({ state: "visible" });
-            assertEquals(
-                await appsError.getByRole("button", { name: "重试" })
-                    .isVisible(),
-                true,
-            );
+            assertEquals(geometry !== null, true);
+            assertEquals(geometry!.paddingBottom >= 10, true);
+            assertEquals(geometry!.dayBottom <= geometry!.scrollBottom + 1, true);
+            assertEquals(geometry!.dayBottom <= geometry!.sheetBottom + 1, true);
         },
     );
 });
