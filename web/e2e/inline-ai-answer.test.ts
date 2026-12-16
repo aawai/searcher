@@ -95,7 +95,8 @@ async function openHome(page: Page, origin: string) {
 async function askWithAltEnter(page: Page, text = QUESTION) {
     const search = searchBox(page);
     await search.fill(text);
-    await page.getByRole("option", { name: /问 AI：/ }).waitFor();
+    await page.getByRole("group", { name: "问 AI" }).getByRole("option")
+        .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
 }
@@ -142,7 +143,7 @@ async function assertNoAiEntry(page: Page, origin: string) {
     const search = searchBox(page);
     await search.fill("灵感");
     await search.press("Alt+Enter");
-    assertEquals(await page.getByText("问 AI：").count(), 0);
+    assertEquals(await page.getByRole("group", { name: "问 AI" }).count(), 0);
     assertEquals(await card(page).count(), 0);
     await search.fill("/");
     await page.getByRole("option").first().waitFor();

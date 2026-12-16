@@ -260,7 +260,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await empty.waitFor();
             assertStringIncludes(
                 await empty.textContent() ?? "",
-                "暂无最近笔记",
+                "暂无笔记",
             );
             await panel.getByRole("heading", {
                 name: "最近笔记",
@@ -428,7 +428,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await actions.click();
             await menuItem("重命名").click();
             const renameDialog = page.getByRole("dialog", {
-                name: "重命名笔记",
+                name: "重命名",
                 exact: true,
             });
             await renameDialog.waitFor();
@@ -582,7 +582,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await tree.getByRole("treeitem", { name: "笔记本目标" }).waitFor();
 
             await openNoteRows(page);
-            await expectTooltip(create, "新建笔记（顶层）");
+            await expectTooltip(create, "新建笔记");
             const recent = await saveNew("最近目标");
             assertEquals(recent.notebookId, null);
             assertEquals(recent.isHomeFixed, false);

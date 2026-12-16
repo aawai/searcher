@@ -58,7 +58,7 @@ Deno.test("home-masthead-document: entries render excerpts, copy code, unpin, op
     assertEquals(await tasksEntry.getAttribute("data-kind"), "tasks-only");
     assertEquals(
         await tasksEntry.locator(".home-masthead__entry-summary").textContent(),
-        "2 项待办 · 已完成 1 项",
+        "待办 1 / 2",
     );
 
     await tasksEntry.hover();

@@ -37,7 +37,7 @@ export function dockManagementModal(page: Page): Locator {
 
 export async function openDockManagement(page: Page): Promise<Locator> {
     await dockOptionsMenu(page).click();
-    await page.getByRole("menuitem", { name: "管理任务栏" }).click();
+    await page.getByRole("menuitem", { name: "管理" }).click();
     const modal = dockManagementModal(page);
     await modal.waitFor({ state: "visible" });
     return modal;
@@ -57,7 +57,7 @@ export async function collapseDockViaMenu(page: Page): Promise<void> {
     const menuBtn = dockOptionsMenu(page);
     await menuBtn.waitFor({ state: "visible" });
     await menuBtn.click();
-    const collapseItem = page.getByRole("menuitem", { name: "收起为悬浮球" });
+    const collapseItem = page.getByRole("menuitem", { name: "收起" });
     await collapseItem.waitFor({ state: "visible" });
     await collapseItem.click();
 }

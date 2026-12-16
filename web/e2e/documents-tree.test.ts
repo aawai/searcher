@@ -342,7 +342,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     assertEquals(await ui.tree.count(), 0);
     assertEquals(await ui.button("最近").getAttribute("aria-pressed"), "true");
     await ui.button(/^打开笔记：/).first().waitFor();
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
 
     await ui.button("收藏").click();
     await ui.button("打开笔记：散记置顶").waitFor();
@@ -358,7 +358,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.search.fill("读书笔记");
     await ui.button("打开笔记：新读书笔记").waitFor();
     assertEquals(await ui.mode(), "list");
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
     await ui.search.fill("");
     await ui.button("打开笔记：散记置顶").waitFor();
     assertEquals(await ui.button("收藏").getAttribute("aria-pressed"), "true");
@@ -405,7 +405,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
             .count(),
         0,
     );
-    await expectTooltip(ui.newNote, "新建笔记（顶层）");
+    await expectTooltip(ui.newNote, "新建笔记");
     await ui.button("回收站").click();
     await page.waitForURL(origin + "/trash");
 });

@@ -72,7 +72,7 @@ async function captureNote(page: Page, search: Locator, title: string) {
     await search.fill(title);
     await page.getByRole("option").first().waitFor();
     await search.press("Shift+Enter");
-    await page.getByText(`已记录笔记“${title}”`).waitFor();
+    await page.getByText(`已记为笔记：“${title}”`).waitFor();
 }
 
 const groupNames = (page: Page) =>
@@ -125,7 +125,10 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     /灵感网页/,
                 );
                 assertEquals(await groupNames(guest), ["网页"]);
-                assertEquals(await guest.getByText("问 AI：").count(), 0);
+                assertEquals(
+                    await guest.getByRole("group", { name: "问 AI" }).count(),
+                    0,
+                );
                 await search.fill("/");
                 await guest.getByRole("option", { name: /\/g /, exact: false })
                     .first().waitFor();
@@ -197,7 +200,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     assertEquals(new URL(guest.url()).pathname, "/");
                     assertEquals(posts, []);
                     assertEquals(
-                        await guest.getByText("已记录笔记").count(),
+                        await guest.getByText("已记为笔记").count(),
                         0,
                     );
                 },
@@ -241,9 +244,9 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
                     assertEquals(await groupNames(page), [
-                        "问 AI",
-                        "笔记",
                         "应用",
+                        "笔记",
+                        "问 AI",
                         "网页",
                     ]);
                     assertEquals(await search.getAttribute("role"), "combobox");
@@ -345,7 +348,12 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                                 ["另一个问题", true],
                             ] as const
                         ) {
-                            await openAndQuery(page, origin, text, /问 AI：/);
+                            await openAndQuery(
+                                page,
+                                origin,
+                                text,
+                                new RegExp(text),
+                            );
                             const request = page.waitForRequest(
                                 /\/api\/ai\/chat\/stream/,
                             );
@@ -406,7 +414,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                         name: "撤销",
                         exact: true,
                     }).click();
-                    await page.getByText("已记录笔记“快速记录一”").waitFor({
+                    await page.getByText("已记为笔记：“快速记录一”").waitFor({
                         state: "detached",
                     });
                     const undone = await documentTotals(page, origin);
@@ -419,7 +427,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await captureNote(page, search, "快速记录二");
                     await page.getByRole("button", { name: "固定到首页" })
                         .click();
-                    await page.getByText("已记录笔记“快速记录二”并固定到首页")
+                    await page.getByText("已固定笔记“快速记录二”")
                         .waitFor();
                     const pinned = (await documentTotals(page, origin)).active
                         .find((item) => item.displayTitle === "快速记录二");
@@ -618,7 +626,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                         state: "visible",
                     });
                     await page.waitForFunction(() =>
-                        !document.body.textContent?.includes("问 AI：")
+                        !document.body.textContent?.includes("问 AI")
                     );
                     assertEquals(await search.inputValue(), "灵感");
                     assertEquals(await isFocused(search), true);
@@ -652,7 +660,10 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await plain.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     assertEquals(await groupNames(plain), ["网页"]);
-                    assertEquals(await plain.getByText("问 AI：").count(), 0);
+                    assertEquals(
+                await plain.getByRole("group", { name: "问 AI" }).count(),
+                0,
+            );
                     await input.press("Alt+Enter");
                     assertEquals(new URL(plain.url()).pathname, "/");
                     assertEquals(await input.inputValue(), "灵感");

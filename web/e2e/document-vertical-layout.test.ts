@@ -821,7 +821,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     const contentPatchCountBeforeSettings = contentPatches.length;
 
     async function setPaper(size: PaperSize, orientation: Orientation) {
-        await openMoreMenuItem(win, page, "纸张设置");
+        await openMoreMenuItem(win, page, "页面设置");
         const dialog = page.getByRole("dialog");
         const pick = (group: string, option: string) =>
             dialog.getByRole("radiogroup", { name: group, exact: true })

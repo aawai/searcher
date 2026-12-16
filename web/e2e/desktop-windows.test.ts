@@ -86,9 +86,12 @@ async function choosePreset(
     waitClosed = false,
 ) {
     await frame.getByRole("button", { name: "设置窗口菜单" }).click();
-    if (name === "移动窗口" || name.startsWith("调整")) {
+    if (
+        name === "移动" || name === "左边" || name === "右边" ||
+        name === "上边" || name === "下边"
+    ) {
         await page.getByRole("menuitem", {
-            name: "键盘移动与缩放",
+            name: "移动与缩放",
             exact: true,
         }).click();
     }
@@ -305,7 +308,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 const before = await frame.boundingBox();
                 assert(before);
 
-                await choosePreset(page, frame, "移动窗口", true);
+                await choosePreset(page, frame, "移动", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (x) =>
@@ -321,7 +324,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     before.x,
                 );
 
-                await choosePreset(page, frame, "调整左边", true);
+                await choosePreset(page, frame, "左边", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (width) =>
@@ -336,7 +339,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         resized.width < before.width,
                 );
 
-                await choosePreset(page, frame, "调整左边");
+                await choosePreset(page, frame, "左边");
                 const wallpaper = frame.getByRole("textbox", {
                     name: "壁纸来源",
                 });
@@ -399,10 +402,10 @@ Deno.test("desktop windows contracts", async (t) => {
                     await frame.getByRole("button", { name: "设置窗口菜单" })
                         .tap();
                     await page.getByRole("menuitem", {
-                        name: "键盘移动与缩放",
+                        name: "移动与缩放",
                         exact: true,
                     }).tap();
-                    await page.getByRole("menuitem", { name: "调整左边" })
+                    await page.getByRole("menuitem", { name: "左边" })
                         .tap();
                     await frame.getByText("拖动标题栏或按方向键调整大小")
                         .waitFor();
@@ -697,7 +700,7 @@ Deno.test("desktop windows contracts", async (t) => {
             withUser("dw_step_10", "/settings", async (page) => {
                 const settings = windowFrame(page, "settings");
                 const trash = windowFrame(page, "trash");
-                await choosePreset(page, settings, "移动窗口", true);
+                await choosePreset(page, settings, "移动", true);
                 for (let i = 0; i < 12; i++) {
                     await page.keyboard.press("ArrowRight");
                 }

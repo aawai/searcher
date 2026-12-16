@@ -578,7 +578,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                         "non-overflowing dock does not list apps in the options menu",
                     );
-                    await page.getByRole("menuitem", { name: "管理任务栏" })
+                    await page.getByRole("menuitem", { name: "管理" })
                         .click();
                     const modal = dockManagementModal(page);
                     await modal.waitFor({ state: "visible" });
@@ -648,7 +648,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appA.name).click({
                         button: "right",
                     });
-                    await page.getByRole("menuitem", { name: "向右移动" })
+                    await page.getByRole("menuitem", { name: "右移" })
                         .click();
                     await waitForDockOrder(page, "data-dock-app-id", [
                         appB.id,
@@ -694,7 +694,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.keyboard.press("Shift+F10");
                     const menu = page.locator("[data-dock-item-menu]");
                     await menu.waitFor();
-                    await menu.getByRole("menuitem", { name: "向左移动" })
+                    await menu.getByRole("menuitem", { name: "左移" })
                         .focus();
                     await page.keyboard.press("Enter");
                     await waitForDockOrder(page, "data-dock-id", [
@@ -724,7 +724,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 await dockSystemButton(page, "回收站").click({
                     button: "right",
                 });
-                await page.getByRole("menuitem", { name: "向左移动" }).click();
+                await page.getByRole("menuitem", { name: "左移" }).click();
                 await waitForDockOrder(page, "data-dock-id", [
                     "home",
                     "notes",
@@ -1480,7 +1480,7 @@ Deno.test("workspace dock contracts", async (t) => {
             };
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "向右移动" }).tap();
+            await page.getByRole("menuitem", { name: "右移" }).tap();
             await waitForDockOrder(page, "data-dock-app-id", [
                 app1.id,
                 app2.id,
@@ -1509,7 +1509,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 await page.getByRole("menuitem", { name: "取消固定" }).count(),
                 0,
             );
-            await page.getByRole("menuitem", { name: "向左移动" }).tap();
+            await page.getByRole("menuitem", { name: "左移" }).tap();
             await waitForDockOrder(page, "data-dock-id", [
                 "home",
                 "notes",
