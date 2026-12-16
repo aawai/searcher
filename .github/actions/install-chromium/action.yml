@@ -1,5 +1,5 @@
 name: Install Playwright Chromium
-description: Install Playwright Chromium with per-attempt timeout and retry to prevent hung downloads.
+description: Restore Playwright Chromium from cache or install with per-attempt timeout and retry to prevent hung downloads.
 
 inputs:
     playwright-version:
@@ -18,14 +18,26 @@ inputs:
 runs:
     using: composite
     steps:
+        - name: Cache Playwright Chromium
+          id: playwright-cache
+          uses: actions/cache@v4
+          with:
+              path: ~/.cache/ms-playwright
+              key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ inputs.playwright-version }}
+
         - name: Install Chromium with timeout and retry
           shell: bash
           env:
+              CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
               PLAYWRIGHT_VERSION: ${{ inputs.playwright-version }}
               MAX_ATTEMPTS: ${{ inputs.attempts }}
               ATTEMPT_TIMEOUT: ${{ inputs.attempt-timeout }}
           run: |
               set -euo pipefail
+              if [ "${CACHE_HIT:-}" = "true" ] && compgen -G "$HOME/.cache/ms-playwright/chromium*" >/dev/null; then
+                  echo "Using cached Playwright Chromium (${PLAYWRIGHT_VERSION})."
+                  exit 0
+              fi
               for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
                   echo "Installing Chromium with playwright@${PLAYWRIGHT_VERSION} (attempt ${attempt}/${MAX_ATTEMPTS}, timeout ${ATTEMPT_TIMEOUT})..."
                   set +e
