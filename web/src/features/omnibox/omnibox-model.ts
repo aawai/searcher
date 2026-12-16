@@ -23,14 +23,14 @@ export type OmniboxGroupId =
 /** Fixed display order; also the keyboard order. */
 export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
     "calculator",
-    "ai",
-    "mine",
     "apps",
+    "mine",
+    "ai",
     "web",
     "commands",
 ];
 export const OMNIBOX_GROUP_LABELS: Record<OmniboxGroupId, string> = {
-    calculator: "计算结果",
+    calculator: "计算",
     ai: "问 AI",
     mine: "笔记",
     apps: "应用",

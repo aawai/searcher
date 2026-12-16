@@ -34,14 +34,14 @@ function renderNoModels(opts: {
 Deno.test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for signed-in users without models", () => {
     const html = renderNoModels({ isAdmin: false });
     const h1Matches = html.match(/<h1\b[^>]*>.*?<\/h1>/g) ?? [];
-    assertEquals(h1Matches, ['<h1 class="sr-only">AI 问答</h1>']);
+    assertEquals(h1Matches, ['<h1 class="sr-only">AI</h1>']);
 
     const h2Matches = html.match(/<h2\b[^>]*>.*?<\/h2>/g) ?? [];
     assertEquals(h2Matches.length, 1);
-    assertEquals(h2Matches[0]?.includes("暂无可用 AI 模型"), true);
+    assertEquals(h2Matches[0]?.includes("暂无可用模型"), true);
 
     assertEquals(
-        html.includes("请前往 AI 设置添加服务商，或联系管理员。"),
+        html.includes("请添加服务商，或联系管理员。"),
         true,
     );
     assertEquals(html.includes(`href="${routes.settings("ai")}"`), true);
@@ -53,9 +53,9 @@ Deno.test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle
         desktopSidebarCollapsed: true,
     });
     const h1Matches = html.match(/<h1\b[^>]*>.*?<\/h1>/g) ?? [];
-    assertEquals(h1Matches, ['<h1 class="sr-only">AI 问答</h1>']);
+    assertEquals(h1Matches, ['<h1 class="sr-only">AI</h1>']);
     assertEquals(
-        html.includes("请前往 AI 设置添加服务商或启用模型。"),
+        html.includes("请添加服务商或启用模型。"),
         true,
     );
     assertEquals(html.includes('aria-label="展开历史侧栏"'), true);

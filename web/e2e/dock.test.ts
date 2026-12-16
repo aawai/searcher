@@ -249,7 +249,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         "首页",
                         "应用",
                         "笔记",
-                        "AI 问答",
+                        "AI",
                         "设置",
                         "回收站",
                     ]);
@@ -483,14 +483,14 @@ Deno.test("workspace dock contracts", async (t) => {
         async (t) => {
             await using s = await openDockUser(harness, "normal_dock_user");
             const { page, creds } = s;
-            const legacyRemoved = ["资料库", "笔记", "AI 问答"];
+            const legacyRemoved = ["资料库", "笔记", "AI"];
 
             await t.step(
                 "normal user avatar menu has strictly 4 items (no admin, no library/notes/ai)",
                 () =>
                     assertAvatarMenu(
                         page,
-                        ["账户与安全", "设置", "回收站", "退出登录"],
+                        ["设置", "账户", "回收站", "退出"],
                         ["管理后台", ...legacyRemoved],
                     ),
             );
@@ -509,11 +509,11 @@ Deno.test("workspace dock contracts", async (t) => {
                     await assertAvatarMenu(
                         page,
                         [
-                            "账户与安全",
                             "设置",
-                            "管理后台",
+                            "账户",
                             "回收站",
-                            "退出登录",
+                            "管理后台",
+                            "退出",
                         ],
                         legacyRemoved,
                     );
@@ -609,7 +609,7 @@ Deno.test("workspace dock contracts", async (t) => {
                             .count(),
                         0,
                     );
-                    for (const label of ["AI 问答", "设置", "回收站"]) {
+                    for (const label of ["AI", "设置", "回收站"]) {
                         await modal.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -764,7 +764,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.goto(`${origin}/`);
                     await dockNav(page).waitFor({ state: "visible" });
                     const modal = await openDockManagement(page);
-                    for (const label of ["笔记", "AI 问答"]) {
+                    for (const label of ["笔记", "AI"]) {
                         await modal.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -777,7 +777,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                     );
                     assertEquals(
-                        await dockSystemButton(page, "AI 问答").isVisible(),
+                        await dockSystemButton(page, "AI").isVisible(),
                         true,
                     );
                 },
@@ -1168,11 +1168,11 @@ Deno.test("workspace dock contracts", async (t) => {
         async () => {
             await using s = await openDockUser(harness, "dock_nomodel_user");
             const { page } = s;
-            const aiButton = dockSystemButton(page, "AI 问答");
+            const aiButton = dockSystemButton(page, "AI");
             await aiButton.waitFor({ state: "visible" });
             await aiButton.click();
             await page.waitForURL((url) => url.pathname.startsWith("/ask"));
-            await page.getByText("暂无可用 AI 模型", { exact: true }).waitFor();
+            await page.getByText("暂无可用模型", { exact: true }).waitFor();
             assertEquals(
                 await page.getByRole("region", {
                     name: "对话工作区",

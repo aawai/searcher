@@ -820,8 +820,8 @@ export function WindowFrame(
                     <div className="window-frame__operation">
                         <span>
                             {operation.kind === "resize"
-                                ? "拖动标题栏或按方向键调整大小"
-                                : "拖动标题栏或按方向键移动窗口"}
+                                ? "拖动或按方向键调整大小"
+                                : "拖动或按方向键移动"}
                         </span>
                         <Button
                             variant="ghost"

@@ -56,9 +56,9 @@ const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
     },
     "ai.provider.refresh": { label: "刷新模型列表", category: "ai" },
     "ai.model.update": { label: "修改模型", category: "ai" },
-    "ai.web_search.update": { label: "修改联网搜索配置", category: "ai" },
+    "ai.web_search.update": { label: "修改联网搜索", category: "ai" },
     "ai.web_search.delete": {
-        label: "清除联网搜索配置",
+        label: "清除联网搜索",
         category: "ai",
         danger: true,
     },
@@ -175,7 +175,7 @@ const METADATA_FIELDS: Readonly<
     Record<string, { label: string; format?: (value: unknown) => string }>
 > = {
     displayName: { label: "显示名称" },
-    forcedChange: { label: "下次登录需改密", format: yesNo },
+    forcedChange: { label: "待改密", format: yesNo },
     softDelete: { label: "保留恢复期", format: yesNo },
     auditRetentionDays: { label: "审计保留", format: withUnit("天") },
     allowRegistration: { label: "允许访客注册", format: yesNo },
@@ -193,7 +193,7 @@ const METADATA_FIELDS: Readonly<
                 : String(value),
     },
     defaultSearchTarget: {
-        label: "搜索打开方式",
+        label: "打开方式",
         format: (value) =>
             value === "new"
                 ? "新标签页"
@@ -212,7 +212,7 @@ const METADATA_FIELDS: Readonly<
                 ? new Date(value).toLocaleString("zh-CN", { hour12: false })
                 : String(value),
     },
-    snapshotCreated: { label: "已保存还原前快照", format: yesNo },
+    snapshotCreated: { label: "还原前快照", format: yesNo },
     snapshotPath: { label: "快照位置" },
     users: { label: "用户数", format: withUnit("位") },
     documents: { label: "笔记数", format: withUnit("篇") },

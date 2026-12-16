@@ -118,7 +118,7 @@ export function AdminSystemSettings() {
                     <span>
                         {settings.allowRegistration
                             ? "开放注册"
-                            : "仅管理员创建"}
+                            : "仅管理员"}
                     </span>
                 </AdminPill>
             ),
@@ -144,7 +144,7 @@ export function AdminSystemSettings() {
             value: THEME_LABELS[settings.defaultTheme],
         },
         {
-            label: "搜索打开方式",
+            label: "打开方式",
             changed: savedSettings !== null &&
                 settings.defaultSearchTarget !==
                     savedSettings.defaultSearchTarget,
@@ -256,11 +256,11 @@ export function AdminSystemSettings() {
             <div className="admin-ops-section">
                 <AdminPanelHeader title="设置" />
                 {loading
-                    ? <LoadingState>正在加载系统设置…</LoadingState>
+                    ? <LoadingState>加载中…</LoadingState>
                     : (
                         <EmptyState
                             illustration="load-error"
-                            title="无法加载系统设置"
+                            title="加载失败"
                             description={error}
                             action={
                                 <Button
@@ -283,16 +283,7 @@ export function AdminSystemSettings() {
             noValidate
             className="admin-ops-section"
         >
-            <AdminPanelHeader
-                title="设置"
-                actions={isDirty
-                    ? (
-                        <AdminPill tone="warning" dot role="status">
-                            <span>有未保存更改</span>
-                        </AdminPill>
-                    )
-                    : undefined}
-            />
+            <AdminPanelHeader title="设置" />
 
             {error && (
                 <StatusBanner tone="error" density="compact">
@@ -312,7 +303,7 @@ export function AdminSystemSettings() {
                 <div className="admin-settings-main">
                     <AdminOpsCard
                         headingId="admin-settings-security-heading"
-                        title="访问与安全策略"
+                        title="访问与安全"
                         icon={<ShieldCheck size="1.05em" />}
                         iconTone="accent"
                     >
@@ -338,9 +329,9 @@ export function AdminSystemSettings() {
                             </AdminOpsRow>
 
                             <AdminOpsRow
-                                title="审计日志保留期限"
+                                title="审计日志保留"
                                 labelFor="auditRetentionDays"
-                                description="超期记录将在保存后自动清理"
+                                description="超期记录自动清理"
                                 vertical
                             >
                                 <div className="admin-ops-retention-stack">
@@ -362,7 +353,7 @@ export function AdminSystemSettings() {
                                                 ) || undefined}
                                                 aria-describedby={retentionError
                                                     ? "auditRetentionDays-error"
-                                                    : "auditRetentionDays-hint"}
+                                                    : undefined}
                                                 value={retentionInput}
                                                 onChange={(e) => {
                                                     setRetentionInput(
@@ -402,26 +393,16 @@ export function AdminSystemSettings() {
                                         </RadioGroup>
                                     </div>
 
-                                    {retentionError
-                                        ? (
-                                            <div
-                                                id="auditRetentionDays-error"
-                                                role="alert"
-                                                className="admin-ops-field-message"
-                                                data-tone="danger"
-                                            >
-                                                {retentionError}
-                                            </div>
-                                        )
-                                        : (
-                                            <div
-                                                id="auditRetentionDays-hint"
-                                                className="admin-ops-field-message"
-                                            >
-                                                有效范围 {RETENTION_MIN}–
-                                                {RETENTION_MAX} 天
-                                            </div>
-                                        )}
+                                    {retentionError && (
+                                        <div
+                                            id="auditRetentionDays-error"
+                                            role="alert"
+                                            className="admin-ops-field-message"
+                                            data-tone="danger"
+                                        >
+                                            {retentionError}
+                                        </div>
+                                    )}
                                 </div>
                             </AdminOpsRow>
                         </div>
@@ -429,7 +410,7 @@ export function AdminSystemSettings() {
 
                     <AdminOpsCard
                         headingId="admin-settings-defaults-heading"
-                        title="新账户与访客默认值"
+                        title="新账户与访客默认"
                         icon={<SlidersHorizontal size="1.05em" />}
                         iconTone="neutral"
                     >
@@ -471,11 +452,11 @@ export function AdminSystemSettings() {
                                 </div>
                             </AdminOpsRow>
 
-                            <AdminOpsRow title="默认界面主题" vertical>
+                            <AdminOpsRow title="默认主题" vertical>
                                 <div className="admin-ops-row-control">
                                     <ThemeChoices
                                         value={settings.defaultTheme}
-                                        label="默认界面主题"
+                                        label="默认主题"
                                         onValueChange={(next) =>
                                             patchSetting(
                                                 "defaultTheme",
@@ -485,11 +466,11 @@ export function AdminSystemSettings() {
                                 </div>
                             </AdminOpsRow>
 
-                            <AdminOpsRow title="搜索打开方式">
+                            <AdminOpsRow title="打开方式">
                                 <div className="admin-ops-row-control">
                                     <RadioGroup
                                         variant="segmented"
-                                        aria-label="搜索打开方式"
+                                        aria-label="打开方式"
                                         disabled={saving}
                                         value={settings.defaultSearchTarget}
                                         onValueChange={(next) =>
@@ -510,10 +491,6 @@ export function AdminSystemSettings() {
                                 </div>
                             </AdminOpsRow>
                         </div>
-
-                        <footer className="admin-ops-card-foot">
-                            仅作用于新账户与未登录访客。
-                        </footer>
                     </AdminOpsCard>
 
                     {isDirty && (
@@ -527,7 +504,7 @@ export function AdminSystemSettings() {
                                     className="admin-dirty-bar-dot"
                                     aria-hidden="true"
                                 />
-                                <span>有 {changedCount} 项未保存更改</span>
+                                <span>{changedCount} 项未保存</span>
                             </div>
                             <div className="admin-dirty-bar-actions">
                                 <Button
@@ -536,7 +513,7 @@ export function AdminSystemSettings() {
                                     disabled={saving}
                                     onClick={handleDiscard}
                                 >
-                                    放弃更改
+                                    放弃
                                 </Button>
                                 <Button
                                     type="submit"
@@ -544,7 +521,7 @@ export function AdminSystemSettings() {
                                     disabled={saving || loading}
                                 >
                                     <span>
-                                        {saving ? "保存中…" : "保存设置"}
+                                        {saving ? "保存中…" : "保存"}
                                     </span>
                                 </Button>
                             </div>
@@ -603,8 +580,8 @@ export function AdminSystemSettings() {
                 onOpenChange={(open) => {
                     if (!open) blocked?.reset();
                 }}
-                title="放弃未保存的设置更改？"
-                description={`当前有 ${changedCount} 项系统设置修改尚未保存，离开后这些更改将会丢失。`}
+                title="放弃未保存更改？"
+                description={`有 ${changedCount} 项未保存修改，离开将丢失。`}
                 cancelLabel="继续编辑"
                 confirmLabel="放弃并离开"
                 agentConfirm="放弃未保存的系统设置修改并离开"

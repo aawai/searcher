@@ -383,7 +383,7 @@ export function MastheadSections({
                         type="text"
                         className="home-masthead__quick-todo-input"
                         value={quickTodoText}
-                        placeholder={`快速添加待办到「${targetTodoNote.displayTitle}」`}
+                        placeholder="添加待办…"
                         aria-label="快速添加待办"
                         onChange={(event) => {
                             setQuickTodoText(event.target.value);
@@ -433,9 +433,6 @@ export function MastheadSections({
         >
             <div className="home-masthead__section-head">
                 <span className="home-masthead__section-title">固定笔记</span>
-                <span className="home-masthead__section-count">
-                    {notes.length}
-                </span>
             </div>
             <DndContext
                 accessibility={pointerDragAccessibility}
@@ -563,8 +560,7 @@ function SortableMastheadEntry({
         }
     };
 
-    const menuActions = [
-        { label: "编辑笔记", icon: ExternalLink, action: onOpen },
+    const secondaryMenuActions = [
         { label: "上移", icon: ArrowUp, action: onMoveUp, disabled: !onMoveUp },
         {
             label: "下移",
@@ -602,7 +598,23 @@ function SortableMastheadEntry({
                     if (event.key === "Escape") event.stopPropagation();
                 }}
             >
-                {menuActions.map(({ label, icon: Icon, action, disabled }) => (
+                <DropdownMenuItem
+                    onClick={(e) => {
+                        e?.stopPropagation();
+                        onOpen();
+                    }}
+                >
+                    <ExternalLink
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>打开</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {secondaryMenuActions.map((
+                    { label, icon: Icon, action, disabled },
+                ) => (
                     <DropdownMenuItem
                         key={label}
                         disabled={disabled}
@@ -707,7 +719,7 @@ function SortableMastheadEntry({
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>复制代码</span>
+                                <span>复制</span>
                             </Button>
                         )}
                     </div>

@@ -136,10 +136,10 @@ export function formatSaveToNoteError(
 ): string {
     if (error instanceof ApiError) {
         if (error.code === 409) {
-            return "目标笔记已在别处修改（版本冲突），请重试以基于最新版本追加。";
+            return "笔记已被修改，请重试";
         }
         if (error.code === 404) {
-            return "目标笔记不存在或已被删除，请重新选择其他笔记。";
+            return "笔记不存在或已删除，请重选";
         }
         if (error.message) {
             return error.message;
@@ -148,9 +148,7 @@ export function formatSaveToNoteError(
     if (error instanceof Error && error.message) {
         return error.message;
     }
-    return mode === "create"
-        ? "创建笔记失败，请稍后重试。"
-        : "追加到笔记失败，请稍后重试。";
+    return mode === "create" ? "创建失败，请重试" : "追加失败，请重试";
 }
 
 export async function fetchRecentNotes(

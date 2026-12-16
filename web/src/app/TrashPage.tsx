@@ -150,7 +150,7 @@ function TrashSection(
                             <TableHead scope="col">{columnTitle}</TableHead>
                             <TableHead scope="col">删除时间</TableHead>
                             <TableHead scope="col" className="trash-cell-end">
-                                操作
+                                <span className="sr-only">操作</span>
                             </TableHead>
                         </TableRow>
                     </TableHeader>
@@ -515,8 +515,8 @@ export function TrashContent({ host }: { host: PageHost }) {
                 <TabsContent value="webapps">
                     <TrashSection
                         label="已删除的应用"
-                        emptyTitle="没有已删除的应用"
-                        columnTitle="名称 / 网址"
+                        emptyTitle="暂无应用"
+                        columnTitle="应用"
                         rows={webappRows}
                         loading={pending}
                     />
@@ -524,8 +524,8 @@ export function TrashContent({ host }: { host: PageHost }) {
                 <TabsContent value="documents">
                     <TrashSection
                         label="已删除的笔记"
-                        emptyTitle="没有已删除的笔记"
-                        columnTitle="标题 / 内容摘要"
+                        emptyTitle="暂无笔记"
+                        columnTitle="笔记"
                         rows={documentRows}
                         loading={pending}
                     />
@@ -543,8 +543,8 @@ export function TrashContent({ host }: { host: PageHost }) {
                         <AlertDialogTitle>彻底删除</AlertDialogTitle>
                         <AlertDialogDescription>
                             {deleteTarget?.type === "webapp"
-                                ? `将永久删除应用“${deleteTarget.name}”，删除后无法恢复。`
-                                : `将永久删除笔记“${deleteTarget?.title}”，删除后无法恢复。`}
+                                ? `永久删除“${deleteTarget.name}”？删除后无法恢复。`
+                                : `永久删除“${deleteTarget?.title}”？删除后无法恢复。`}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

@@ -122,14 +122,14 @@ const waitSearchFocus = (page: Page, focused: boolean) =>
 
 async function assertNoTopBarOrEngineAi(page: Page) {
     assertEquals(
-        await page.getByRole("link", { name: "AI 问答", exact: true }).count(),
+        await page.getByRole("link", { name: "AI", exact: true }).count(),
         0,
         "no top-bar AI link on home",
     );
     await page.locator(".search-engine").click();
     await page.getByRole("menuitemradio").first().waitFor();
     assertEquals(
-        await page.getByRole("menuitemradio", { name: "AI 问答" }).count(),
+        await page.getByRole("menuitemradio", { name: "AI" }).count(),
         0,
         "the engine menu offers no AI target",
     );
@@ -307,7 +307,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     await openHome(page, origin);
                     await assertNoTopBarOrEngineAi(page);
                     // Keyboard only: the dock leads to the AI workspace.
-                    const aiButton = dockSystemButton(page, "AI 问答");
+                    const aiButton = dockSystemButton(page, "AI");
                     await aiButton.focus();
                     await page.keyboard.press("Enter");
                     await page.waitForURL(origin + "/ask");

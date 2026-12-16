@@ -229,7 +229,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 });
             });
             await page.goto(origin + "/");
-            await page.getByRole("status").filter({ hasText: "正在加载…" })
+            await page.getByRole("status").filter({ hasText: "加载中…" })
                 .waitFor({ state: "visible" });
             authGate.resolve();
             const banner = page.locator(".connection-banner");
@@ -392,7 +392,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出该设备")',
                 ),
                 routePattern: /\/api\/auth\/devices\/[0-9a-f]{16}$/,
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
@@ -412,7 +412,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出其他设备")',
                 ),
                 routePattern: "**/api/auth/devices/revoke-others",
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
@@ -434,7 +434,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     '[role="alertdialog"]:has-text("退出当前设备")',
                 ),
                 routePattern: "**/api/auth/logout",
-                confirmName: "确认退出",
+                confirmName: "退出",
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });

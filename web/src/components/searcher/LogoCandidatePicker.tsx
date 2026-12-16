@@ -68,10 +68,10 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
 
     if (session.loadingModels) {
         return (
-            <SettingsRow title="AI 生成">
+            <SettingsRow title="">
                 <span className="app-ai-loading">
                     <Loader2 size="1em" className="icon-sm animate-spin" />
-                    <span>正在加载模型…</span>
+                    <span>加载模型…</span>
                 </span>
             </SettingsRow>
         );
@@ -80,8 +80,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
     if (!models.length) {
         return (
             <SettingsRow
-                title="AI 生成"
-                description="暂无可用模型，请在 AI 设置中添加服务商或联系管理员。"
+                title=""
+                description="暂无可用模型，请先在 AI 设置中配置。"
             >
                 <Link
                     to={routes.settings("ai")}
@@ -91,7 +91,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     })}
                     onClick={session.onClose}
                 >
-                    前往 AI 设置
+                    AI 设置
                 </Link>
             </SettingsRow>
         );
@@ -117,35 +117,27 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
 
     return (
         <>
-            {referenceIcon
-                ? (
-                    <SettingsRow
-                        title="基于当前图标美化"
-                        labelFor="ai-use-reference-icon"
-                        description="以当前图标为参考重绘，保留原有特征并统一风格"
-                    >
-                        <img
-                            src={referenceIcon.previewUrl}
-                            alt=""
-                            width={28}
-                            height={28}
-                            className="app-ai-ref-thumb"
-                        />
-                        <Switch
-                            id="ai-use-reference-icon"
-                            aria-label="基于当前图标美化"
-                            checked={session.useReferenceIcon}
-                            disabled={busy}
-                            onCheckedChange={session.setUseReferenceIcon}
-                        />
-                    </SettingsRow>
-                )
-                : (
-                    <SettingsRow
-                        title="参考图"
-                        description="暂无可用参考图，将根据名称与风格直接生成；也可先通过“网站图标”或“上传图片”获取"
+            {referenceIcon && (
+                <SettingsRow
+                    title="参考当前图标"
+                    labelFor="ai-use-reference-icon"
+                >
+                    <img
+                        src={referenceIcon.previewUrl}
+                        alt=""
+                        width={28}
+                        height={28}
+                        className="app-ai-ref-thumb"
                     />
-                )}
+                    <Switch
+                        id="ai-use-reference-icon"
+                        aria-label="参考当前图标"
+                        checked={session.useReferenceIcon}
+                        disabled={busy}
+                        onCheckedChange={session.setUseReferenceIcon}
+                    />
+                </SettingsRow>
+            )}
             <SettingsRow title="模型" labelFor="ai-model-select">
                 <Select
                     items={modelItems}
@@ -176,7 +168,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         className="app-ai-settings-link"
                         onClick={session.onClose}
                     >
-                        在 AI 设置中管理全局风格与模板
+                        管理风格与模板
                     </Link>
                 }
             >
@@ -200,7 +192,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     </SelectContent>
                 </Select>
             </SettingsRow>
-            <SettingsRow title="生成数量">
+            <SettingsRow title="数量">
                 <RadioGroup
                     variant="segmented"
                     aria-label="生成数量"
@@ -224,7 +216,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 title="图片协议"
                 message={session.effectiveReference &&
                         session.imageProtocol === "openai"
-                    ? "使用参考图时将调用 /images/edits 接口；若服务商不支持，可改用 Gemini 原生"
+                    ? "参考图调用 /images/edits；若不支持请切换 Gemini 原生"
                     : undefined}
                 messageId="ai-image-protocol-hint"
             >
@@ -248,7 +240,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 </RadioGroup>
             </SettingsRow>
             <SettingsRow
-                title="补充描述（可选）"
+                title="补充描述"
                 labelFor="ai-description-input"
                 className="settings-row--vertical"
                 description={session.description.length > 0
@@ -258,7 +250,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 <Input
                     id="ai-description-input"
                     type="text"
-                    placeholder="简要描述应用用途或想要调整的细节"
+                    placeholder="描述用途或细节（可选）"
                     maxLength={300}
                     value={session.description}
                     onChange={(event) =>
@@ -268,9 +260,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
             </SettingsRow>
             <SettingsRow
                 title="提示词"
-                description={isPromptCustomized
-                    ? "已手动覆盖提示词，将原样发送"
-                    : "默认根据风格与参考图自动生成"}
+                description={isPromptCustomized ? "已自定义" : undefined}
             >
                 {isPromptCustomized && (
                     <Button
@@ -293,21 +283,22 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 >
                     <PromptChevron size="1em" className="icon-sm" />
                     <span>
-                        {promptExpanded ? "收起提示词" : "查看 / 自定义"}
+                        {promptExpanded ? "收起" : "自定义"}
                     </span>
                 </Button>
             </SettingsRow>
             {promptExpanded && (
                 <SettingsRow
-                    title="最终提示词"
+                    title=""
                     labelFor="ai-custom-prompt"
                     className="settings-row--vertical"
                     description={`${effectivePrompt.length}/${ICON_PROMPT_MAX_LENGTH}`}
                 >
                     <Textarea
                         id="ai-custom-prompt"
+                        aria-label="自定义提示词"
                         className="app-ai-prompt-textarea"
-                        placeholder="输入提示词（支持中英文）"
+                        placeholder="输入提示词"
                         rows={7}
                         maxLength={ICON_PROMPT_MAX_LENGTH}
                         value={effectivePrompt}
@@ -329,7 +320,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                             session.setSelectedCandidateIndex(null);
                         }}
                     >
-                        清除结果
+                        清除
                     </Button>
                 )}
                 <Button
@@ -349,12 +340,12 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                             />
                         )
                         : <Sparkles size="1em" className="icon-sm" />}
-                    <span>{busy ? "处理中…" : "生成图标"}</span>
+                    <span>{busy ? "生成中…" : "生成"}</span>
                 </Button>
             </SettingsRow>
             {candidates.length > 0 && (
                 <SettingsRow
-                    title="生成结果"
+                    title=""
                     className="settings-row--vertical"
                 >
                     <RadioGroup
@@ -413,7 +404,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                             {isSelected
                                                 ? "已选用"
                                                 : candidates.length === 1
-                                                ? "应用此图标"
+                                                ? "选用"
                                                 : `图标 ${index + 1}`}
                                         </span>
                                     </div>
@@ -436,7 +427,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                             <DialogHeader>
                                 <DialogTitle>生成 AI 图标</DialogTitle>
                                 <DialogDescription>
-                                    以下请求内容将发送至服务商，可能产生费用。
+                                    将发送至服务商，可能产生费用。
                                 </DialogDescription>
                             </DialogHeader>
                             <div className="app-ai-confirm-body">
@@ -467,9 +458,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     )}
                                     <span>
                                         {confirmSnapshot.referenceIcon
-                                            ? "参考图重绘"
-                                            : "纯文字生成"}（
-                                        {confirmSnapshot.count} 张）
+                                            ? "参考图"
+                                            : "文生图"} ·{" "}
+                                        {confirmSnapshot.count} 张
                                     </span>
                                 </ConfirmRow>
                                 <ConfirmRow label="图片协议">
@@ -479,23 +470,23 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 </ConfirmRow>
                                 <ConfirmRow label="风格">
                                     {confirmSnapshot.isPromptCustomized
-                                        ? "完全自定义提示词"
+                                        ? "自定义"
                                         : confirmSnapshot.styleLabel}
                                 </ConfirmRow>
                                 <ConfirmRow
-                                    label="应用名称"
+                                    label="名称"
                                     valueClassName="app-ai-confirm-value--emphasis"
                                 >
                                     {confirmSnapshot.siteName}
                                 </ConfirmRow>
                                 {confirmSnapshot.siteDomain && (
-                                    <ConfirmRow label="网站域名">
+                                    <ConfirmRow label="域名">
                                         {confirmSnapshot.siteDomain}
                                     </ConfirmRow>
                                 )}
                                 <div className="app-ai-confirm-prompt-box">
                                     <div className="app-ai-confirm-prompt-title">
-                                        最终发送提示词
+                                        提示词
                                     </div>
                                     <pre className="app-ai-confirm-prompt-pre">
                                         {confirmSnapshot.finalPrompt}

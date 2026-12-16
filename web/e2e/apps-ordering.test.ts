@@ -39,7 +39,8 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
     const grid = page.locator("[data-library-apps-grid]");
     const tiles = grid.locator(".launcher-tile[data-tile-id]");
     await tiles.first().waitFor();
-    await chooseContextMenu(page, tiles.first(), "整理布局");
+    await page.getByRole("button", { name: "更多应用操作" }).click();
+    await page.getByRole("menuitem", { name: "整理布局" }).click();
     await page.getByRole("button", { name: "完成", exact: true }).waitFor();
 
     const initial = await readTileIds(tiles);

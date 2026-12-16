@@ -18,7 +18,6 @@ import {
     DropdownMenuContent,
     DropdownMenuGroup,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuSub,
     DropdownMenuSubContent,
@@ -33,10 +32,10 @@ import {
 import type { Direction, WindowPreset } from "./window-geometry.ts";
 
 const PRESETS: readonly (readonly [WindowPreset, string, string])[] = [
-    ["center", "居中", "窗口已居中"],
     ["left", "左半屏", "窗口已移到左半屏"],
     ["right", "右半屏", "窗口已移到右半屏"],
-    ["default", "恢复默认大小", "窗口已恢复默认大小"],
+    ["center", "居中", "窗口已居中"],
+    ["default", "默认大小", "窗口已恢复默认大小"],
 ];
 
 type ResizeItem = readonly [Direction, string, typeof Move];
@@ -97,7 +96,6 @@ export function WindowFrameMenu({
             </Tooltip>
             <DropdownMenuContent>
                 <DropdownMenuGroup>
-                    <DropdownMenuLabel>布局预设</DropdownMenuLabel>
                     {PRESETS.map(([preset, label, msg]) => (
                         <DropdownMenuItem
                             key={preset}
@@ -120,31 +118,26 @@ export function WindowFrameMenu({
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        <span>键盘移动与缩放</span>
+                        <span>移动与缩放</span>
                     </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent aria-label="键盘移动与缩放">
+                    <DropdownMenuSubContent aria-label="移动与缩放">
+                        <DropdownMenuItem
+                            disabled={resizeDisabled}
+                            onClick={() => onBeginOperation("move")}
+                        >
+                            <Move
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>移动</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
                         {RESIZE_GROUPS.map(
-                            ([groupLabel, includeMove, items], index) => (
+                            ([groupLabel, _includeMove, items], index) => (
                                 <Fragment key={groupLabel}>
                                     {index > 0 && <DropdownMenuSeparator />}
                                     <DropdownMenuGroup>
-                                        <DropdownMenuLabel>
-                                            {groupLabel}
-                                        </DropdownMenuLabel>
-                                        {includeMove && (
-                                            <DropdownMenuItem
-                                                disabled={resizeDisabled}
-                                                onClick={() =>
-                                                    onBeginOperation("move")}
-                                            >
-                                                <Move
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>移动窗口</span>
-                                            </DropdownMenuItem>
-                                        )}
                                         {items.map(
                                             ([direction, label, DirIcon]) => (
                                                 <DropdownMenuItem
@@ -161,7 +154,7 @@ export function WindowFrameMenu({
                                                         className="icon-sm"
                                                         aria-hidden="true"
                                                     />
-                                                    <span>调整{label}</span>
+                                                    <span>{label}</span>
                                                 </DropdownMenuItem>
                                             ),
                                         )}

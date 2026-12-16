@@ -30,7 +30,7 @@ export function getCapabilitySourceLabel(source: string | undefined): string {
         case "manual":
             return "手动配置";
         case "provider":
-            return "服务商自动发现";
+            return "自动发现";
         case "preset":
             return "内置预设";
         case "inferred":
@@ -71,10 +71,8 @@ export function describeReasoning(
             ? cap.levels.map(getReasoningEffortLabel).join("/")
             : "支持";
         return {
-            label: `推理：${levels}${
-                cap.source === "manual" ? "（手动）" : ""
-            }`,
-            title: `来源：${getCapabilitySourceLabel(cap.source)}，默认强度：${
+            label: `推理 ${levels}`,
+            title: `${getCapabilitySourceLabel(cap.source)} · 默认 ${
                 cap.defaultLevel
                     ? getReasoningEffortLabel(cap.defaultLevel)
                     : "无"
@@ -116,10 +114,8 @@ export function filterProviderModels(
 
 export function buildModelCapabilitySummary(model: AiModelDto): string {
     return [
-        model.supportsText ? "文本" : null,
         model.supportsVision ? "视觉" : null,
         model.supportsTools ? "工具" : null,
-        model.supportsStreaming ? "流式" : null,
     ].filter(Boolean).join(" · ");
 }
 

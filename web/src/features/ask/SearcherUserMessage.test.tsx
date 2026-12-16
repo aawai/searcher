@@ -113,7 +113,7 @@ Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips a
             ".ask-user-ref-notes__toggle",
             ctx.host,
         );
-        assertStringIncludes(toggleBtn.textContent ?? "", "引用了 2 篇笔记");
+        assertStringIncludes(toggleBtn.textContent ?? "", "引用 2 篇笔记");
         assertStringIncludes(toggleBtn.textContent ?? "", "季度规划");
         assertStringIncludes(toggleBtn.textContent ?? "", "复盘报告");
         assertEquals(toggleBtn.getAttribute("aria-expanded"), "false");
@@ -255,7 +255,7 @@ Deno.test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expa
                 ".ask-user-expand-btn",
                 ctx.host,
             );
-            assertEquals(expandBtn.textContent, "展开完整提问");
+            assertEquals(expandBtn.textContent, "展开");
 
             // Clicking Edit auto-expands into edit mode without keeping collapsed state
             const editBtn = ctx.mustQuery<HTMLButtonElement>(

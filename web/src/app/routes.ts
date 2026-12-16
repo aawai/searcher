@@ -1,4 +1,4 @@
-export type SettingsTab = "search" | "appearance" | "ai" | "data" | "shortcuts";
+export type SettingsTab = "general" | "appearance" | "ai" | "data" | "shortcuts";
 export type AdminTab = "overview" | "users" | "settings" | "audit" | "backup";
 
 export const routes = {
@@ -33,8 +33,9 @@ export function askConversationId(pathname: string): string | null {
 export function settingsTab(pathname: string): SettingsTab | null {
     switch (pathname) {
         case routes.settings():
-        case routes.settings("search"):
-            return "search";
+        case routes.settings("general"):
+        case "/settings/search":
+            return "general";
         case routes.settings("appearance"):
             return "appearance";
         case routes.settings("ai"):

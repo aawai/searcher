@@ -9,7 +9,6 @@ import {
     useNavigate,
 } from "react-router-dom";
 import {
-    AlertTriangle,
     LogIn,
     LogOut,
     Settings,
@@ -135,10 +134,10 @@ function routeDocumentTitle(pathname: string): string | null {
     const sTab = settingsTab(pathname);
     if (sTab) {
         const labels: Record<SettingsTab, string> = {
-            search: "搜索设置",
+            general: "通用设置",
             appearance: "外观设置",
-            ai: "AI 设置",
-            data: "数据与同步",
+            ai: "AI",
+            data: "数据",
             shortcuts: "快捷键",
         };
         return `${labels[sTab]} · Searcher`;
@@ -146,9 +145,9 @@ function routeDocumentTitle(pathname: string): string | null {
     if (pathname.startsWith(`${routes.settings()}/`)) {
         return "页面不存在 · Searcher";
     }
-    if (pathname === routes.account) return "账户与安全 · Searcher";
+    if (pathname === routes.account) return "账户 · Searcher";
     if (pathname === routes.ask || askConversationId(pathname) !== null) {
-        return "AI 问答 · Searcher";
+        return "AI · Searcher";
     }
     const aTab = adminTab(pathname);
     if (aTab) {
@@ -157,7 +156,7 @@ function routeDocumentTitle(pathname: string): string | null {
             users: "用户管理 · 管理后台",
             settings: "系统设置 · 管理后台",
             audit: "审计日志 · 管理后台",
-            backup: "备份与恢复 · 管理后台",
+            backup: "备份 · 管理后台",
         };
         return `${labels[aTab]} · Searcher`;
     }
@@ -186,7 +185,7 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                         className={active
                             ? "topbar-link topbar-link--active"
                             : "topbar-link"}
-                        aria-label="AI 问答"
+                        aria-label="AI"
                         onPointerEnter={preloadAskWindow}
                         onFocus={preloadAskWindow}
                         onClick={(event) => {
@@ -201,7 +200,7 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                     <Sparkles size="1em" className="icon-sm" />
                 </span>
             </TooltipTrigger>
-            <TooltipContent>AI 问答</TooltipContent>
+            <TooltipContent>AI</TooltipContent>
         </Tooltip>
     );
 }
@@ -334,7 +333,7 @@ function Layout() {
             } catch {
                 if (session.isCurrent()) {
                     setError(
-                        "无法检查本地笔记草稿，尚未退出登录，请重试",
+                        "无法检查本地草稿，请重试",
                     );
                     setLogoutBusy(false);
                 }
@@ -461,23 +460,6 @@ function Layout() {
                                 className="top-actions-separator"
                             />
                         )}
-                        <span className="sync-status" role="status">
-                            {syncFailed && (
-                                <Link
-                                    to={routes.settings("data")}
-                                    viewTransition
-                                    className="sync-failed-badge"
-                                    aria-label="偏好设置同步失败"
-                                >
-                                    <AlertTriangle
-                                        size="1em"
-                                        className="icon-md"
-                                        aria-hidden="true"
-                                    />
-                                    <span>同步失败</span>
-                                </Link>
-                            )}
-                        </span>
                         {user
                             ? (
                                 <DropdownMenu>
@@ -500,19 +482,6 @@ function Layout() {
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             onClick={() =>
-                                                navigate(routes.account, {
-                                                    viewTransition: true,
-                                                })}
-                                        >
-                                            <UserRound
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>账户与安全</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            onClick={() =>
                                                 navigate(routes.settings(), {
                                                     viewTransition: true,
                                                 })}
@@ -523,6 +492,32 @@ function Layout() {
                                                 aria-hidden="true"
                                             />
                                             <span>设置</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                navigate(routes.account, {
+                                                    viewTransition: true,
+                                                })}
+                                        >
+                                            <UserRound
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                            <span>账户</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                navigate(routes.trash, {
+                                                    viewTransition: true,
+                                                })}
+                                        >
+                                            <Trash2
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                            <span>回收站</span>
                                         </DropdownMenuItem>
                                         {user.role === "admin" && (
                                             <DropdownMenuItem
@@ -539,19 +534,6 @@ function Layout() {
                                                 <span>管理后台</span>
                                             </DropdownMenuItem>
                                         )}
-                                        <DropdownMenuItem
-                                            onClick={() =>
-                                                navigate(routes.trash, {
-                                                    viewTransition: true,
-                                                })}
-                                        >
-                                            <Trash2
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>回收站</span>
-                                        </DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             variant="destructive"
@@ -563,7 +545,7 @@ function Layout() {
                                                 className="icon-sm"
                                                 aria-hidden="true"
                                             />
-                                            <span>退出登录</span>
+                                            <span>退出</span>
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
                                 </DropdownMenu>
@@ -595,8 +577,8 @@ function Layout() {
                             {!online
                                 ? "当前离线"
                                 : connectionError
-                                ? "网络或服务暂不可用"
-                                : "偏好设置同步失败"}
+                                ? "服务暂不可用"
+                                : "设置同步失败"}
                         </span>
                         {online && (
                             <Button
@@ -637,10 +619,10 @@ function Layout() {
                     <AlertDialogContent aria-label="退出登录确认">
                         <AlertDialogHeader>
                             <AlertDialogTitle>
-                                有未同步的笔记草稿
+                                有未同步草稿
                             </AlertDialogTitle>
                             <AlertDialogDescription>
-                                退出后草稿仍保留在此浏览器，重新登录可继续同步。
+                                草稿将保留在本浏览器，重新登录后可继续同步。
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -648,7 +630,7 @@ function Layout() {
                                 disabled={logoutBusy}
                                 onClick={() => setLogoutSession(null)}
                             >
-                                暂不退出
+                                取消
                             </AlertDialogCancel>
                             <AlertDialogAction
                                 type="button"
@@ -657,7 +639,7 @@ function Layout() {
                                 data-agent-confirm="退出当前账号登录"
                                 onClick={() => void requestLogout(true)}
                             >
-                                仍要退出
+                                退出
                             </AlertDialogAction>
                         </AlertDialogFooter>
                     </AlertDialogContent>
@@ -665,7 +647,7 @@ function Layout() {
                 {!ready
                     ? (
                         <LoadingState className="page" announce>
-                            正在加载…
+                            加载中…
                         </LoadingState>
                     )
                     : (

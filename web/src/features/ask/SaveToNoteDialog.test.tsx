@@ -100,7 +100,7 @@ Deno.test("save-to-note helpers: title suggestion, markdown sources, append sepa
     assertEquals(appendToNoteMarkdown("   \n  ", "新增内容"), "新增内容");
     assertStringIncludes(
         formatSaveToNoteError(new ApiError(409, "Version conflict"), "append"),
-        "版本冲突",
+        "已被修改",
     );
 });
 
@@ -155,7 +155,7 @@ Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape l
             assertEquals(layerActive, true);
 
             const titleInput = ctx.mustQuery<HTMLInputElement>(
-                'input[placeholder="输入笔记标题…"]',
+                'input[placeholder="标题"]',
             );
             assertEquals(titleInput.value, "回答标题");
 
@@ -166,7 +166,7 @@ Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape l
             });
             assertEquals(titleInput.value, "自定义标题");
 
-            await clickButton(ctx, "存为新笔记");
+            await clickButton(ctx, "创建");
             assertEquals(requests, [{
                 url: "/api/documents",
                 method: "POST",
@@ -252,7 +252,7 @@ Deno.test("SaveToNoteDialog: appends to an existing recent note with separator a
                 </EscapeLayerProvider>,
             );
 
-            await clickButton(ctx, "追加到已有笔记", '[role="tab"]');
+            await clickButton(ctx, "追加到笔记", '[role="tab"]');
             assertEquals(
                 requests[0].url,
                 "/api/documents?scope=recent&limit=30",
@@ -262,13 +262,13 @@ Deno.test("SaveToNoteDialog: appends to an existing recent note with separator a
                 "周报草稿",
             );
 
-            await clickButton(ctx, "追加到笔记");
+            await clickButton(ctx, "追加", 'button[type="submit"]');
             assertStringIncludes(
                 ctx.mustQuery('[role="alert"]').textContent ?? "",
-                "版本冲突",
+                "已被修改",
             );
 
-            await clickButton(ctx, "追加到笔记");
+            await clickButton(ctx, "追加", 'button[type="submit"]');
             const patches = requests.filter((r) => r.method === "PATCH");
             assertEquals(patches.length, 2);
             assertEquals(patches[1].body, {

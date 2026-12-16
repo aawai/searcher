@@ -16,9 +16,9 @@ const composer = (page: Page) =>
     aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "关闭AI 问答" });
+    page.getByRole("button", { name: "关闭AI" });
 const minimizeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "最小化AI 问答" });
+    page.getByRole("button", { name: "最小化AI" });
 const conversationId = (page: Page) =>
     new URL(page.url()).pathname.split("/")[2];
 const asked = (page: Page) => page.waitForURL(/\/ask\/[^/]+$/);
@@ -177,7 +177,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     assertEquals([box.width, box.height], [960, 700]);
                     assertEquals(
                         await aiWindow(page).getAttribute("aria-label"),
-                        "AI 问答",
+                        "AI",
                     );
                     const id = await askAndWait(
                         page,
@@ -430,16 +430,16 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await openAi(page, origin);
                 const before = await aiWindow(page).boundingBox();
                 assert(before);
-                await page.getByRole("button", { name: "AI 问答窗口菜单" })
+                await page.getByRole("button", { name: "AI窗口菜单" })
                     .focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "键盘移动与缩放");
+                await highlightMenuItem(page, "移动与缩放");
                 await page.keyboard.press("ArrowRight");
                 const subMenu = page.getByRole("menu", {
-                    name: "键盘移动与缩放",
+                    name: "移动与缩放",
                 });
                 const moveItem = subMenu.getByRole("menuitem", {
-                    name: "移动窗口",
+                    name: "移动",
                     exact: true,
                 });
                 await moveItem.waitFor({ state: "visible" });
@@ -448,13 +448,13 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                         el.querySelector('[role="menuitem"][data-highlighted]')
                             ?.textContent?.trim() ?? null
                     );
-                    if (current === "移动窗口") break;
+                    if (current === "移动") break;
                     await page.keyboard.press("ArrowDown");
                 }
                 await page.keyboard.press("Enter");
                 await page.waitForFunction(() =>
                     !document.querySelector(
-                        '[aria-label="AI 问答窗口菜单"][aria-expanded="true"]',
+                        '[aria-label="AI窗口菜单"][aria-expanded="true"]',
                     )
                 );
                 await page.keyboard.press("ArrowRight");
@@ -490,7 +490,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await ask(page, "退出前的问题");
                     await windowText(page, FIRST_WORDS);
                     await userMenuTrigger(page).click();
-                    await page.getByRole("menuitem", { name: "退出登录" })
+                    await page.getByRole("menuitem", { name: "退出" })
                         .click();
                     await dismissDialog(page, "取消", "退出登录？");
                     assert(await aiWindow(page).isVisible());

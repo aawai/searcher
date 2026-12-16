@@ -55,7 +55,7 @@ export function resolveCreateTarget(input: {
 
 export function createTargetTitle(target: CreateTarget): string {
     return target.notebookName === null
-        ? "新建笔记（顶层）"
+        ? "新建笔记"
         : `在“${target.notebookName}”中新建笔记`;
 }
 
@@ -129,7 +129,7 @@ export function buildTreeEntries(
             pushLeaf(`status:${nodeKey}`, parentId, level, {
                 kind: "status",
                 nodeKey,
-                text: "正在加载…",
+                text: "加载中…",
                 retry: false,
             });
             return;

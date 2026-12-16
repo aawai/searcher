@@ -72,7 +72,7 @@ function useIconBackfill(
                 state.attempted.add(candidate.id);
                 const controller = new AbortController();
                 state.controller = controller;
-                setProgress(`正在补全图标：${candidate.name}`);
+                setProgress(`补全图标：${candidate.name}`);
                 try {
                     const updated = await api<ExtendedWebApp>(
                         `/api/webapps/${candidate.id}/fetch-icon`,
@@ -112,9 +112,9 @@ function useIconBackfill(
                 setBusy(false);
                 setProgress(
                     failed > 0
-                        ? `图标补全完成：成功 ${completed} 个，失败 ${failed} 个`
+                        ? `已补全 ${completed} 个，失败 ${failed} 个`
                         : completed > 0
-                        ? `图标补全完成：已更新 ${completed} 个`
+                        ? `已补全 ${completed} 个图标`
                         : "",
                 );
                 if (

@@ -34,7 +34,7 @@ function SessionConfirmDialog(
         open: boolean;
         pending: boolean;
         title: string;
-        description: string;
+        description?: string;
         pendingLabel: string;
         onCancel: () => void;
         onConfirm: () => void | Promise<void>;
@@ -50,9 +50,11 @@ function SessionConfirmDialog(
             <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{title}</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {description}
-                    </AlertDialogDescription>
+                    {description && (
+                        <AlertDialogDescription>
+                            {description}
+                        </AlertDialogDescription>
+                    )}
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={pending}>
@@ -64,7 +66,7 @@ function SessionConfirmDialog(
                         data-agent-confirm="退出所选设备的登录会话"
                         onClick={onConfirm}
                     >
-                        {pending ? pendingLabel : "确认退出"}
+                        {pending ? pendingLabel : "退出"}
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
@@ -243,7 +245,7 @@ export function SessionsSection({
                             density="compact"
                             className="account-device-empty"
                         >
-                            正在加载登录设备…
+                            加载中…
                         </LoadingState>
                     )
                     : devices.length === 0
@@ -266,6 +268,10 @@ export function SessionsSection({
                                         <span className="account-device-meta">
                                             {device.isCurrent && (
                                                 <span className="account-device-current">
+                                                    <span
+                                                        className="account-device-dot"
+                                                        aria-hidden="true"
+                                                    />
                                                     当前设备
                                                 </span>
                                             )}
@@ -273,13 +279,13 @@ export function SessionsSection({
                                                 {device.ip || "未知 IP"}
                                             </span>
                                             <span>
-                                                登录于 {formatSessionTime(
+                                                登录 {formatSessionTime(
                                                     device.createdAt,
                                                 )}
                                             </span>
                                             {device.lastActiveAt && (
                                                 <span>
-                                                    最近活动 {formatSessionTime(
+                                                    活跃 {formatSessionTime(
                                                         device.lastActiveAt,
                                                     )}
                                                 </span>
@@ -321,7 +327,7 @@ export function SessionsSection({
                 open={host.active && revokeDeviceId !== null}
                 pending={revokeDevicePending}
                 title="退出该设备"
-                description="退出后，该设备需要重新登录。"
+                description="该设备需重新登录。"
                 pendingLabel="退出中…"
                 onCancel={() => setRevokeDeviceId(null)}
                 onConfirm={handleConfirmRevokeDevice}
@@ -330,7 +336,6 @@ export function SessionsSection({
                 open={host.active && logoutCurrentOpen}
                 pending={logoutCurrentPending}
                 title="退出当前设备"
-                description="退出后需要重新登录。"
                 pendingLabel="退出中…"
                 onCancel={() => setLogoutCurrentOpen(false)}
                 onConfirm={handleConfirmLogoutCurrent}
@@ -339,7 +344,7 @@ export function SessionsSection({
                 open={host.active && revokeOthersOpen}
                 pending={revokeOthersPending}
                 title="退出其他设备"
-                description="退出后，其他设备都需要重新登录。"
+                description="其他设备均需重新登录。"
                 pendingLabel="退出中…"
                 onCancel={() => setRevokeOthersOpen(false)}
                 onConfirm={handleConfirmRevokeOthers}

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import {
-    Eye,
+    KeyRound,
     Lock,
     MoreHorizontal,
     Trash2,
@@ -97,7 +97,7 @@ function UserIdentityButton({
             <span className="admin-user-text">
                 <span className="admin-user-name-line">
                     <span className="admin-user-name">{label}</span>
-                    {isSelf && <AdminPill tone="accent">当前登录</AdminPill>}
+                    {isSelf && <AdminPill tone="accent">当前</AdminPill>}
                 </span>
                 <span className="admin-user-handle">
                     @{user.username}
@@ -162,11 +162,11 @@ function UserRowActions({
                     onClick={(event) =>
                         onAction("inspect", user, event.currentTarget)}
                 >
-                    查看详情
+                    详情
                 </Button>
                 <span
                     className="admin-protected-tag"
-                    title="管理员账户受安全策略保护，不能在后台直接重置、禁用或删除"
+                    title="受安全策略保护，不可在后台修改"
                 >
                     <Lock size="1em" className="icon-sm" aria-hidden="true" />
                     <span>受保护</span>
@@ -182,9 +182,9 @@ function UserRowActions({
                 variant="ghost"
                 size="sm"
                 onClick={(event) =>
-                    onAction("reset", user, event.currentTarget)}
+                    onAction("inspect", user, event.currentTarget)}
             >
-                重置密码
+                详情
             </Button>
             <DropdownMenu>
                 <DropdownMenuTrigger
@@ -204,14 +204,14 @@ function UserRowActions({
                 <DropdownMenuContent sideOffset={4}>
                     <DropdownMenuItem
                         onClick={() =>
-                            onAction("inspect", user, menuTriggerRef.current)}
+                            onAction("reset", user, menuTriggerRef.current)}
                     >
-                        <Eye
+                        <KeyRound
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        <span>查看详情</span>
+                        <span>重置密码</span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={toggling}
@@ -223,7 +223,7 @@ function UserRowActions({
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        <span>{user.disabled ? "启用用户" : "禁用用户"}</span>
+                        <span>{user.disabled ? "启用" : "禁用"}</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -236,7 +236,7 @@ function UserRowActions({
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        <span>删除用户</span>
+                        <span>删除</span>
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
@@ -383,7 +383,7 @@ export function AdminUsersView() {
                     <SearchField
                         name="userSearch"
                         aria-label="搜索用户"
-                        placeholder="按用户名、显示名称或邮箱搜索"
+                        placeholder="搜索用户名、名称或邮箱"
                         value={list.search}
                         onValueChange={list.handleSearchValueChange}
                     />
@@ -417,12 +417,12 @@ export function AdminUsersView() {
                         loading={list.loading}
                         error={list.error}
                         empty={list.items.length === 0}
-                        loadingLabel="正在加载用户…"
-                        errorTitle="无法加载用户列表"
+                        loadingLabel="加载中…"
+                        errorTitle="加载失败"
                         emptyTitle={list.submittedSearch
                             ? `没有匹配“${list.submittedSearch}”的用户`
                             : userFilter !== "all"
-                            ? "当前筛选条件下暂无用户"
+                            ? "暂无匹配用户"
                             : "暂无用户"}
                         onRetry={() => void list.load()}
                         emptyAction={hasFilters
@@ -436,7 +436,7 @@ export function AdminUsersView() {
                                 >
                                     {list.submittedSearch
                                         ? "清除搜索"
-                                        : "查看全部用户"}
+                                        : "查看全部"}
                                 </Button>
                             )
                             : undefined}
@@ -648,7 +648,7 @@ export function AdminUsersView() {
                 finalFocus={modalTriggerRef}
                 onResetSuccess={async (username) => {
                     setUserSuccess(
-                        `已重置 @${username} 的密码，其全部登录设备已退出，下次登录需修改密码`,
+                        `已重置 @${username} 的密码，已退出全部设备，下次登录需改密`,
                     );
                     await list.load();
                 }}

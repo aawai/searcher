@@ -94,7 +94,7 @@ const GUEST_WINDOW_IDS: readonly WindowId[] = ["settings"];
 const WINDOW_TITLES: Record<WindowId, string> = {
     apps: "应用",
     notes: "笔记",
-    ai: "AI 问答",
+    ai: "AI",
     settings: "设置",
     trash: "回收站",
 };

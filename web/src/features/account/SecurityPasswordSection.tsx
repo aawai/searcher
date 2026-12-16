@@ -100,7 +100,7 @@ export function SecurityPasswordSection({
             );
             if (!isCurrent()) return;
             setPasswordSuccess(
-                "密码已更新，所有设备均已退出，即将跳转至登录页…",
+                "密码已更新，即将跳转登录…",
             );
             setCurrentPassword("");
             setNewPassword("");
@@ -121,7 +121,7 @@ export function SecurityPasswordSection({
     return (
         <>
             <SettingsGroup title="安全">
-                <SettingsRow title="密码">
+                <SettingsRow title="登录密码">
                     <Button
                         ref={passwordTriggerRef}
                         type="button"
@@ -154,7 +154,7 @@ export function SecurityPasswordSection({
                                     {isForcedReset ? "设置新密码" : "修改密码"}
                                 </DialogTitle>
                                 <DialogDescription>
-                                    修改后，所有设备都将退出登录。
+                                    修改后所有设备需重新登录。
                                 </DialogDescription>
                             </DialogHeader>
 
@@ -272,11 +272,7 @@ export function SecurityPasswordSection({
                                         !newPassword ||
                                         !confirmPassword}
                                 >
-                                    {passwordSaving
-                                        ? "更新中…"
-                                        : isForcedReset
-                                        ? "确认设置"
-                                        : "更新密码"}
+                                    {passwordSaving ? "更新中…" : "保存"}
                                 </Button>
                             </DialogFooter>
                         </form>

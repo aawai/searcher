@@ -37,7 +37,7 @@ const passwordRules = AUTH_CREDENTIAL_RULES.password;
 const usernamePattern = new RegExp(AUTH_USERNAME_PATTERN);
 const pageTitles: Record<AuthKind, string> = {
     login: "登录",
-    register: "创建账户",
+    register: "注册",
 };
 
 export function AuthPage({ kind }: { kind: AuthKind }) {
@@ -134,11 +134,11 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
 
     let registrationStatusMessage: string | null = null;
     if (registrationAvailability === "checking") {
-        registrationStatusMessage = "正在检查注册状态…";
+        registrationStatusMessage = "检查中…";
     } else if (registrationAvailability === "closed") {
         registrationStatusMessage = "当前未开放注册";
     } else if (registrationAvailability === "unknown") {
-        registrationStatusMessage = "暂时无法确认注册状态，请重新检查";
+        registrationStatusMessage = "无法获取注册状态，请重试";
     }
 
     function firstInvalidField(): HTMLInputElement | null {
@@ -156,11 +156,11 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
     async function submit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
         if (kind === "register" && registrationAvailability !== "open") {
-            let message = "正在检查注册状态，请稍后再提交";
+            let message = "正在检查注册状态，请稍候";
             if (registrationAvailability === "closed") {
                 message = "当前未开放注册";
             } else if (registrationAvailability === "unknown") {
-                message = "暂时无法确认注册状态，请重新检查";
+                message = "无法获取注册状态，请重试";
             }
             setError(message);
             return;
@@ -210,9 +210,9 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
 
     const offerRegistration = registrationAvailability === "open";
     const usernameRule =
-        `用户名须为 ${usernameRules.minLength}–${usernameRules.maxLength} 个字符，只能使用英文字母、数字或下划线`;
+        `${usernameRules.minLength}–${usernameRules.maxLength} 位字母、数字或下划线`;
     const passwordRule =
-        `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
+        `${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
     let usernameMessage: React.ReactNode;
     let passwordMessage: React.ReactNode;
     if (kind === "register") {
@@ -237,11 +237,6 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                 <div className="auth-panel">
                     <header className="auth-header">
                         <h1 className="auth-title">{pageTitles[kind]}</h1>
-                        {kind === "login" && (
-                            <p className="auth-subtitle">
-                                登录后可同步应用、笔记与 AI 问答
-                            </p>
-                        )}
                     </header>
                     <div className="auth-body">
                         {kind === "register" &&
@@ -264,7 +259,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         onClick={() =>
                                             void refreshRegistrationAvailability()}
                                     >
-                                        重新检查
+                                        重试
                                     </Button>
                                 )}
                             </div>
@@ -324,10 +319,10 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                 </FormField>
                                 {kind === "register" && (
                                     <FormField
-                                        label="显示名称"
+                                        label="昵称"
                                         labelFor="auth-display-name"
                                         error={displayNameMissing
-                                            ? "请输入显示名称"
+                                            ? "请输入昵称"
                                             : undefined}
                                         messageId="auth-display-name-hint"
                                         invalid={displayNameMissing}
@@ -402,7 +397,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         registrationAvailability !== "open")}
                             >
                                 {busy
-                                    ? (kind === "login" ? "登录中…" : "创建中…")
+                                    ? (kind === "login" ? "登录中…" : "注册中…")
                                     : pageTitles[kind]}
                             </Button>
                         </form>

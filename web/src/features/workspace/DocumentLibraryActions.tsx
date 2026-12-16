@@ -37,7 +37,6 @@ import {
     ContextMenuSeparator,
 } from "../../components/ui/context-menu.tsx";
 import {
-    FormField,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { useAppState } from "../../app/state.tsx";
@@ -120,7 +119,7 @@ export function useDocumentActions({
         if (modal?.kind !== "rename" || pending) return;
         if (modal.title.length > DOCUMENT_TITLE_MAX_LENGTH) {
             setModalError(
-                `标题长度不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
+                `标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`,
             );
             return;
         }
@@ -176,7 +175,7 @@ export function useDocumentActions({
             onChanged();
         } catch (err) {
             const msg = errMessage(err);
-            if (onError) onError(`无法更新笔记：${msg}`);
+            if (onError) onError(`更新失败：${msg}`);
             else setToggleError(msg);
         } finally {
             setIsBusy(false);
@@ -190,8 +189,7 @@ export function useDocumentActions({
             <WorkspaceFormDialog
                 open={modal?.kind === "rename"}
                 onOpenChange={closeModal}
-                title="重命名笔记"
-                description="留空将自动取正文首行作为标题。"
+                title="重命名"
                 error={modal?.kind === "rename" ? modalError : null}
                 pending={pending}
                 submitLabel="保存"
@@ -199,56 +197,49 @@ export function useDocumentActions({
                 submitDisabled={titleInput.length > DOCUMENT_TITLE_MAX_LENGTH}
                 onSubmit={handleRenameSubmit}
             >
-                <FormField
-                    label="笔记标题"
-                    labelFor={renameTitleId}
-                    labelEnd={`${titleInput.length} / ${DOCUMENT_TITLE_MAX_LENGTH}`}
-                >
-                    <Input
-                        id={renameTitleId}
-                        value={titleInput}
-                        onChange={(e) =>
-                            setModal((cur) =>
-                                cur?.kind === "rename"
-                                    ? { ...cur, title: e.target.value }
-                                    : cur
-                            )}
-                        maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-                        disabled={pending}
-                        placeholder="无标题笔记"
-                        autoFocus
-                    />
-                </FormField>
+                <Input
+                    id={renameTitleId}
+                    aria-label="笔记标题"
+                    value={titleInput}
+                    onChange={(e) =>
+                        setModal((cur) =>
+                            cur?.kind === "rename"
+                                ? { ...cur, title: e.target.value }
+                                : cur
+                        )}
+                    maxLength={DOCUMENT_TITLE_MAX_LENGTH}
+                    disabled={pending}
+                    placeholder="无标题笔记"
+                    autoFocus
+                />
             </WorkspaceFormDialog>
 
             <WorkspaceFormDialog
                 open={modal?.kind === "move"}
                 onOpenChange={closeModal}
-                title="移动到笔记本"
+                title="移动到"
                 error={modal?.kind === "move" ? modalError : null}
                 pending={pending}
                 submitLabel="移动"
                 pendingLabel="移动中…"
                 onSubmit={handleMoveSubmit}
             >
-                <FormField label="所属笔记本" labelFor={moveNotebookId}>
-                    <NotebookSelect
-                        id={moveNotebookId}
-                        ariaLabel="所属笔记本"
-                        emptyLabel="顶层"
-                        notebooks={notebooks}
-                        value={modal?.kind === "move"
-                            ? (modal.notebookId ?? "")
-                            : ""}
-                        disabled={pending}
-                        onValueChange={(next) =>
-                            setModal((cur) =>
-                                cur?.kind === "move"
-                                    ? { ...cur, notebookId: next || null }
-                                    : cur
-                            )}
-                    />
-                </FormField>
+                <NotebookSelect
+                    id={moveNotebookId}
+                    ariaLabel="所属笔记本"
+                    emptyLabel="顶层"
+                    notebooks={notebooks}
+                    value={modal?.kind === "move"
+                        ? (modal.notebookId ?? "")
+                        : ""}
+                    disabled={pending}
+                    onValueChange={(next) =>
+                        setModal((cur) =>
+                            cur?.kind === "move"
+                                ? { ...cur, notebookId: next || null }
+                                : cur
+                        )}
+                />
             </WorkspaceFormDialog>
 
             <WorkspaceConfirmDialog
@@ -271,7 +262,7 @@ export function useDocumentActions({
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>更新笔记失败</DialogTitle>
+                        <DialogTitle>更新失败</DialogTitle>
                     </DialogHeader>
                     <StatusBanner tone="error" density="compact">
                         {toggleError}
@@ -322,10 +313,6 @@ export function DocumentActionMenuItems(
     const { item } = actions;
     return (
         <>
-            <Item onClick={actions.rename}>
-                <Pencil className="icon-md" />
-                <span>重命名</span>
-            </Item>
             <Item disabled={actions.isBusy} onClick={actions.toggleFavorite}>
                 <Star
                     className={item.isFavorite
@@ -342,9 +329,14 @@ export function DocumentActionMenuItems(
                 />
                 <span>{item.isHomeFixed ? "取消固定" : "固定到首页"}</span>
             </Item>
+            <Separator />
+            <Item onClick={actions.rename}>
+                <Pencil className="icon-md" />
+                <span>重命名</span>
+            </Item>
             <Item onClick={actions.move}>
                 <FolderInput className="icon-md" />
-                <span>移动到笔记本</span>
+                <span>移动到</span>
             </Item>
             {actions.showReorderActions && (
                 <>

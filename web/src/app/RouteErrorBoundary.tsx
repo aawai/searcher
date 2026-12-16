@@ -79,7 +79,7 @@ export class RouteErrorBoundary extends React.Component<
                                 onClick={this.handleRetry}
                                 data-testid="route-retry-button"
                             >
-                                重新加载
+                                重试
                             </Button>
                             <Button
                                 type="button"
@@ -108,7 +108,7 @@ export function RouteLoadingFallback() {
             className="route-loading-fallback"
             data-testid="route-loading-fallback"
         >
-            <LoadingState announce={false}>正在加载页面…</LoadingState>
+            <LoadingState announce={false}>加载中…</LoadingState>
         </div>
     );
 }

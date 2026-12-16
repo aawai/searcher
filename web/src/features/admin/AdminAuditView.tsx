@@ -131,7 +131,7 @@ function CopyableIdButton({ id, label }: { id: string; label: string }) {
             </div>
             {copyError && (
                 <p role="alert" className="admin-inline-alert">
-                    复制失败，请手动选择并复制。
+                    复制失败，请手动复制
                 </p>
             )}
         </div>
@@ -183,7 +183,7 @@ function AuditTargetId({ id }: { id: string }) {
                 </div>
                 {copyError && (
                     <p role="alert" className="admin-inline-alert">
-                        复制失败，请手动选择并复制 ID。
+                        复制失败，请手动复制
                     </p>
                 )}
             </PopoverContent>
@@ -261,7 +261,6 @@ function AuditEventInspectorDialog({
 }) {
     const activeLog = useLastDefined(log);
     const row = activeLog ? describeAuditRow(activeLog) : null;
-    const category = activeLog ? describeAuditCategory(activeLog.action) : null;
 
     return (
         <Dialog
@@ -272,9 +271,9 @@ function AuditEventInspectorDialog({
         >
             <DialogContent size="md" scrollable finalFocus={finalFocus}>
                 <DialogHeader>
-                    <DialogTitle>审计事件详情</DialogTitle>
+                    <DialogTitle>审计详情</DialogTitle>
                 </DialogHeader>
-                {activeLog && row && category && (
+                {activeLog && row && (
                     <div className="admin-inspector-body">
                         <div className="admin-audit-inspector-head">
                             <div className="admin-audit-inspector-action">
@@ -303,9 +302,6 @@ function AuditEventInspectorDialog({
                                     )
                                     : row.actor.label}
                             </InspectorRow>
-                            <InspectorRow label="操作分类">
-                                {CATEGORY_LABELS[category]}
-                            </InspectorRow>
                             <InspectorRow label="操作对象">
                                 {row.target.label}
                             </InspectorRow>
@@ -327,33 +323,27 @@ function AuditEventInspectorDialog({
                             </InspectorRow>
                         </dl>
 
-                        <div className="admin-audit-inspector-section">
-                            <h3 className="admin-audit-inspector-subtitle">
-                                操作明细
-                            </h3>
-                            {row.details.length > 0
-                                ? (
-                                    <dl className="admin-inspector-list">
-                                        {row.details.map(({ label, value }) => (
-                                            <InspectorRow
-                                                key={label}
-                                                label={label}
-                                                valueClassName="admin-tabular"
-                                            >
-                                                {value}
-                                            </InspectorRow>
-                                        ))}
-                                    </dl>
-                                )
-                                : (
-                                    <p className="admin-ua-muted admin-audit-empty-meta">
-                                        暂无明细
-                                    </p>
-                                )}
-                        </div>
+                        {row.details.length > 0 && (
+                            <div className="admin-audit-inspector-section">
+                                <h3 className="admin-audit-inspector-subtitle">
+                                    操作明细
+                                </h3>
+                                <dl className="admin-inspector-list">
+                                    {row.details.map(({ label, value }) => (
+                                        <InspectorRow
+                                            key={label}
+                                            label={label}
+                                            valueClassName="admin-tabular"
+                                        >
+                                            {value}
+                                        </InspectorRow>
+                                    ))}
+                                </dl>
+                            </div>
+                        )}
 
                         <details className="admin-raw-json">
-                            <summary>查看原始 JSON</summary>
+                            <summary>原始 JSON</summary>
                             <pre className="admin-raw-json-pre">
                                 <code>
                                     {JSON.stringify(
@@ -553,7 +543,7 @@ export function AdminAuditView() {
                     <SearchField
                         name="auditSearch"
                         aria-label="搜索审计日志"
-                        placeholder="按操作者、对象 ID 或明细搜索"
+                        placeholder="搜索操作者、对象或明细"
                         value={list.search}
                         onValueChange={list.handleSearchValueChange}
                     />
@@ -631,8 +621,8 @@ export function AdminAuditView() {
                         loading={list.loading}
                         error={list.error}
                         empty={list.items.length === 0}
-                        loadingLabel="正在加载审计日志…"
-                        errorTitle="无法加载审计日志"
+                        loadingLabel="加载中…"
+                        errorTitle="加载失败"
                         emptyTitle={hasActiveFilters
                             ? "没有匹配的审计记录"
                             : "暂无审计记录"}

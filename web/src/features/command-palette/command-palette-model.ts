@@ -82,7 +82,7 @@ export const WORKSPACE_WINDOW_ENTRIES: readonly WorkspaceWindowEntry[] = [
     },
     {
         id: "ai",
-        label: "AI 问答",
+        label: "AI",
         keywords: ["ai", "ask", "chat", "问答", "对话", "助手"],
         requiresUser: true,
     },
@@ -199,15 +199,15 @@ export function buildCommandPaletteGroups(
     };
 
     if (!trimmed) {
-        push("window", "工作区窗口", filterWindows(input));
-        push("conversation", "最近 AI 对话", filterConversations(input));
-        push("command", "快捷命令", filterCommands(input));
+        push("window", "窗口", filterWindows(input));
+        push("conversation", "最近对话", filterConversations(input));
+        push("command", "命令", filterCommands(input));
         return groups;
     }
 
     const calcResult = evaluateArithmetic(trimmed);
     if (calcResult) {
-        push("calculator", "计算结果", [{
+        push("calculator", "计算", [{
             kind: "calculator",
             result: calcResult,
         }]);
@@ -224,9 +224,9 @@ export function buildCommandPaletteGroups(
             input.apps.map((app) => ({ kind: "app", app })),
         );
     }
-    push("conversation", "最近 AI 对话", filterConversations(input));
-    push("window", "工作区窗口", filterWindows(input));
-    push("command", "快捷命令", filterCommands(input));
+    push("conversation", "最近对话", filterConversations(input));
+    push("window", "窗口", filterWindows(input));
+    push("command", "命令", filterCommands(input));
     return groups;
 }
 

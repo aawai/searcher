@@ -65,10 +65,10 @@ Deno.test("home-masthead-presets: lossless round-trip across all three semantic 
 
     assertEquals(
         describeHomeMasthead(HOME_MASTHEAD_PRESETS.standard, true),
-        "显示日期、“继续”行 · 小屏默认收起",
+        "显示日期、继续 · 小屏收起",
     );
     assertEquals(
         describeHomeMasthead(HOME_MASTHEAD_PRESETS.minimal, true),
-        "仅保留搜索框与置顶内容 · 小屏默认收起",
+        "仅搜索框与置顶 · 小屏收起",
     );
 });

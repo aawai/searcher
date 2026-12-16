@@ -62,7 +62,7 @@ Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by defaul
             "暂不处理",
             "用云端版本",
             "用本地修改",
-            "保留两份（另存副本）",
+            "另存副本",
         ]);
         assertEquals(document.body.textContent?.includes("复制草稿"), false);
 
@@ -75,7 +75,7 @@ Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by defaul
 
         // Manual merge area is collapsed by default and opens on click.
         assertEquals(
-            document.body.textContent?.includes("保存合并内容"),
+            document.body.textContent?.includes("保存合并"),
             false,
         );
         const mergeToggle = mustQuery<HTMLButtonElement>(
@@ -85,7 +85,7 @@ Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by defaul
         await actFlush(() => mergeToggle.click());
         assertEquals(mergeToggle.getAttribute("aria-expanded"), "true");
         assertEquals(
-            document.body.textContent?.includes("保存合并内容"),
+            document.body.textContent?.includes("保存合并"),
             true,
         );
     }));

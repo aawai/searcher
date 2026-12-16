@@ -123,11 +123,11 @@ export function ProviderDialog({
             }}
         >
             <DialogContent
-                aria-label={editing ? "编辑 AI 服务商" : "添加 AI 服务商"}
+                aria-label={editing ? "编辑服务商" : "添加服务商"}
             >
                 <DialogHeader>
                     <DialogTitle>
-                        {editing ? "编辑 AI 服务商" : "添加 AI 服务商"}
+                        {editing ? "编辑服务商" : "添加服务商"}
                     </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={handleSubmit} className="ai-provider-form">
@@ -139,12 +139,12 @@ export function ProviderDialog({
                                 maxLength={100}
                                 disabled={working}
                                 value={name}
-                                placeholder="例如：OpenAI、DeepSeek、Ollama"
+                                placeholder="如 OpenAI、DeepSeek"
                                 onChange={(e) => setName(e.target.value)}
                             />
                         </FormField>
                         <FormField
-                            label="接口地址（Base URL）"
+                            label="Base URL"
                             labelFor="ai-provider-base-url"
                         >
                             <Input
@@ -158,7 +158,7 @@ export function ProviderDialog({
                             />
                         </FormField>
                         <FormField
-                            label="模型发现方式"
+                            label="发现方式"
                             labelFor="ai-discovery-mode"
                         >
                             <Select
@@ -197,8 +197,8 @@ export function ProviderDialog({
                             labelFor="ai-api-key"
                             hint={editing && editingProvider &&
                                     !editingProvider.enabled
-                                ? "加密保存；填写新 API Key 后将自动启用该服务商"
-                                : "加密保存"}
+                                ? "填写新 Key 后将自动启用"
+                                : undefined}
                             messageId="ai-api-key-hint"
                         >
                             <SecretInput
@@ -223,7 +223,7 @@ export function ProviderDialog({
                                     }
                                 }}
                                 placeholder={editing
-                                    ? "留空保持现有 Key"
+                                    ? "留空则不修改"
                                     : "sk-..."}
                                 showLabel="显示 API Key"
                                 hideLabel="隐藏 API Key"
@@ -236,7 +236,7 @@ export function ProviderDialog({
                                         htmlFor="ai-provider-enabled-switch"
                                         className="ai-provider-enable-label"
                                     >
-                                        启用该服务商
+                                        启用服务商
                                     </label>
                                 </div>
                                 <Switch
@@ -264,10 +264,10 @@ export function ProviderDialog({
                                         )}
                                 >
                                     <RadioGroupItem value="user">
-                                        个人（仅自己）
+                                        个人
                                     </RadioGroupItem>
                                     <RadioGroupItem value="system">
-                                        系统共享（所有用户）
+                                        系统共享
                                     </RadioGroupItem>
                                 </RadioGroup>
                             </FormField>
@@ -292,11 +292,7 @@ export function ProviderDialog({
                             variant="default"
                             disabled={working}
                         >
-                            {working
-                                ? "验证中…"
-                                : editing
-                                ? "保存并验证"
-                                : "验证并添加"}
+                            {working ? "验证中…" : editing ? "保存" : "添加"}
                         </Button>
                     </DialogFooter>
                 </form>

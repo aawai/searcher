@@ -92,7 +92,7 @@ export function AskHeaderNavControls({
                             aria-hidden="true"
                         />
                     </TooltipTrigger>
-                    <TooltipContent>展开历史侧栏</TooltipContent>
+                    <TooltipContent>展开侧栏</TooltipContent>
                 </Tooltip>
             )}
         </>
@@ -255,7 +255,7 @@ export function ConversationHeader({
                             <Search size="1em" className="icon-md" />
                         </TooltipTrigger>
                         <TooltipContent>
-                            对话内搜索（{searchHint}）
+                            搜索对话（{searchHint}）
                         </TooltipContent>
                     </Tooltip>
                 )}
@@ -283,16 +283,17 @@ export function ConversationHeader({
                         <TooltipContent>更多操作</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent sideOffset={6} aria-label="对话菜单">
-                        {conversation && (
-                            <DropdownMenuItem
-                                onClick={() => setRenameOpen(true)}
-                            >
-                                <Pencil
+                        {messages.length > 0 && (
+                            <DropdownMenuItem onClick={onOpenSearch}>
+                                <Search
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>重命名</span>
+                                <span>搜索对话</span>
+                                <span className="ask-menu-shortcut">
+                                    {searchHint}
+                                </span>
                             </DropdownMenuItem>
                         )}
 
@@ -307,17 +308,16 @@ export function ConversationHeader({
                             <span>系统指令</span>
                         </DropdownMenuItem>
 
-                        {messages.length > 0 && (
-                            <DropdownMenuItem onClick={onOpenSearch}>
-                                <Search
+                        {conversation && (
+                            <DropdownMenuItem
+                                onClick={() => setRenameOpen(true)}
+                            >
+                                <Pencil
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
-                                <span>对话内搜索</span>
-                                <span className="ask-menu-shortcut">
-                                    {searchHint}
-                                </span>
+                                <span>重命名</span>
                             </DropdownMenuItem>
                         )}
 
@@ -330,7 +330,7 @@ export function ConversationHeader({
                                 aria-hidden="true"
                             />
                             <span>
-                                {isTemporary ? "保存到历史" : "转为临时对话"}
+                                {isTemporary ? "保存对话" : "临时对话"}
                             </span>
                         </DropdownMenuItem>
 
@@ -345,7 +345,7 @@ export function ConversationHeader({
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
-                                    <span>导出为 Markdown</span>
+                                    <span>导出 Markdown</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     onClick={() => handleExport("json")}
@@ -355,7 +355,7 @@ export function ConversationHeader({
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
-                                    <span>导出为 JSON</span>
+                                    <span>导出 JSON</span>
                                 </DropdownMenuItem>
                             </>
                         )}

@@ -332,7 +332,7 @@ export function LibraryLauncherGrid({
                         <ActionCell
                             cellId="add"
                             icon={<Plus size="1em" className="icon-lg" />}
-                            label="添加应用"
+                            label="添加"
                             showLabel={actions.showAppLabels}
                             onClick={onAdd}
                         />

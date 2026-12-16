@@ -36,7 +36,7 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
                 className="ask-thinking-indicator__pulse"
                 aria-hidden="true"
             />
-            <span>正在连接模型…</span>
+            <span>连接中…</span>
         </div>
     );
 }
@@ -143,11 +143,9 @@ export function SearcherThread({
                                 size="sm"
                                 className="ask-empty-hero__illustration"
                             />
-                            {(selectedModelId || modelsLoaded) && (
+                            {modelsLoaded && !selectedModelId && (
                                 <h2 className="ask-empty-hero__title">
-                                    {selectedModelId
-                                        ? "开始新的问答"
-                                        : "配置模型后即可开始提问"}
+                                    请先配置模型
                                 </h2>
                             )}
                             {modelsLoaded && !selectedModelId && (

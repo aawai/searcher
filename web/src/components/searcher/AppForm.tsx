@@ -36,17 +36,17 @@ const ICON_SOURCE_LABELS = {
 
 const CONFIRM_COPY = {
     duplicate: {
-        title: "该应用已存在，仍要继续添加吗？",
+        title: "应用已存在，仍要添加？",
         description:
-            "应用窗口中已存在相同网址的应用。重复添加可用于设置不同的名称、图标或文件夹。",
+            "已存在相同网址的应用。重复添加可设置不同名称、图标或文件夹。",
         busyLabel: "添加中…",
         idleLabel: "继续添加",
     },
     icon_update: {
-        title: "网址已改变，是否重新获取网站图标？",
-        description: "将获取新网址的图标并保存修改。",
+        title: "网址已变更，重新获取图标？",
+        description: "",
         busyLabel: "更新中…",
-        idleLabel: "重新获取并保存",
+        idleLabel: "获取并保存",
     },
 } as const;
 
@@ -108,11 +108,11 @@ export function AppForm() {
                         </Button>
                     </>
                 )
-                : "输入后自动获取名称与图标"}
+                : null}
         </span>
     );
     const groupItems = [
-        { value: "", label: "未放入文件夹" },
+        { value: "", label: "未分组" },
         ...groups.map((g) => ({ value: g.id, label: g.name })),
     ];
     const confirmCopy = CONFIRM_COPY[s.activeConfirmType];
@@ -131,7 +131,7 @@ export function AppForm() {
                         </StatusBanner>
                     )}
 
-                    <SettingsGroup title="基础信息" headingLevel={3}>
+                    <SettingsGroup>
                         <SettingsRow
                             title="网址"
                             labelFor="app-url-input"
@@ -156,7 +156,7 @@ export function AppForm() {
                             />
                         </SettingsRow>
                         <SettingsRow
-                            title="应用名称"
+                            title="名称"
                             labelFor="app-name-input"
                             className="settings-row--vertical"
                         >
@@ -195,14 +195,14 @@ export function AppForm() {
                         </SettingsRow>
                     </SettingsGroup>
 
-                    <SettingsGroup title="行为" headingLevel={3}>
+                    <SettingsGroup>
                         <SettingsRow
                             title="打开方式"
                             description={appOpenMode === "global"
-                                ? `当前全局：${
+                                ? `当前：${
                                     s.appearance.target === "new_tab"
                                         ? "新标签页"
-                                        : "当前标签页"
+                                        : "当前页"
                                 }`
                                 : undefined}
                         >
@@ -225,7 +225,7 @@ export function AppForm() {
                                     新标签页
                                 </RadioGroupItem>
                                 <RadioGroupItem value="current">
-                                    当前标签页
+                                    当前页
                                 </RadioGroupItem>
                             </RadioGroup>
                         </SettingsRow>
@@ -236,24 +236,8 @@ export function AppForm() {
                             title="当前图标"
                             description={iconPreviewUrl ||
                                     appIconSource !== "default"
-                                ? (
-                                    <>
-                                        <span>
-                                            {ICON_SOURCE_LABELS[appIconSource]}
-                                        </span>
-                                        {" · "}
-                                        <span
-                                            title={s.previewName ||
-                                                s.previewDomain}
-                                        >
-                                            {iconPreviewUrl
-                                                ? (s.previewName ||
-                                                    s.previewDomain)
-                                                : "使用首字母"}
-                                        </span>
-                                    </>
-                                )
-                                : <span>使用首字母</span>}
+                                ? ICON_SOURCE_LABELS[appIconSource]
+                                : undefined}
                             message={iconError
                                 ? <span role="alert">{iconError}</span>
                                 : undefined}
@@ -306,7 +290,7 @@ export function AppForm() {
                                     )}
                             >
                                 <SettingsRow
-                                    title="图标来源"
+                                    title=""
                                     className="settings-row--vertical"
                                 >
                                     <TabsList
@@ -316,19 +300,19 @@ export function AppForm() {
                                         <TabsTrigger value="auto">
                                             网站图标
                                         </TabsTrigger>
+                                        <TabsTrigger value="ai">
+                                            AI 生成
+                                        </TabsTrigger>
                                         <TabsTrigger value="upload">
                                             上传图片
                                         </TabsTrigger>
                                         <TabsTrigger value="url">
                                             网络图片
                                         </TabsTrigger>
-                                        <TabsTrigger value="ai">
-                                            AI 生成
-                                        </TabsTrigger>
                                     </TabsList>
                                 </SettingsRow>
                                 <TabsContent value="auto">
-                                    <SettingsRow title="自动获取">
+                                    <SettingsRow title="">
                                         <Button
                                             type="button"
                                             variant="outline"
@@ -361,7 +345,7 @@ export function AppForm() {
                                 </TabsContent>
                                 <TabsContent value="upload">
                                     <SettingsRow
-                                        title="图片文件"
+                                        title=""
                                         className="settings-row--vertical"
                                     >
                                         <label className="app-upload-dropzone">
@@ -375,9 +359,8 @@ export function AppForm() {
                                                     : "上传图片"}
                                             </span>
                                             <span className="app-upload-hint">
-                                                支持
-                                                PNG、JPEG、WebP、AVIF、SVG、ICO，
-                                                文件不超过{" "}
+                                                PNG / JPG / WebP / AVIF / SVG /
+                                                ICO，≤{" "}
                                                 {WEBAPP_ICON_UPLOAD_MAX_MIB} MB
                                             </span>
                                             <input
@@ -393,7 +376,7 @@ export function AppForm() {
                                 </TabsContent>
                                 <TabsContent value="url">
                                     <SettingsRow
-                                        title="图片网址"
+                                        title=""
                                         labelFor="app-icon-url-input"
                                         className="settings-row--vertical"
                                     >
@@ -401,6 +384,7 @@ export function AppForm() {
                                             <Input
                                                 id="app-icon-url-input"
                                                 type="url"
+                                                aria-label="图片网址"
                                                 placeholder="https://example.com/icon.png"
                                                 value={s.iconImageUrl}
                                                 onChange={(e) =>
@@ -419,7 +403,7 @@ export function AppForm() {
                                             >
                                                 {s.isFetchingUrlIcon
                                                     ? "获取中…"
-                                                    : "使用图片"}
+                                                    : "使用"}
                                             </Button>
                                         </div>
                                     </SettingsRow>
@@ -449,8 +433,8 @@ export function AppForm() {
                         {isSubmitting
                             ? "保存中…"
                             : editingApp
-                            ? "保存修改"
-                            : "添加应用"}
+                            ? "保存"
+                            : "添加"}
                     </Button>
                 </div>
             </form>
@@ -463,9 +447,11 @@ export function AppForm() {
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>{confirmCopy.title}</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {confirmCopy.description}
-                        </AlertDialogDescription>
+                        {confirmCopy.description && (
+                            <AlertDialogDescription>
+                                {confirmCopy.description}
+                            </AlertDialogDescription>
+                        )}
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel

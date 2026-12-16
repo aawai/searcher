@@ -144,7 +144,7 @@ interface DocumentTextBlock {
 const SAVE_STATUS_LABELS = {
     saved: "已保存",
     dirty: "未保存",
-    saving: "正在保存…",
+    saving: "保存中…",
     error: "保存失败",
     conflict: "版本冲突",
 } as const;
@@ -1035,10 +1035,10 @@ export function DocumentEditor({
     // 6. Asset upload handler
     const handleUpload = useCallback(async (file: File): Promise<string> => {
         if (!VALID_IMAGE_MIME_TYPES[file.type]) {
-            throw new Error("仅支持 PNG、JPEG、WebP 格式图片");
+            throw new Error("仅支持 PNG、JPEG、WebP 图片");
         }
         if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
-            throw new Error("图片大小不能超过 10 MB");
+            throw new Error("图片不能超过 10 MB");
         }
         const id = session.getSnapshot().document?.id;
         if (!id) throw new Error("请先输入笔记内容再上传图片");
@@ -1306,7 +1306,7 @@ export function DocumentEditor({
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch {
-            setUploadError("无法访问剪贴板，请使用导出 Markdown 保存正文。");
+            setUploadError("无法访问剪贴板，请改用导出 Markdown。");
         }
     };
 
@@ -1502,13 +1502,13 @@ export function DocumentEditor({
                                     );
                                 }}
                             >
-                                重试加载
+                                重试
                             </Button>
                         </div>
                     )
                     : (
                         <LoadingState density="default">
-                            正在加载笔记…
+                            加载中…
                         </LoadingState>
                     )}
             </div>
@@ -1518,7 +1518,7 @@ export function DocumentEditor({
     const outlineView = (
         <Suspense
             fallback={
-                <LoadingState density="compact">正在加载大纲…</LoadingState>
+                <LoadingState density="compact">加载中…</LoadingState>
             }
         >
             <DocumentOutline
@@ -1553,7 +1553,7 @@ export function DocumentEditor({
             {snapshot.draft && (
                 <div className="document-draft-offer-banner" role="alert">
                     <span>
-                        发现未同步的草稿（更新于{" "}
+                        有未同步草稿（
                         {new Date(snapshot.draft.updatedAt).toLocaleString(
                             "zh-CN",
                         )}
@@ -1567,7 +1567,7 @@ export function DocumentEditor({
                             onClick={() =>
                                 session.applyDraft()}
                         >
-                            恢复草稿
+                            恢复
                         </Button>
                         <Button
                             type="button"
@@ -1576,7 +1576,7 @@ export function DocumentEditor({
                             onClick={() =>
                                 void session.discardDraft()}
                         >
-                            放弃草稿
+                            放弃
                         </Button>
                     </div>
                 </div>
@@ -1585,17 +1585,11 @@ export function DocumentEditor({
             {(uploadError ||
                 (snapshot.error && (!hasConflict || conflictDismissed))) && (
                 <EditorErrorBanner
-                    message={
-                        <>
-                            {uploadError || snapshot.error}
-                            {!uploadError && snapshot.saveStatus === "error" &&
-                                "；当前修改已保留，请重试保存"}
-                        </>
-                    }
+                    message={uploadError || snapshot.error}
                     actionLabel={hasConflict
                         ? "查看冲突"
                         : snapshot.error
-                        ? "重试保存"
+                        ? "重试"
                         : "关闭"}
                     onAction={() => {
                         setUploadError(null);
@@ -1608,7 +1602,7 @@ export function DocumentEditor({
             {initError && (
                 <EditorErrorBanner
                     message={`编辑器加载失败：${initError}`}
-                    actionLabel="重试加载"
+                    actionLabel="重试"
                     onAction={() => {
                         setInitError(null);
                         setInitKey((k) => k + 1);
@@ -1661,7 +1655,7 @@ export function DocumentEditor({
                         {!showToolbar && (
                             <EditorIconButton
                                 buttonRef={formatButtonRef}
-                                label="显示格式工具栏"
+                                label="显示工具栏"
                                 pressed={false}
                                 icon={<Type size="1em" className="icon-sm" />}
                                 onClick={toggleToolbar}
@@ -1716,7 +1710,7 @@ export function DocumentEditor({
                                         aria-hidden="true"
                                     />
                                 </TooltipTrigger>
-                                <TooltipContent>更多操作</TooltipContent>
+                                <TooltipContent>更多</TooltipContent>
                             </Tooltip>
                             <DropdownMenuContent
                                 sideOffset={4}
@@ -1744,31 +1738,6 @@ export function DocumentEditor({
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
-                                    disabled={snapshot.loading}
-                                    onClick={() => setPaperOpen(true)}
-                                >
-                                    <Settings
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>纸张与打印设置</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    disabled={snapshot.loading}
-                                    onClick={() => {
-                                        if (!richMode) {
-                                            handleViewChange("continuous");
-                                        }
-                                        setPrintRequested(true);
-                                    }}
-                                >
-                                    <Printer
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>打印或另存为 PDF</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
                                     onClick={() => void handleCopyMarkdown()}
                                 >
                                     <CopyIcon
@@ -1785,6 +1754,32 @@ export function DocumentEditor({
                                         aria-hidden="true"
                                     />
                                     <span>导出 Markdown</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                    disabled={snapshot.loading}
+                                    onClick={() => {
+                                        if (!richMode) {
+                                            handleViewChange("continuous");
+                                        }
+                                        setPrintRequested(true);
+                                    }}
+                                >
+                                    <Printer
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    <span>打印 / PDF</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    disabled={snapshot.loading}
+                                    onClick={() => setPaperOpen(true)}
+                                >
+                                    <Settings
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    <span>页面设置</span>
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -1820,7 +1815,7 @@ export function DocumentEditor({
                     />
                     <EditorIconButton
                         buttonRef={toolbarCollapseRef}
-                        label="隐藏格式工具栏"
+                        label="隐藏工具栏"
                         pressed
                         className="document-toolbar-collapse"
                         icon={<ChevronUp size="1em" className="icon-md" />}
@@ -1874,7 +1869,7 @@ export function DocumentEditor({
                                 <Textarea
                                     ref={sourceTextareaRef}
                                     className="document-source-textarea"
-                                    placeholder="输入 Markdown 正文…"
+                                    placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"
                                     value={snapshot.body}
                                     onChange={(e) =>
@@ -1948,11 +1943,7 @@ export function DocumentEditor({
                     onChange={handleViewChange}
                 />
                 <div className="document-metadata-bar">
-                    <span>
-                        {analysis.wordCount > 0
-                            ? `${analysis.wordCount} 字 · 约 ${analysis.readingMinutes} 分钟`
-                            : "0 字"}
-                    </span>
+                    <span>{`${analysis.wordCount} 字`}</span>
                     {viewMode === "page" && <span>{pageCount} 页</span>}
                     <span
                         className="document-save-status"
@@ -2058,7 +2049,7 @@ export function DocumentEditor({
                 mergeContent={
                     <div className="conflict-field">
                         <label
-                            className="conflict-label"
+                            className="sr-only"
                             htmlFor={mergeTextareaId}
                         >
                             合并内容

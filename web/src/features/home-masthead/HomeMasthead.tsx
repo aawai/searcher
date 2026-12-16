@@ -197,38 +197,6 @@ export function HomeMasthead({
     }, [placement.mode, sideCollapsed]);
 
     const [openTaskCount, setOpenTaskCount] = useState(0);
-    const [tasksClearedNotice, setTasksClearedNotice] = useState(false);
-    const tasksClearedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-        null,
-    );
-    const handleTasksCleared = useCallback(() => {
-        if (tasksClearedTimerRef.current !== null) {
-            globalThis.clearTimeout(tasksClearedTimerRef.current);
-        }
-        setTasksClearedNotice(true);
-        tasksClearedTimerRef.current = globalThis.setTimeout(() => {
-            tasksClearedTimerRef.current = null;
-            setTasksClearedNotice(false);
-        }, 2800);
-    }, []);
-    const prevOpenTaskCountRef = useRef(openTaskCount);
-    useEffect(() => {
-        const increased = openTaskCount > prevOpenTaskCountRef.current;
-        prevOpenTaskCountRef.current = openTaskCount;
-        if (increased && tasksClearedNotice) {
-            if (tasksClearedTimerRef.current !== null) {
-                globalThis.clearTimeout(tasksClearedTimerRef.current);
-                tasksClearedTimerRef.current = null;
-            }
-            setTasksClearedNotice(false);
-        }
-    }, [openTaskCount, tasksClearedNotice]);
-    useEffect(() => () => {
-        if (tasksClearedTimerRef.current !== null) {
-            globalThis.clearTimeout(tasksClearedTimerRef.current);
-            tasksClearedTimerRef.current = null;
-        }
-    }, []);
     useEffect(() => {
         if (!user || notes.length === 0) {
             setOpenTaskCount(0);
@@ -265,7 +233,7 @@ export function HomeMasthead({
             if (!target) {
                 return Promise.resolve({
                     ok: false,
-                    message: "暂无首页置顶笔记",
+                    message: "暂无固定笔记",
                 });
             }
             if (!appendTaskToMarkdown("", rawText)) {
@@ -297,13 +265,13 @@ export function HomeMasthead({
                         return {
                             ok: false,
                             conflict: true,
-                            message: "笔记已在别处修改，请重试或打开笔记",
+                            message: "笔记已在别处修改，请重试",
                         };
                     }
                     if (cause instanceof ApiError && cause.code === 404) {
                         return {
                             ok: false,
-                            message: "目标笔记不存在或已删除",
+                            message: "笔记不存在或已删除",
                         };
                     }
                     return {
@@ -576,7 +544,7 @@ export function HomeMasthead({
             : 0;
     const peekTasks = peekTaskCount > 0 && (
         <span className="home-masthead__peek-tasks" aria-hidden="true">
-            {peekTaskCount} 项待办
+            {peekTaskCount} 待办
         </span>
     );
     const peekSeparator = peekTasks && (
@@ -678,9 +646,10 @@ export function HomeMasthead({
                 })}
             </nav>
         )
-        : <span className="home-masthead__dek-label">今日</span>;
+        : null;
 
-    const showDek = !isGuest && hasSignedInContent;
+    const showDek = !isGuest &&
+        (continueList.length > 0 || (!hasHeader && Boolean(sideCollapseButton)));
     const bodyContent = (
         <>
             {clockElement && (
@@ -694,22 +663,6 @@ export function HomeMasthead({
                 <div className="home-masthead__dek">
                     <div className="home-masthead__dek-row">
                         {continueNav}
-                        {hasNotes && (
-                            <span
-                                className="home-masthead__dek-status"
-                                data-cleared-pulse={tasksClearedNotice
-                                    ? "true"
-                                    : undefined}
-                            >
-                                {tasksClearedNotice
-                                    ? `今日已清零 · ${notes.length} 篇固定笔记`
-                                    : `${
-                                        openTaskCount > 0
-                                            ? `${openTaskCount} 项待办 · `
-                                            : ""
-                                    }${notes.length} 篇固定笔记`}
-                            </span>
-                        )}
                         {!hasHeader && sideCollapseButton}
                     </div>
                 </div>
@@ -727,7 +680,6 @@ export function HomeMasthead({
                         onDelete={onDelete}
                         onReorder={onReorder}
                         onOpenTaskCountChange={setOpenTaskCount}
-                        onTasksCleared={handleTasksCleared}
                     />
                 </Suspense>
             )}

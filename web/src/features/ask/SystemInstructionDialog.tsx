@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -45,14 +44,11 @@ export function SystemInstructionDialog({
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>系统指令</DialogTitle>
-                    <DialogDescription>
-                        定义 AI 在当前对话中的身份与回答方式。
-                    </DialogDescription>
                 </DialogHeader>
 
                 <Textarea
                     rows={6}
-                    placeholder="例如：用简洁的中文回答，优先给出代码示例"
+                    placeholder="如：用简洁的中文回答，优先给代码示例"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     className="ask-system-dialog__textarea"

@@ -26,6 +26,7 @@ import {
     ContextMenuSeparator,
     ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
+import { DropdownMenuSeparator } from "../../components/ui/dropdown-menu.tsx";
 import {
     AppMenuActions,
     AppMenuItems,
@@ -143,7 +144,7 @@ export function LibraryManagingBar({
             role="status"
             aria-live="polite"
         >
-            <span className={`${classPrefix}-managing-text`}>整理中</span>
+            <span className="sr-only">整理中</span>
             <Button
                 size="sm"
                 variant="ghost"
@@ -291,39 +292,38 @@ export function FolderManageMenuItems({
     onSizeChange,
     onDelete,
     Item = ContextMenuItem,
-    sizeFirst = false,
     deleteSeparator = false,
+    deleteLabel = "删除",
 }: {
     group: LauncherGroup;
     onRename: (group: LauncherGroup) => void;
     onSizeChange: (group: LauncherGroup, size: "small" | "large") => void;
     onDelete: (group: LauncherGroup) => void;
     Item?: SimpleMenuItem;
-    sizeFirst?: boolean;
     deleteSeparator?: boolean;
+    deleteLabel?: string;
 }) {
     const large = group.folderSize === "large";
     const SizeIcon = large ? Minimize2 : Maximize2;
-    const sizeItem = (
-        <Item onClick={() => onSizeChange(group, large ? "small" : "large")}>
-            <SizeIcon size="1em" className="icon-sm" aria-hidden="true" />
-            <span>切换为{large ? "小" : "大"}文件夹</span>
-        </Item>
-    );
-    const renameItem = (
-        <Item onClick={() => onRename(group)}>
-            <Pencil size="1em" className="icon-sm" aria-hidden="true" />
-            <span>重命名</span>
-        </Item>
-    );
+    const Separator = Item === ContextMenuItem
+        ? ContextMenuSeparator
+        : DropdownMenuSeparator;
     return (
         <>
-            {sizeFirst ? sizeItem : renameItem}
-            {sizeFirst ? renameItem : sizeItem}
-            {deleteSeparator && <ContextMenuSeparator />}
+            <Item onClick={() => onRename(group)}>
+                <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+                <span>重命名</span>
+            </Item>
+            <Item
+                onClick={() => onSizeChange(group, large ? "small" : "large")}
+            >
+                <SizeIcon size="1em" className="icon-sm" aria-hidden="true" />
+                <span>切换为{large ? "小" : "大"}尺寸</span>
+            </Item>
+            {deleteSeparator && <Separator />}
             <Item variant="destructive" onClick={() => onDelete(group)}>
                 <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
-                <span>删除文件夹</span>
+                <span>{deleteLabel}</span>
             </Item>
         </>
     );
@@ -393,7 +393,7 @@ export function FolderTile({
                             aria-hidden="true"
                         >
                             <FolderInput size="1em" className="icon-sm" />
-                            <span>移入文件夹</span>
+                            <span>移入</span>
                         </div>
                     )}
                     <span
@@ -493,12 +493,12 @@ export function FolderTile({
                     />
                     <span>打开</span>
                 </ContextMenuItem>
+                <ContextMenuSeparator />
                 <FolderManageMenuItems
                     group={tile.group}
                     onRename={actions.onRenameFolder}
                     onSizeChange={actions.onFolderSizeChange}
                     onDelete={actions.onDeleteFolder}
-                    sizeFirst
                     deleteSeparator
                 />
             </ContextMenuContent>

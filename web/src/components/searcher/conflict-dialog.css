@@ -100,6 +100,9 @@
     margin-inline-start: auto;
 }
 @media (min-width: 720px) {
+    .conflict-tabs-list {
+        display: none;
+    }
     .conflict-compare-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));

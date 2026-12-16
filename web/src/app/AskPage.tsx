@@ -703,7 +703,7 @@ function AskWorkspaceContent(
                 handleSelectModel(previousModel.id);
             } else if (activeMessage?.modelId) {
                 setSelectedModelId(null);
-                setError("此对话使用的模型当前不可用，请选择模型后继续。");
+                setError("原模型不可用，请重选模型");
                 setDrawerOpen(false);
                 return;
             }
@@ -843,12 +843,11 @@ function AskWorkspaceContent(
     if (!user) {
         return (
             <PageShell archetype="workbench" className="ask-page-shell">
-                <PageHeader title="AI 问答" />
+                <PageHeader title="AI" />
                 <div className="ask-guest__content">
                     <EmptyState
                         illustration="empty-ask"
-                        title="登录后使用 AI 问答"
-                        description="可向 AI 提问、检索个人笔记并保存历史对话。"
+                        title="请先登录"
                         action={
                             <Button
                                 variant="default"
@@ -1054,7 +1053,7 @@ function AskWorkspaceContent(
 
             <UndoToast
                 open={undoConversation !== null}
-                message={`已删除对话“${undoConversation?.title ?? ""}”`}
+                message={`已删除“${undoConversation?.title ?? ""}”`}
                 onUndo={() => void undoDelete()}
                 onClose={() => {
                     if (undoConversation) clearTimeout(undoConversation.timer);

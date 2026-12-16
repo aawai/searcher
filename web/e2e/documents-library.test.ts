@@ -411,7 +411,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
             await actions.click();
             for (
-                const name of ["重命名", "收藏", "移动到笔记本", "移至回收站"]
+                const name of ["重命名", "收藏", "移动到", "移至回收站"]
             ) {
                 await menuItem(name).waitFor();
             }

@@ -1,32 +1,14 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { buttonVariants } from "../components/ui/button.tsx";
 import { EmptyState, StatusBanner } from "../components/searcher/semantic.tsx";
 import { useAppState } from "./state.tsx";
-import { authPath, routes } from "./routes.ts";
+import { authPath } from "./routes.ts";
 import { SettingsShell } from "./SettingsShell.tsx";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
 import { ProfileSection } from "../features/account/ProfileSection.tsx";
 import { SecurityPasswordSection } from "../features/account/SecurityPasswordSection.tsx";
 import { SessionsSection } from "../features/account/SessionsSection.tsx";
 import "./account.css";
-
-export function useAccountHeaderActions(host: PageHost): ReactNode {
-    const { user } = useAppState();
-    const { Link } = host;
-    if (user?.role !== "admin") return undefined;
-    return (
-        <Link
-            to={routes.admin()}
-            viewTransition
-            className={buttonVariants({
-                variant: "outline",
-                size: "sm",
-            })}
-        >
-            管理后台
-        </Link>
-    );
-}
 
 export function AccountPage() {
     return <AccountContent host={usePagePresenter()} />;
@@ -43,7 +25,6 @@ export function AccountContent(
     },
 ) {
     const { user, authSession, updateProfile, logout } = useAppState();
-    const headerActions = useAccountHeaderActions(host);
     const { location, Link } = host;
     const mounted = useRef(true);
     useEffect(() => {
@@ -124,7 +105,6 @@ export function AccountContent(
         <SettingsShell
             host={host}
             current="account"
-            actions={headerActions}
         >
             {accountBody}
         </SettingsShell>

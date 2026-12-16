@@ -1,12 +1,10 @@
 import {
     ArrowDown,
     ArrowUp,
-    Check,
     ExternalLink,
     FolderInput,
     FolderOutput,
     Image,
-    LayoutGrid,
     Pencil,
     Pin,
     PinOff,
@@ -38,10 +36,11 @@ export interface AppMenuActions {
     onMove: (app: LauncherApp, groupId: string | null) => void;
     onDelete: (app: LauncherApp) => void;
     onToggleManaging?: () => void;
+    showAppLabels?: boolean;
 }
 
 export function AppMenuItems(
-    { app, groups, managing = false, actions, Item, reorder }: {
+    { app, groups, actions, Item, reorder }: {
         app: LauncherApp;
         groups: LauncherGroup[];
         managing?: boolean;
@@ -67,11 +66,12 @@ export function AppMenuItems(
         ? ContextMenuSubContent
         : DropdownMenuSubContent;
     const DockPinIcon = dockPinned ? PinOff : Pin;
-    const ManageIcon = managing ? Check : LayoutGrid;
     const targetGroups = groups.filter((group) => group.id !== app.groupId);
     return (
         <>
-            <Label className="launcher-menu-title">{app.name}</Label>
+            {actions.showAppLabels === false && (
+                <Label className="launcher-menu-title">{app.name}</Label>
+            )}
             <Item onClick={() => actions.onOpen(app)}>
                 <ExternalLink
                     size="1em"
@@ -80,24 +80,58 @@ export function AppMenuItems(
                 />
                 <span>打开</span>
             </Item>
-            <Separator />
             <Item onClick={() => void dock.setPinned(app.id, !dockPinned)}>
                 <DockPinIcon
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
                 />
-                <span>{dockPinned ? "从任务栏移除" : "固定到任务栏"}</span>
+                <span>{dockPinned ? "取消固定" : "固定到任务栏"}</span>
             </Item>
             <Separator />
-            {actions.onToggleManaging && (
-                <Item onClick={actions.onToggleManaging}>
-                    <ManageIcon
+            <Item onClick={() => actions.onEdit(app)}>
+                <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+                <span>编辑</span>
+            </Item>
+            <Item onClick={() => (actions.onChangeIcon ?? actions.onEdit)(app)}>
+                <Image size="1em" className="icon-sm" aria-hidden="true" />
+                <span>更换图标</span>
+            </Item>
+            {targetGroups.length > 0 && (
+                <Sub>
+                    <SubTrigger>
+                        <FolderInput
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>移至文件夹</span>
+                    </SubTrigger>
+                    <SubContent aria-label="移至文件夹">
+                        {targetGroups.map((group) => (
+                            <Item
+                                key={group.id}
+                                onClick={() => actions.onMove(app, group.id)}
+                            >
+                                <FolderInput
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>{group.name}</span>
+                            </Item>
+                        ))}
+                    </SubContent>
+                </Sub>
+            )}
+            {app.groupId && (
+                <Item onClick={() => actions.onMove(app, null)}>
+                    <FolderOutput
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
                     />
-                    <span>{managing ? "完成整理" : "整理布局"}</span>
+                    <span>移出文件夹</span>
                 </Item>
             )}
             {reorder && (
@@ -126,51 +160,6 @@ export function AppMenuItems(
                     </Item>
                 </>
             )}
-            <Item onClick={() => actions.onEdit(app)}>
-                <Pencil size="1em" className="icon-sm" aria-hidden="true" />
-                <span>编辑</span>
-            </Item>
-            {app.groupId && (
-                <Item onClick={() => actions.onMove(app, null)}>
-                    <FolderOutput
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
-                    <span>移出文件夹</span>
-                </Item>
-            )}
-            {targetGroups.length > 0 && (
-                <Sub>
-                    <SubTrigger>
-                        <FolderInput
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                        <span>移至文件夹</span>
-                    </SubTrigger>
-                    <SubContent aria-label="移至文件夹">
-                        {targetGroups.map((group) => (
-                            <Item
-                                key={group.id}
-                                onClick={() => actions.onMove(app, group.id)}
-                            >
-                                <FolderInput
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>{group.name}</span>
-                            </Item>
-                        ))}
-                    </SubContent>
-                </Sub>
-            )}
-            <Item onClick={() => (actions.onChangeIcon ?? actions.onEdit)(app)}>
-                <Image size="1em" className="icon-sm" aria-hidden="true" />
-                <span>更换图标</span>
-            </Item>
             <Separator />
             <Item variant="destructive" onClick={() => actions.onDelete(app)}>
                 <Trash2 size="1em" className="icon-sm" aria-hidden="true" />

@@ -43,7 +43,7 @@ export function AppFormDialog({ target, onRequestClose }: {
                         {target.mode === "create" ? "添加应用" : "编辑应用"}
                     </DialogTitle>
                     <Suspense
-                        fallback={<LoadingState>正在加载表单…</LoadingState>}
+                        fallback={<LoadingState>加载中…</LoadingState>}
                     >
                         <LazyAppForm />
                     </Suspense>

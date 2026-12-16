@@ -225,7 +225,7 @@ export function SearcherComposer({
             aui.composer.send();
         } catch (err: unknown) {
             setMentionError(
-                err instanceof Error ? err.message : "读取引用笔记失败，请重试",
+                err instanceof Error ? err.message : "读取笔记失败，请重试",
             );
         } finally {
             setIsResolvingMentions(false);
@@ -284,9 +284,7 @@ export function SearcherComposer({
         return supportsTools &&
             (!opt.capability || capabilities?.tools[opt.capability] !== false);
     });
-    const sendTooltip = isResolvingMentions
-        ? "正在读取引用笔记…"
-        : "发送（Enter）";
+    const sendTooltip = isResolvingMentions ? "读取笔记中…" : "发送（Enter）";
     const sendTrigger = (
         <TooltipTrigger
             render={
@@ -494,8 +492,8 @@ export function SearcherComposer({
                             </ComposerPrimitive.AddAttachment>
                             <TooltipContent>
                                 {supportsVision
-                                    ? "添加图片或文件（支持拖拽）"
-                                    : "添加文件（支持拖拽）"}
+                                    ? "添加图片或文件"
+                                    : "添加文件"}
                             </TooltipContent>
                         </Tooltip>
 
@@ -546,7 +544,7 @@ export function SearcherComposer({
                                             className="ask-composer__tools-unavailable"
                                             role="status"
                                         >
-                                            当前模型不支持检索工具，切换模型后可用。
+                                            当前模型不支持工具
                                         </p>
                                     )}
                                     <div className="ask-composer__tool-options">
@@ -567,15 +565,6 @@ export function SearcherComposer({
                                             const toolNote = isWebSearch
                                                 ? !webSearchAvailable
                                                     ? "未配置"
-                                                    : hasNativeWebSearch &&
-                                                            !hasExternalWebSearch
-                                                    ? "模型原生"
-                                                    : hasNativeWebSearch &&
-                                                            hasExternalWebSearch &&
-                                                            capabilities
-                                                                ?.webSearch
-                                                                ?.preferNative
-                                                    ? "原生优先"
                                                     : null
                                                 : unconfigured
                                                 ? "未配置"
@@ -639,7 +628,7 @@ export function SearcherComposer({
                                             className="ask-composer__tools-unavailable"
                                             role="status"
                                         >
-                                            当前模型使用 Gemini 原生联网，同时开启本地工具时本次仅执行联网搜索。
+                                            Gemini 原生联网与本地工具冲突，本次仅联网搜索
                                         </p>
                                     )}
                                 </section>
@@ -674,7 +663,7 @@ export function SearcherComposer({
                                 <DropdownMenuTrigger
                                     className="model-pill model-trigger ask-composer__reasoning-trigger"
                                     aria-label="切换推理强度"
-                                    title="切换推理强度"
+                                    title="推理强度"
                                 >
                                     <Sparkles
                                         size="1em"

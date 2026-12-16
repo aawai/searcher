@@ -258,8 +258,8 @@
     --window-notes-height: 700px;
     --window-ai-width: 960px;
     --window-ai-height: 700px;
-    --window-settings-width: 840px;
-    --window-settings-height: 660px;
+    --window-settings-width: 900px;
+    --window-settings-height: 680px;
     --window-trash-width: 880px;
     --window-trash-height: 620px;
     --window-min-width: 320px;
@@ -283,8 +283,8 @@
     --layout-ask-composer-max: clamp(760px, 50vw, 920px);
     --layout-management-max: 1160px;
     --layout-settings-max: 960px;
-    --layout-settings-sidebar: 212px;
-    --layout-settings-panel-max: 680px;
+    --layout-settings-sidebar: 208px;
+    --layout-settings-panel-max: 700px;
     --layout-auth-max: 380px;
     --layout-form-max: 540px;
     --dialog-width-sm: 400px;

@@ -336,8 +336,8 @@ Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yie
             primaryKind: "day",
             dateMeta: "十一月 星期三",
             time: "11:14",
-            tasksLabel: "2 项待办",
-            ariaLabel: "展开今日概览，25 十一月 星期三，11:14，2 项待办",
+            tasksLabel: "2 待办",
+            ariaLabel: "展开今日概览，25 十一月 星期三，11:14，2 待办",
         },
     );
     expectStamp(
@@ -366,8 +366,8 @@ Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yie
         {
             primary: "11:14",
             primaryKind: "time",
-            tasksLabel: "1 项待办",
-            ariaLabel: "展开今日概览，11:14，1 项待办",
+            tasksLabel: "1 待办",
+            ariaLabel: "展开今日概览，11:14，1 待办",
         },
     );
     expectStamp(
@@ -381,9 +381,9 @@ Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yie
         {
             primary: "今日",
             primaryKind: "fallback",
-            tasksLabel: "2 项待办",
+            tasksLabel: "2 待办",
             notesLabel: "3 篇笔记",
-            ariaLabel: "展开今日概览，今日，2 项待办，3 篇笔记",
+            ariaLabel: "展开今日概览，今日，2 待办，3 篇笔记",
         },
     );
     expectStamp(
@@ -448,7 +448,7 @@ Deno.test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled 
         "- [x] 笔记底栏对齐\n- [ ] 首页笔记效果图\n- [ ] 玻璃档位实页\n",
         {
             kind: "tasks-only",
-            text: "3 项待办 · 已完成 1 项",
+            text: "待办 1 / 3",
             total: 3,
             done: 1,
         },

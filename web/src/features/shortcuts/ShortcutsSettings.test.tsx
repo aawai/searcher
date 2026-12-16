@@ -9,22 +9,25 @@ import {
 import { ShortcutsSettings } from "./ShortcutsSettings.tsx";
 import { BookmarkletSection } from "../share/BookmarkletSection.tsx";
 
-Deno.test("routes: shortcuts settings tab routes and resolution contract", () => {
+Deno.test("routes: settings tab routes and resolution contract", () => {
+    assertEquals(routes.settings("general"), "/settings/general");
+    assertEquals(settingsTab("/settings"), "general");
+    assertEquals(settingsTab("/settings/general"), "general");
+    assertEquals(settingsTab("/settings/search"), "general");
     assertEquals(routes.settings("shortcuts"), "/settings/shortcuts");
     assertEquals(settingsTab("/settings/shortcuts"), "shortcuts");
     assertEquals(settingsTab("/settings/shortcuts/extra"), null);
     assertEquals(settingsTab("/settings/unknown"), null);
 });
 
-Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+K for command-palette, formats macOS keycaps & sr-only, and mounts bookmarklet", () => {
+Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+K for command-palette, formats macOS keycaps & sr-only, and BookmarkletSection works standalone", () => {
     const otherHtml = ReactDOMServer.renderToString(
         <ShortcutsSettings platform="other" />,
     );
     for (const item of KEYBOARD_SHORTCUTS) {
         assertStringIncludes(otherHtml, item.action);
-        assertStringIncludes(otherHtml, item.context);
     }
-    assertStringIncludes(otherHtml, "笔记正文中优先用于插入链接");
+    assertStringIncludes(otherHtml, "笔记正文中用于插入链接");
 
     for (const cmd of SEARCH_QUICK_COMMANDS) {
         assertStringIncludes(otherHtml, cmd.action);
@@ -41,13 +44,12 @@ Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+
         const expected of [
             ">/<",
             ">Ctrl + K<",
-            "仅“展开并聚焦任务栏”需要登录；其余快捷键访客可用。",
-            "网页剪藏书签",
-            "复制脚本",
+            "需要登录",
         ]
     ) {
         assertStringIncludes(otherHtml, expected);
     }
+    assertEquals(otherHtml.includes("网页剪藏书签"), false);
     assertEquals(otherHtml.includes(">或<"), false);
     assertEquals(
         (otherHtml.match(/<kbd[^>]*>Ctrl \+ K<\/kbd>/g) ?? []).length,
@@ -87,7 +89,6 @@ Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+
         <BookmarkletSection origin="https://searcher.example.com" />,
     );
     assertStringIncludes(withOrigin, "剪藏到 Searcher");
-    assertStringIncludes(withOrigin, "https://searcher.example.com");
     assertEquals(withOrigin.includes("javascript:"), false);
 
     const invalidOrigin = ReactDOMServer.renderToString(

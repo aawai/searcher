@@ -315,7 +315,7 @@ export function buildMastheadStamp(
     }: MastheadStampInput,
 ): MastheadStampModel {
     const tasksLabel = signedIn && openTaskCount > 0
-        ? `${openTaskCount} 项待办`
+        ? `${openTaskCount} 待办`
         : null;
     const primaryKind = showDate ? "day" : showTime ? "time" : "fallback";
     const primary = showDate

@@ -253,7 +253,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     >
                         <PanelLeftOpen size="1em" className="icon-md" />
                     </TooltipTrigger>
-                    <TooltipContent>展开笔记侧栏</TooltipContent>
+                    <TooltipContent>展开侧栏</TooltipContent>
                 </Tooltip>
             );
 
@@ -407,7 +407,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             {props.restoring
                                 ? (
                                     <LoadingState density="compact">
-                                        正在加载笔记…
+                                        加载中…
                                     </LoadingState>
                                 )
                                 : (
@@ -439,7 +439,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             fallback={
                                 <EditorPanePlaceholder leading={sidebarToggle}>
                                     <LoadingState density="compact">
-                                        正在加载编辑器…
+                                        加载中…
                                     </LoadingState>
                                 </EditorPanePlaceholder>
                             }

@@ -210,7 +210,7 @@ Deno.test("editor-extensions: invalid MIME and oversized images are rejected wit
                 type: "image/gif",
             });
             assert(pasteFiles(editor, [gifFile]));
-            assertEquals(lastError, "仅支持 PNG、JPEG、WebP 格式图片");
+            assertEquals(lastError, "仅支持 PNG、JPEG、WebP 图片");
 
             lastError = "";
             const hugeFile = new File([new Uint8Array(10)], "huge.png", {
@@ -220,7 +220,7 @@ Deno.test("editor-extensions: invalid MIME and oversized images are rejected wit
                 value: MAX_DOCUMENT_ASSET_BYTES + 1,
             });
             assert(pasteFiles(editor, [hugeFile]));
-            assertEquals(lastError, "图片大小不能超过 10 MB");
+            assertEquals(lastError, "图片不能超过 10 MB");
         },
     );
 });

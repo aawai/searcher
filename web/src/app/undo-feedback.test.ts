@@ -4,7 +4,7 @@ import { undoErrorMessage, undoMessage } from "./undo-feedback.ts";
 Deno.test("deletion feedback names one item or lists several", () => {
     assertEquals(
         undoMessage([{ kind: "app", name: "Figma" }]),
-        "已将“Figma”移至回收站",
+        "已移至回收站：“Figma”",
     );
     assertEquals(
         undoMessage([{ kind: "paper", name: "灵感" }, {
@@ -18,11 +18,11 @@ Deno.test("deletion feedback names one item or lists several", () => {
 Deno.test("capture feedback reports the new note and whether it was pinned", () => {
     assertEquals(
         undoMessage([{ kind: "capture", name: "散步路线" }]),
-        "已记录笔记“散步路线”",
+        "已记为笔记：“散步路线”",
     );
     assertEquals(
         undoMessage([{ kind: "capture", name: "散步路线", pinned: true }]),
-        "已记录笔记“散步路线”并固定到首页",
+        "已固定笔记“散步路线”",
     );
     assertEquals(
         undoMessage([{ kind: "capture", name: "a" }, {

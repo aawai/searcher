@@ -737,7 +737,7 @@ export function SearcherSearchInput(
                                     setFocused(false);
                                     setSelection(null);
                                 }}
-                                placeholder="搜索或输入网址"
+                                placeholder="搜索"
                             />
                             <Tooltip>
                                 <TooltipTrigger
@@ -825,7 +825,7 @@ export function SearcherSearchInput(
                     />
                     {visible.onlineUnavailable && (
                         <p className="search-suggestions-status" role="status">
-                            在线联想暂不可用
+                            联想暂不可用
                         </p>
                     )}
                     {visible.captureAction && (
@@ -853,7 +853,7 @@ export function SearcherSearchInput(
                                         aria-hidden="true"
                                     />
                                     <span className="suggestion-capture-text">
-                                        {`记为笔记："${visible.captureAction.query}"`}
+                                        {`记为笔记：${visible.captureAction.query}`}
                                     </span>
                                 </span>
                                 <kbd

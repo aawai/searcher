@@ -4,7 +4,6 @@ import {
     Dialog,
     DialogClose,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -90,14 +89,14 @@ export function DocumentHistoryDialog({
         setError(null);
         try {
             if (isDirty && !await onSaveDirtyFirst()) {
-                setError("无法保存当前修改，已取消版本恢复");
+                setError("当前修改保存失败，已取消恢复");
                 return;
             }
             if (await onRestoreVersion(version.version)) onOpenChange(false);
-            else setError("恢复版本失败，请重试");
+            else setError("恢复失败，请重试");
         } catch (err) {
             setError(
-                err instanceof Error ? err.message : "恢复版本失败，请重试",
+                err instanceof Error ? err.message : "恢复失败，请重试",
             );
         } finally {
             setRestoring(false);
@@ -109,9 +108,6 @@ export function DocumentHistoryDialog({
             <DialogContent className="document-history-dialog">
                 <DialogHeader>
                     <DialogTitle>历史版本</DialogTitle>
-                    <DialogDescription>
-                        恢复后会生成新版本，原有历史记录将保留。
-                    </DialogDescription>
                 </DialogHeader>
                 {error && (
                     <StatusBanner tone="error" density="compact">
@@ -123,7 +119,7 @@ export function DocumentHistoryDialog({
                         {loading
                             ? (
                                 <LoadingState density="compact">
-                                    正在加载历史版本…
+                                    加载中…
                                 </LoadingState>
                             )
                             : (
@@ -131,7 +127,7 @@ export function DocumentHistoryDialog({
                                     {versions.length === 0
                                         ? (
                                             <p className="document-history-empty">
-                                                暂无历史版本
+                                                暂无版本
                                             </p>
                                         )
                                         : versions.map((ver) => {
@@ -188,7 +184,7 @@ export function DocumentHistoryDialog({
                                         {selectedVersion.title || "无标题笔记"}
                                     </h4>
                                     <span className="document-history-preview-meta">
-                                        版本 #{selectedVersion.version} ·{" "}
+                                        #{selectedVersion.version} ·{" "}
                                         {new Date(selectedVersion.createdAt)
                                             .toLocaleString("zh-CN")}
                                     </span>
@@ -201,12 +197,12 @@ export function DocumentHistoryDialog({
                                     onClick={() =>
                                         void handleRestore(selectedVersion)}
                                 >
-                                    {restoring ? "恢复中…" : "恢复此版本"}
+                                    {restoring ? "恢复中…" : "恢复"}
                                 </Button>
                             </div>
                             <div className="document-history-content">
                                 <pre className="document-history-pre">
-                                    {selectedVersion.body || "（正文为空）"}
+                                    {selectedVersion.body || "无正文"}
                                 </pre>
                             </div>
                         </div>

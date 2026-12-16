@@ -1,5 +1,5 @@
 import { Download, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
     SettingsGroup,
     SettingsRow,
@@ -47,6 +47,7 @@ interface BookmarkImportResult {
 export interface DataPortabilitySectionProps {
     active: boolean;
     onNotify: (message: string, tone?: "success" | "error") => void;
+    children?: ReactNode;
 }
 
 function formatErrorMessage(error: unknown, fallback: string): string {
@@ -69,6 +70,7 @@ function extractFilename(contentDisposition: string | null): string {
 export function DataPortabilitySection({
     active,
     onNotify,
+    children,
 }: DataPortabilitySectionProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const mounted = useRef(true);
@@ -112,7 +114,7 @@ export function DataPortabilitySection({
         } catch (error) {
             if (!mounted.current) return;
             onNotify(
-                formatErrorMessage(error, "解析书签文件失败，请确认文件格式"),
+                formatErrorMessage(error, "书签解析失败，请检查格式"),
                 "error",
             );
         } finally {
@@ -166,7 +168,7 @@ export function DataPortabilitySection({
             });
             if (response.status === 401) {
                 globalThis.dispatchEvent(new Event("searcher:auth-expired"));
-                throw new ApiError(401, "登录状态已失效，请重新登录");
+                throw new ApiError(401, "登录已失效，请重新登录");
             }
             if (!response.ok) {
                 let message = "导出个人数据失败，请重试";
@@ -196,7 +198,7 @@ export function DataPortabilitySection({
                 URL.revokeObjectURL(url);
             }
             if (mounted.current) {
-                onNotify("个人数据已导出为 ZIP 压缩包", "success");
+                onNotify("已导出个人数据（ZIP）", "success");
             }
         } catch (error) {
             if (mounted.current) {
@@ -215,12 +217,12 @@ export function DataPortabilitySection({
     return (
         <>
             <SettingsGroup
-                title="导入与导出"
+                title="数据管理"
                 data-testid="data-portability-group"
             >
                 <SettingsRow
-                    title="导入浏览器书签"
-                    description="HTML 书签文件（自动去重，最大 5 MB）"
+                    title="导入书签"
+                    description="HTML 格式，自动去重"
                 >
                     <input
                         ref={fileInputRef}
@@ -237,6 +239,7 @@ export function DataPortabilitySection({
                     <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         disabled={previewing || importing}
                         onClick={() => fileInputRef.current?.click()}
                         data-testid="portability-import-bookmarks-btn"
@@ -246,16 +249,17 @@ export function DataPortabilitySection({
                             className="icon-sm"
                             aria-hidden="true"
                         />
-                        {previewing ? "解析中…" : "选择书签文件"}
+                        {previewing ? "解析中…" : "选择文件"}
                     </Button>
                 </SettingsRow>
                 <SettingsRow
-                    title="导出个人数据"
-                    description="导出笔记、书签与 AI 对话（ZIP）"
+                    title="导出数据"
+                    description="含笔记、应用与 AI 对话"
                 >
                     <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         disabled={exporting}
                         onClick={() => void handleExportZip()}
                         data-testid="portability-export-zip-btn"
@@ -268,6 +272,7 @@ export function DataPortabilitySection({
                         {exporting ? "打包中…" : "导出 ZIP"}
                     </Button>
                 </SettingsRow>
+                {children}
             </SettingsGroup>
 
             <AlertDialog
@@ -281,7 +286,7 @@ export function DataPortabilitySection({
             >
                 <AlertDialogContent data-testid="portability-import-dialog">
                     <AlertDialogHeader>
-                        <AlertDialogTitle>确认导入浏览器书签</AlertDialogTitle>
+                        <AlertDialogTitle>导入书签</AlertDialogTitle>
                         <AlertDialogDescription>
                             {preview && preview.toImportCount > 0
                                 ? `共解析 ${preview.totalParsed} 条书签，将新增 ${preview.toImportCount} 个应用` +
@@ -342,7 +347,7 @@ export function DataPortabilitySection({
                                 onClick={() => void handleConfirmImport()}
                                 data-testid="portability-import-confirm-btn"
                             >
-                                {importing ? "导入中…" : "确认导入"}
+                                {importing ? "导入中…" : "导入"}
                             </AlertDialogAction>
                         )}
                     </AlertDialogFooter>

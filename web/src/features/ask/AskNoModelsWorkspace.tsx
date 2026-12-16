@@ -26,16 +26,16 @@ export function AskNoModelsWorkspace({
                         onExpandSidebar={onExpandSidebar}
                         onOpenDrawer={onOpenDrawer}
                     />
-                    <h1 className="sr-only">AI 问答</h1>
+                    <h1 className="sr-only">AI</h1>
                 </div>
             </header>
             <div className="ask-workspace__empty">
                 <EmptyState
                     illustration="empty-ask"
-                    title="暂无可用 AI 模型"
+                    title="暂无可用模型"
                     description={isAdmin
-                        ? "请前往 AI 设置添加服务商或启用模型。"
-                        : "请前往 AI 设置添加服务商，或联系管理员。"}
+                        ? "请添加服务商或启用模型。"
+                        : "请添加服务商，或联系管理员。"}
                     action={
                         <Button
                             variant="default"

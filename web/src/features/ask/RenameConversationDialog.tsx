@@ -50,13 +50,13 @@ export function RenameConversationDialog({
             <DialogContent className="ask-rename-dialog">
                 <form onSubmit={handleSubmit}>
                     <DialogHeader>
-                        <DialogTitle>重命名对话</DialogTitle>
+                        <DialogTitle>重命名</DialogTitle>
                     </DialogHeader>
 
                     <Input
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        placeholder="输入对话标题…"
+                        placeholder="对话标题"
                         autoFocus
                     />
 

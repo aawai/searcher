@@ -3,7 +3,6 @@ import type { DocumentSettingsDto } from "@shared/documents.ts";
 import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -31,19 +30,19 @@ export interface DocumentPaperSettingsDialogProps {
 }
 
 const MARGIN_PRESETS = [
-    { key: "standard", label: "标准 20 mm", mm: 20 },
-    { key: "narrow", label: "窄 12.7 mm", mm: 12.7 },
-    { key: "wide", label: "宽 25.4 mm", mm: 25.4 },
+    { key: "standard", label: "标准", mm: 20 },
+    { key: "narrow", label: "窄", mm: 12.7 },
+    { key: "wide", label: "宽", mm: 25.4 },
 ] as const;
 
 type MarginSide = "top" | "right" | "bottom" | "left";
 type Margins = Record<MarginSide, number>;
 
 const MARGIN_FIELDS: readonly { side: MarginSide; label: string }[] = [
-    { side: "top", label: "上边距" },
-    { side: "right", label: "右边距" },
-    { side: "bottom", label: "下边距" },
-    { side: "left", label: "左边距" },
+    { side: "top", label: "上" },
+    { side: "right", label: "右" },
+    { side: "bottom", label: "下" },
+    { side: "left", label: "左" },
 ];
 
 const marginsFrom = (settings: DocumentSettingsDto | null): Margins => {
@@ -153,10 +152,7 @@ export function DocumentPaperSettingsDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="document-paper-dialog" surface="grouped">
                 <DialogHeader>
-                    <DialogTitle>纸张与打印设置</DialogTitle>
-                    <DialogDescription>
-                        仅影响此笔记的分页与打印。
-                    </DialogDescription>
+                    <DialogTitle>页面设置</DialogTitle>
                 </DialogHeader>
                 <div className="document-paper-settings">
                     {error && (
@@ -170,7 +166,7 @@ export function DocumentPaperSettingsDialog({
                         className="document-paper-form"
                     >
                         <SettingsGroup>
-                            <SettingsRow title="纸张规格">
+                            <SettingsRow title="纸张">
                                 <RadioGroup
                                     id="paper-size-select"
                                     variant="segmented"
@@ -188,7 +184,7 @@ export function DocumentPaperSettingsDialog({
                                     </RadioGroupItem>
                                 </RadioGroup>
                             </SettingsRow>
-                            <SettingsRow title="版面方向">
+                            <SettingsRow title="方向">
                                 <RadioGroup
                                     id="paper-orientation-select"
                                     variant="segmented"
@@ -213,7 +209,6 @@ export function DocumentPaperSettingsDialog({
                         <SettingsGroup
                             title="页边距"
                             headingLevel={3}
-                            footer="每边 5–50 mm。"
                         >
                             <SettingsRow title="预设">
                                 {MARGIN_PRESETS.map(({ key, label, mm }) => (
@@ -242,7 +237,7 @@ export function DocumentPaperSettingsDialog({
                                         message={invalid
                                             ? (
                                                 <span role="alert">
-                                                    {`${label}须在 5–50 mm 之间`}
+                                                    请输入 5–50 mm
                                                 </span>
                                             )
                                             : undefined}

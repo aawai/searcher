@@ -12,7 +12,6 @@ import {
     type ReasoningEffort,
     type ReasoningOverride,
     recommendNativeWebSearchMode,
-    resolveEffectiveCapability,
 } from "@shared/ai/model-capabilities.ts";
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -40,16 +39,15 @@ import {
 import {
     buildReasoningOverride,
     DEFAULT_REASONING_LEVELS,
-    getCapabilitySourceLabel,
     getReasoningEffortLabel,
     resolveInitialReasoningConfig,
     toggleReasoningLevel,
 } from "./ai-settings-helpers.ts";
 
 const NATIVE_SEARCH_LABELS: Readonly<Record<NativeWebSearchMode, string>> = {
-    disabled: "关闭（仅走外置搜索源）",
-    openai_responses: "OpenAI Responses（OpenAI / CLIProxyAPI）",
-    gemini_native: "Gemini 原生 Grounding",
+    disabled: "关闭",
+    openai_responses: "OpenAI Responses",
+    gemini_native: "Gemini 原生",
 };
 
 interface ReasoningConfigDialogProps {
@@ -171,13 +169,6 @@ export function ReasoningConfigDialog({
         ? recommendNativeWebSearchMode(model.modelId, providerDiscoveryMode)
         : null;
 
-    const configuringSource = model
-        ? getCapabilitySourceLabel(
-            resolveEffectiveCapability(model.metadataJson, model.modelId)
-                .source,
-        )
-        : "";
-
     return (
         <Dialog
             open={open}
@@ -189,9 +180,7 @@ export function ReasoningConfigDialog({
                 <DialogHeader>
                     <DialogTitle>模型能力设置</DialogTitle>
                     <DialogDescription>
-                        {model
-                            ? `${model.displayName} · 推理来源：${configuringSource}`
-                            : ""}
+                        {model ? model.displayName : ""}
                     </DialogDescription>
                 </DialogHeader>
                 {model && (
@@ -273,7 +262,7 @@ export function ReasoningConfigDialog({
                                             id="ai-reasoning-default-level"
                                             aria-label="默认强度"
                                         >
-                                            <SelectValue placeholder="请先选择支持的强度" />
+                                            <SelectValue placeholder="先选择强度" />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {selectedLevels.map((lvl) => (
@@ -296,8 +285,8 @@ export function ReasoningConfigDialog({
                                 label="原生联网搜索"
                                 labelFor="ai-native-web-search-mode"
                                 hint={recommendedMode
-                                    ? `建议尝试：${NATIVE_SEARCH_LABELS[recommendedMode]}。开启后即使未配置外置搜索引擎也可直接联网。`
-                                    : "适用于通过 OpenAI / Gemini 官方或 CLIProxyAPI 代理接入的订阅模型。"}
+                                    ? `推荐：${NATIVE_SEARCH_LABELS[recommendedMode]}，无需外置搜索源`
+                                    : undefined}
                             >
                                 <div className="native-search-row">
                                     <Select
@@ -355,9 +344,7 @@ export function ReasoningConfigDialog({
                                             aria-hidden="true"
                                         />
                                         <span>
-                                            {testingSearch
-                                                ? "测试中…"
-                                                : "测试联网"}
+                                            {testingSearch ? "测试中…" : "测试"}
                                         </span>
                                     </Button>
                                 </div>
@@ -385,7 +372,7 @@ export function ReasoningConfigDialog({
                                 onClick={() => void handleRevert()}
                             >
                                 <RotateCcw size="1em" className="icon-sm" />
-                                <span>恢复自动发现</span>
+                                <span>恢复默认</span>
                             </Button>
                             <div className="model-config-action-group">
                                 <Button

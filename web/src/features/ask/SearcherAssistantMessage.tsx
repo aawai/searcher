@@ -141,7 +141,7 @@ export function SearcherAssistantMessage() {
     const isFailed = rawMessage?.status === "failed";
     const hasContent = contentText.trim().length > 0;
     const isThinking = isStreamingMessage && !hasContent;
-    const thinkingLabel = hasPendingTool ? "正在调用工具…" : "正在思考…";
+    const thinkingLabel = hasPendingTool ? "调用工具…" : "思考中…";
     const canSaveToNote = !isStreamingMessage && hasContent;
     const messageMetrics = extractMessageMetrics(rawMessage?.parts);
     const [liveElapsedMs, setLiveElapsedMs] = useState(0);
@@ -240,9 +240,9 @@ export function SearcherAssistantMessage() {
                                                 }`}
                                             >
                                                 {matchingResult?.error
-                                                    ? "执行失败"
+                                                    ? "失败"
                                                     : matchingResult
-                                                    ? "执行完成"
+                                                    ? "完成"
                                                     : "调用中…"}
                                                 {matchingResult &&
                                                         typeof matchingResult
@@ -445,13 +445,13 @@ export function SearcherAssistantMessage() {
                             <span className="ask-interrupted-banner__title">
                                 {isFailed ? "生成失败" : "生成已中断"}
                             </span>
-                            <p>
-                                {isFailed
-                                    ? sanitizeFailureReason(
+                            {isFailed && (
+                                <p>
+                                    {sanitizeFailureReason(
                                         rawMessage?.failureReason,
-                                    )
-                                    : "已保留当前内容，可点击重试。"}
-                            </p>
+                                    )}
+                                </p>
+                            )}
                         </div>
                     </div>
                     <ActionBarPrimitive.Root className="ask-interrupted-banner__actions">
@@ -484,7 +484,7 @@ export function SearcherAssistantMessage() {
 
                 <ActionBarPrimitive.Root className="ask-assistant-actions">
                     <AssistantActionButton
-                        label={copied ? "已复制全文" : "复制全文"}
+                        label={copied ? "已复制" : "复制"}
                         icon={copied
                             ? <Check size="1em" className="icon-sm" />
                             : <Copy size="1em" className="icon-sm" />}
@@ -511,7 +511,7 @@ export function SearcherAssistantMessage() {
                             )}
                         />
                     )}
-                    {rawMessage && (
+                    {rawMessage && (isStreamingMessage || !messageMetrics) && (
                         <AssistantActionButton
                             label="消息详情"
                             icon={<Info size="1em" className="icon-sm" />}

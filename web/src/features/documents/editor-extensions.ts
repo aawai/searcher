@@ -304,11 +304,11 @@ async function uploadAndInsertFile(
     options: DocumentExtensionOptions,
 ): Promise<boolean> {
     if (!VALID_IMAGE_MIME_TYPES[file.type]) {
-        options.onError("仅支持 PNG、JPEG、WebP 格式图片");
+        options.onError("仅支持 PNG、JPEG、WebP 图片");
         return false;
     }
     if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
-        options.onError("图片大小不能超过 10 MB");
+        options.onError("图片不能超过 10 MB");
         return false;
     }
     if (isEditorDead(view)) return false;

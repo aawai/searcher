@@ -222,7 +222,7 @@ export function createDocumentSession(
                         update({
                             conflict: current,
                             saveStatus: "conflict",
-                            error: "笔记已在其他位置更新，请解决版本冲突",
+                            error: "笔记已在别处更新，请处理冲突",
                         });
                     }
                     if (
@@ -557,7 +557,7 @@ export function createDocumentSession(
                         if (appliedServer === null) {
                             snapshot = {
                                 ...snapshot,
-                                error: "笔记已在其他位置更新",
+                                error: "笔记已在别处更新",
                             };
                             options.onTaskConflict?.(serverDoc);
                         } else if (offerDraft !== null) {
@@ -928,7 +928,7 @@ export function createDocumentSession(
                         ...snapshot,
                         conflict: extractConflictDocument(err),
                         saveStatus: "conflict",
-                        error: err.message || "版本冲突，无法恢复历史版本",
+                        error: err.message || "存在版本冲突，无法恢复",
                     };
                     await persistCurrentDraft(currentVersion);
                     notify();
@@ -936,7 +936,7 @@ export function createDocumentSession(
                 }
                 update({
                     saveStatus: "error",
-                    error: errText(err, "恢复历史版本失败"),
+                    error: errText(err, "恢复失败"),
                 });
                 return false;
             }

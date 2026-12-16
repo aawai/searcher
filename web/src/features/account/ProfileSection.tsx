@@ -235,149 +235,129 @@ export function ProfileSection({
         }
     };
 
-    const roleLabel = user.role === "admin" ? "管理员" : "普通用户";
     const profileUnchanged = isProfileUnchanged(displayName, email, user);
 
     return (
         <>
-            <div className="account-identity">
-                <div className="account-identity-main">
-                    <span className="account-avatar" aria-hidden="true">
-                        <UserAvatar user={user} />
-                    </span>
-                    <div className="account-identity-text">
-                        <p className="account-identity-name">
-                            {user.displayName}
-                        </p>
-                        <p className="account-identity-meta">
-                            @{user.username} · {roleLabel}
-                        </p>
-                    </div>
-                </div>
-                <div className="account-identity-actions">
-                    <input
-                        ref={avatarInputRef}
-                        type="file"
-                        accept={AVATAR_ALLOWED_MIME_TYPES.join(",")}
-                        className="sr-only"
-                        aria-hidden="true"
-                        tabIndex={-1}
-                        onChange={handleAvatarFileChange}
-                    />
-                    {user.avatarUrl || avatarMeta
-                        ? (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger
-                                    className={buttonVariants({
-                                        variant: "outline",
-                                        size: "sm",
-                                    })}
-                                >
-                                    <span>编辑头像</span>
-                                    <ChevronDown
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent sideOffset={6}>
-                                    <DropdownMenuItem
+            <form className="account-profile" onSubmit={handleSaveProfile}>
+                <SettingsGroup title="个人资料">
+                    <div className="account-identity-row">
+                        <div className="account-identity-main">
+                            <span className="account-avatar" aria-hidden="true">
+                                <UserAvatar user={user} />
+                            </span>
+                            <div className="account-identity-text">
+                                <p className="account-identity-name">
+                                    {user.displayName}
+                                </p>
+                                <p className="account-identity-meta">
+                                    @{user.username}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="account-identity-actions">
+                            <input
+                                ref={avatarInputRef}
+                                type="file"
+                                accept={AVATAR_ALLOWED_MIME_TYPES.join(",")}
+                                className="sr-only"
+                                aria-hidden="true"
+                                tabIndex={-1}
+                                onChange={handleAvatarFileChange}
+                            />
+                            {user.avatarUrl || avatarMeta
+                                ? (
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger
+                                            className={buttonVariants({
+                                                variant: "outline",
+                                                size: "sm",
+                                            })}
+                                        >
+                                            <span>编辑头像</span>
+                                            <ChevronDown
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent sideOffset={6}>
+                                            <DropdownMenuItem
+                                                onClick={() =>
+                                                    avatarInputRef.current
+                                                        ?.click()}
+                                            >
+                                                <Upload
+                                                    size="1em"
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                                <span>更换</span>
+                                            </DropdownMenuItem>
+                                            {avatarMeta && (
+                                                <>
+                                                    <DropdownMenuItem
+                                                        onClick={handleOpenRecrop}
+                                                    >
+                                                        <Crop
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <span>裁剪</span>
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem
+                                                        render={
+                                                            <a
+                                                                href={avatarMeta
+                                                                    .originalUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                            />
+                                                        }
+                                                    >
+                                                        <ExternalLink
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <span>查看原图</span>
+                                                    </DropdownMenuItem>
+                                                </>
+                                            )}
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                                variant="destructive"
+                                                onClick={() =>
+                                                    setRemoveAvatarOpen(true)}
+                                            >
+                                                <Trash2
+                                                    size="1em"
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                                <span>移除</span>
+                                            </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
+                                )
+                                : (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
                                         onClick={() =>
                                             avatarInputRef.current?.click()}
                                     >
-                                        <Upload
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>更换头像</span>
-                                    </DropdownMenuItem>
-                                    {avatarMeta && (
-                                        <>
-                                            <DropdownMenuItem
-                                                onClick={handleOpenRecrop}
-                                            >
-                                                <Crop
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>调整裁剪</span>
-                                            </DropdownMenuItem>
-                                            <DropdownMenuItem
-                                                render={
-                                                    <a
-                                                        href={avatarMeta
-                                                            .originalUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                    />
-                                                }
-                                            >
-                                                <ExternalLink
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>查看原图</span>
-                                            </DropdownMenuItem>
-                                        </>
-                                    )}
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() =>
-                                            setRemoveAvatarOpen(true)}
-                                    >
-                                        <Trash2
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>移除头像</span>
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        )
-                        : (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => avatarInputRef.current?.click()}
-                            >
-                                上传头像
-                            </Button>
-                        )}
-                </div>
-            </div>
-
-            {avatarActionSuccess && (
-                <StatusBanner
-                    tone="success"
-                    className="account-forced-banner"
-                >
-                    {avatarActionSuccess}
-                </StatusBanner>
-            )}
-            {avatarActionError && (
-                <StatusBanner
-                    tone="error"
-                    className="account-forced-banner"
-                >
-                    {avatarActionError}
-                </StatusBanner>
-            )}
-
-            <form className="account-profile" onSubmit={handleSaveProfile}>
-                <SettingsGroup title="个人资料">
-                    <SettingsRow title="用户名">
-                        <span>{user.username}</span>
-                    </SettingsRow>
+                                        上传头像
+                                    </Button>
+                                )}
+                        </div>
+                    </div>
                     <SettingsRow
-                        title="显示名称"
+                        title="昵称"
                         labelFor="account-display-name"
-                        className="settings-row--vertical"
+                        className="account-field-row"
                     >
                         <Input
                             id="account-display-name"
@@ -386,6 +366,8 @@ export function ProfileSection({
                             autoComplete="name"
                             required
                             maxLength={40}
+                            data-field="standalone"
+                            className="account-field-input"
                             value={displayName}
                             onChange={(e) => {
                                 setDisplayName(e.target.value);
@@ -397,7 +379,7 @@ export function ProfileSection({
                     <SettingsRow
                         title="邮箱"
                         labelFor="account-email"
-                        className="settings-row--vertical"
+                        className="account-field-row"
                     >
                         <Input
                             id="account-email"
@@ -406,6 +388,8 @@ export function ProfileSection({
                             autoComplete="email"
                             spellCheck={false}
                             placeholder="name@example.com"
+                            data-field="standalone"
+                            className="account-field-input"
                             value={email}
                             onChange={(e) => {
                                 setEmail(e.target.value);
@@ -414,7 +398,50 @@ export function ProfileSection({
                             }}
                         />
                     </SettingsRow>
+                    <div
+                        className="account-card-footer"
+                        data-dirty={!profileUnchanged || undefined}
+                    >
+                        <div className="account-profile-actions">
+                            {!profileUnchanged && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={profileSaving}
+                                    onClick={() => {
+                                        setDisplayName(user.displayName);
+                                        setEmail(user.email ?? "");
+                                        setProfileError("");
+                                        setProfileSuccess("");
+                                    }}
+                                >
+                                    重置
+                                </Button>
+                            )}
+                            <Button
+                                type="submit"
+                                variant={profileUnchanged
+                                    ? "outline"
+                                    : "default"}
+                                size="sm"
+                                disabled={profileSaving || profileUnchanged}
+                            >
+                                {profileSaving ? "保存中…" : "保存"}
+                            </Button>
+                        </div>
+                    </div>
                 </SettingsGroup>
+                {avatarActionSuccess && (
+                    <StatusBanner tone="success">
+                        {avatarActionSuccess}
+                    </StatusBanner>
+                )}
+                {avatarActionError && (
+                    <StatusBanner tone="error">
+                        {avatarActionError}
+                    </StatusBanner>
+                )}
                 {profileSuccess && (
                     <StatusBanner tone="success">
                         {profileSuccess}
@@ -423,16 +450,6 @@ export function ProfileSection({
                 {profileError && (
                     <StatusBanner tone="error">{profileError}</StatusBanner>
                 )}
-                <div className="account-profile-actions">
-                    <Button
-                        type="submit"
-                        variant="default"
-                        size="sm"
-                        disabled={profileSaving || profileUnchanged}
-                    >
-                        {profileSaving ? "保存中…" : "保存资料"}
-                    </Button>
-                </div>
             </form>
 
             <AvatarCropDialog
@@ -460,7 +477,7 @@ export function ProfileSection({
                     <AlertDialogHeader>
                         <AlertDialogTitle>移除头像</AlertDialogTitle>
                         <AlertDialogDescription>
-                            移除后，保留的原图也会一并删除。
+                            将同时删除保留的原图。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -473,7 +490,7 @@ export function ProfileSection({
                             data-agent-confirm="移除当前头像并删除保留的原图"
                             onClick={handleConfirmRemoveAvatar}
                         >
-                            {removeAvatarPending ? "移除中…" : "确认移除"}
+                            {removeAvatarPending ? "移除中…" : "移除"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
