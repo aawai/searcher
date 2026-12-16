@@ -133,6 +133,19 @@ Deno.test("production search shortcuts respect editable focus and submit command
     await t.step(
         "plain global bindings focus search but extra modifiers do not",
         async () => {
+            // Let focus-recovery's two-frame MutationObserver callback settle
+            // after a focused element (fixture or palette input) detaches.
+            const settleFocusRecovery = () =>
+                page.evaluate(() =>
+                    new Promise<void>((resolve) =>
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(() =>
+                                requestAnimationFrame(() => resolve())
+                            )
+                        )
+                    )
+                );
+            await settleFocusRecovery();
             await blur(search);
             await page.keyboard.press("/");
             assert(await isFocused(search));
@@ -145,14 +158,8 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 await palette.waitFor({ state: "visible" });
                 await page.keyboard.press("Escape");
                 await palette.waitFor({ state: "detached" });
+                await settleFocusRecovery();
             }
-            // Let focus-recovery's two-frame MutationObserver callback settle
-            // after the palette input detaches before blurring search.
-            await page.evaluate(() =>
-                new Promise((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(resolve))
-                )
-            );
             await blur(search);
             await page.keyboard.press("Control+Shift+k");
             assert(!(await isFocused(search)));
