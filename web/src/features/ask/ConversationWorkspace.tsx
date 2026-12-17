@@ -17,7 +17,6 @@ import {
     getActiveBranchMessages,
     resolveLeafForSibling,
 } from "./tree-utils.ts";
-import { ConversationSearchDialog } from "./ConversationSearchDialog.tsx";
 import {
     buildConversationMapTurns,
     CONVERSATION_MAP_MIN_TURNS,
@@ -87,8 +86,14 @@ export function ConversationWorkspace({
 }: ConversationWorkspaceProps) {
     const { active } = usePageHost();
     const [searchOpen, setSearchOpen] = useState(false);
+    const [searchFocusKey, setSearchFocusKey] = useState(0);
     const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
     const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+    const openSearch = useCallback(() => {
+        setSearchOpen(true);
+        setSearchFocusKey((k) => k + 1);
+    }, []);
 
     const clearScrollTimers = useCallback(() => {
         for (const timer of scrollTimersRef.current) {
@@ -203,13 +208,14 @@ export function ConversationWorkspace({
         if (!active) return;
         const handleKeyDown = (e: KeyboardEvent) => {
             if (matchesShortcut(e, SHORTCUTS.askFind.binding)) {
+                if (allMessages.length === 0) return;
                 e.preventDefault();
-                setSearchOpen(true);
+                openSearch();
             }
         };
         globalThis.addEventListener("keydown", handleKeyDown);
         return () => globalThis.removeEventListener("keydown", handleKeyDown);
-    }, [active]);
+    }, [active, allMessages.length, openSearch]);
 
     return (
         <SearcherAssistantRuntimeProvider
@@ -252,7 +258,16 @@ export function ConversationWorkspace({
                     onDelete={onDeleteConversation}
                     onToggleHistory={onToggleHistory}
                     onSaveSystemInstruction={onSaveSystemInstruction}
-                    onOpenSearch={() => setSearchOpen(true)}
+                    onOpenSearch={openSearch}
+                    searchOpen={searchOpen}
+                    searchFocusKey={searchFocusKey}
+                    onSearchOpenChange={setSearchOpen}
+                    searchMessages={allMessages}
+                    onSelectSearchMessage={(msgId) =>
+                        scrollToMessage(msgId, {
+                            block: "center",
+                            selectBranch: true,
+                        })}
                     isNewConversationTemporary={isNewConversationTemporary}
                     newConversationInstruction={newConversationInstruction}
                     platform={platform}
@@ -277,18 +292,6 @@ export function ConversationWorkspace({
                     terminalMessageStatus={latestAssistantMessage?.status ??
                         null}
                     modelsLoaded={modelsLoaded}
-                />
-
-                <ConversationSearchDialog
-                    open={searchOpen}
-                    onOpenChange={setSearchOpen}
-                    messages={allMessages}
-                    platform={platform}
-                    onSelectMessage={(msgId) =>
-                        scrollToMessage(msgId, {
-                            block: "center",
-                            selectBranch: true,
-                        })}
                 />
             </section>
         </SearcherAssistantRuntimeProvider>

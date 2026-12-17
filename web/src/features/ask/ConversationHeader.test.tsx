@@ -78,3 +78,26 @@ Deno.test("ConversationHeader: omits new-conversation trigger on blank new chat"
     assertEquals(html.includes('aria-label="新建对话"'), false);
     assertStringIncludes(html, '<h1 class="sr-only">新对话</h1>');
 });
+
+Deno.test("ConversationHeader: exposes data-search-open and renders inline search when active", () => {
+    const html = ReactDOMServer.renderToString(
+        <TooltipProvider>
+            <ConversationHeader
+                conversation={sampleConversation}
+                messages={sampleMessages}
+                searchOpen
+                onNewConversation={() => {}}
+                onOpenDrawer={() => {}}
+                onRename={() => Promise.resolve()}
+                onDelete={() => Promise.resolve()}
+                onToggleHistory={() => Promise.resolve()}
+                onSaveSystemInstruction={() => Promise.resolve()}
+                onOpenSearch={() => {}}
+            />
+        </TooltipProvider>,
+    );
+
+    assertStringIncludes(html, 'data-search-open="true"');
+    assertStringIncludes(html, "ask-inline-search");
+    assertStringIncludes(html, 'aria-label="搜索当前对话消息"');
+});
