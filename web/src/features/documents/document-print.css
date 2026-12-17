@@ -81,9 +81,16 @@
     .document-print-body img {
         max-width: 100%;
         max-height: var(--page-content-height);
-        width: auto;
         height: auto;
         object-fit: contain;
+    }
+    .document-print-body img:not([width]) {
+        width: auto;
+    }
+    .document-print-body .is-editor-empty::before,
+    .document-print-body .is-empty-node::before {
+        display: none;
+        content: none;
     }
     .document-print-body pre {
         white-space: pre-wrap;

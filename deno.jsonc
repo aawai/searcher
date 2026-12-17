@@ -72,6 +72,7 @@
         "remark-parse": "npm:remark-parse@11.0.0",
         "unified": "npm:unified@11.0.5",
         "rehype-sanitize": "npm:rehype-sanitize@6.0.0",
+        "highlight.js": "npm:highlight.js@^11.11.1",
         "@milkdown/core": "npm:@milkdown/core@7.22.2",
         "@milkdown/ctx": "npm:@milkdown/ctx@7.22.2",
         "@milkdown/plugin-history": "npm:@milkdown/plugin-history@7.22.2",

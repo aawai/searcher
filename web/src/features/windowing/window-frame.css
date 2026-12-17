@@ -190,6 +190,7 @@
 }
 
 .window-frame[data-window-id="ai"] .window-frame__content,
+.window-frame[data-window-id="notes"] .window-frame__content,
 .window-frame[data-window-id="settings"] .window-frame__content:has(.settings-layout:not([data-host-narrow="true"])) {
     display: flex;
     flex-direction: column;

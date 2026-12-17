@@ -1,5 +1,5 @@
 import type { PointerEvent } from "react";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
     Toolbar,
     ToolbarButton,
@@ -7,6 +7,7 @@ import {
     ToolbarSeparator,
 } from "@ui-sdk/react/toolbar";
 import {
+    Baseline,
     Bold,
     Code,
     CodeXml,
@@ -35,6 +36,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import type { MarkdownEditorCommand } from "../markdown-editor/types.ts";
+import { EditorColorPicker } from "./EditorColorPicker.tsx";
 
 export interface DocumentToolbarProps {
     canUndo?: boolean;
@@ -47,6 +49,10 @@ export interface DocumentToolbarProps {
     activeCommands?: Partial<
         Record<MarkdownEditorCommand, boolean | "mixed">
     >;
+    activeTextStyle?: { color: string; backgroundColor: string };
+    onTextColor?: (color: string) => void;
+    onTextBackground?: (color: string) => void;
+    portalContainer?: HTMLElement | null;
     disabled?: boolean;
 }
 
@@ -71,9 +77,58 @@ export function DocumentToolbar({
     onInsertPageBreak,
     onUploadImage,
     activeCommands,
+    activeTextStyle,
+    onTextColor,
+    onTextBackground,
+    portalContainer,
     disabled = false,
 }: DocumentToolbarProps) {
     const toolbarRef = useRef<HTMLDivElement>(null);
+    const colorTriggerRef = useRef<HTMLButtonElement>(null);
+    const colorCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+    const [colorAnchor, setColorAnchor] = useState<
+        { top: number; bottom: number; left: number; right: number } | null
+    >(null);
+
+    const cancelColorClose = () => {
+        if (colorCloseTimerRef.current) {
+            clearTimeout(colorCloseTimerRef.current);
+            colorCloseTimerRef.current = null;
+        }
+    };
+
+    const scheduleColorClose = () => {
+        cancelColorClose();
+        colorCloseTimerRef.current = setTimeout(() => {
+            colorCloseTimerRef.current = null;
+            setColorAnchor(null);
+        }, 150);
+    };
+
+    const openColorPicker = () => {
+        if (disabled) return;
+        cancelColorClose();
+        const rect = colorTriggerRef.current?.getBoundingClientRect();
+        if (rect) {
+            setColorAnchor({
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                right: rect.right,
+            });
+        }
+    };
+
+    useEffect(() => {
+        if (disabled) {
+            cancelColorClose();
+            setColorAnchor(null);
+        }
+    }, [disabled]);
+
+    useEffect(() => () => cancelColorClose(), []);
 
     useEffect(() => {
         const toolbar = toolbarRef.current;
@@ -236,9 +291,89 @@ export function DocumentToolbar({
                                 <TooltipContent>{b.label}</TooltipContent>
                             </Tooltip>
                         ))}
+                        {group.label === "文本样式" &&
+                            onTextColor && onTextBackground && (
+                            <Tooltip disabled={Boolean(colorAnchor)}>
+                                <TooltipTrigger
+                                    render={
+                                        <ToolbarButton
+                                            disabled={disabled}
+                                            focusableWhenDisabled={false}
+                                            render={
+                                                <Button
+                                                    ref={colorTriggerRef}
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="document-toolbar-color-btn"
+                                                    aria-label="文字颜色与高亮"
+                                                    aria-pressed={Boolean(
+                                                        activeTextStyle
+                                                            ?.color ||
+                                                            activeTextStyle
+                                                                ?.backgroundColor ||
+                                                            colorAnchor,
+                                                    )}
+                                                    onPointerDown={preventPrimaryFocusLoss}
+                                                    onMouseEnter={openColorPicker}
+                                                    onMouseLeave={scheduleColorClose}
+                                                    onClick={(event) => {
+                                                        event.preventDefault();
+                                                        cancelColorClose();
+                                                        if (colorAnchor) {
+                                                            setColorAnchor(
+                                                                null,
+                                                            );
+                                                        } else {
+                                                            openColorPicker();
+                                                        }
+                                                    }}
+                                                />
+                                            }
+                                        />
+                                    }
+                                >
+                                    <span className="editor-color-btn-icon">
+                                        <Baseline
+                                            size="1em"
+                                            className="icon-md"
+                                            aria-hidden="true"
+                                        />
+                                        <span
+                                            className="editor-color-btn-swatch"
+                                            aria-hidden="true"
+                                            style={{
+                                                backgroundColor: activeTextStyle
+                                                    ?.color ||
+                                                    activeTextStyle
+                                                        ?.backgroundColor ||
+                                                    undefined,
+                                            }}
+                                        />
+                                    </span>
+                                </TooltipTrigger>
+                                <TooltipContent>文字颜色与高亮</TooltipContent>
+                            </Tooltip>
+                        )}
                     </ToolbarGroup>
                 </Fragment>
             ))}
+            {colorAnchor && onTextColor && onTextBackground && (
+                <EditorColorPicker
+                    anchorRect={colorAnchor}
+                    portalContainer={portalContainer}
+                    activeColor={activeTextStyle?.color ?? ""}
+                    activeBackground={activeTextStyle?.backgroundColor ?? ""}
+                    onSelectColor={onTextColor}
+                    onSelectBackground={onTextBackground}
+                    onMouseEnter={cancelColorClose}
+                    onMouseLeave={scheduleColorClose}
+                    onClose={() => {
+                        cancelColorClose();
+                        setColorAnchor(null);
+                    }}
+                />
+            )}
         </Toolbar>
     );
 }

@@ -30,6 +30,8 @@ export type MarkdownEditorCommand =
     | "italic"
     | "strike"
     | "inlineCode"
+    | "textColor"
+    | "textBackground"
     | "heading1"
     | "heading2"
     | "heading3"
@@ -42,11 +44,29 @@ export type MarkdownEditorCommand =
     | "horizontalRule"
     | "table";
 
+export type TableCommand =
+    | "addRowBefore"
+    | "addRowAfter"
+    | "deleteRow"
+    | "addColBefore"
+    | "addColAfter"
+    | "deleteCol"
+    | "alignLeft"
+    | "alignCenter"
+    | "alignRight"
+    | "moveRowUp"
+    | "moveRowDown"
+    | "moveColLeft"
+    | "moveColRight"
+    | "deleteTable";
+
 export interface MarkdownEditorCommandParams {
     bold?: never;
     italic?: never;
     strike?: never;
     inlineCode?: never;
+    textColor?: { color: string };
+    textBackground?: { color: string };
     heading1?: never;
     heading2?: never;
     heading3?: never;
@@ -72,6 +92,7 @@ export interface MarkdownEditorHandle {
         command: C,
         params?: MarkdownEditorCommandParams[C],
     ): boolean;
+    executeTableCommand(command: TableCommand): boolean;
 }
 
 export interface MarkdownEditorOptions {

@@ -81,3 +81,35 @@ Deno.test("NoteMarkdown: task checkboxes are interactive only when a toggle hand
     assertEquals(html.includes("disabled="), false);
     assertEquals(html.includes("点击标记为已完成"), true);
 });
+
+Deno.test("NoteMarkdown: renders persisted safe <img> with width and strips malicious <img>", () => {
+    const safeHtml = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown body='<img src="https://example.com/pic.png" alt="demo" width="420">' />,
+    );
+    assertEquals(safeHtml.includes('src="https://example.com/pic.png"'), true);
+    assertEquals(safeHtml.includes('alt="demo"'), true);
+    assertEquals(safeHtml.includes('width="420"'), true);
+
+    const maliciousHtml = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown body='<img src="javascript:alert(1)" onerror="alert(1)" width="420">' />,
+    );
+    assertEquals(maliciousHtml.includes("javascript:"), false);
+    assertEquals(maliciousHtml.includes("onerror"), false);
+});
+
+Deno.test("NoteMarkdown: renders whitelisted <span style> text color & highlight and strips unsafe style", () => {
+    const safeHtml = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown body='<span style="color: #dc2626; background-color: #fef08a">重点</span>' />,
+    );
+    assertEquals(safeHtml.includes("editor-text-style"), true);
+    assertEquals(safeHtml.includes("color:#dc2626"), true);
+    assertEquals(safeHtml.includes("background-color:#fef08a"), true);
+    assertEquals(safeHtml.includes("重点"), true);
+
+    const unsafeHtml = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown body='<span style="background: url(javascript:alert(1))" onclick="alert(1)">危险</span>' />,
+    );
+    assertEquals(unsafeHtml.includes("javascript:"), false);
+    assertEquals(unsafeHtml.includes("onclick"), false);
+    assertEquals(unsafeHtml.includes("url("), false);
+});

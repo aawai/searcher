@@ -861,3 +861,31 @@ Deno.test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chip
         assertEquals(appended, ["#前端 #新标签\n相关笔记：[[设计规范]]"]);
     });
 });
+
+Deno.test("EditorAiAssistPanel: transitions cleanly from empty models to loaded models without hook-order error", async () => {
+    await withMounted(async ({ render, host }) => {
+        const renderWithModels = (models: AiModelDto[]) => (
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{
+                        selectedText: "",
+                        noteTitle: "测试笔记",
+                        noteBody: "测试正文",
+                    }}
+                    signedIn
+                    modelsOverride={models}
+                    onAppendToEnd={() => {}}
+                    onReplaceSelection={() => {}}
+                />
+            </EscapeLayerProvider>
+        );
+
+        await render(renderWithModels([]));
+        assertEquals(host.querySelector(".editor-ai-assist__panel"), null);
+
+        await render(renderWithModels([makeModel()]));
+        assert(host.querySelector(".editor-ai-assist__panel") !== null);
+    });
+});

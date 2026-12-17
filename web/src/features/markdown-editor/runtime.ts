@@ -17,14 +17,26 @@ import { Slice } from "@milkdown/prose/model";
 import { Plugin, PluginKey, type Transaction } from "@milkdown/prose/state";
 
 import { codeBlockExitPlugin } from "./extensions/code-block-exit.ts";
-import { remarkImageSanitizer } from "./extensions/remark-image.ts";
+import {
+    remarkImageSanitizer,
+    resizableImageSchema,
+} from "./extensions/remark-image.ts";
+import {
+    remarkTextStylePlugin,
+    textStyleRemarkHandler,
+    textStyleSchema,
+} from "./extensions/text-style.ts";
 import type {
     MarkdownEditorChangeOrigin,
     MarkdownEditorEvent,
     MarkdownEditorHandle,
     MarkdownEditorOptions,
 } from "./types.ts";
-import { executeCommand, syncNativeTextSelection } from "./commands.ts";
+import {
+    executeCommand,
+    executeTableCommand,
+    syncNativeTextSelection,
+} from "./commands.ts";
 
 export const originMetaKey = new PluginKey<MarkdownEditorChangeOrigin>(
     "markdownEditorChangeOrigin",
@@ -172,12 +184,24 @@ export async function createMarkdownEditor(
             .config((ctx) => {
                 ctx.set(rootCtx, root);
                 ctx.set(defaultValueCtx, markdown);
-                ctx.set(remarkStringifyOptionsCtx, { bullet: "-", rule: "-" });
+                ctx.update(remarkStringifyOptionsCtx, (prev) => ({
+                    ...prev,
+                    bullet: "-" as const,
+                    rule: "-" as const,
+                    handlers: {
+                        ...(prev?.handlers ?? {}),
+                        // deno-lint-ignore no-explicit-any
+                        textStyle: textStyleRemarkHandler as any,
+                    },
+                }));
             })
             .use(commonmark)
+            .use(resizableImageSchema)
             .use(gfm)
             .use(history)
             .use(remarkImageSanitizer)
+            .use(remarkTextStylePlugin)
+            .use(textStyleSchema)
             .use(codeBlockExitPlugin)
             .use(originController.plugin)
             .use(createDomEventsPlugin(options));
@@ -238,5 +262,7 @@ export async function createMarkdownEditor(
         view,
         executeCommand: (command, params) =>
             editor!.action((ctx) => executeCommand(ctx, command, params)),
+        executeTableCommand: (command) =>
+            editor!.action((ctx) => executeTableCommand(ctx, command)),
     };
 }

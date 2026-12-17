@@ -24,8 +24,10 @@ import {
     replaceSelectionWithMarkdown,
     resolveDocumentImageSrc,
     setAiSelectionHighlight,
+    updateImageNodeAttrs,
     uploadAndInsertDocumentImage,
 } from "./editor-extensions.ts";
+import { prepareDocumentPrint } from "./document-print.ts";
 
 function makeOptions(
     overrides: Partial<DocumentExtensionOptions> = {},
@@ -550,5 +552,136 @@ Deno.test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and 
                 aiSelectionHighlightKey.getState(editor.view.state),
                 null,
             );
+        },
+    ));
+
+Deno.test("editor-extensions: DocumentImageView supports width, caption, resize handle, and updateImageNodeAttrs", () =>
+    withExtensionEditor(
+        '<img src="asset://photo-1" alt="架构图" title="系统总览" width="360">',
+        { documentId: "doc-img-width" },
+        (editor, root) => {
+            const img = root.querySelector<HTMLImageElement>(
+                "img.document-image",
+            );
+            assert(img !== null);
+            assertEquals(img.getAttribute("width"), "360");
+            assertEquals(img.style.width, "360px");
+            assertEquals(
+                root.querySelector(".document-image-caption")?.textContent,
+                "系统总览",
+            );
+            assert(
+                root.querySelector(
+                    '.document-image-resize-handle[data-editor-chrome="true"]',
+                ) !== null,
+            );
+
+            let imagePos = -1;
+            editor.view.state.doc.descendants((node, pos) => {
+                if (node.type.name === "image") {
+                    imagePos = pos;
+                    return false;
+                }
+            });
+            assert(imagePos >= 0);
+            assert(
+                updateImageNodeAttrs(editor.view, imagePos, {
+                    width: "520",
+                    title: "更新说明",
+                }),
+            );
+            assertEquals(img.getAttribute("width"), "520");
+            assertStringIncludes(editor.getMarkdown(), 'width="520"');
+            assertStringIncludes(editor.getMarkdown(), 'title="更新说明"');
+        },
+    ));
+
+Deno.test("editor-extensions: codeBlockView renders header chrome, updates language, and highlights without user dirty", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const events: Array<{ origin: string }> = [];
+        const editor = await createMarkdownEditor(
+            root,
+            "```ts\nconst greeting = 'hello';\n```",
+            (event) => events.push({ origin: event.origin }),
+            { plugins: createDocumentExtensions(makeOptions()) },
+        );
+        try {
+            const select = root.querySelector<HTMLSelectElement>(
+                ".document-code-block__lang-select",
+            );
+            const copyBtn = root.querySelector<HTMLButtonElement>(
+                ".document-code-block__copy-btn",
+            );
+            assert(select !== null);
+            assert(copyBtn !== null);
+            assert(
+                root.querySelector(
+                    '.document-code-block__header[data-editor-chrome="true"]',
+                ) !== null,
+            );
+
+            // Wait for lazy highlight.js load and normalization refresh
+            await new Promise((r) => setTimeout(r, 80));
+            await flushMicrotasks();
+            assert(
+                root.querySelector(".hljs-keyword") !== null,
+                "Expected syntax highlight decoration span",
+            );
+            assertFalse(
+                events.some((e) => e.origin === "user"),
+                "Lazy syntax highlight refresh must not emit user change origin",
+            );
+
+            // Change language via dropdown
+            select.value = "python";
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            assertStringIncludes(editor.getMarkdown(), "```python");
+        } finally {
+            await editor.destroy();
+        }
+    }));
+
+Deno.test("editor-extensions: placeholderPlugin decorates empty doc and prepareDocumentPrint strips editor chrome", () =>
+    withExtensionEditor(
+        "",
+        { documentId: "doc-empty-print" },
+        async (editor, root) => {
+            assert(
+                root.querySelector(".is-editor-empty[data-placeholder]") !==
+                    null,
+                "Expected empty-document placeholder decoration",
+            );
+
+            editor.replaceMarkdown("```ts\nconst a = 1;\n```");
+            await flushMicrotasks();
+            assert(
+                root.querySelector('[data-editor-chrome="true"]') !== null,
+            );
+
+            const prepared = await prepareDocumentPrint(
+                editor.view.dom,
+                "打印测试",
+                {
+                    paperSize: "a4",
+                    orientation: "portrait",
+                    marginTopMm: 20,
+                    marginRightMm: 20,
+                    marginBottomMm: 20,
+                    marginLeftMm: 20,
+                },
+            );
+            try {
+                const printRoot = root.ownerDocument.querySelector(
+                    ".document-print-root",
+                );
+                assert(printRoot !== null);
+                assertEquals(
+                    printRoot.querySelector('[data-editor-chrome="true"]'),
+                    null,
+                    "Print clone must strip all [data-editor-chrome='true'] elements",
+                );
+            } finally {
+                prepared.dispose();
+            }
         },
     ));

@@ -110,6 +110,36 @@
     --border-document-print: #cccccc;
     --surface-document-print-soft: #f5f5f5;
 
+    /* Code syntax highlighting (AA contrast on --surface-soft). */
+    --syntax-keyword: #9f2d7c;
+    --syntax-string: #0f7646;
+    --syntax-number: #0c5aa6;
+    --syntax-comment: #63636a;
+    --syntax-title: #6b3fa0;
+    --syntax-attr: #9a5200;
+    --syntax-builtin: #0e6f8c;
+    --syntax-meta: #4f5d75;
+    --syntax-addition: #0f7646;
+    --syntax-deletion: #b42336;
+
+    /* Editor text color & highlight preset tokens (light defaults; dark overrides below). */
+    --editor-text-gray: #6b7280;
+    --editor-text-red: #dc2626;
+    --editor-text-orange: #d97706;
+    --editor-text-yellow: #ca8a04;
+    --editor-text-green: #16a34a;
+    --editor-text-blue: #2563eb;
+    --editor-text-purple: #9333ea;
+    --editor-text-pink: #db2777;
+    --editor-bg-gray: #e5e7eb;
+    --editor-bg-red: #fee2e2;
+    --editor-bg-orange: #ffedd5;
+    --editor-bg-yellow: #fef08a;
+    --editor-bg-green: #dcfce7;
+    --editor-bg-blue: #dbeafe;
+    --editor-bg-purple: #f3e8ff;
+    --editor-bg-pink: #fce7f3;
+
     /* Wallpaper canvas. */
     --wallpaper-overlay-contrast: #ffffff;
     --wallpaper-focal-marker-size: 24px;
@@ -478,6 +508,32 @@
     --dock-peek-bg: rgb(255 255 255 / 0.26);
     --dock-peek-bg-hover: rgb(255 255 255 / 0.52);
     --dock-peek-edge: rgb(0 0 0 / 0.45);
+    --syntax-keyword: #e08cd6;
+    --syntax-string: #6ee7b7;
+    --syntax-number: #7dd3fc;
+    --syntax-comment: #9ca3af;
+    --syntax-title: #c4b5fd;
+    --syntax-attr: #fbbf24;
+    --syntax-builtin: #67e8f9;
+    --syntax-meta: #a5b4fc;
+    --syntax-addition: #6ee7b7;
+    --syntax-deletion: #fda4af;
+    --editor-text-gray: #a1a1aa;
+    --editor-text-red: #f87171;
+    --editor-text-orange: #fbbf24;
+    --editor-text-yellow: #fde047;
+    --editor-text-green: #4ade80;
+    --editor-text-blue: #60a5fa;
+    --editor-text-purple: #c084fc;
+    --editor-text-pink: #f472b6;
+    --editor-bg-gray: rgb(161 161 170 / 0.24);
+    --editor-bg-red: rgb(248 113 113 / 0.24);
+    --editor-bg-orange: rgb(251 191 36 / 0.24);
+    --editor-bg-yellow: rgb(250 204 21 / 0.24);
+    --editor-bg-green: rgb(74 222 128 / 0.22);
+    --editor-bg-blue: rgb(96 165 250 / 0.24);
+    --editor-bg-purple: rgb(192 132 252 / 0.24);
+    --editor-bg-pink: rgb(244 114 182 / 0.24);
 }
 
 /* Accent palettes: pair tokens per preset; light-dark() derived once below. */

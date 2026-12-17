@@ -9,7 +9,19 @@ import { TextSelection } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 
 import { withHappyDomRoot } from "../../testing/helpers.ts";
-import { createMarkdownEditor, type MarkdownEditorHandle } from "./index.ts";
+import {
+    applyLinkAtRange,
+    createMarkdownEditor,
+    deleteTopLevelBlock,
+    duplicateTopLevelBlock,
+    getActiveLinkInfo,
+    getActiveTableInfo,
+    getActiveTextStyle,
+    insertParagraphNearBlock,
+    type MarkdownEditorHandle,
+    moveTopLevelBlock,
+    removeLinkAtRange,
+} from "./index.ts";
 
 function findTextRange(
     doc: Node,
@@ -364,4 +376,155 @@ Deno.test("commands - multi-instance isolation across concurrent editors", () =>
             await handleA.destroy();
             await handleB.destroy();
         }
+    }));
+
+Deno.test("commands - table editing commands (rows, cols, align, deleteTable)", () =>
+    withEditor("| A | B |\n| - | - |\n| 1 | 2 |", (handle) => {
+        // Place caret inside first body cell ("1")
+        let targetPos = 0;
+        handle.view.state.doc.descendants((node, pos) => {
+            if (node.isText && node.text === "1") {
+                targetPos = pos;
+                return false;
+            }
+        });
+        assert(targetPos > 0);
+        setSelection(handle.view, targetPos, targetPos);
+
+        const initial = getActiveTableInfo(handle.view.state);
+        assert(initial !== null);
+        assertEquals(initial.rowCount, 2);
+        assertEquals(initial.colCount, 2);
+
+        assert(handle.executeTableCommand("addRowAfter"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 3);
+
+        assert(handle.executeTableCommand("addRowBefore"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 4);
+
+        assert(handle.executeTableCommand("deleteRow"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 3);
+
+        assert(handle.executeTableCommand("addColAfter"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.colCount, 3);
+
+        assert(handle.executeTableCommand("addColBefore"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.colCount, 4);
+
+        assert(handle.executeTableCommand("deleteCol"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.colCount, 3);
+
+        assert(handle.executeTableCommand("alignCenter"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.align, "center");
+
+        assert(handle.executeTableCommand("alignRight"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.align, "right");
+
+        assert(handle.executeTableCommand("deleteTable"));
+        assertEquals(getActiveTableInfo(handle.view.state), null);
+    }));
+
+Deno.test("commands - link info, range update, and unlink", () =>
+    withEditor("访问 [示例](https://example.com) 页面", (handle) => {
+        let linkPos = 0;
+        handle.view.state.doc.descendants((node, pos) => {
+            if (node.isText && node.text === "示例") {
+                linkPos = pos + 1;
+                return false;
+            }
+        });
+        assert(linkPos > 0);
+        setSelection(handle.view, linkPos, linkPos);
+
+        const info = getActiveLinkInfo(handle.view.state);
+        assert(info !== null);
+        assertEquals(info.href, "https://example.com");
+
+        assert(
+            applyLinkAtRange(
+                handle.view,
+                info.from,
+                info.to,
+                "https://updated.example.org",
+            ),
+        );
+        assertStringIncludes(
+            handle.getMarkdown(),
+            "[示例](https://updated.example.org)",
+        );
+
+        const updated = getActiveLinkInfo(handle.view.state);
+        assert(updated !== null);
+        assert(removeLinkAtRange(handle.view, updated.from, updated.to));
+        assertEquals(getActiveLinkInfo(handle.view.state), null);
+        assertFalse(handle.getMarkdown().includes("updated.example.org"));
+    }));
+
+Deno.test("block-ops - move, duplicate, insert near, and delete top-level blocks", () =>
+    withEditor("第一段\n\n第二段\n\n第三段", (handle) => {
+        assert(moveTopLevelBlock(handle.view, 0, 2));
+        assertEquals(handle.view.state.doc.child(0).textContent, "第二段");
+        assertEquals(handle.view.state.doc.child(2).textContent, "第一段");
+
+        assert(duplicateTopLevelBlock(handle.view, 0));
+        assertEquals(handle.view.state.doc.childCount, 4);
+        assertEquals(handle.view.state.doc.child(1).textContent, "第二段");
+
+        assert(insertParagraphNearBlock(handle.view, 0, "before"));
+        assertEquals(handle.view.state.doc.childCount, 5);
+        assertEquals(handle.view.state.doc.child(0).textContent, "");
+
+        assert(deleteTopLevelBlock(handle.view, 0));
+        assertEquals(handle.view.state.doc.childCount, 4);
+    }));
+
+Deno.test("commands - textColor and textBackground preserve opposite channel, clear cleanly, and undo", () =>
+    withEditor("高亮测试文本", (handle) => {
+        setSelection(handle.view, 1, 5);
+
+        assert(handle.executeCommand("textColor", { color: "#dc2626" }));
+        assertEquals(getActiveTextStyle(handle.view.state), {
+            color: "#dc2626",
+            backgroundColor: "",
+        });
+        assertStringIncludes(
+            handle.getMarkdown(),
+            '<span style="color: #dc2626">高亮测试</span>',
+        );
+
+        assert(handle.executeCommand("textBackground", { color: "#fef08a" }));
+        assertEquals(getActiveTextStyle(handle.view.state), {
+            color: "#dc2626",
+            backgroundColor: "#fef08a",
+        });
+        assertStringIncludes(
+            handle.getMarkdown(),
+            '<span style="color: #dc2626; background-color: #fef08a">高亮测试</span>',
+        );
+
+        // Clearing textColor preserves backgroundColor
+        assert(handle.executeCommand("textColor", { color: "" }));
+        assertEquals(getActiveTextStyle(handle.view.state), {
+            color: "",
+            backgroundColor: "#fef08a",
+        });
+        assertStringIncludes(
+            handle.getMarkdown(),
+            '<span style="background-color: #fef08a">高亮测试</span>',
+        );
+
+        // Clearing backgroundColor removes the span completely
+        assert(handle.executeCommand("textBackground", { color: "" }));
+        assertEquals(getActiveTextStyle(handle.view.state), {
+            color: "",
+            backgroundColor: "",
+        });
+        assertFalse(handle.getMarkdown().includes("<span"));
+
+        // Single-step undo restores backgroundColor
+        assert(handle.undo());
+        assertStringIncludes(
+            handle.getMarkdown(),
+            '<span style="background-color: #fef08a">高亮测试</span>',
+        );
     }));

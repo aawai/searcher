@@ -56,7 +56,12 @@ import {
 } from "../../components/ui/dropdown-menu.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
-import { type EditorState, TextSelection } from "@milkdown/prose/state";
+import {
+    type EditorState,
+    NodeSelection,
+    TextSelection,
+} from "@milkdown/prose/state";
+import type { EditorView } from "@milkdown/prose/view";
 import type { Node as ProseMirrorNode } from "@milkdown/prose/model";
 import {
     Dialog,
@@ -82,13 +87,21 @@ import {
     Printer,
     RefreshCw,
     Settings,
-    Sparkles,
     Type,
 } from "lucide-react";
 import type {
     MarkdownEditorCommand,
     MarkdownEditorHandle,
+    TableCommand,
 } from "../markdown-editor/types.ts";
+import {
+    type ActiveTextStyle,
+    applyLinkAtRange,
+    getActiveLinkInfo,
+    getActiveTableInfo,
+    getActiveTextStyle,
+    removeLinkAtRange,
+} from "../markdown-editor/commands.ts";
 import { createDocumentSession } from "./document-session.ts";
 import {
     appendMarkdownToEnd,
@@ -97,11 +110,29 @@ import {
     insertMarkdownAfterBlock,
     insertMarkdownAtPosition,
     MAX_DOCUMENT_ASSET_BYTES,
+    replaceImageWithFile,
     replaceSelectionWithMarkdown,
     setAiSelectionHighlight,
+    updateImageNodeAttrs,
     uploadAndInsertDocumentImage,
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
+import { EditorSelectionToolbar } from "./EditorSelectionToolbar.tsx";
+import { EditorLinkPopover } from "./EditorLinkPopover.tsx";
+import { EditorTableToolbar } from "./EditorTableToolbar.tsx";
+import {
+    EditorImagePopover,
+    type SelectedImageState,
+} from "./EditorImagePopover.tsx";
+import { EditorSlashMenu } from "./EditorSlashMenu.tsx";
+import {
+    detectSlashQuery,
+    filterSlashMenuItems,
+    type SlashMenuItem,
+    type SlashQueryMatch,
+} from "./slash-menu.ts";
+import { EditorBlockHandle } from "./EditorBlockHandle.tsx";
+import { useWindowManager } from "../windowing/window-context.tsx";
 import { SELECTION_SURROUNDING_CHARS } from "./editor-ai-helpers.ts";
 import { useAiModels } from "../omnibox/useAiModels.ts";
 import { matchesShortcut, SHORTCUTS } from "../shortcuts/shortcut-catalog.ts";
@@ -772,6 +803,10 @@ export function DocumentEditor({
     const [historyOpen, setHistoryOpen] = useState(false);
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
     const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
+    const aiSelectionAnchorRef = useRef<HTMLDivElement>(null);
+    const [aiSelectionBox, setAiSelectionBox] = useState<
+        { top: number; left: number; width: number; height: number } | null
+    >(null);
     const [aiAssistContext, setAiAssistContext] = useState<EditorAiContext>({
         selectedText: "",
         noteTitle: "",
@@ -794,9 +829,55 @@ export function DocumentEditor({
         }
         | null
     >(null);
+    const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+    const windowManager = useWindowManager();
+    const notesWindowHiddenOrInactive = Boolean(
+        windowManager &&
+            (windowManager.activeId !== "notes" ||
+                windowManager.windows.find((w) => w.id === "notes")?.status ===
+                    "minimized"),
+    );
+
     const [selectionTriggerPos, setSelectionTriggerPos] = useState<
         { top: number; left: number } | null
     >(null);
+    const [activeTextStyle, setActiveTextStyle] = useState<ActiveTextStyle>({
+        color: "",
+        backgroundColor: "",
+    });
+    const [activeTableUi, setActiveTableUi] = useState<
+        {
+            position: { top: number; left: number };
+            align: "left" | "center" | "right" | null;
+            canDeleteRow: boolean;
+            canDeleteCol: boolean;
+        } | null
+    >(null);
+    const [linkPopover, setLinkPopover] = useState<
+        {
+            mode: "preview" | "edit";
+            href: string;
+            from: number;
+            to: number;
+            hasExistingLink: boolean;
+            position: { top: number; left: number };
+        } | null
+    >(null);
+    const [selectedImage, setSelectedImage] = useState<
+        SelectedImageState | null
+    >(null);
+    const [slashState, setSlashState] = useState<
+        {
+            match: SlashQueryMatch;
+            position: { top: number; left: number };
+        } | null
+    >(null);
+    const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+    const slashStateRef = useRef(slashState);
+    slashStateRef.current = slashState;
+    const slashActiveIndexRef = useRef(slashActiveIndex);
+    slashActiveIndexRef.current = slashActiveIndex;
+    const slashDismissedFromRef = useRef<number | null>(null);
     const [activeCommands, setActiveCommands] = useState<ToolbarCommandState>(
         {},
     );
@@ -1109,8 +1190,13 @@ export function DocumentEditor({
                     },
                     onUpload: handleUpload,
                     onError: handleUploadError,
-                    onToolbarStateChange: (view) =>
-                        setActiveCommands(getDocumentToolbarState(view.state)),
+                    onToolbarStateChange: (view) => {
+                        setActiveCommands(getDocumentToolbarState(view.state));
+                        setActiveTextStyle(getActiveTextStyle(view.state));
+                        syncContextualOverlaysRef.current(view);
+                    },
+                    onKeyDown: (view, event) =>
+                        handleEditorKeyDownRef.current(view, event),
                 });
                 const paper = paperSettingsRef.current;
                 if (paper && paginationViewportRef.current) {
@@ -1266,15 +1352,242 @@ export function DocumentEditor({
         }
     };
 
+    const openLinkPopoverForCurrentSelection = () => {
+        const handle = editorHandleRef.current;
+        if (!richMode || !handle) return;
+        const { view } = handle;
+        const activeLink = getActiveLinkInfo(view.state);
+        const from = activeLink ? activeLink.from : view.state.selection.from;
+        const to = activeLink ? activeLink.to : view.state.selection.to;
+        try {
+            const coords = view.coordsAtPos(from);
+            setSelectionTriggerPos(null);
+            setLinkPopover({
+                mode: "edit",
+                href: activeLink?.href ?? "",
+                from,
+                to,
+                hasExistingLink: Boolean(activeLink),
+                position: {
+                    top: Math.min(
+                        (globalThis.innerHeight || 800) - 64,
+                        coords.bottom + 8,
+                    ),
+                    left: coords.left,
+                },
+            });
+        } catch {
+            setLinkHref(activeLink?.href ?? "");
+            setLinkOpen(true);
+        }
+    };
+
     const handleToolbarCommand = (command: MarkdownEditorCommand) => {
         if (!richMode || !editorHandleRef.current) return;
         if (command === "link") {
-            setLinkHref("");
-            setLinkOpen(true);
+            openLinkPopoverForCurrentSelection();
         } else {
             editorHandleRef.current.executeCommand(command);
         }
     };
+
+    const handleTableCommand = (command: TableCommand) => {
+        const handle = editorHandleRef.current;
+        if (!richMode || !handle) return;
+        handle.executeTableCommand(command);
+        handle.focus();
+    };
+
+    const executeSlashItem = (item: SlashMenuItem) => {
+        const handle = editorHandleRef.current;
+        const currentSlash = slashStateRef.current;
+        if (!handle || !currentSlash) return;
+        const { view } = handle;
+        const { from, to } = currentSlash.match;
+        if (from >= 0 && to <= view.state.doc.content.size && to >= from) {
+            view.dispatch(view.state.tr.delete(from, to));
+        }
+        setSlashState(null);
+        setSlashActiveIndex(0);
+        slashDismissedFromRef.current = null;
+
+        switch (item.action.kind) {
+            case "paragraph":
+                break;
+            case "command":
+                handle.executeCommand(item.action.command);
+                break;
+            case "uploadImage":
+                fileInputRef.current?.click();
+                break;
+            case "pagebreak":
+                insertDocumentPageBreak(handle);
+                break;
+        }
+        handle.focus();
+    };
+
+    const syncContextualOverlays = (view: EditorView) => {
+        if (view.isDestroyed) return;
+        const { state } = view;
+
+        // 1. Slash menu detection
+        const slashMatch = !view.composing ? detectSlashQuery(state) : null;
+        if (
+            slashMatch &&
+            slashDismissedFromRef.current !== slashMatch.from
+        ) {
+            try {
+                const coords = view.coordsAtPos(slashMatch.to);
+                setSlashState((prev) => {
+                    if (
+                        !prev ||
+                        prev.match.query !== slashMatch.query ||
+                        prev.match.from !== slashMatch.from
+                    ) {
+                        setSlashActiveIndex(0);
+                    }
+                    return {
+                        match: slashMatch,
+                        position: { top: coords.bottom + 6, left: coords.left },
+                    };
+                });
+            } catch {
+                setSlashState(null);
+            }
+        } else {
+            if (!slashMatch) slashDismissedFromRef.current = null;
+            setSlashState(null);
+        }
+
+        // 2. Selected image detection
+        if (
+            state.selection instanceof NodeSelection &&
+            state.selection.node.type.name === "image"
+        ) {
+            const imgNode = state.selection.node;
+            const pos = state.selection.from;
+            const dom = view.nodeDOM(pos);
+            if (dom instanceof HTMLElement) {
+                const rect = dom.getBoundingClientRect();
+                const containerWidth = view.dom.getBoundingClientRect().width;
+                const rawTop = rect.top - 48;
+                const top = rawTop < 12
+                    ? Math.min(
+                        (globalThis.innerHeight || 800) - 56,
+                        rect.bottom + 8,
+                    )
+                    : rawTop;
+                setSelectedImage({
+                    pos,
+                    src: String(imgNode.attrs.src ?? ""),
+                    alt: String(imgNode.attrs.alt ?? ""),
+                    title: String(imgNode.attrs.title ?? ""),
+                    width: String(imgNode.attrs.width ?? ""),
+                    containerWidth,
+                    position: { top, left: rect.left },
+                });
+            } else {
+                setSelectedImage(null);
+            }
+        } else {
+            setSelectedImage(null);
+        }
+
+        // 3. Active table detection
+        const tableInfo = getActiveTableInfo(state);
+        if (tableInfo) {
+            const dom = view.nodeDOM(tableInfo.tablePos);
+            if (dom instanceof HTMLElement) {
+                const rect = dom.getBoundingClientRect();
+                const rawTop = rect.top - 44;
+                const top = rawTop < 12 ? rect.bottom + 8 : rawTop;
+                setActiveTableUi({
+                    position: { top, left: rect.left },
+                    align: tableInfo.align,
+                    canDeleteRow: tableInfo.rowCount > 1,
+                    canDeleteCol: tableInfo.colCount > 1,
+                });
+            } else {
+                setActiveTableUi(null);
+            }
+        } else {
+            setActiveTableUi(null);
+        }
+
+        // 4. Active link preview detection (do not override an open edit popover)
+        setLinkPopover((prev) => {
+            if (prev?.mode === "edit") return prev;
+            if (!state.selection.empty) return null;
+            const activeLink = getActiveLinkInfo(state);
+            if (!activeLink) return null;
+            try {
+                const coords = view.coordsAtPos(activeLink.from);
+                return {
+                    mode: "preview",
+                    href: activeLink.href,
+                    from: activeLink.from,
+                    to: activeLink.to,
+                    hasExistingLink: true,
+                    position: {
+                        top: Math.min(
+                            (globalThis.innerHeight || 800) - 52,
+                            coords.bottom + 8,
+                        ),
+                        left: coords.left,
+                    },
+                };
+            } catch {
+                return null;
+            }
+        });
+    };
+
+    const syncContextualOverlaysRef = useRef(syncContextualOverlays);
+    syncContextualOverlaysRef.current = syncContextualOverlays;
+
+    const handleEditorKeyDown = (
+        _view: EditorView,
+        event: KeyboardEvent,
+    ): boolean => {
+        const currentSlash = slashStateRef.current;
+        if (!currentSlash || event.isComposing) return false;
+        const items = filterSlashMenuItems(currentSlash.match.query);
+
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            if (items.length > 0) {
+                setSlashActiveIndex((idx) => (idx + 1) % items.length);
+            }
+            return true;
+        }
+        if (event.key === "ArrowUp") {
+            event.preventDefault();
+            if (items.length > 0) {
+                setSlashActiveIndex(
+                    (idx) => (idx - 1 + items.length) % items.length,
+                );
+            }
+            return true;
+        }
+        if (event.key === "Enter") {
+            if (items.length === 0) return false;
+            event.preventDefault();
+            const chosen = items[slashActiveIndexRef.current] ?? items[0];
+            if (chosen) executeSlashItem(chosen);
+            return true;
+        }
+        if (event.key === "Escape") {
+            event.preventDefault();
+            slashDismissedFromRef.current = currentSlash.match.from;
+            setSlashState(null);
+            return true;
+        }
+        return false;
+    };
+
+    const handleEditorKeyDownRef = useRef(handleEditorKeyDown);
+    handleEditorKeyDownRef.current = handleEditorKeyDown;
 
     const handleInsertPageBreak = () => {
         if (richMode && editorHandleRef.current) {
@@ -1385,16 +1698,19 @@ export function DocumentEditor({
     }, [aiAssistOpen, isAiTargetStale, aiAssistTarget]);
 
     useEffect(() => {
-        if (aiAssistOpen || !richMode || aiModels.length === 0) {
+        if (aiAssistOpen || !richMode || notesWindowHiddenOrInactive) {
             setSelectionTriggerPos(null);
+            setSlashState(null);
+            setActiveTableUi(null);
+            setSelectedImage(null);
+            setLinkPopover(null);
         }
-    }, [aiAssistOpen, richMode, aiModels.length]);
+    }, [aiAssistOpen, richMode, notesWindowHiddenOrInactive]);
 
     const updateSelectionTrigger = useCallback(() => {
         if (
             !richMode ||
             aiAssistOpen ||
-            aiModels.length === 0 ||
             typeof globalThis.matchMedia !== "function" ||
             !globalThis.matchMedia("(hover: hover) and (pointer: fine)").matches
         ) {
@@ -1407,8 +1723,12 @@ export function DocumentEditor({
             return;
         }
         const { state } = handle.view;
-        const { from, to, empty } = state.selection;
-        if (empty || from >= to) {
+        const { from, to, empty, $from } = state.selection;
+        if (
+            empty || from >= to ||
+            state.selection instanceof NodeSelection ||
+            $from.parent.type.name === "code_block"
+        ) {
             setSelectionTriggerPos(null);
             return;
         }
@@ -1420,22 +1740,23 @@ export function DocumentEditor({
         try {
             const startCoords = handle.view.coordsAtPos(from);
             const endCoords = handle.view.coordsAtPos(to);
-            const rawTop = Math.min(startCoords.top, endCoords.top) - 36;
+            const rawTop = Math.min(startCoords.top, endCoords.top) - 42;
             const top = rawTop < 12
                 ? Math.min(
-                    globalThis.innerHeight - 44,
+                    globalThis.innerHeight - 48,
                     Math.max(startCoords.bottom, endCoords.bottom) + 8,
                 )
                 : rawTop;
+            const midLeft = (startCoords.left + endCoords.right) / 2 - 110;
             const left = Math.max(
                 12,
-                Math.min(globalThis.innerWidth - 88, endCoords.right - 24),
+                Math.min(globalThis.innerWidth - 260, midLeft),
             );
             setSelectionTriggerPos({ top, left });
         } catch {
             setSelectionTriggerPos(null);
         }
-    }, [richMode, aiAssistOpen, aiModels.length]);
+    }, [richMode, aiAssistOpen]);
 
     const handleOpenAiAssist = () => {
         if (aiAssistOpen) {
@@ -1468,7 +1789,43 @@ export function DocumentEditor({
                 ).trim();
                 beforeSelection = beforeText.slice(-SELECTION_SURROUNDING_CHARS);
                 afterSelection = afterText.slice(0, SELECTION_SURROUNDING_CHARS);
+                try {
+                    const startCoords = editorHandleRef.current.view.coordsAtPos(
+                        from,
+                    );
+                    const endCoords = editorHandleRef.current.view.coordsAtPos(
+                        to,
+                    );
+                    const hostRect = overlayHost?.getBoundingClientRect();
+                    if (hostRect) {
+                        const top = Math.min(startCoords.top, endCoords.top) -
+                            hostRect.top;
+                        const bottom = Math.max(
+                            startCoords.bottom,
+                            endCoords.bottom,
+                        ) - hostRect.top;
+                        const left = Math.min(
+                            startCoords.left,
+                            endCoords.left,
+                        ) - hostRect.left;
+                        const right = Math.max(
+                            startCoords.right,
+                            endCoords.right,
+                        ) - hostRect.left;
+                        setAiSelectionBox({
+                            top: Math.max(0, top),
+                            left: Math.max(0, left),
+                            width: Math.max(1, right - left),
+                            height: Math.max(1, bottom - top),
+                        });
+                    } else {
+                        setAiSelectionBox(null);
+                    }
+                } catch {
+                    setAiSelectionBox(null);
+                }
             } else {
+                setAiSelectionBox(null);
                 cursorOffset = state.doc.textBetween(0, from, "\n").length;
             }
             nextTarget = {
@@ -2050,15 +2407,36 @@ export function DocumentEditor({
                     className="document-toolbar-container"
                 >
                     <DocumentToolbar
-                        disabled={viewMode === "source" || isUploading}
+                        disabled={viewMode === "source" || isUploading ||
+                            notesWindowHiddenOrInactive}
+                        portalContainer={overlayHost}
                         activeCommands={viewMode === "source"
                             ? undefined
                             : activeCommands}
+                        activeTextStyle={viewMode === "source"
+                            ? undefined
+                            : activeTextStyle}
                         onUndo={() =>
                             richMode && editorHandleRef.current?.undo()}
                         onRedo={() =>
                             richMode && editorHandleRef.current?.redo()}
                         onCommand={handleToolbarCommand}
+                        onTextColor={(color) => {
+                            if (!richMode || !editorHandleRef.current) return;
+                            editorHandleRef.current.executeCommand(
+                                "textColor",
+                                { color },
+                            );
+                            editorHandleRef.current.focus();
+                        }}
+                        onTextBackground={(color) => {
+                            if (!richMode || !editorHandleRef.current) return;
+                            editorHandleRef.current.executeCommand(
+                                "textBackground",
+                                { color },
+                            );
+                            editorHandleRef.current.focus();
+                        }}
                         onInsertPageBreak={handleInsertPageBreak}
                         onUploadImage={() => fileInputRef.current?.click()}
                     />
@@ -2079,7 +2457,14 @@ export function DocumentEditor({
                     tabIndex={0}
                     role="region"
                     aria-label="笔记内容"
-                    onScroll={() => setSelectionTriggerPos(null)}
+                    onScroll={() => {
+                        setSelectionTriggerPos(null);
+                        setActiveTableUi(null);
+                        setSelectedImage(null);
+                        setLinkPopover((prev) =>
+                            prev?.mode === "edit" ? prev : null
+                        );
+                    }}
                 >
                     <div
                         ref={paginationViewportRef}
@@ -2223,34 +2608,188 @@ export function DocumentEditor({
                 onOpenChange={setPaperOpen}
                 onSaved={setPaperSettings}
             />
-            {selectionTriggerPos && typeof document !== "undefined" &&
-                createPortal(
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="editor-ai-selection-trigger"
+            {richMode && !aiAssistOpen && !slashState &&
+                !notesWindowHiddenOrInactive &&
+                selectionTriggerPos && linkPopover?.mode !== "edit" && (
+                <EditorSelectionToolbar
+                    position={selectionTriggerPos}
+                    portalContainer={overlayHost}
+                    showAi={aiModels.length > 0}
+                    activeCommands={activeCommands}
+                    activeTextStyle={activeTextStyle}
+                    onOpenAi={handleOpenAiAssist}
+                    onCommand={handleToolbarCommand}
+                    onTextColor={(color) => {
+                        if (!richMode || !editorHandleRef.current) return;
+                        editorHandleRef.current.executeCommand("textColor", {
+                            color,
+                        });
+                        editorHandleRef.current.focus();
+                    }}
+                    onTextBackground={(color) => {
+                        if (!richMode || !editorHandleRef.current) return;
+                        editorHandleRef.current.executeCommand(
+                            "textBackground",
+                            { color },
+                        );
+                        editorHandleRef.current.focus();
+                    }}
+                />
+            )}
+            {richMode && !aiAssistOpen && !slashState &&
+                !notesWindowHiddenOrInactive && linkPopover && (
+                <EditorLinkPopover
+                    mode={linkPopover.mode}
+                    href={linkPopover.href}
+                    hasExistingLink={linkPopover.hasExistingLink}
+                    position={linkPopover.position}
+                    portalContainer={overlayHost}
+                    onSwitchToEdit={() =>
+                        setLinkPopover((prev) =>
+                            prev ? { ...prev, mode: "edit" } : null
+                        )}
+                    onSave={(nextHref) => {
+                        const handle = editorHandleRef.current;
+                        if (handle) {
+                            applyLinkAtRange(
+                                handle.view,
+                                linkPopover.from,
+                                linkPopover.to,
+                                nextHref,
+                            );
+                            handle.focus();
+                        }
+                        setLinkPopover(null);
+                    }}
+                    onRemove={() => {
+                        const handle = editorHandleRef.current;
+                        if (handle) {
+                            removeLinkAtRange(
+                                handle.view,
+                                linkPopover.from,
+                                linkPopover.to,
+                            );
+                            handle.focus();
+                        }
+                        setLinkPopover(null);
+                    }}
+                    onClose={() => {
+                        setLinkPopover(null);
+                        editorHandleRef.current?.focus();
+                    }}
+                />
+            )}
+            {richMode && !aiAssistOpen && !slashState &&
+                !notesWindowHiddenOrInactive &&
+                !selectionTriggerPos && activeTableUi && (
+                <EditorTableToolbar
+                    position={activeTableUi.position}
+                    portalContainer={overlayHost}
+                    align={activeTableUi.align}
+                    canDeleteRow={activeTableUi.canDeleteRow}
+                    canDeleteCol={activeTableUi.canDeleteCol}
+                    onCommand={handleTableCommand}
+                />
+            )}
+            {richMode && !aiAssistOpen && !slashState &&
+                !notesWindowHiddenOrInactive && selectedImage && (
+                <EditorImagePopover
+                    image={selectedImage}
+                    portalContainer={overlayHost}
+                    onUpdateAttrs={(attrs) => {
+                        const handle = editorHandleRef.current;
+                        if (!handle) return;
+                        updateImageNodeAttrs(
+                            handle.view,
+                            selectedImage.pos,
+                            attrs,
+                        );
+                    }}
+                    onReplaceFile={(file) => {
+                        const handle = editorHandleRef.current;
+                        if (!handle) return;
+                        void replaceImageWithFile(
+                            handle.view,
+                            selectedImage.pos,
+                            file,
+                            {
+                                documentId: session.getSnapshot().document?.id ??
+                                    "",
+                                onUpload: handleUpload,
+                                onError: handleUploadError,
+                            },
+                        );
+                    }}
+                    onDelete={() => {
+                        const handle = editorHandleRef.current;
+                        if (!handle) return;
+                        const { state, dispatch } = handle.view;
+                        const node = state.doc.nodeAt(selectedImage.pos);
+                        if (node && node.type.name === "image") {
+                            dispatch(
+                                state.tr.delete(
+                                    selectedImage.pos,
+                                    selectedImage.pos + node.nodeSize,
+                                ),
+                            );
+                            handle.focus();
+                        }
+                        setSelectedImage(null);
+                    }}
+                    onClose={() => {
+                        setSelectedImage(null);
+                        editorHandleRef.current?.focus();
+                    }}
+                />
+            )}
+            {richMode && !aiAssistOpen && !notesWindowHiddenOrInactive &&
+                slashState && (
+                <EditorSlashMenu
+                    items={filterSlashMenuItems(slashState.match.query)}
+                    activeIndex={slashActiveIndex}
+                    position={slashState.position}
+                    portalContainer={overlayHost}
+                    onHoverIndex={setSlashActiveIndex}
+                    onSelect={executeSlashItem}
+                />
+            )}
+            <EditorBlockHandle
+                enabled={richMode && editorReady && !aiAssistOpen &&
+                    !slashState && !notesWindowHiddenOrInactive}
+                editorRootRef={editorRootRef}
+                portalContainer={overlayHost}
+                getView={() => editorHandleRef.current?.view ?? null}
+            />
+            <div
+                ref={setOverlayHost}
+                className="document-editor-overlay-host"
+            >
+                {aiSelectionBox && (
+                    <div
+                        ref={aiSelectionAnchorRef}
+                        aria-hidden="true"
                         style={{
-                            top: `${selectionTriggerPos.top}px`,
-                            left: `${selectionTriggerPos.left}px`,
+                            position: "absolute",
+                            top: `${aiSelectionBox.top}px`,
+                            left: `${aiSelectionBox.left}px`,
+                            width: `${aiSelectionBox.width}px`,
+                            height: `${aiSelectionBox.height}px`,
+                            pointerEvents: "none",
                         }}
-                        aria-label="对选中内容使用 AI 辅助"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={handleOpenAiAssist}
-                    >
-                        <Sparkles
-                            size="1em"
-                            className="icon-xs"
-                            aria-hidden="true"
-                        />
-                        <span>AI</span>
-                    </Button>,
-                    document.body,
+                    />
                 )}
+            </div>
             <EditorAiAssistPanel
                 open={aiAssistOpen}
                 anchorRef={aiAssistButtonRef}
-                onClose={() => setAiAssistOpen(false)}
+                selectionAnchorRef={aiSelectionBox
+                    ? aiSelectionAnchorRef
+                    : undefined}
+                dragBoundsRef={editorContainerRef}
+                onClose={() => {
+                    setAiAssistOpen(false);
+                    setAiSelectionBox(null);
+                }}
                 context={aiAssistContext}
                 editorOwner={documentEditorOwner}
                 signedIn={Boolean(userId)}

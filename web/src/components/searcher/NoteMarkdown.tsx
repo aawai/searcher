@@ -7,7 +7,26 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
-import rehypeSanitize from "rehype-sanitize";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { remarkSafeHtmlImage } from "./resizable-image-remark.ts";
+import {
+    normalizeSafeHexColor,
+    remarkSafeTextStyle,
+} from "./text-style-remark.ts";
+
+const noteSanitizeSchema = {
+    ...defaultSchema,
+    attributes: {
+        ...(defaultSchema.attributes ?? {}),
+        span: [
+            ...(defaultSchema.attributes?.span ?? []),
+            "dataTextColor",
+            "dataBgColor",
+            "dataColorPreset",
+            "dataBgPreset",
+        ],
+    },
+};
 
 export interface NoteMarkdownProps {
     body?: string | null;
@@ -50,6 +69,32 @@ export function NoteMarkdown(
         table: ({ children, node: _n, ...props }: MdProps<"table">) => (
             <table {...props} tabIndex={0}>{children}</table>
         ),
+        span: ({ children, node: _n, className, ...props }: MdProps<"span">) => {
+            const rawColor = (props as Record<string, unknown>)[
+                "data-text-color"
+            ];
+            const rawBg = (props as Record<string, unknown>)["data-bg-color"];
+            const color = normalizeSafeHexColor(rawColor);
+            const backgroundColor = normalizeSafeHexColor(rawBg);
+            if (!color && !backgroundColor) {
+                return <span {...props} className={className}>{children}</span>;
+            }
+            const nextClass = className
+                ? `${className} editor-text-style`
+                : "editor-text-style";
+            return (
+                <span
+                    {...props}
+                    className={nextClass}
+                    style={{
+                        ...(color ? { color } : {}),
+                        ...(backgroundColor ? { backgroundColor } : {}),
+                    }}
+                >
+                    {children}
+                </span>
+            );
+        },
         li: ({ children, className, node: _n, ...props }: MdProps<"li">) => (
             <li
                 {...props}
@@ -134,8 +179,13 @@ export function NoteMarkdown(
 
     return (
         <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
-            rehypePlugins={[rehypeSanitize]}
+            remarkPlugins={[
+                remarkGfm,
+                remarkBreaks,
+                remarkSafeHtmlImage,
+                remarkSafeTextStyle,
+            ]}
+            rehypePlugins={[[rehypeSanitize, noteSanitizeSchema]]}
             components={components}
         >
             {content}

@@ -251,3 +251,60 @@
     height: auto;
     display: block;
 }
+
+/* Whitelisted text color & highlight spans (shared by read-only markdown and Milkdown editor). */
+.editor-text-style[data-bg-color] {
+    border-radius: 3px;
+    padding-inline: 2px;
+    box-decoration-break: clone;
+}
+
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="gray"] {
+    color: var(--editor-text-gray) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="red"] {
+    color: var(--editor-text-red) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="orange"] {
+    color: var(--editor-text-orange) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="yellow"] {
+    color: var(--editor-text-yellow) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="green"] {
+    color: var(--editor-text-green) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="blue"] {
+    color: var(--editor-text-blue) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="purple"] {
+    color: var(--editor-text-purple) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="pink"] {
+    color: var(--editor-text-pink) !important;
+}
+
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="gray"] {
+    background-color: var(--editor-bg-gray) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="red"] {
+    background-color: var(--editor-bg-red) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="orange"] {
+    background-color: var(--editor-bg-orange) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="yellow"] {
+    background-color: var(--editor-bg-yellow) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="green"] {
+    background-color: var(--editor-bg-green) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="blue"] {
+    background-color: var(--editor-bg-blue) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="purple"] {
+    background-color: var(--editor-bg-purple) !important;
+}
+:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="pink"] {
+    background-color: var(--editor-bg-pink) !important;
+}
