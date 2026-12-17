@@ -2522,22 +2522,6 @@
     [data-slot="button"].ask-branch-pager__btn,
     [data-slot="button"].ask-composer__attachment-remove,
     [data-slot="button"].ask-composer__attachment-error-close,
-    .ask-user-footer {
-        margin-top: 2px;
-        min-height: 34px;
-    }
-
-    .ask-user-actions {
-        gap: 2px;
-    }
-
-    .ask-user-footer [data-slot="button"].ask-action-icon-btn {
-        width: 34px;
-        min-width: 34px;
-        height: 34px;
-        min-height: 34px;
-    }
-
     .ask-sidebar__item :is([data-slot="button"], [data-slot="menu-trigger"]).ask-sidebar__item-menu-btn {
         width: var(--control-compact-height);
         min-height: var(--control-compact-height);
@@ -2548,22 +2532,6 @@
         opacity: 0;
         pointer-events: none;
         transition: opacity var(--motion-fast) var(--ease-standard);
-    }
-
-    .ask-user-footer {
-        margin-top: 2px;
-        min-height: 34px;
-    }
-
-    .ask-user-actions {
-        gap: 2px;
-    }
-
-    .ask-user-footer [data-slot="button"].ask-action-icon-btn {
-        width: 34px;
-        min-width: 34px;
-        height: 34px;
-        min-height: 34px;
     }
 
     .ask-sidebar__item :is([data-slot="button"], [data-slot="menu-trigger"]).ask-sidebar__item-menu-btn {
@@ -3447,7 +3415,15 @@
 
 @media (max-width: 520px) {
     .ask-composer-surface {
-        padding: 10px 10px 8px;
+        padding: 10px 6px 8px;
+    }
+
+    .ask-composer__textarea {
+        padding-inline: 10px;
+    }
+
+    .ask-composer__toolbar {
+        padding-inline: 4px;
     }
 
     .ask-composer__tools-left {
@@ -3470,7 +3446,7 @@
     .ask-composer-surface .model-trigger {
         height: 36px;
         min-height: 36px;
-        max-width: min(196px, 52vw);
+        max-width: min(176px, 48vw);
         padding-inline: var(--space-2);
     }
 

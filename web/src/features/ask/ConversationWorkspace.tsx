@@ -208,14 +208,13 @@ export function ConversationWorkspace({
         if (!active) return;
         const handleKeyDown = (e: KeyboardEvent) => {
             if (matchesShortcut(e, SHORTCUTS.askFind.binding)) {
-                if (allMessages.length === 0) return;
                 e.preventDefault();
                 openSearch();
             }
         };
         globalThis.addEventListener("keydown", handleKeyDown);
         return () => globalThis.removeEventListener("keydown", handleKeyDown);
-    }, [active, allMessages.length, openSearch]);
+    }, [active, openSearch]);
 
     return (
         <SearcherAssistantRuntimeProvider

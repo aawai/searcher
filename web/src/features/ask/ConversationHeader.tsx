@@ -317,7 +317,7 @@ export function ConversationHeader({
                 )}
 
                 {/* Inline window-scoped search (hover/click expand on desktop; full-width takeover on narrow/mobile) */}
-                {(searchMessages ?? messages).length > 0 && (
+                {((searchMessages ?? messages).length > 0 || searchOpen) && (
                     <ConversationInlineSearch
                         open={searchOpen}
                         focusKey={searchFocusKey}

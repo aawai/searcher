@@ -168,12 +168,12 @@ export function ConversationInlineSearch({
     // Cleanup timers on unmount
     useEffect(() => clearAllTimers, [clearAllTimers]);
 
-    // Reset & close when switching conversations or when messages become empty
+    // Reset & close when switching conversations
     useEffect(() => {
         const conversationChanged =
             prevConversationIdRef.current !== conversationId;
         prevConversationIdRef.current = conversationId;
-        if (conversationChanged || messages.length === 0) {
+        if (conversationChanged) {
             clearAllTimers();
             setHoverOpen(false);
             setResultsOpen(false);
@@ -184,7 +184,7 @@ export function ConversationInlineSearch({
                 onOpenChangeRef.current(false);
             }
         }
-    }, [conversationId, messages.length, open, clearAllTimers]);
+    }, [conversationId, open, clearAllTimers]);
 
     // Focus input when opened or re-triggered via shortcut/menu
     useEffect(() => {
