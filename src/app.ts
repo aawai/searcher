@@ -165,9 +165,12 @@ export function createApp(
             cspHeaderPromise = computeInlineScriptHashes(
                 `${staticRoot}/index.html`,
             ).then((hashes) => {
-                const scriptSrc = ["'self'", ...hashes, "'report-sample'"].join(
-                    " ",
-                );
+                const scriptSrc = [
+                    "'self'",
+                    "'wasm-unsafe-eval'",
+                    ...hashes,
+                    "'report-sample'",
+                ].join(" ");
                 return [
                     `script-src ${scriptSrc}`,
                     "object-src 'none'",
@@ -247,8 +250,11 @@ export function createApp(
                     c.req.path.lastIndexOf("/") + 1,
                 );
                 const versioned =
-                    /^.+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf)$/
+                    /^.+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|wasm)$/
                         .test(filename);
+                if (filename.endsWith(".wasm")) {
+                    c.header("Content-Type", "application/wasm");
+                }
                 c.header(
                     "Cache-Control",
                     versioned

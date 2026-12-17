@@ -18,8 +18,81 @@ export const ALLOWED_TEXT_MIME_TYPES = [
     "text/markdown",
     "text/csv",
     "text/html",
+    "text/javascript",
+    "text/typescript",
+    "text/css",
+    "text/xml",
+    "text/yaml",
     "application/json",
+    "application/javascript",
+    "application/typescript",
+    "application/xml",
+    "application/yaml",
+    "application/x-yaml",
+    "application/toml",
+    "application/sql",
+    "application/x-sh",
 ];
+
+const DISALLOWED_BINARY_MIME_PREFIXES = [
+    "audio/",
+    "video/",
+    "font/",
+    "model/",
+];
+
+const DISALLOWED_BINARY_MIME_TYPES = new Set([
+    "application/x-msdownload",
+    "application/x-dosexec",
+    "application/x-executable",
+    "application/x-sharedlib",
+    "application/octet-stream",
+    "application/pdf",
+    "application/zip",
+    "application/gzip",
+    "application/x-tar",
+    "application/x-7z-compressed",
+    "application/x-rar-compressed",
+    "application/wasm",
+    "application/msword",
+]);
+
+const TEXT_SNIFF_SAMPLE_CHARS = 65536;
+const MAX_CONTROL_CHAR_RATIO = 0.01;
+
+export function isSafeTextContent(data: string): boolean {
+    if (data.length === 0) return false;
+    const sampleLen = Math.min(data.length, TEXT_SNIFF_SAMPLE_CHARS);
+    let controlCount = 0;
+    for (let i = 0; i < sampleLen; i++) {
+        const code = data.charCodeAt(i);
+        if (code === 0x00) return false;
+        if (code < 0x09 || code === 0x0b || (code >= 0x0e && code < 0x20)) {
+            controlCount++;
+        }
+    }
+    return controlCount / sampleLen <= MAX_CONTROL_CHAR_RATIO;
+}
+
+function isAllowedTextMime(mimeLower: string): boolean {
+    if (DISALLOWED_BINARY_MIME_TYPES.has(mimeLower)) return false;
+    if (
+        DISALLOWED_BINARY_MIME_PREFIXES.some((prefix) =>
+            mimeLower.startsWith(prefix)
+        )
+    ) {
+        return false;
+    }
+    if (mimeLower.startsWith("text/")) return true;
+    if (ALLOWED_TEXT_MIME_TYPES.includes(mimeLower)) return true;
+    if (
+        !mimeLower.startsWith("image/") &&
+        (mimeLower.endsWith("+json") || mimeLower.endsWith("+xml"))
+    ) {
+        return true;
+    }
+    return false;
+}
 
 export class AttachmentValidationError extends Error {
     constructor(message: string) {
@@ -50,8 +123,7 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
         const mimeLower = att.mimeType.toLowerCase();
         const isImage = ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower) ||
             (att.type === "image" && mimeLower.startsWith("image/"));
-        const isText = ALLOWED_TEXT_MIME_TYPES.includes(mimeLower) ||
-            mimeLower.startsWith("text/");
+        const isText = !isImage && isAllowedTextMime(mimeLower);
 
         if (!isImage && !isText) {
             throw new AttachmentValidationError(
@@ -88,6 +160,11 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                 );
             }
         } else if (isText) {
+            if (!isSafeTextContent(att.data)) {
+                throw new AttachmentValidationError(
+                    `文件 ${att.name} 包含二进制内容，不支持作为文本附件`,
+                );
+            }
             // Text size in bytes
             const size = new TextEncoder().encode(att.data).length;
             if (size > MAX_TEXT_SIZE) {

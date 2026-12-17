@@ -24,6 +24,30 @@ Deno.test("Attachments: validateAttachments accepts valid text/image and rejects
             mimeType: "image/png",
             data: PNG_1X1_DATA_URL,
         },
+        {
+            id: "3",
+            name: "app.ts",
+            type: "text",
+            mimeType: "text/typescript",
+            data: "export const answer = 42;\n",
+        },
+        {
+            id: "4",
+            name: "index.js",
+            type: "text",
+            mimeType: "application/javascript",
+            data: "console.log('ok');\n",
+        },
+    ]);
+
+    validateAttachments([
+        {
+            id: "5",
+            name: "Dockerfile",
+            type: "text",
+            mimeType: "text/plain",
+            data: "FROM denoland/deno:latest\n",
+        },
     ]);
 
     const invalidCases: Array<{
@@ -81,6 +105,16 @@ Deno.test("Attachments: validateAttachments accepts valid text/image and rejects
                 data: "binary",
             }],
             expectedMessage: "不支持的附件文件类型",
+        },
+        {
+            attachments: [{
+                id: "1",
+                name: "spoofed.txt",
+                type: "text",
+                mimeType: "text/plain",
+                data: "hello\0binary",
+            }],
+            expectedMessage: "包含二进制内容",
         },
         {
             attachments: [{

@@ -261,6 +261,11 @@ Deno.test("Static cache: hashed build assets preserve content, MIME and GET/HEAD
                     body: "<svg></svg>",
                     mime: "image/svg+xml",
                 },
+                {
+                    name: "anydoc_wasm_bg-AbCd1234.wasm",
+                    body: "\0asm",
+                    mime: "application/wasm",
+                },
             ]
         ) {
             await Deno.writeTextFile(`${tempDir}/assets/${name}`, body);
@@ -389,9 +394,10 @@ Deno.test("Security headers: global headers, CSP inline script hash, and HSTS on
             }
 
             const csp = httpRes.headers.get("content-security-policy") ?? "";
+            assertEquals(csp.includes("'unsafe-eval'"), false);
             for (
                 const directive of [
-                    `script-src 'self' ${expectedHash}`,
+                    `script-src 'self' 'wasm-unsafe-eval' ${expectedHash}`,
                     "object-src 'none'",
                     "base-uri 'none'",
                     "frame-ancestors 'self'",
@@ -428,7 +434,7 @@ Deno.test("Security headers: missing index.html in dev mode does not crash API r
             const res = await app.request(`${TEST_ORIGIN}/api/auth/register`);
             assertEquals(res.status, 200);
             const csp = res.headers.get("content-security-policy") ?? "";
-            assertStringIncludes(csp, "script-src 'self'");
+            assertStringIncludes(csp, "script-src 'self' 'wasm-unsafe-eval'");
             assertStringIncludes(csp, "object-src 'none'");
         },
         { prefix: "searcher_missing_html_", html: null },

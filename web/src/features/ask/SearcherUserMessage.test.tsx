@@ -1,6 +1,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { withMounted } from "../../testing/react.ts";
+import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { formatMentionedNotesMessage } from "./NoteMentionPicker.tsx";
 import { SearcherAssistantRuntimeProvider } from "./assistant-runtime.tsx";
 import {
@@ -289,5 +290,125 @@ Deno.test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expa
         } finally {
             globalThis.ResizeObserver = originalResizeObserver;
         }
+    });
+});
+
+Deno.test("SearcherUserMessage: image attachments open ImagePreviewDialog with multi-image navigation and Escape close", async () => {
+    await withMounted(async (ctx) => {
+        const userMsg = makeAiMessage({
+            id: "u-img",
+            role: "user",
+            content: "看看这两张图",
+            parts: [
+                { type: "text", text: "看看这两张图" },
+                {
+                    type: "attachment",
+                    id: "att-img-1",
+                    name: "first.png",
+                    mimeType: "image/png",
+                    url: "/api/ai/blobs/b1",
+                },
+                {
+                    type: "attachment",
+                    id: "att-img-2",
+                    name: "second.jpg",
+                    mimeType: "image/jpeg",
+                    data: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                },
+                {
+                    type: "attachment",
+                    id: "att-txt-1",
+                    name: "notes.txt",
+                    mimeType: "text/plain",
+                    data: "hello",
+                },
+            ],
+            createdAt: 100,
+        });
+
+        await ctx.render(
+            <EscapeLayerProvider>
+                <SearcherAssistantRuntimeProvider
+                    isRunning={false}
+                    messages={[userMsg]}
+                    activeLeafMessageId="u-img"
+                    draftCommand={{ text: "", version: 0 }}
+                    draftKey={0}
+                    onDraftChange={() => {}}
+                    onNewMessage={() => Promise.resolve(true)}
+                >
+                    <ThreadPrimitive.Root>
+                        <ThreadPrimitive.Messages
+                            components={{
+                                UserMessage: SearcherUserMessage,
+                                AssistantMessage: () => null,
+                            }}
+                        />
+                    </ThreadPrimitive.Root>
+                </SearcherAssistantRuntimeProvider>
+            </EscapeLayerProvider>,
+        );
+        await ctx.actFlush(() => {}, 20);
+
+        const imgBtn1 = ctx.mustQuery<HTMLButtonElement>(
+            'button[aria-label="预览图片：first.png"]',
+            ctx.host,
+        );
+        const imgBtn2 = ctx.mustQuery<HTMLButtonElement>(
+            'button[aria-label="预览图片：second.jpg"]',
+            ctx.host,
+        );
+        assertEquals(Boolean(imgBtn1 && imgBtn2), true);
+        // Non-image attachment should NOT be rendered as an image preview button
+        assertEquals(
+            ctx.host.querySelector('button[aria-label="预览图片：notes.txt"]'),
+            null,
+        );
+
+        // Open preview on first image
+        await ctx.actFlush(() => {
+            imgBtn1.click();
+        }, 20);
+
+        const lightbox = document.querySelector(
+            ".ask-image-lightbox",
+        ) as HTMLElement | null;
+        assertEquals(Boolean(lightbox), true);
+        assertStringIncludes(lightbox?.textContent ?? "", "first.png");
+        assertStringIncludes(lightbox?.textContent ?? "", "1 / 2");
+
+        // Navigate to next image via button
+        const nextBtn = lightbox?.querySelector<HTMLButtonElement>(
+            'button[aria-label="下一张图片"]',
+        );
+        assertEquals(Boolean(nextBtn), true);
+        await ctx.actFlush(() => {
+            nextBtn?.click();
+        }, 20);
+        assertStringIncludes(lightbox?.textContent ?? "", "second.jpg");
+        assertStringIncludes(lightbox?.textContent ?? "", "2 / 2");
+
+        // Navigate back via ArrowLeft keyboard shortcut
+        await ctx.actFlush(() => {
+            document.dispatchEvent(
+                new ctx.env.win.KeyboardEvent("keydown", {
+                    key: "ArrowLeft",
+                    bubbles: true,
+                }) as unknown as Event,
+            );
+        }, 20);
+        assertStringIncludes(lightbox?.textContent ?? "", "first.png");
+        assertStringIncludes(lightbox?.textContent ?? "", "1 / 2");
+
+        // Close via Escape
+        await ctx.actFlush(() => {
+            document.dispatchEvent(
+                new ctx.env.win.KeyboardEvent("keydown", {
+                    key: "Escape",
+                    bubbles: true,
+                }) as unknown as Event,
+            );
+        }, 20);
+        assertEquals(document.querySelector(".ask-image-lightbox"), null);
     });
 });

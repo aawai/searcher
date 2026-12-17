@@ -24,6 +24,10 @@ import {
     type ParsedReferencedNote,
     parseReferencedNotesMessage,
 } from "./referenced-notes.ts";
+import {
+    ImagePreviewDialog,
+    type ImagePreviewItem,
+} from "./ImagePreviewDialog.tsx";
 
 /** Non-editing user prompts taller than this threshold collapse by default. */
 export const USER_PROMPT_COLLAPSE_HEIGHT = 240;
@@ -225,12 +229,14 @@ export function SearcherUserMessage() {
     const [notesExpanded, setNotesExpanded] = useState(false);
     const [promptExpanded, setPromptExpanded] = useState(false);
     const [isPromptOverflowing, setIsPromptOverflowing] = useState(false);
+    const [previewIndex, setPreviewIndex] = useState<number | null>(null);
     const textRef = useRef<HTMLDivElement | null>(null);
 
     // Reset local UI disclosure when switching to a different message ID.
     useEffect(() => {
         setNotesExpanded(false);
         setPromptExpanded(false);
+        setPreviewIndex(null);
     }, [rawMessage?.id]);
 
     // Auto-expand collapsed prompt when entering edit mode.
@@ -261,8 +267,19 @@ export function SearcherUserMessage() {
     }, [editing, parsed.userText]);
 
     // Extract attachments from parts if available
-    const attachmentParts = (rawMessage?.parts ?? []).filter(
-        (p) => p.type === "attachment",
+    const attachmentParts = useMemo(
+        () => (rawMessage?.parts ?? []).filter((p) => p.type === "attachment"),
+        [rawMessage?.parts],
+    );
+    const imageAttachments = useMemo<ImagePreviewItem[]>(
+        () =>
+            attachmentParts.flatMap((part) => {
+                if (part.type !== "attachment") return [];
+                const src = part.data || part.url;
+                if (!part.mimeType.startsWith("image/") || !src) return [];
+                return [{ id: part.id, src, name: part.name }];
+            }),
+        [attachmentParts],
     );
 
     const isCollapsed = !editing && isPromptOverflowing && !promptExpanded;
@@ -357,31 +374,50 @@ export function SearcherUserMessage() {
                         <div className="ask-user-attachments">
                             {attachmentParts.map((part) => {
                                 if (part.type !== "attachment") return null;
+                                const src = part.data || part.url;
                                 const isImg = part.mimeType.startsWith(
                                     "image/",
                                 );
+                                if (isImg && src) {
+                                    const imageIdx = imageAttachments.findIndex(
+                                        (item) => item.id === part.id,
+                                    );
+                                    return (
+                                        <button
+                                            key={part.id}
+                                            type="button"
+                                            className="ask-user-attachment-chip ask-user-attachment-chip--image"
+                                            aria-label={`预览图片：${part.name}`}
+                                            onClick={() =>
+                                                setPreviewIndex(
+                                                    imageIdx >= 0
+                                                        ? imageIdx
+                                                        : 0,
+                                                )}
+                                        >
+                                            <img
+                                                src={src}
+                                                alt={part.name}
+                                                width={20}
+                                                height={20}
+                                                className="ask-user-attachment-img"
+                                            />
+                                            <span className="ask-user-attachment-name">
+                                                {part.name}
+                                            </span>
+                                        </button>
+                                    );
+                                }
                                 return (
                                     <div
                                         key={part.id}
                                         className="ask-user-attachment-chip"
                                     >
-                                        {isImg && (part.data || part.url)
-                                            ? (
-                                                <img
-                                                    src={part.data || part.url}
-                                                    alt={part.name}
-                                                    width={20}
-                                                    height={20}
-                                                    className="ask-user-attachment-img"
-                                                />
-                                            )
-                                            : (
-                                                <FileText
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                            )}
+                                        <FileText
+                                            size="1em"
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
                                         <span className="ask-user-attachment-name">
                                             {part.name}
                                         </span>
@@ -476,6 +512,16 @@ export function SearcherUserMessage() {
                     )}
                 </ActionBarPrimitive.Root>
             </div>
+            {imageAttachments.length > 0 && (
+                <ImagePreviewDialog
+                    open={previewIndex !== null}
+                    onOpenChange={(nextOpen) => {
+                        if (!nextOpen) setPreviewIndex(null);
+                    }}
+                    images={imageAttachments}
+                    initialIndex={previewIndex ?? 0}
+                />
+            )}
         </MessagePrimitive.Root>
     );
 }

@@ -8,17 +8,40 @@ import {
     processFileToAttachment,
     validateAttachmentFile,
 } from "./attachment-utils.ts";
+import { createRandomId } from "../../lib/random-id.ts";
+
+export interface PendingAttachmentProcessing {
+    id: string;
+    name: string;
+}
 
 export class SearcherAttachmentAdapter implements AttachmentAdapter {
     private currentCount = 0;
     private supportsVision = true;
     private activeIds = new Set<string>();
-    public accept = ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json";
+    private onProcessingStart?: (item: PendingAttachmentProcessing) => void;
+    private onProcessingEnd?: (id: string) => void;
+    public accept = "*";
 
-    constructor(private onError?: (error: string) => void) {}
+    constructor(
+        private onError?: (error: string) => void,
+        private onClearError?: () => void,
+    ) {}
 
     public setOnError(onError?: (error: string) => void) {
         this.onError = onError;
+    }
+
+    public setOnClearError(onClearError?: () => void) {
+        this.onClearError = onClearError;
+    }
+
+    public setOnProcessingCallbacks(
+        onStart?: (item: PendingAttachmentProcessing) => void,
+        onEnd?: (id: string) => void,
+    ) {
+        this.onProcessingStart = onStart;
+        this.onProcessingEnd = onEnd;
     }
 
     public get count(): number {
@@ -27,10 +50,9 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
 
     public updateState(supportsVision: boolean) {
         this.supportsVision = supportsVision;
-        // Always include image extensions in the OS file picker so users can
-        // see images and receive an actionable error if the current model lacks
-        // vision support, rather than seeing an empty folder with no explanation.
-        this.accept = ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json";
+        // Allow selecting arbitrary text/code files and images; binary vs UTF-8
+        // text sniffing and vision-capability checks produce actionable errors.
+        this.accept = "*";
     }
 
     public reset() {
@@ -52,6 +74,12 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         this.currentCount++;
 
         let item;
+        const pendingId = validation.type === "document"
+            ? "pending-" + createRandomId()
+            : null;
+        if (pendingId) {
+            this.onProcessingStart?.({ id: pendingId, name: state.file.name });
+        }
         try {
             item = await processFileToAttachment(state.file, validation.type);
         } catch (err) {
@@ -59,10 +87,15 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             const msg = err instanceof Error ? err.message : String(err);
             this.onError?.(msg);
             throw err;
+        } finally {
+            if (pendingId) {
+                this.onProcessingEnd?.(pendingId);
+            }
         }
 
         const id = item.id;
         this.activeIds.add(id);
+        this.onClearError?.();
         const name = item.name;
 
         if (item.type === "image") {

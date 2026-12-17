@@ -296,6 +296,8 @@
 
 .ask-sidebar__item-text {
     display: block;
+    flex: 1;
+    width: 100%;
 }
 
 .ask-sidebar__highlight {
@@ -767,6 +769,49 @@
 
 .ask-composer__attachment-chip:has(.ask-attachment-preview) {
     padding-left: 4px;
+}
+
+.ask-composer__attachment-preview-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: zoom-in;
+    transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.ask-composer__attachment-preview-btn:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.ask-composer__attachment-chip.is-processing {
+    padding-right: 10px;
+    color: var(--muted);
+}
+
+.ask-composer__attachment-status {
+    flex-shrink: 0;
+    font-size: var(--font-metadata-size);
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+@keyframes ask-spinner-rotate {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.ask-composer__attachment-spinner {
+    flex-shrink: 0;
+    animation: ask-spinner-rotate 0.9s linear infinite;
 }
 
 .ask-composer__attachment-chip.is-error,
@@ -1356,6 +1401,23 @@
     gap: var(--space-2);
     max-width: 100%;
     color: var(--muted);
+}
+
+.ask-user-attachment-chip--image {
+    padding: 3px 8px 3px 4px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+    font: inherit;
+    text-align: left;
+    cursor: zoom-in;
+    transition: background-color var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+}
+
+.ask-user-attachment-chip--image:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
 }
 
 .ask-user-edit-wrap {
@@ -2187,6 +2249,16 @@
         box-shadow: none;
     }
 
+    .ask-map-popover,
+    .ask-composer__attachment-spinner {
+        animation: none;
+    }
+
+    .ask-user-attachment-chip--image,
+    .ask-composer__attachment-preview-btn {
+        transition: none;
+    }
+
     .ask-assistant-body-wrap[data-arriving="true"] {
         animation: ask-body-arrive-reduced var(--motion-fast)
             var(--ease-standard) backwards;
@@ -2472,7 +2544,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    width: 18px;
+    width: 24px;
     height: 10px;
     padding: 0 2px;
     border: 0;
@@ -2505,6 +2577,17 @@
     background: color-mix(in srgb, var(--danger) 75%, transparent);
 }
 
+@keyframes ask-map-popover-in {
+    from {
+        opacity: 0;
+        transform: translate(4px, -50%);
+    }
+    to {
+        opacity: 1;
+        transform: translate(0, -50%);
+    }
+}
+
 .ask-map-popover {
     position: absolute;
     inset-inline-end: calc(100% + var(--space-2));
@@ -2519,6 +2602,17 @@
     border-radius: var(--radius-lg);
     background: var(--surface-l3);
     box-shadow: var(--shadow-l2);
+    animation: ask-map-popover-in var(--motion-fast) var(--ease-standard);
+}
+
+/* Invisible hover bridge spanning the gap between the tick rail and popover */
+.ask-map-popover::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    inset-inline-start: 100%;
+    width: calc(var(--space-2) + 6px);
 }
 
 [data-slot="popover-content"].ask-map-header-popover {
@@ -2626,6 +2720,15 @@
 }
 
 @media (hover: hover) {
+    .ask-user-attachment-chip--image:hover {
+        background: color-mix(in srgb, var(--foreground) 9%, transparent);
+        color: var(--foreground);
+    }
+
+    .ask-composer__attachment-preview-btn:hover {
+        opacity: 0.85;
+    }
+
     .ask-map-item:not(.is-active):hover {
         background: var(--surface-hover);
     }
@@ -2634,6 +2737,122 @@
         width: 12px;
         background: var(--foreground);
     }
+}
+
+/* Image attachment lightbox */
+.dialog-panel.ask-image-lightbox {
+    width: min(94vw, 980px);
+    max-width: min(94vw, 980px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.ask-image-lightbox__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.ask-image-lightbox__meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+}
+
+.ask-image-lightbox__title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-image-lightbox__counter {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    font-variant-numeric: tabular-nums;
+}
+
+.ask-image-lightbox__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
+}
+
+.ask-image-lightbox__stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 220px;
+    max-height: 76vh;
+    padding: var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background-color: var(--surface-soft);
+    background-image:
+        linear-gradient(
+            45deg,
+            color-mix(in srgb, var(--foreground) 5%, transparent) 25%,
+            transparent 25%,
+            transparent 75%,
+            color-mix(in srgb, var(--foreground) 5%, transparent) 75%
+        ),
+        linear-gradient(
+            45deg,
+            color-mix(in srgb, var(--foreground) 5%, transparent) 25%,
+            transparent 25%,
+            transparent 75%,
+            color-mix(in srgb, var(--foreground) 5%, transparent) 75%
+        );
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+    overflow: auto;
+}
+
+.ask-image-lightbox__img {
+    display: block;
+    max-width: 100%;
+    max-height: 70vh;
+    height: auto;
+    object-fit: contain;
+    border-radius: var(--radius-sm);
+}
+
+.ask-image-lightbox__nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: var(--elevation-local-2);
+    background: color-mix(in srgb, var(--surface-l3) 90%, transparent);
+    box-shadow: var(--shadow-l2);
+}
+
+.ask-image-lightbox__nav--prev {
+    inset-inline-start: var(--space-3);
+}
+
+.ask-image-lightbox__nav--next {
+    inset-inline-end: var(--space-3);
+}
+
+.ask-image-lightbox__error {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--font-body-size);
+}
+
+[data-contrast="more"] .ask-user-attachment-chip--image {
+    box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @media (hover: hover) and (pointer: fine) {
