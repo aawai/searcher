@@ -506,7 +506,7 @@ export function SearcherComposer({
                         ))}
                     </div>
                 )}
-                {activeTools.length > 0 && (
+                {!isCompact && activeTools.length > 0 && (
                     <div
                         className="ask-composer__active-tools"
                         role="group"
@@ -644,7 +644,20 @@ export function SearcherComposer({
                                                     variant="ghost"
                                                     size="icon"
                                                     className="ask-composer__icon-btn"
-                                                    aria-label="更多设置（推理、搜索与生成）"
+                                                    data-tools-active={activeTools
+                                                            .length > 0
+                                                        ? "true"
+                                                        : undefined}
+                                                    aria-label={activeTools
+                                                            .length > 0
+                                                        ? `更多设置（已启用：${
+                                                            activeTools.map((
+                                                                t,
+                                                            ) => t.label).join(
+                                                                "、",
+                                                            )
+                                                        }）`
+                                                        : "更多设置（推理、搜索与生成）"}
                                                 />
                                             }
                                         />
@@ -655,8 +668,21 @@ export function SearcherComposer({
                                         className="icon-md"
                                         aria-hidden="true"
                                     />
+                                    {isCompact && activeTools.length > 0 && (
+                                        <span
+                                            className="ask-composer__tools-dot"
+                                            aria-hidden="true"
+                                        />
+                                    )}
                                 </TooltipTrigger>
-                                <TooltipContent>更多设置</TooltipContent>
+                                <TooltipContent>
+                                    {activeTools.length > 0
+                                        ? `更多设置 · 已启用：${
+                                            activeTools.map((t) => t.label)
+                                                .join("、")
+                                        }`
+                                        : "更多设置"}
+                                </TooltipContent>
                             </Tooltip>
                             <PopoverContent
                                 side="top"

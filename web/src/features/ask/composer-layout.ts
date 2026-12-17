@@ -24,7 +24,6 @@ export function shouldExpandComposer(signals: ComposerExpandSignals): boolean {
     if (signals.text.includes("\n")) return true;
     if (signals.attachmentCount > 0) return true;
     if (signals.mentionedNoteCount > 0) return true;
-    if (signals.activeToolCount > 0) return true;
     if (signals.isDraggingFiles) return true;
     if (signals.hasError) return true;
     return false;
