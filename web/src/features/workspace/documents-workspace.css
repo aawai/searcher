@@ -459,27 +459,14 @@
 }
 
 [data-slot="button"].documents-tree-action {
-    position: absolute;
-    inset-inline-end: var(--space-1);
-    top: 50%;
-    transform: translateY(-50%);
     flex: none;
-    pointer-events: none;
+    position: relative;
     transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
 .documents-tree-row:is(:hover, :focus-within, [data-open]) [data-slot="button"].documents-tree-action,
 [data-slot="button"].documents-tree-action:is([aria-expanded="true"], :focus-visible) {
     opacity: 1;
-    pointer-events: auto;
-}
-
-.documents-tree-row:is(:hover, :focus-within, [data-open]) {
-    padding-inline-end: calc(var(--control-compact-height) + var(--space-1));
-}
-
-.documents-tree-row:is(:hover, :focus-within, [data-open]) > :is(.documents-pin-icon, .documents-favorite-icon) {
-    opacity: 0;
 }
 
 .documents-summary-row:is(:hover, :focus-within) [data-slot="menu-trigger"].documents-row-action,
@@ -655,23 +642,9 @@
             var(--space-2));
     }
 
-    [data-slot="menu-trigger"].documents-row-action {
-        opacity: 1;
-    }
-
+    [data-slot="menu-trigger"].documents-row-action,
     [data-slot="button"].documents-tree-action {
-        position: static;
-        transform: none;
-        pointer-events: auto;
         opacity: 1;
-    }
-
-    .documents-tree-row:is(:hover, :focus-within, [data-open]) {
-        padding-inline-end: var(--space-1);
-    }
-
-    .documents-tree-row:is(:hover, :focus-within, [data-open]) > :is(.documents-pin-icon, .documents-favorite-icon) {
-        opacity: 0.45;
     }
 
     [data-slot="button"].documents-summary-open,
@@ -707,6 +680,30 @@
     [data-slot="button"].documents-entry {
         position: relative;
         --touch-target-size: var(--control-touch-target);
+    }
+}
+
+@media (hover: hover) and (pointer: fine) {
+    [data-slot="button"].documents-tree-action {
+        position: absolute;
+        inset-inline-end: var(--space-1);
+        top: 50%;
+        transform: translateY(-50%);
+        pointer-events: none;
+    }
+
+    .documents-tree-row:is(:hover, :focus-within, [data-open]) [data-slot="button"].documents-tree-action,
+    [data-slot="button"].documents-tree-action:is([aria-expanded="true"], :focus-visible) {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .documents-tree-row:is(:hover, :focus-within, [data-open]) {
+        padding-inline-end: calc(var(--control-compact-height) + var(--space-1));
+    }
+
+    .documents-tree-row:is(:hover, :focus-within, [data-open]) > :is(.documents-pin-icon, .documents-favorite-icon) {
+        opacity: 0;
     }
 }
 
