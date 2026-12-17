@@ -473,7 +473,11 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 true,
             );
             await documentCitation.click();
-            await page.waitForURL(harness.origin + "/");
+            await page.waitForURL((url) =>
+                url.origin === harness.origin &&
+                url.pathname === "/" &&
+                (url.search === "" || url.search === "?view=notes")
+            );
             await page.getByRole("textbox", { name: "笔记标题", exact: true })
                 .waitFor();
             assertEquals(requests[1].tools, requests[0].tools);
