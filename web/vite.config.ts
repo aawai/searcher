@@ -97,6 +97,9 @@ export default defineConfig({
             "assistant-cloud": requireFromConfig.resolve("assistant-cloud"),
         },
     },
+    optimizeDeps: {
+        exclude: ["@firecrawl/anydoc-wasm"],
+    },
     plugins: [
         deno(),
         react(),

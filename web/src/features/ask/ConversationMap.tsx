@@ -17,6 +17,9 @@ import {
     type ConversationMapTurn,
 } from "./conversation-map.ts";
 
+export const MAP_HOVER_OPEN_DELAY_MS = 100;
+export const MAP_HOVER_CLOSE_DELAY_MS = 180;
+
 function formatTurnNumber(index: number): string {
     return String(index).padStart(2, "0");
 }
@@ -83,21 +86,41 @@ function ConversationMapList({
 }
 
 /**
- * Desktop edge tick rail with hover/focus floating popover directory.
+ * Desktop edge tick rail with hover-intent / keyboard-focus / pinned directory.
  * Hidden automatically via container query on narrow viewports and touch devices.
  */
 export function ConversationMapRail({
+    conversationId = null,
     turns,
     activeTurnId,
     onSelectTurn,
 }: {
+    conversationId?: string | null;
     turns: readonly ConversationMapTurn[];
     activeTurnId: string | null;
     onSelectTurn: (userMessageId: string) => void;
 }) {
-    const [open, setOpen] = useState(false);
+    const [hoverOpen, setHoverOpen] = useState(false);
+    const [focusOpen, setFocusOpen] = useState(false);
+    const [pinned, setPinned] = useState(false);
+    const open = pinned || hoverOpen || focusOpen;
+
+    const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pointerResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+    const lastInteractionWasPointerRef = useRef(false);
+    const wasOpenRef = useRef(false);
+    const navRef = useRef<HTMLElement | null>(null);
     const listRef = useRef<HTMLDivElement | null>(null);
+
+    const clearOpenTimer = useCallback(() => {
+        if (openTimerRef.current !== null) {
+            globalThis.clearTimeout(openTimerRef.current);
+            openTimerRef.current = null;
+        }
+    }, []);
 
     const clearCloseTimer = useCallback(() => {
         if (closeTimerRef.current !== null) {
@@ -106,27 +129,125 @@ export function ConversationMapRail({
         }
     }, []);
 
-    useEffect(() => clearCloseTimer, [clearCloseTimer]);
+    const clearPointerResetTimer = useCallback(() => {
+        if (pointerResetTimerRef.current !== null) {
+            globalThis.clearTimeout(pointerResetTimerRef.current);
+            pointerResetTimerRef.current = null;
+        }
+    }, []);
 
-    useEscapeLayer(open, () => setOpen(false), "overlay");
+    const closeAll = useCallback(() => {
+        clearOpenTimer();
+        clearCloseTimer();
+        setPinned(false);
+        setHoverOpen(false);
+        setFocusOpen(false);
+    }, [clearOpenTimer, clearCloseTimer]);
+
+    useEffect(() => {
+        return () => {
+            clearOpenTimer();
+            clearCloseTimer();
+            clearPointerResetTimer();
+        };
+    }, [clearOpenTimer, clearCloseTimer, clearPointerResetTimer]);
+
+    // Reset popover state when switching conversations.
+    useEffect(() => {
+        closeAll();
+    }, [conversationId, closeAll]);
+
+    useEscapeLayer(open, closeAll, "overlay");
+
+    // Close pinned directory on outside pointer interaction.
+    useEffect(() => {
+        if (!pinned) return;
+        const handleOutsidePointerDown = (e: Event) => {
+            const target = e.target as Node | null;
+            if (navRef.current && target && !navRef.current.contains(target)) {
+                closeAll();
+            }
+        };
+        document.addEventListener("pointerdown", handleOutsidePointerDown);
+        return () => {
+            document.removeEventListener(
+                "pointerdown",
+                handleOutsidePointerDown,
+            );
+        };
+    }, [pinned, closeAll]);
+
+    // Scroll the active turn into view inside the directory when opening.
+    useEffect(() => {
+        const justOpened = open && !wasOpenRef.current;
+        wasOpenRef.current = open;
+        if (!justOpened) return;
+        const activeItem = listRef.current?.querySelector<HTMLElement>(
+            ".ask-map-item.is-active",
+        );
+        if (typeof activeItem?.scrollIntoView === "function") {
+            activeItem.scrollIntoView({ block: "nearest" });
+        }
+    }, [open]);
 
     if (turns.length < CONVERSATION_MAP_MIN_TURNS) return null;
 
-    const handleEnter = () => {
-        clearCloseTimer();
-        setOpen(true);
+    const markPointerInteraction = () => {
+        lastInteractionWasPointerRef.current = true;
+        clearPointerResetTimer();
+        pointerResetTimerRef.current = globalThis.setTimeout(() => {
+            lastInteractionWasPointerRef.current = false;
+            pointerResetTimerRef.current = null;
+        }, 0);
     };
 
-    const handleLeave = () => {
+    const handleMouseEnter = () => {
         clearCloseTimer();
+        if (open) return;
+        clearOpenTimer();
+        openTimerRef.current = globalThis.setTimeout(() => {
+            openTimerRef.current = null;
+            setHoverOpen(true);
+        }, MAP_HOVER_OPEN_DELAY_MS);
+    };
+
+    const handleMouseLeave = () => {
+        clearOpenTimer();
+        clearCloseTimer();
+        if (!hoverOpen) return;
         closeTimerRef.current = globalThis.setTimeout(() => {
-            setOpen(false);
-        }, 140);
+            closeTimerRef.current = null;
+            setHoverOpen(false);
+        }, MAP_HOVER_CLOSE_DELAY_MS);
     };
 
-    const handleSelect = (userMessageId: string) => {
+    const handleFocus = () => {
+        if (lastInteractionWasPointerRef.current) return;
+        clearCloseTimer();
+        setFocusOpen(true);
+    };
+
+    const handleBlur = (e: React.FocusEvent<HTMLElement>) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setFocusOpen(false);
+        }
+    };
+
+    const handleTickClick = (userMessageId: string) => {
+        clearOpenTimer();
+        if (!open) {
+            if (userMessageId === activeTurnId) {
+                setPinned(true);
+            } else {
+                onSelectTurn(userMessageId);
+            }
+            return;
+        }
         onSelectTurn(userMessageId);
-        setOpen(false);
+    };
+
+    const handleListSelect = (userMessageId: string) => {
+        onSelectTurn(userMessageId);
     };
 
     const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -150,19 +271,21 @@ export function ConversationMapRail({
 
     return (
         <nav
+            ref={navRef}
             className="ask-map-rail"
             aria-label="会话地图"
             data-open={open ? "true" : undefined}
-            onMouseEnter={handleEnter}
-            onMouseLeave={handleLeave}
-            onFocus={handleEnter}
-            onBlur={(e) => {
-                if (
-                    !e.currentTarget.contains(e.relatedTarget as Node | null)
-                ) {
-                    setOpen(false);
-                }
+            data-pinned={pinned ? "true" : undefined}
+            onPointerDownCapture={markPointerInteraction}
+            onMouseDownCapture={markPointerInteraction}
+            onKeyDownCapture={() => {
+                clearPointerResetTimer();
+                lastInteractionWasPointerRef.current = false;
             }}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            onFocus={handleFocus}
+            onBlur={handleBlur}
         >
             <div className="ask-map-rail__ticks">
                 {turns.map((turn) => {
@@ -175,9 +298,11 @@ export function ConversationMapRail({
                             className={`ask-map-rail__tick${
                                 isActive ? " is-active" : ""
                             }${isFailed ? " is-failed" : ""}`}
-                            aria-label={`跳至第 ${turn.index} 轮：${turn.preview}`}
+                            aria-label={isActive && !open
+                                ? `打开会话地图（当前第 ${turn.index} 轮：${turn.preview}）`
+                                : `跳至第 ${turn.index} 轮：${turn.preview}`}
                             aria-current={isActive ? "location" : undefined}
-                            onClick={() => handleSelect(turn.userMessageId)}
+                            onClick={() => handleTickClick(turn.userMessageId)}
                         >
                             <span
                                 className="ask-map-rail__bar"
@@ -203,7 +328,7 @@ export function ConversationMapRail({
                     <ConversationMapList
                         turns={turns}
                         activeTurnId={activeTurnId}
-                        onSelectTurn={handleSelect}
+                        onSelectTurn={handleListSelect}
                         onKeyDown={handleListKeyDown}
                         listRef={listRef}
                     />

@@ -66,3 +66,13 @@ Deno.test("ConversationSidebar: filters out temporary conversations from history
     assertEquals(html.includes("临时会话"), false);
     assertStringIncludes(html, "暂无对话");
 });
+
+Deno.test("ConversationSidebar: .ask-sidebar__item-text fills row width so hover mask never clips short titles", async () => {
+    const css = await Deno.readTextFile(
+        new URL("./ask-workspace.css", import.meta.url),
+    );
+    const match = /\.ask-sidebar__item-text\s*\{([^}]*)\}/.exec(css);
+    assertEquals(Boolean(match), true);
+    assertStringIncludes(match?.[1] ?? "", "flex: 1;");
+    assertStringIncludes(match?.[1] ?? "", "width: 100%;");
+});

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import {
     AttachmentPrimitive,
     ComposerPrimitive,
@@ -11,6 +19,7 @@ import {
     ArrowUp,
     ChevronDown,
     FileText,
+    Loader2,
     Paperclip,
     SlidersHorizontal,
     Sparkles,
@@ -60,8 +69,21 @@ import {
 import {
     type ComposerLayoutMode,
     detectMultilineByHeight,
+    resolveNextWrapSticky,
     shouldExpandComposer,
 } from "./composer-layout.ts";
+import {
+    ImagePreviewDialog,
+    type ImagePreviewItem,
+} from "./ImagePreviewDialog.tsx";
+import {
+    preloadDocumentParser,
+    shouldIdlePreloadDocumentParser,
+} from "../../lib/document-parser.ts";
+
+const ComposerAttachmentPreviewContext = createContext<
+    ((attachmentId: string) => void) | null
+>(null);
 export interface SearcherComposerProps {
     models: AiModelDto[];
     modelOptions: ModelOption[];
@@ -78,6 +100,7 @@ export interface SearcherComposerProps {
     onResetDefaultGenerationConfig?: () => Promise<void> | void;
     isDefaultGenerationConfig?: boolean;
     layoutMode?: ComposerLayoutMode;
+    draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
 }
 
@@ -103,11 +126,15 @@ const TOOL_OPTIONS: readonly {
 ];
 
 function ComposerAttachmentChip() {
+    const onPreviewImage = useContext(ComposerAttachmentPreviewContext);
+    const attachmentId = useAuiState((s) => s.attachment.id);
+    const attachmentName = useAuiState((s) => s.attachment.name);
     const image = useAuiState((s) =>
         s.attachment.content?.find((part) => part.type === "image")
     );
     const status = useAuiState((s) => s.attachment.status);
     const isError = status?.type === "incomplete";
+    const isPreviewableImage = image?.type === "image" && !isError;
 
     return (
         <AttachmentPrimitive.Root
@@ -115,25 +142,49 @@ function ComposerAttachmentChip() {
                 isError ? "is-error" : ""
             }`}
         >
-            {image?.type === "image" && (
-                <img
-                    src={image.image}
-                    alt="图片附件预览"
-                    width={28}
-                    height={28}
-                    className="ask-attachment-preview"
-                />
-            )}
-            {isError && (
-                <AlertCircle
-                    size="1em"
-                    className="icon-sm"
-                    aria-hidden="true"
-                />
-            )}
-            <span className="ask-composer__attachment-name">
-                <AttachmentPrimitive.Name />
-            </span>
+            {isPreviewableImage
+                ? (
+                    <button
+                        type="button"
+                        className="ask-composer__attachment-preview-btn"
+                        aria-label={`预览图片：${attachmentName}`}
+                        onClick={() => onPreviewImage?.(attachmentId)}
+                    >
+                        <img
+                            src={image.image}
+                            alt={attachmentName || "图片附件预览"}
+                            width={28}
+                            height={28}
+                            className="ask-attachment-preview"
+                        />
+                        <span className="ask-composer__attachment-name">
+                            <AttachmentPrimitive.Name />
+                        </span>
+                    </button>
+                )
+                : (
+                    <>
+                        {image?.type === "image" && (
+                            <img
+                                src={image.image}
+                                alt={attachmentName || "图片附件预览"}
+                                width={28}
+                                height={28}
+                                className="ask-attachment-preview"
+                            />
+                        )}
+                        {isError && (
+                            <AlertCircle
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        )}
+                        <span className="ask-composer__attachment-name">
+                            <AttachmentPrimitive.Name />
+                        </span>
+                    </>
+                )}
             <AttachmentPrimitive.Remove asChild>
                 <Button
                     type="button"
@@ -163,6 +214,7 @@ export function SearcherComposer({
     onResetDefaultGenerationConfig,
     isDefaultGenerationConfig,
     layoutMode = "full",
+    draftKey,
     mentionCommand,
 }: SearcherComposerProps) {
     const activeModel = models.find((m) => m.id === selectedModelId);
@@ -182,16 +234,37 @@ export function SearcherComposer({
         : [];
 
     const aui = useAui();
-    const { attachmentError, clearAttachmentError } = useAttachmentError();
+    const { attachmentError, clearAttachmentError, pendingAttachments } =
+        useAttachmentError();
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
+    const containerRef = useRef<HTMLDivElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const compactContentWidthRef = useRef<number | null>(null);
+    const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const [isFocused, setIsFocused] = useState(false);
     const [isMultiline, setIsMultiline] = useState(false);
     const [stickyExpanded, setStickyExpanded] = useState(false);
+    const [previewImageId, setPreviewImageId] = useState<string | null>(null);
     const [mentionedNotes, setMentionedNotes] = useState<MentionedNoteItem[]>(
         [],
     );
+    const [isResolvingMentions, setIsResolvingMentions] = useState(false);
+    const [mentionError, setMentionError] = useState<string | null>(null);
+
+    const lastDraftKeyRef = useRef(draftKey);
+    useEffect(() => {
+        if (draftKey === lastDraftKeyRef.current) return;
+        lastDraftKeyRef.current = draftKey;
+        dragDepthRef.current = 0;
+        setIsDraggingFiles(false);
+        setStickyExpanded(false);
+        setIsMultiline(false);
+        setMentionedNotes([]);
+        setMentionError(null);
+        setPreviewImageId(null);
+    }, [draftKey]);
+
     const lastMentionVersionRef = useRef(0);
     useEffect(() => {
         if (
@@ -208,15 +281,65 @@ export function SearcherComposer({
             return [...prev, mentionCommand.note];
         });
     }, [mentionCommand]);
-    const [isResolvingMentions, setIsResolvingMentions] = useState(false);
-    const [mentionError, setMentionError] = useState<string | null>(null);
+
     const isThreadRunning = useAuiState((s) => s.thread.isRunning);
     const composerText = useAuiState((s) => s.composer.text);
-    const composerAttachmentCount = useAuiState((s) =>
-        s.composer.attachments.length
-    );
+    const composerAttachments = useAuiState((s) => s.composer.attachments);
+    const hasPendingAttachments = pendingAttachments.length > 0;
+    const composerAttachmentCount = composerAttachments.length +
+        pendingAttachments.length;
     const isComposerEmpty = composerText.trim().length === 0 &&
-        composerAttachmentCount === 0;
+        composerAttachments.length === 0;
+
+    // Network-aware idle preload so first document upload feels instantaneous.
+    useEffect(() => {
+        if (!shouldIdlePreloadDocumentParser()) return;
+        let idleId: number | null = null;
+        const win = globalThis as typeof globalThis & {
+            requestIdleCallback?: (
+                cb: () => void,
+                opts?: { timeout: number },
+            ) => number;
+            cancelIdleCallback?: (id: number) => void;
+        };
+        const timerId = globalThis.setTimeout(() => {
+            if (typeof win.requestIdleCallback === "function") {
+                idleId = win.requestIdleCallback(
+                    () => preloadDocumentParser(),
+                    { timeout: 3000 },
+                );
+            } else {
+                preloadDocumentParser();
+            }
+        }, 1500);
+        return () => {
+            globalThis.clearTimeout(timerId);
+            if (idleId !== null && typeof win.cancelIdleCallback === "function") {
+                win.cancelIdleCallback(idleId);
+            }
+        };
+    }, []);
+    const previewableImages = useMemo<ImagePreviewItem[]>(
+        () =>
+            composerAttachments.flatMap((att) => {
+                if (att.status?.type === "incomplete") return [];
+                const imgPart = att.content?.find((part) =>
+                    part.type === "image"
+                );
+                if (!imgPart || imgPart.type !== "image" || !imgPart.image) {
+                    return [];
+                }
+                return [{
+                    id: att.id,
+                    src: imgPart.image,
+                    name: att.name || "图片",
+                }];
+            }),
+        [composerAttachments],
+    );
+    const previewInitialIndex = previewImageId
+        ? previewableImages.findIndex((item) => item.id === previewImageId)
+        : -1;
 
     const handleToggleMentionedNote = (note: MentionedNoteItem) => {
         setMentionError(null);
@@ -237,7 +360,7 @@ export function SearcherComposer({
     const handleSendWithMentions = async () => {
         if (
             mentionedNotes.length === 0 || isResolvingMentions ||
-            isThreadRunning || isComposerEmpty
+            hasPendingAttachments || isThreadRunning || isComposerEmpty
         ) {
             return;
         }
@@ -271,6 +394,7 @@ export function SearcherComposer({
     const handleDragEnter = (e: React.DragEvent) => {
         if (!hasFileTransfer(e)) return;
         e.preventDefault();
+        preloadDocumentParser();
         dragDepthRef.current += 1;
         setIsDraggingFiles(true);
     };
@@ -307,6 +431,20 @@ export function SearcherComposer({
         }
     };
 
+    useEffect(() => {
+        if (!isDraggingFiles) return;
+        const resetDrag = () => {
+            dragDepthRef.current = 0;
+            setIsDraggingFiles(false);
+        };
+        globalThis.addEventListener("dragend", resetDrag);
+        globalThis.addEventListener("drop", resetDrag);
+        return () => {
+            globalThis.removeEventListener("dragend", resetDrag);
+            globalThis.removeEventListener("drop", resetDrag);
+        };
+    }, [isDraggingFiles]);
+
     const activeTools = TOOL_OPTIONS.filter((opt) => {
         if (!toolsConfig[opt.key]) return false;
         if (opt.key === "webSearch") return webSearchAvailable;
@@ -315,25 +453,72 @@ export function SearcherComposer({
     });
     const hasError = Boolean(attachmentError || mentionError);
 
+    const canFitInCompactSingleLine = useCallback((text: string): boolean | null => {
+        if (text.length === 0) return true;
+        if (text.includes("\n")) return false;
+        const compactWidth = compactContentWidthRef.current;
+        const el = textareaRef.current;
+        if (compactWidth === null || compactWidth <= 0 || !el) return null;
+        try {
+            if (!measureCanvasRef.current && typeof document !== "undefined") {
+                measureCanvasRef.current = document.createElement("canvas");
+            }
+            const ctx = measureCanvasRef.current?.getContext?.("2d");
+            if (!ctx) return null;
+            const style = globalThis.getComputedStyle?.(el);
+            const font = style?.font && style.font.trim().length > 0
+                ? style.font
+                : `${style?.fontWeight || "400"} ${
+                    style?.fontSize || "15px"
+                } ${style?.fontFamily || "sans-serif"}`;
+            ctx.font = font;
+            const measuredWidth = ctx.measureText(text).width;
+            return measuredWidth <= Math.max(0, compactWidth - 16);
+        } catch {
+            return null;
+        }
+    }, []);
+
     const measureMultiline = useCallback(() => {
         if (layoutMode !== "adaptive") return;
         const el = textareaRef.current;
-        if (!el || composerText.length === 0) {
+        if (!el) {
             setIsMultiline(false);
             return;
         }
         const style = globalThis.getComputedStyle?.(el);
+        const paddingX = style
+            ? (parseFloat(style.paddingLeft) || 0) +
+                (parseFloat(style.paddingRight) || 0)
+            : 12;
+        const isSurfaceCompact =
+            el.closest(".ask-composer-surface")?.getAttribute(
+                "data-composer-compact",
+            ) === "true";
+        if (isSurfaceCompact && el.clientWidth > 0) {
+            compactContentWidthRef.current = Math.max(
+                0,
+                el.clientWidth - paddingX,
+            );
+        }
+        if (composerText.length === 0) {
+            setIsMultiline(false);
+            return;
+        }
         const lineHeight = style ? parseFloat(style.lineHeight) || 24 : 24;
         const paddingY = style
             ? (parseFloat(style.paddingTop) || 0) +
                 (parseFloat(style.paddingBottom) || 0)
             : 8;
+        const minHeight = style ? parseFloat(style.minHeight) || 0 : 0;
         const singleLineHeight = lineHeight + paddingY;
         setIsMultiline((prev) =>
             detectMultilineByHeight({
                 scrollHeight: el.scrollHeight,
                 singleLineHeight,
                 wasMultiline: prev,
+                minHeight,
+                lineHeight,
             })
         );
     }, [layoutMode, composerText]);
@@ -355,37 +540,39 @@ export function SearcherComposer({
         return () => observer.disconnect();
     }, [layoutMode, measureMultiline]);
 
-    const expandedWithoutSticky = shouldExpandComposer({
-        layoutMode,
-        text: composerText,
-        isMultiline,
-        attachmentCount: composerAttachmentCount,
-        mentionedNoteCount: mentionedNotes.length,
-        activeToolCount: activeTools.length,
-        isDraggingFiles,
-        hasError,
-        stickyExpanded: false,
-    });
+    useEffect(() => {
+        if (
+            isFocused &&
+            containerRef.current &&
+            typeof document !== "undefined" &&
+            !containerRef.current.contains(document.activeElement)
+        ) {
+            setIsFocused(false);
+        }
+    }, [isFocused, composerAttachmentCount, mentionedNotes.length, hasError]);
 
     useEffect(() => {
-        if (layoutMode !== "adaptive") {
-            setStickyExpanded(false);
-            return;
-        }
-        if (expandedWithoutSticky && isFocused && !isComposerEmpty) {
-            setStickyExpanded(true);
-            return;
-        }
-        if (isComposerEmpty && (!isFocused || isThreadRunning)) {
-            setStickyExpanded(false);
+        if (composerText.length === 0) {
             setIsMultiline(false);
         }
+        setStickyExpanded((prev) =>
+            resolveNextWrapSticky({
+                layoutMode,
+                text: composerText,
+                isMultiline,
+                isFocused,
+                fitsCompactSingleLine: !isFocused && prev
+                    ? canFitInCompactSingleLine(composerText)
+                    : null,
+                wasSticky: prev,
+            })
+        );
     }, [
         layoutMode,
-        expandedWithoutSticky,
+        composerText,
+        isMultiline,
         isFocused,
-        isComposerEmpty,
-        isThreadRunning,
+        canFitInCompactSingleLine,
     ]);
 
     const isExpanded = shouldExpandComposer({
@@ -400,23 +587,29 @@ export function SearcherComposer({
         stickyExpanded,
     });
     const isCompact = layoutMode === "adaptive" && !isExpanded;
-    const sendTooltip = isResolvingMentions ? "读取笔记中…" : "发送（Enter）";
+    const sendTooltip = hasPendingAttachments
+        ? "文档解析中…"
+        : isResolvingMentions
+        ? "读取笔记中…"
+        : "发送（Enter）";
     const sendTrigger = (
         <TooltipTrigger
             render={
                 <Button
-                    type={mentionedNotes.length > 0 ? "button" : undefined}
+                    type={mentionedNotes.length > 0 || hasPendingAttachments
+                        ? "button"
+                        : undefined}
                     variant="default"
                     size="icon"
-                    disabled={mentionedNotes.length > 0
+                    disabled={hasPendingAttachments
+                        ? true
+                        : mentionedNotes.length > 0
                         ? isResolvingMentions || isComposerEmpty
                         : undefined}
                     className="ask-composer__send-btn"
                     data-empty={isComposerEmpty ? "true" : undefined}
-                    aria-label={mentionedNotes.length > 0
-                        ? sendTooltip
-                        : "发送（Enter）"}
-                    onClick={mentionedNotes.length > 0
+                    aria-label={sendTooltip}
+                    onClick={mentionedNotes.length > 0 && !hasPendingAttachments
                         ? () => void handleSendWithMentions()
                         : undefined}
                 />
@@ -426,7 +619,7 @@ export function SearcherComposer({
         </TooltipTrigger>
     );
     return (
-        <div className="ask-composer-container">
+        <div ref={containerRef} className="ask-composer-container">
             <ComposerPrimitive.Root
                 className="ask-composer-surface"
                 data-composer-compact={isCompact ? "true" : undefined}
@@ -446,6 +639,11 @@ export function SearcherComposer({
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onSubmitCapture={(e) => {
+                    if (hasPendingAttachments) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                    }
                     if (mentionedNotes.length > 0) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -467,11 +665,35 @@ export function SearcherComposer({
                     role="group"
                     aria-label="已添加的附件与引用笔记"
                 >
-                    <ComposerPrimitive.Attachments
-                        components={{
-                            Attachment: ComposerAttachmentChip,
-                        }}
-                    />
+                    <ComposerAttachmentPreviewContext.Provider
+                        value={setPreviewImageId}
+                    >
+                        <ComposerPrimitive.Attachments
+                            components={{
+                                Attachment: ComposerAttachmentChip,
+                            }}
+                        />
+                    </ComposerAttachmentPreviewContext.Provider>
+                    {pendingAttachments.map((pending) => (
+                        <span
+                            key={pending.id}
+                            className="ask-composer__attachment-chip is-processing"
+                            role="status"
+                            aria-live="polite"
+                        >
+                            <Loader2
+                                size="1em"
+                                className="icon-sm ask-composer__attachment-spinner"
+                                aria-hidden="true"
+                            />
+                            <span className="ask-composer__attachment-name">
+                                {pending.name}
+                            </span>
+                            <span className="ask-composer__attachment-status">
+                                解析中…
+                            </span>
+                        </span>
+                    ))}
                     {mentionedNotes.map((note) => (
                         <span
                             key={note.id}
@@ -547,7 +769,7 @@ export function SearcherComposer({
                     aria-label="向 AI 提问"
                     onKeyDownCapture={(e) => {
                         if (
-                            mentionedNotes.length > 0 &&
+                            (hasPendingAttachments || mentionedNotes.length > 0) &&
                             e.key === "Enter" &&
                             !e.shiftKey &&
                             !e.nativeEvent.isComposing &&
@@ -555,7 +777,9 @@ export function SearcherComposer({
                         ) {
                             e.preventDefault();
                             e.stopPropagation();
-                            void handleSendWithMentions();
+                            if (!hasPendingAttachments) {
+                                void handleSendWithMentions();
+                            }
                         }
                     }}
                 />
@@ -573,6 +797,12 @@ export function SearcherComposer({
                                             variant="ghost"
                                             size="icon"
                                             className="ask-composer__icon-btn"
+                                            onMouseEnter={() =>
+                                                preloadDocumentParser()}
+                                            onFocus={() =>
+                                                preloadDocumentParser()}
+                                            onClick={() =>
+                                                preloadDocumentParser()}
                                             aria-label={supportsVision
                                                 ? "添加图片或文件"
                                                 : "添加文件"}
@@ -897,7 +1127,8 @@ export function SearcherComposer({
                         />
                         <ThreadPrimitive.If running={false}>
                             <Tooltip>
-                                {mentionedNotes.length > 0
+                                {mentionedNotes.length > 0 ||
+                                        hasPendingAttachments
                                     ? sendTrigger
                                     : (
                                         <ComposerPrimitive.Send asChild>
@@ -935,6 +1166,16 @@ export function SearcherComposer({
                     </div>
                 </div>
             </ComposerPrimitive.Root>
+            {previewableImages.length > 0 && (
+                <ImagePreviewDialog
+                    open={previewInitialIndex >= 0}
+                    onOpenChange={(nextOpen) => {
+                        if (!nextOpen) setPreviewImageId(null);
+                    }}
+                    images={previewableImages}
+                    initialIndex={Math.max(0, previewInitialIndex)}
+                />
+            )}
         </div>
     );
 }

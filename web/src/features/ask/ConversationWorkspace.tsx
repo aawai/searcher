@@ -260,6 +260,7 @@ export function ConversationWorkspace({
 
                 <SearcherThread
                     {...composerProps}
+                    draftKey={draftKey}
                     conversationId={conversation?.id ?? null}
                     handoffConversationId={handoffConversationId}
                     mapTurns={mapTurns}

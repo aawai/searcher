@@ -7,16 +7,20 @@ import {
     useState,
 } from "react";
 
+import type { PendingAttachmentProcessing } from "./SearcherAttachmentAdapter.ts";
+
 interface AttachmentErrorContextValue {
     attachmentError: string | null;
     setAttachmentError: (err: string | null) => void;
     clearAttachmentError: () => void;
+    pendingAttachments: readonly PendingAttachmentProcessing[];
 }
 
 const AttachmentErrorContext = createContext<AttachmentErrorContextValue>({
     attachmentError: null,
     setAttachmentError: () => {},
     clearAttachmentError: () => {},
+    pendingAttachments: [],
 });
 
 export function useAttachmentError() {
@@ -82,11 +86,26 @@ export function SearcherAssistantRuntimeProvider({
     onBranchChange,
 }: SearcherAssistantRuntimeProps) {
     const [attachmentError, setAttachmentError] = useState<string | null>(null);
+    const [pendingAttachments, setPendingAttachments] = useState<
+        PendingAttachmentProcessing[]
+    >([]);
     const attachmentAdapter = useMemo(
-        () => new SearcherAttachmentAdapter((err) => setAttachmentError(err)),
+        () =>
+            new SearcherAttachmentAdapter(
+                (err) => setAttachmentError(err),
+                () => setAttachmentError(null),
+            ),
         [],
     );
     attachmentAdapter.setOnError((err) => setAttachmentError(err));
+    attachmentAdapter.setOnClearError(() => setAttachmentError(null));
+    attachmentAdapter.setOnProcessingCallbacks(
+        (item) => setPendingAttachments((prev) => [...prev, item]),
+        (id) =>
+            setPendingAttachments((prev) =>
+                prev.filter((item) => item.id !== id)
+            ),
+    );
     attachmentAdapter.updateState(supportsVision);
 
     // Build true branchable message repository with parent pointers
@@ -152,6 +171,7 @@ export function SearcherAssistantRuntimeProvider({
                 },
             );
 
+            setAttachmentError(null);
             const succeeded = await onNewMessage(text, attachments);
             attachmentAdapter.reset();
             if (!succeeded) {
@@ -190,6 +210,8 @@ export function SearcherAssistantRuntimeProvider({
     useEffect(() => {
         if (draftKey === lastAppliedDraftKeyRef.current) return;
         lastAppliedDraftKeyRef.current = draftKey;
+        setAttachmentError(null);
+        setPendingAttachments([]);
         void runtime.thread.composer.clearAttachments();
         attachmentAdapter.reset();
     }, [runtime, attachmentAdapter, draftKey]);
@@ -219,7 +241,8 @@ export function SearcherAssistantRuntimeProvider({
         attachmentError,
         setAttachmentError,
         clearAttachmentError: () => setAttachmentError(null),
-    }), [attachmentError]);
+        pendingAttachments,
+    }), [attachmentError, pendingAttachments]);
 
     return (
         <AttachmentErrorContext.Provider value={errorContextValue}>

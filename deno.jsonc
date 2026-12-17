@@ -57,6 +57,7 @@
         "@ui-sdk/react": "npm:@ui-sdk/react@0.1.0-beta.23",
         "@assistant-ui/react": "npm:@assistant-ui/react@0.15.2",
         "@assistant-ui/core/internal": "npm:@assistant-ui/core@0.3.21/internal",
+        "@firecrawl/anydoc-wasm": "npm:@firecrawl/anydoc-wasm@0.2.5",
         "assistant-cloud": "npm:assistant-cloud@0.2.3",
         "class-variance-authority": "npm:class-variance-authority@0.7.1",
         "clsx": "npm:clsx@2.1.1",

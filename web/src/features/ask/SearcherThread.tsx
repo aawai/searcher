@@ -327,6 +327,7 @@ export function SearcherThread({
 
                 {hasConversationMap && onSelectTurn && (
                     <ConversationMapRail
+                        conversationId={conversationId}
                         turns={mapTurns}
                         activeTurnId={activeTurnId}
                         onSelectTurn={handleSelectMapTurn}
