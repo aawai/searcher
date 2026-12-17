@@ -22,10 +22,14 @@ function baseSignals(
     };
 }
 
-Deno.test("shouldExpandComposer: stays compact in adaptive mode for empty or short single-line input", () => {
+Deno.test("shouldExpandComposer: stays compact in adaptive mode for empty, short single-line, or persistent tool toggles", () => {
     assertEquals(shouldExpandComposer(baseSignals()), false);
     assertEquals(
         shouldExpandComposer(baseSignals({ text: "单行短提问" })),
+        false,
+    );
+    assertEquals(
+        shouldExpandComposer(baseSignals({ activeToolCount: 2 })),
         false,
     );
 });
@@ -52,10 +56,6 @@ Deno.test("shouldExpandComposer: expands on newline, visual wrap, chips, drag, e
     );
     assertEquals(
         shouldExpandComposer(baseSignals({ mentionedNoteCount: 1 })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ activeToolCount: 1 })),
         true,
     );
     assertEquals(

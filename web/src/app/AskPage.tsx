@@ -1021,6 +1021,10 @@ function AskWorkspaceContent(
                             onOpenDrawer={() => setDrawerOpen(true)}
                             sidebarCollapsed={desktopSidebarCollapsed}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
+                            onNewConversation={() => {
+                                if (routeId) navigate(routes.ask);
+                                else startNewConversation();
+                            }}
                             onRenameConversation={(newTitle) =>
                                 conversation
                                     ? renameConversation(

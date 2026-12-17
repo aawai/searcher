@@ -10,6 +10,7 @@ import {
     Pencil,
     Search,
     SlidersHorizontal,
+    SquarePen,
     Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
@@ -44,6 +45,7 @@ interface ConversationHeaderProps {
     onSelectTurn?: (userMessageId: string) => void;
     sidebarCollapsed?: boolean;
     onExpandSidebar?: () => void;
+    onNewConversation?: () => void;
     onOpenDrawer: () => void;
     onRename: (newTitle: string) => Promise<void>;
     onDelete: () => Promise<void>;
@@ -63,6 +65,7 @@ export function AskHeaderNavControls({
 }: {
     sidebarCollapsed?: boolean;
     onExpandSidebar?: () => void;
+    onNewConversation?: () => void;
     onOpenDrawer: () => void;
 }) {
     return (
@@ -112,6 +115,7 @@ export function ConversationHeader({
     onSelectTurn,
     sidebarCollapsed = false,
     onExpandSidebar,
+    onNewConversation,
     onOpenDrawer,
     onRename,
     onDelete,
@@ -136,6 +140,35 @@ export function ConversationHeader({
 
     const searchHint = formatShortcut(SHORTCUTS.askFind.binding, platform);
     const HistoryIcon = isTemporary ? Bookmark : Clock;
+    const canStartNew = Boolean(
+        onNewConversation && (conversation !== null || messages.length > 0),
+    );
+    const renderNewConversationButton = (className: string) =>
+        canStartNew && onNewConversation
+            ? (
+                <Tooltip>
+                    <TooltipTrigger
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className={className}
+                                onClick={onNewConversation}
+                                aria-label="新建对话"
+                            />
+                        }
+                    >
+                        <SquarePen
+                            size="1em"
+                            className="icon-md"
+                            aria-hidden="true"
+                        />
+                    </TooltipTrigger>
+                    <TooltipContent>新建对话</TooltipContent>
+                </Tooltip>
+            )
+            : null;
     function handleExport(format: "markdown" | "json") {
         if (!messages.length) return;
         const isMd = format === "markdown";
@@ -173,13 +206,24 @@ export function ConversationHeader({
     }
 
     return (
-        <header className="ask-header" aria-label="对话标题与操作">
+        <header
+            className="ask-header"
+            data-sidebar-collapsed={sidebarCollapsed ? "true" : undefined}
+            data-has-left-chrome={sidebarCollapsed || isTemporary
+                ? "true"
+                : undefined}
+            aria-label="对话标题与操作"
+        >
             <div className="ask-header__left">
                 <AskHeaderNavControls
                     sidebarCollapsed={sidebarCollapsed}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
                 />
+
+                {renderNewConversationButton(
+                    "ask-header__icon-btn ask-header__new-btn ask-header__new-btn--desktop",
+                )}
 
                 <div className="ask-header__title-row">
                     {conversation
@@ -245,6 +289,11 @@ export function ConversationHeader({
                     </Tooltip>
                 )}
 
+                {/* Narrow/mobile 1-tap new conversation button */}
+                {renderNewConversationButton(
+                    "ask-header__icon-btn ask-header__new-btn ask-header__new-btn--narrow",
+                )}
+
                 {/* Conversation map fallback button (visible on narrow containers & touch) */}
                 {onSelectTurn && (
                     <ConversationMapHeaderButton
@@ -255,7 +304,7 @@ export function ConversationHeader({
                     />
                 )}
 
-                {/* Search button (enabled when messages exist) */}
+                {/* Search button (enabled when messages exist; hidden on narrow viewports where it lives in More menu) */}
                 {messages.length > 0 && (
                     <Tooltip>
                         <TooltipTrigger
@@ -264,7 +313,7 @@ export function ConversationHeader({
                                     type="button"
                                     variant="ghost"
                                     size="icon"
-                                    className="ask-header__icon-btn"
+                                    className="ask-header__icon-btn ask-header__search-btn"
                                     onClick={onOpenSearch}
                                     aria-label={`对话内搜索（${searchHint}）`}
                                 />
