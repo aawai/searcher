@@ -12,7 +12,7 @@ import {
     useRef,
     useState,
 } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
     AlertCircle,
     ArrowDown,
@@ -24,15 +24,10 @@ import {
     EyeOff,
     type Home,
     Minimize2,
-    MoreHorizontal,
-    PanelBottom,
-    PanelLeft,
-    PanelRight,
-    PanelTop,
     PinOff,
     Settings2,
+    SlidersHorizontal,
     SquareArrowOutUpRight,
-    X,
 } from "lucide-react";
 import {
     closestCenter,
@@ -59,23 +54,11 @@ import {
     type DockEdge,
     type DockSystemId,
 } from "@shared/dock.ts";
+import { routes } from "../../app/routes.ts";
 import { openWebAppUrl, useAppState } from "../../app/state.tsx";
-import {
-    SettingsGroup,
-    SettingsRow,
-} from "../../components/searcher/semantic.tsx";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
 import { QUICK_CAPTURE_EVENT } from "../../components/searcher/quick-capture-feedback.ts";
-import { Button } from "../../components/ui/button.tsx";
 import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-} from "../../components/ui/dialog.tsx";
-import {
-    createDropdownMenuController,
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuGroup,
@@ -87,14 +70,9 @@ import {
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
-    DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { useEscapeLayerActive } from "../../components/ui/escape-layer-stack.tsx";
 import { usePresence } from "../../components/ui/presence.ts";
-import {
-    RadioGroup,
-    RadioGroupItem,
-} from "../../components/ui/radio-group.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import {
     Tooltip,
@@ -105,7 +83,7 @@ import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import type { ExtendedWebApp } from "../app-library/library-types.ts";
 import { useWindowManager } from "../windowing/window-context.tsx";
 import { preloadAskWindow } from "../windowing/DesktopCoordinator.tsx";
-import { DOCK_SYSTEM_ITEMS } from "./DockOrderList.tsx";
+import { DOCK_EDGE_OPTIONS, DOCK_SYSTEM_ITEMS } from "./DockOrderList.tsx";
 import { useDock } from "./DockProvider.tsx";
 import {
     canTriggerDockFocusShortcut,
@@ -117,19 +95,10 @@ import "./dock.css";
 const TOUCH_HOLD_MS = 250;
 const TOUCH_TOLERANCE = 8;
 const COMPAT_MOUSE_WINDOW_MS = 500;
+const DOCK_ITEM_SELECTOR =
+    "button[data-dock-id], button[data-dock-app-id], button[data-dock-action], button.dock-item--error";
 /** One arrow press moves the collapsed ball this share of its vertical range. */
 const BALL_KEY_STEP = 0.05;
-
-const DOCK_EDGE_OPTIONS: ReadonlyArray<{
-    edge: DockEdge;
-    label: string;
-    icon: typeof PanelBottom;
-}> = [
-    { edge: "bottom", label: "底部", icon: PanelBottom },
-    { edge: "top", label: "顶部", icon: PanelTop },
-    { edge: "left", label: "左侧", icon: PanelLeft },
-    { edge: "right", label: "右侧", icon: PanelRight },
-];
 
 const OPPOSITE_SIDE: Record<DockEdge, DockEdge> = {
     bottom: "top",
@@ -311,6 +280,7 @@ type DockItem =
     | { kind: "system"; id: DockSystemId }
     | { kind: "app"; id: string };
 type DockItemMenu = DockItem & { anchor: HTMLElement; touch: boolean };
+type OptionsMenuAnchor = HTMLElement | { x: number; y: number } | null;
 
 function SortableDockItem({
     sortableId,
@@ -463,6 +433,7 @@ export function WorkspaceDock(
 ): ReactNode {
     const { user, appearance } = useAppState();
     const location = useLocation();
+    const navigate = useNavigate();
     const windowManager = useWindowManager();
     const {
         preferences,
@@ -472,7 +443,6 @@ export function WorkspaceDock(
         layout,
         setLayout,
         setSystemOrder,
-        setSystemVisible,
         setAppOrder,
         setPinned,
         refreshApps,
@@ -481,12 +451,10 @@ export function WorkspaceDock(
 
     const modalActive = useEscapeLayerActive("overlay");
     const [keyboardOpen, setKeyboardOpen] = useState(false);
-    const [managementOpen, setManagementOpen] = useState(false);
     const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
-    const optionsMenuController = useMemo(
-        () => createDropdownMenuController(),
-        [],
-    );
+    const [optionsMenuAnchor, setOptionsMenuAnchor] = useState<
+        OptionsMenuAnchor
+    >(null);
     const [isDraggingItem, setIsDraggingItem] = useState(false);
     const [appsOverflowing, setAppsOverflowing] = useState(false);
     const [itemMenu, setItemMenu] = useState<DockItemMenu | null>(null);
@@ -500,6 +468,8 @@ export function WorkspaceDock(
     const dockHoveredRef = useRef(false);
     const dockFocusedRef = useRef(false);
     const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const barHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const barHoldStartRef = useRef<{ x: number; y: number } | null>(null);
     const touchActiveRef = useRef(false);
     const multipleTouchRef = useRef(false);
     const touchContextDeadlineRef = useRef(0);
@@ -558,6 +528,16 @@ export function WorkspaceDock(
         return () => media.removeEventListener("change", change);
     }, []);
 
+    const clearBarHoldTimer = useCallback(() => {
+        if (barHoldTimerRef.current !== null) {
+            clearTimeout(barHoldTimerRef.current);
+            barHoldTimerRef.current = null;
+        }
+        barHoldStartRef.current = null;
+    }, []);
+
+    useEffect(() => clearBarHoldTimer, [clearBarHoldTimer]);
+
     // Mobile visualViewport keyboard detection
     useEffect(() => {
         const vv = typeof globalThis.window !== "undefined"
@@ -597,7 +577,7 @@ export function WorkspaceDock(
     const isCollapsed = layout.collapsed;
     const effectiveAutoHide = !isMobile && layout.autoHide && !isCollapsed;
     const keepDockRevealed = optionsMenuOpen || Boolean(itemMenu) ||
-        managementOpen || isDraggingItem || Boolean(error);
+        isDraggingItem || Boolean(error);
     const barPresence = usePresence<HTMLElement>(isMounted && !isCollapsed);
     const ballPresence = usePresence<HTMLButtonElement>(
         isMounted && isCollapsed,
@@ -811,6 +791,32 @@ export function WorkspaceDock(
         onOverflowChange: setAppsOverflowing,
     });
 
+    // Keep the active system entry visible when mobile system group overflows
+    useEffect(() => {
+        if (!isMobile || vertical || !barPresence.mounted || !activeSystemId) {
+            return;
+        }
+        const group = systemGroupRef.current;
+        if (!group || group.scrollWidth <= group.clientWidth + 1) return;
+        const activeEl = group.querySelector<HTMLElement>(
+            `[data-dock-id="${activeSystemId}"]`,
+        );
+        if (!activeEl) return;
+        const reducedMotion = typeof globalThis.matchMedia !== "undefined" &&
+            globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        activeEl.scrollIntoView({
+            inline: "nearest",
+            block: "nearest",
+            behavior: reducedMotion ? "auto" : "smooth",
+        });
+    }, [
+        isMobile,
+        vertical,
+        barPresence.mounted,
+        activeSystemId,
+        visibleSystemIds,
+    ]);
+
     // Portalled mobile panels inherit geometry from :root, not AppShell.
     useEffect(() => {
         const shell = document.querySelector<HTMLElement>(".app-shell");
@@ -988,7 +994,10 @@ export function WorkspaceDock(
         const anchor = itemMenu?.anchor;
         setItemMenu(null);
         requestAnimationFrame(() => {
-            (anchor?.isConnected ? anchor : optionsRef.current)?.focus();
+            const fallback = optionsRef.current?.isConnected
+                ? optionsRef.current
+                : barPresence.ref.current?.querySelector<HTMLElement>("button");
+            (anchor?.isConnected ? anchor : fallback)?.focus();
         });
     };
 
@@ -1388,6 +1397,25 @@ export function WorkspaceDock(
         </div>
     );
 
+    const isEmptyDock = visibleSystemIds.length === 0 &&
+        pinnedApps.length === 0;
+    const hasDivider = visibleSystemIds.length > 0 && pinnedApps.length > 0;
+
+    const handleBarContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest(DOCK_ITEM_SELECTOR)) return;
+        event.preventDefault();
+        const native = event.nativeEvent;
+        if (
+            touchActiveRef.current ||
+            Date.now() < touchContextDeadlineRef.current ||
+            ("pointerType" in native && native.pointerType === "touch")
+        ) return;
+        setItemMenu(null);
+        setOptionsMenuAnchor({ x: event.clientX, y: event.clientY });
+        setOptionsMenuOpen(true);
+    };
+
     const dockAside = (
         <aside
             className="dock-container"
@@ -1456,6 +1484,49 @@ export function WorkspaceDock(
                     className="dock-bar"
                     data-ending-style={barPresence.ending ? "" : undefined}
                     aria-label="任务栏"
+                    onContextMenu={handleBarContextMenu}
+                    onTouchStart={(event) => {
+                        clearBarHoldTimer();
+                        if (event.touches.length !== 1) return;
+                        const target = event.target instanceof Element
+                            ? event.target
+                            : null;
+                        if (target?.closest(DOCK_ITEM_SELECTOR)) return;
+                        const touch = event.touches[0];
+                        if (!touch) return;
+                        const start = { x: touch.clientX, y: touch.clientY };
+                        barHoldStartRef.current = start;
+                        barHoldTimerRef.current = setTimeout(() => {
+                            barHoldTimerRef.current = null;
+                            barHoldStartRef.current = null;
+                            touchReleaseRef.current = start;
+                            touchContextDeadlineRef.current = Date.now() +
+                                COMPAT_MOUSE_WINDOW_MS;
+                            suppressTouchMouseRef.current = true;
+                            setItemMenu(null);
+                            setOptionsMenuAnchor(start);
+                            setOptionsMenuOpen(true);
+                        }, TOUCH_HOLD_MS);
+                    }}
+                    onTouchMove={(event) => {
+                        if (!barHoldStartRef.current) return;
+                        if (event.touches.length !== 1) {
+                            clearBarHoldTimer();
+                            return;
+                        }
+                        const touch = event.touches[0];
+                        if (
+                            !touch ||
+                            Math.hypot(
+                                    touch.clientX - barHoldStartRef.current.x,
+                                    touch.clientY - barHoldStartRef.current.y,
+                                ) >= TOUCH_TOLERANCE
+                        ) {
+                            clearBarHoldTimer();
+                        }
+                    }}
+                    onTouchEnd={clearBarHoldTimer}
+                    onTouchCancel={clearBarHoldTimer}
                     onTouchStartCapture={(event) => {
                         if (event.touches.length === 1) {
                             suppressTouchMouseRef.current = false;
@@ -1479,30 +1550,81 @@ export function WorkspaceDock(
                     }}
                 >
                     {dockSystemGroup}
-                    {visibleSystemIds.length > 0 && pinnedApps.length > 0 && (
-                        <div className="dock-divider" />
-                    )}
-                    {dockAppsGroup}
-                    {(visibleSystemIds.length > 0 || pinnedApps.length > 0) && (
-                        <div className="dock-divider" />
-                    )}
-                    <DropdownMenuTrigger
-                        controller={optionsMenuController}
-                        render={
-                            <button
-                                ref={optionsRef}
-                                type="button"
-                                className="dock-item dock-item--action"
-                                aria-label="任务栏选项"
-                                data-dock-action="menu"
-                            >
-                                <MenuIcon
-                                    icon={MoreHorizontal}
-                                    className="icon-lg"
+                    {hasDivider && (isMobile
+                        ? <div className="dock-divider" aria-hidden="true" />
+                        : (
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <button
+                                            ref={optionsRef}
+                                            type="button"
+                                            className="dock-divider dock-divider--interactive"
+                                            aria-label="任务栏选项"
+                                            aria-haspopup="menu"
+                                            aria-expanded={optionsMenuOpen}
+                                            data-dock-action="menu"
+                                            data-open={optionsMenuOpen
+                                                ? ""
+                                                : undefined}
+                                            onClick={(event) => {
+                                                setItemMenu(null);
+                                                setOptionsMenuAnchor(
+                                                    event.currentTarget,
+                                                );
+                                                setOptionsMenuOpen((open) =>
+                                                    !open
+                                                );
+                                            }}
+                                            onContextMenu={(event) => {
+                                                event.preventDefault();
+                                                const native =
+                                                    event.nativeEvent;
+                                                if (
+                                                    touchActiveRef.current ||
+                                                    Date.now() <
+                                                        touchContextDeadlineRef
+                                                            .current ||
+                                                    ("pointerType" in native &&
+                                                        native.pointerType ===
+                                                            "touch")
+                                                ) return;
+                                                setItemMenu(null);
+                                                setOptionsMenuAnchor(
+                                                    event.currentTarget,
+                                                );
+                                                setOptionsMenuOpen(true);
+                                            }}
+                                        />
+                                    }
                                 />
-                            </button>
-                        }
-                    />
+                                <TooltipContent side={menuSide} sideOffset={10}>
+                                    任务栏选项
+                                </TooltipContent>
+                            </Tooltip>
+                        ))}
+                    {dockAppsGroup}
+                    {isEmptyDock && (
+                        <button
+                            ref={optionsRef}
+                            type="button"
+                            className="dock-item dock-item--action"
+                            aria-label="任务栏选项"
+                            aria-haspopup="menu"
+                            aria-expanded={optionsMenuOpen}
+                            data-dock-action="menu"
+                            onClick={(event) => {
+                                setOptionsMenuAnchor(event.currentTarget);
+                                setOptionsMenuOpen((open) => !open);
+                            }}
+                        >
+                            <MenuIcon
+                                icon={SlidersHorizontal}
+                                className="icon-md"
+                                strokeWidth={1.75}
+                            />
+                        </button>
+                    )}
                     {error && (
                         <Tooltip>
                             <TooltipTrigger
@@ -1533,13 +1655,17 @@ export function WorkspaceDock(
 
     const optionsMenu = (
         <DropdownMenu
-            controller={optionsMenuController}
             open={optionsMenuOpen}
-            onOpenChange={setOptionsMenuOpen}
+            onOpenChange={(open, details) => {
+                if (!open && isTouchCompatMouse(details.event)) return;
+                setOptionsMenuOpen(open);
+                if (!open) setOptionsMenuAnchor(null);
+            }}
         >
             <DropdownMenuContent
+                anchor={optionsMenuAnchor ?? barPresence.ref}
                 side={menuSide}
-                align="end"
+                align="center"
                 sideOffset={12}
                 className="dock-options-menu dock-control-popover"
             >
@@ -1606,7 +1732,15 @@ export function WorkspaceDock(
                     <MenuIcon icon={Minimize2} />
                     收起
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setManagementOpen(true)}>
+                <DropdownMenuItem
+                    onClick={() => {
+                        setOptionsMenuOpen(false);
+                        setOptionsMenuAnchor(null);
+                        navigate(routes.settings("general"), {
+                            state: { focusDockSettings: Date.now() },
+                        });
+                    }}
+                >
                     <MenuIcon icon={Settings2} />
                     <span className="dock-menu-item-text">管理</span>
                     <MenuIcon
@@ -1699,8 +1833,7 @@ export function WorkspaceDock(
                 {menuApp && !itemMenu.touch && (
                     <>
                         <DropdownMenuItem
-                            onClick={() =>
-                                handleOpenApp(menuApp, "new_tab")}
+                            onClick={() => handleOpenApp(menuApp, "new_tab")}
                         >
                             <MenuIcon icon={SquareArrowOutUpRight} />
                             新标签页打开
@@ -1735,94 +1868,21 @@ export function WorkspaceDock(
                         </DropdownMenuItem>
                     </>
                 )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                    data-dock-action="open-options"
+                    onClick={() => {
+                        const anchor = itemMenu.anchor;
+                        setItemMenu(null);
+                        setOptionsMenuAnchor(anchor);
+                        setOptionsMenuOpen(true);
+                    }}
+                >
+                    <MenuIcon icon={SlidersHorizontal} />
+                    任务栏…
+                </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
-    );
-
-    const managementDialog = (
-        <Dialog open={managementOpen} onOpenChange={setManagementOpen}>
-            <DialogContent
-                className="dock-management"
-                surface="grouped"
-                data-dock-modal="management"
-            >
-                <DialogHeader className="dock-management-header">
-                    <DialogTitle>任务栏</DialogTitle>
-                    <DialogClose
-                        render={
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label="关闭"
-                            />
-                        }
-                    >
-                        <MenuIcon icon={X} className="icon-md" />
-                    </DialogClose>
-                </DialogHeader>
-                <div className="dock-management-content">
-                    {!isMobile && (
-                        <SettingsGroup>
-                            <SettingsRow title="位置">
-                                <RadioGroup
-                                    variant="segmented"
-                                    value={layout.edge}
-                                    onValueChange={(value) =>
-                                        setLayout({ edge: value as DockEdge })}
-                                    aria-label="任务栏位置"
-                                >
-                                    {DOCK_EDGE_OPTIONS.map((
-                                        { edge, label },
-                                    ) => (
-                                        <RadioGroupItem key={edge} value={edge}>
-                                            {label}
-                                        </RadioGroupItem>
-                                    ))}
-                                </RadioGroup>
-                            </SettingsRow>
-                            <SettingsRow title="自动隐藏">
-                                <Switch
-                                    checked={layout.autoHide}
-                                    onCheckedChange={(autoHide) =>
-                                        setLayout({ autoHide })}
-                                    aria-label="自动隐藏任务栏"
-                                    data-dock-auto-hide-toggle
-                                />
-                            </SettingsRow>
-                        </SettingsGroup>
-                    )}
-                    <SettingsGroup title="系统入口" headingLevel={3}>
-                        {preferences.systemOrder.map((id) => {
-                            const { label, icon } = DOCK_SYSTEM_ITEMS[id];
-                            return (
-                                <SettingsRow
-                                    key={id}
-                                    title={
-                                        <span className="dock-management-system-label">
-                                            <MenuIcon
-                                                icon={icon}
-                                                className="icon-md"
-                                            />
-                                            {label}
-                                        </span>
-                                    }
-                                >
-                                    <Switch
-                                        checked={!preferences.hiddenSystemIds
-                                            .includes(id)}
-                                        onCheckedChange={(visible) =>
-                                            void setSystemVisible(id, visible)}
-                                        aria-label={`显示 ${label}`}
-                                        data-dock-system-toggle={id}
-                                    />
-                                </SettingsRow>
-                            );
-                        })}
-                    </SettingsGroup>
-                </div>
-            </DialogContent>
-        </Dialog>
     );
 
     return (
@@ -1836,7 +1896,6 @@ export function WorkspaceDock(
                 </>
             )}
             {itemContextMenu}
-            {managementDialog}
         </>
     );
 }

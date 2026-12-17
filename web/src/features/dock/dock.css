@@ -259,6 +259,74 @@
     margin: var(--space-1) 0;
 }
 
+/* Interactive desktop hairline divider (zero extra footprint at rest) */
+.dock-divider.dock-divider--interactive {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-divider.dock-divider--interactive {
+    width: 10px;
+    height: 28px;
+}
+
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-divider.dock-divider--interactive {
+    height: 10px;
+    width: 28px;
+}
+
+.dock-divider--interactive::before {
+    content: "";
+    display: block;
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklab, var(--foreground) 14%, transparent);
+    transition: width var(--motion-fast) var(--ease-standard),
+        height var(--motion-fast) var(--ease-standard),
+        background var(--motion-fast) var(--ease-standard);
+}
+
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-divider--interactive::before {
+    width: var(--space-hairline);
+    height: 18px;
+}
+
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-divider--interactive::before {
+    height: var(--space-hairline);
+    width: 18px;
+}
+
+.dock-container:is([data-edge="bottom"], [data-edge="top"]) .dock-divider--interactive:is(:hover, :focus-visible, [aria-expanded="true"], [data-open])::before {
+    width: 3px;
+    height: 20px;
+}
+
+.dock-container:is([data-edge="left"], [data-edge="right"]) .dock-divider--interactive:is(:hover, :focus-visible, [aria-expanded="true"], [data-open])::before {
+    height: 3px;
+    width: 20px;
+}
+
+.dock-divider--interactive:is(:hover, :focus-visible)::before {
+    background: color-mix(in oklab, var(--foreground) 44%, transparent);
+}
+
+.dock-divider--interactive:is([aria-expanded="true"], [data-open])::before {
+    background: var(--accent);
+}
+
+.dock-divider--interactive:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
 /* Dock items */
 .dock-item {
     position: relative;
@@ -487,43 +555,17 @@
     opacity: 0.5;
 }
 
-/* Management dialog & menus */
-.dialog-panel.dock-management {
-    width: min(
-        calc(100vw - var(--space-6)),
-        calc(var(--workspace-width) + var(--space-5))
-    );
-}
-
-.dock-management [data-slot="dialog-header"] {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    margin-bottom: var(--space-4);
-}
-
-.dock-management-content,
+/* Menus */
 .dock-control-section {
     display: flex;
     flex-direction: column;
 }
 
-.dock-management-content {
-    gap: var(--space-4);
-}
-
-.dock-management-system-label,
 .dock-control-row-label {
     display: inline-flex;
     align-items: center;
 }
 
-.dock-management-system-label {
-    gap: var(--space-3);
-}
-
-.dock-management-system-label > svg,
 .dock-control-row-label > svg {
     color: var(--muted);
 }
@@ -893,6 +935,7 @@
 
 @media (forced-colors: active) {
     .dock-divider,
+    .dock-divider--interactive::before,
     .dock-item:is([data-window-status], [data-active="true"])::after {
         background: CanvasText;
     }
@@ -936,7 +979,8 @@
 
     .dock-item,
     .dock-item > :is(svg, .dock-glyph),
-    .dock-item[data-dock-id="notes"][data-capture-pulse] > svg {
+    .dock-item[data-dock-id="notes"][data-capture-pulse] > svg,
+    .dock-divider--interactive::before {
         transition: none;
         animation: none;
         transform: none;

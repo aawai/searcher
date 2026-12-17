@@ -3,6 +3,7 @@ import type {
     GlassIntensity,
     TabIcon,
 } from "@shared/contracts.ts";
+import type { DockEdge } from "@shared/dock.ts";
 import { type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import {
     type BotanicalSpecies,
@@ -81,6 +82,12 @@ import { api, ApiError } from "../lib/api.ts";
 import { ShortcutsSettings } from "../features/shortcuts/ShortcutsSettings.tsx";
 import { DataPortabilitySection } from "../features/portability/DataPortabilitySection.tsx";
 import { BookmarkletSection } from "../features/share/BookmarkletSection.tsx";
+import {
+    DOCK_EDGE_OPTIONS,
+    DOCK_SYSTEM_ITEMS,
+} from "../features/dock/DockOrderList.tsx";
+import { useDock } from "../features/dock/DockProvider.tsx";
+import { MEDIA_QUERIES } from "../design-system/breakpoints.ts";
 import { AiSettings } from "./AiSettings.tsx";
 import { NotFoundContent } from "./NotFoundPage.tsx";
 import { routes, type SettingsTab, settingsTab } from "./routes.ts";
@@ -503,6 +510,24 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         settleAppearanceSync,
     } = useAppState();
     const isAdmin = user?.role === "admin";
+    const dock = useDock();
+    const [isMobileViewport, setIsMobileViewport] = useState(() =>
+        typeof globalThis.matchMedia !== "undefined"
+            ? globalThis.matchMedia(MEDIA_QUERIES.belowMedium).matches
+            : false
+    );
+    useEffect(() => {
+        if (typeof globalThis.matchMedia === "undefined") return;
+        const media = globalThis.matchMedia(MEDIA_QUERIES.belowMedium);
+        const change = () => setIsMobileViewport(media.matches);
+        media.addEventListener("change", change);
+        return () => media.removeEventListener("change", change);
+    }, []);
+    const [dockSystemEntriesOpen, setDockSystemEntriesOpen] = useState(false);
+    const dockSectionRef = useRef<HTMLElement | null>(null);
+    const focusDockSettings = (
+        location.state as { focusDockSettings?: number } | null
+    )?.focusDockSettings;
     const reducedTransparency = useReducedTransparency();
     const highContrast = isHighContrastTheme(appearance.theme);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -923,6 +948,24 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
         patchAppearance({ [key]: value });
     }
 
+    useEffect(() => {
+        if (tab !== "general" || !host.active || !user || !focusDockSettings) {
+            return;
+        }
+        setDockSystemEntriesOpen(true);
+        const frame = requestAnimationFrame(() => {
+            const reducedMotion =
+                typeof globalThis.matchMedia !== "undefined" &&
+                globalThis.matchMedia("(prefers-reduced-motion: reduce)")
+                    .matches;
+            dockSectionRef.current?.scrollIntoView({
+                behavior: reducedMotion ? "auto" : "smooth",
+                block: "start",
+            });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [tab, host.active, user, focusDockSettings]);
+
     if (!tab) {
         return (
             <NotFoundContent
@@ -1069,6 +1112,131 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             </div>
                         )}
                     </SettingsGroup>
+                    {user && (
+                        <SettingsGroup
+                            ref={dockSectionRef}
+                            id="settings-dock"
+                            data-dock-settings
+                            title="任务栏"
+                        >
+                            {!isMobileViewport && (
+                                <>
+                                    <SettingsRow title="位置">
+                                        <RadioGroup
+                                            variant="segmented"
+                                            value={dock.layout.edge}
+                                            onValueChange={(value) =>
+                                                dock.setLayout({
+                                                    edge: value as DockEdge,
+                                                })}
+                                            aria-label="任务栏位置"
+                                        >
+                                            {DOCK_EDGE_OPTIONS.map((
+                                                { edge, label },
+                                            ) => (
+                                                <RadioGroupItem
+                                                    key={edge}
+                                                    value={edge}
+                                                >
+                                                    {label}
+                                                </RadioGroupItem>
+                                            ))}
+                                        </RadioGroup>
+                                    </SettingsRow>
+                                    <SettingsRow title="自动隐藏">
+                                        <Switch
+                                            checked={dock.layout.autoHide}
+                                            onCheckedChange={(autoHide) =>
+                                                dock.setLayout({
+                                                    autoHide,
+                                                })}
+                                            aria-label="自动隐藏任务栏"
+                                            data-dock-auto-hide-toggle
+                                            data-testid="dock-auto-hide-toggle"
+                                        />
+                                    </SettingsRow>
+                                </>
+                            )}
+                            <SwitchRow
+                                title="收起为悬浮球"
+                                checked={dock.layout.collapsed}
+                                onCheckedChange={(collapsed) =>
+                                    dock.setLayout({ collapsed })}
+                                testId="dock-collapse-toggle"
+                            />
+                            <SettingsRow title="系统入口">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-expanded={dockSystemEntriesOpen}
+                                    aria-controls="settings-dock-system-entries"
+                                    onClick={() =>
+                                        setDockSystemEntriesOpen((open) =>
+                                            !open
+                                        )}
+                                    data-testid="dock-system-entries-toggle"
+                                >
+                                    <span>
+                                        {dockSystemEntriesOpen
+                                            ? "收起"
+                                            : "展开"}
+                                    </span>
+                                    <ChevronDown
+                                        size="1em"
+                                        className="icon-sm settings-disclosure-chevron"
+                                        data-expanded={dockSystemEntriesOpen ||
+                                            undefined}
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            </SettingsRow>
+                            {dockSystemEntriesOpen && (
+                                <div
+                                    id="settings-dock-system-entries"
+                                    className="settings-disclosure-rows"
+                                >
+                                    {dock.preferences.systemOrder.map(
+                                        (id) => {
+                                            const { label, icon: Icon } =
+                                                DOCK_SYSTEM_ITEMS[id];
+                                            return (
+                                                <SettingsRow
+                                                    key={id}
+                                                    title={
+                                                        <span className="settings-dock-system-label">
+                                                            <Icon
+                                                                size="1em"
+                                                                className="icon-md"
+                                                                aria-hidden="true"
+                                                            />
+                                                            {label}
+                                                        </span>
+                                                    }
+                                                >
+                                                    <Switch
+                                                        checked={!dock
+                                                            .preferences
+                                                            .hiddenSystemIds
+                                                            .includes(id)}
+                                                        onCheckedChange={(
+                                                            visible,
+                                                        ) => void dock
+                                                            .setSystemVisible(
+                                                                id,
+                                                                visible,
+                                                            )}
+                                                        aria-label={`显示 ${label}`}
+                                                        data-dock-system-toggle={id}
+                                                    />
+                                                </SettingsRow>
+                                            );
+                                        },
+                                    )}
+                                </div>
+                            )}
+                        </SettingsGroup>
+                    )}
                 </>
             )}
             {tab === "appearance" && (

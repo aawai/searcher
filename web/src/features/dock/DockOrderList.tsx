@@ -2,11 +2,26 @@ import {
     Home,
     LayoutGrid,
     NotebookPen,
+    PanelBottom,
+    PanelLeft,
+    PanelRight,
+    PanelTop,
     Settings,
     Sparkles,
     Trash2,
 } from "lucide-react";
-import type { DockSystemId } from "@shared/dock.ts";
+import type { DockEdge, DockSystemId } from "@shared/dock.ts";
+
+export const DOCK_EDGE_OPTIONS: ReadonlyArray<{
+    edge: DockEdge;
+    label: string;
+    icon: typeof PanelBottom;
+}> = [
+    { edge: "bottom", label: "底部", icon: PanelBottom },
+    { edge: "top", label: "顶部", icon: PanelTop },
+    { edge: "left", label: "左侧", icon: PanelLeft },
+    { edge: "right", label: "右侧", icon: PanelRight },
+];
 
 export const DOCK_SYSTEM_ITEMS: Record<
     DockSystemId,
