@@ -154,6 +154,11 @@ export default defineConfig({
                                     return "assistant-vendor";
                                 }
                                 if (
+                                    pkg === "highlight.js"
+                                ) {
+                                    return "syntax-highlight-vendor";
+                                }
+                                if (
                                     pkg.startsWith("@milkdown/") ||
                                     pkg.startsWith("prosemirror-") ||
                                     pkg === "remark-stringify" ||

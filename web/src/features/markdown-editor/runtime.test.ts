@@ -17,6 +17,14 @@ import {
     type MarkdownEditorHandle,
     originMetaKey,
 } from "./index.ts";
+import {
+    highlightCodeToSpans,
+    parseHljsHtmlToSpans,
+} from "./extensions/code-highlight-loader.ts";
+import {
+    detectSlashQuery,
+    filterSlashMenuItems,
+} from "../documents/slash-menu.ts";
 
 function stripPositions(node: unknown): unknown {
     if (typeof node !== "object" || node === null) return node;
@@ -349,4 +357,116 @@ Deno.test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+E
             );
             assertEquals(editor.view.state.doc.childCount, 2);
         });
+    }));
+
+Deno.test("Resizable image schema: unresized stays standard Markdown; resized round-trips via safe HTML width", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const input =
+            '![普通图](asset://img-1)\n\n<img src="asset://img-2" alt="缩放图" title="说明" width="420">';
+        const editor = await createMarkdownEditor(root, input);
+        try {
+            const md = editor.getMarkdown();
+            assertStringIncludes(md, "![普通图](asset://img-1)");
+            assertStringIncludes(
+                md,
+                '<img src="asset://img-2" alt="缩放图" title="说明" width="420">',
+            );
+
+            // Re-parse serialized Markdown to confirm lossless round-trip
+            const editor2 = await createMarkdownEditor(root, md);
+            try {
+                const widths: string[] = [];
+                editor2.view.state.doc.descendants((node) => {
+                    if (node.type.name === "image") {
+                        widths.push(String(node.attrs.width ?? ""));
+                    }
+                });
+                assertEquals(widths, ["", "420"]);
+            } finally {
+                await editor2.destroy();
+            }
+        } finally {
+            await editor.destroy();
+        }
+    }));
+
+Deno.test("Code highlight loader: parses hljs HTML and highlights TypeScript without DOM", () => {
+    const manual = parseHljsHtmlToSpans(
+        '<span class="hljs-keyword">const</span> x = <span class="hljs-string">&quot;a&lt;b&quot;</span>;',
+    );
+    assertEquals(manual[0], { from: 0, to: 5, className: "hljs-keyword" });
+    assertEquals(manual[1], { from: 10, to: 15, className: "hljs-string" });
+
+    const tsSpans = highlightCodeToSpans('const answer = 42;\n', "ts");
+    assert(tsSpans.length > 0);
+    assert(tsSpans.some((s) => s.className.includes("hljs-keyword")));
+    assert(tsSpans.some((s) => s.className.includes("hljs-number")));
+});
+
+Deno.test("Slash menu: detects /query at line start or after space, ignores URLs and code blocks", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const editor = await createMarkdownEditor(root, "/code");
+        try {
+            const endPos = editor.view.state.doc.content.size - 1;
+            editor.view.dispatch(
+                editor.view.state.tr.setSelection(
+                    TextSelection.create(editor.view.state.doc, endPos),
+                ),
+            );
+            const match = detectSlashQuery(editor.view.state);
+            assert(match !== null);
+            assertEquals(match.query, "code");
+            const filtered = filterSlashMenuItems(match.query);
+            assert(filtered.some((item) => item.id === "codeBlock"));
+
+            // URL with slash must NOT trigger
+            editor.replaceMarkdown("https://example.com/path");
+            const urlEnd = editor.view.state.doc.content.size - 1;
+            editor.view.dispatch(
+                editor.view.state.tr.setSelection(
+                    TextSelection.create(editor.view.state.doc, urlEnd),
+                ),
+            );
+            assertEquals(detectSlashQuery(editor.view.state), null);
+
+            // Code block must NOT trigger
+            editor.replaceMarkdown("```ts\n/code\n```");
+            const codeEnd = editor.view.state.doc.content.size - 1;
+            editor.view.dispatch(
+                editor.view.state.tr.setSelection(
+                    TextSelection.create(editor.view.state.doc, codeEnd),
+                ),
+            );
+            assertEquals(detectSlashQuery(editor.view.state), null);
+        } finally {
+            await editor.destroy();
+        }
+    }));
+
+Deno.test("TextStyle mark: round-trips whitelisted color, background-color, nested bold, and custom hex", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const input =
+            '<span style="color: #dc2626">红字</span> 与 <span style="background-color: #fef08a">黄底</span> 以及 <span style="color: #336699; background-color: #dbeafe">**加粗复合**</span>';
+        const editor = await createMarkdownEditor(root, input);
+        try {
+            const md = editor.getMarkdown();
+            assertStringIncludes(md, '<span style="color: #dc2626">红字</span>');
+            assertStringIncludes(
+                md,
+                '<span style="background-color: #fef08a">黄底</span>',
+            );
+            assertStringIncludes(
+                md,
+                '**<span style="color: #336699; background-color: #dbeafe">加粗复合</span>**',
+            );
+
+            const editor2 = await createMarkdownEditor(root, md);
+            try {
+                assertEquals(editor2.getMarkdown(), md);
+            } finally {
+                await editor2.destroy();
+            }
+        } finally {
+            await editor.destroy();
+        }
     }));

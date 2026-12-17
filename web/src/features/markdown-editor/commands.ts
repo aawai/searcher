@@ -8,7 +8,13 @@ import {
     toggleStrongCommand,
 } from "@milkdown/preset-commonmark";
 import {
+    addColAfterCommand,
+    addColBeforeCommand,
+    addRowAfterCommand,
+    addRowBeforeCommand,
     insertTableCommand,
+    moveColCommand,
+    moveRowCommand,
     toggleStrikethroughCommand,
 } from "@milkdown/preset-gfm";
 import { lift, setBlockType, wrapIn } from "@milkdown/prose/commands";
@@ -20,12 +26,21 @@ import {
     TextSelection,
     type Transaction,
 } from "@milkdown/prose/state";
+import {
+    deleteColumn,
+    deleteRow,
+    deleteTable,
+    isInTable,
+    selectedRect,
+} from "@milkdown/prose/tables";
 import type { EditorView } from "@milkdown/prose/view";
 
 import type {
     MarkdownEditorCommand,
     MarkdownEditorCommandParams,
+    TableCommand,
 } from "./types.ts";
+import { normalizeSafeHexColor } from "../../components/searcher/text-style-remark.ts";
 
 export type { MarkdownEditorCommand, MarkdownEditorCommandParams };
 
@@ -371,7 +386,387 @@ export function executeCommand<
                 (params as { rows?: number; cols?: number }) ??
                     { rows: 3, cols: 3 },
             );
+        case "textColor":
+            return applyTextStyle(ctx, {
+                color: (params as { color?: string } | undefined)?.color ?? "",
+            });
+        case "textBackground":
+            return applyTextStyle(ctx, {
+                backgroundColor:
+                    (params as { color?: string } | undefined)?.color ?? "",
+            });
         default:
             return false;
     }
+}
+
+export interface ActiveTextStyle {
+    color: string;
+    backgroundColor: string;
+}
+
+/** Returns the active text color & background highlight at the current selection. */
+export function getActiveTextStyle(state: EditorState): ActiveTextStyle {
+    const markType = state.schema.marks.textStyle;
+    if (!markType) return { color: "", backgroundColor: "" };
+
+    const { selection, storedMarks } = state;
+    if (selection.empty) {
+        const mark = markType.isInSet(storedMarks ?? selection.$from.marks());
+        return {
+            color: mark ? String(mark.attrs.color ?? "") : "",
+            backgroundColor: mark
+                ? String(mark.attrs.backgroundColor ?? "")
+                : "",
+        };
+    }
+
+    let color: string | null = null;
+    let backgroundColor: string | null = null;
+    state.doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (!node.isText) return;
+        const mark = markType.isInSet(node.marks);
+        const nodeColor = mark ? String(mark.attrs.color ?? "") : "";
+        const nodeBg = mark ? String(mark.attrs.backgroundColor ?? "") : "";
+        if (color === null) color = nodeColor;
+        else if (color !== nodeColor) color = "";
+        if (backgroundColor === null) backgroundColor = nodeBg;
+        else if (backgroundColor !== nodeBg) backgroundColor = "";
+    });
+    return {
+        color: color ?? "",
+        backgroundColor: backgroundColor ?? "",
+    };
+}
+
+function applyTextStyle(
+    ctx: Ctx,
+    patch: { color?: string; backgroundColor?: string },
+): boolean {
+    const view = ctx.get(editorViewCtx);
+    const markType = ctx.get(schemaCtx).marks.textStyle;
+    if (!markType) return false;
+
+    const nextColorPatch = patch.color !== undefined
+        ? normalizeSafeHexColor(patch.color)
+        : undefined;
+    const nextBgPatch = patch.backgroundColor !== undefined
+        ? normalizeSafeHexColor(patch.backgroundColor)
+        : undefined;
+
+    const { state } = view;
+    const { from, to, empty } = state.selection;
+    const tr = state.tr;
+
+    if (empty) {
+        const currentMarks = state.storedMarks ?? state.selection.$from.marks();
+        const existing = markType.isInSet(currentMarks);
+        const color = nextColorPatch !== undefined
+            ? nextColorPatch
+            : String(existing?.attrs.color ?? "");
+        const backgroundColor = nextBgPatch !== undefined
+            ? nextBgPatch
+            : String(existing?.attrs.backgroundColor ?? "");
+        if (!color && !backgroundColor) {
+            tr.removeStoredMark(markType);
+        } else {
+            tr.addStoredMark(markType.create({ color, backgroundColor }));
+        }
+        view.dispatch(tr);
+        return true;
+    }
+
+    // Update each text segment independently so the opposite channel is preserved.
+    state.doc.nodesBetween(from, to, (node, pos) => {
+        if (!node.isText) return;
+        const segFrom = Math.max(from, pos);
+        const segTo = Math.min(to, pos + node.nodeSize);
+        if (segTo <= segFrom) return;
+        const existing = markType.isInSet(node.marks);
+        const color = nextColorPatch !== undefined
+            ? nextColorPatch
+            : String(existing?.attrs.color ?? "");
+        const backgroundColor = nextBgPatch !== undefined
+            ? nextBgPatch
+            : String(existing?.attrs.backgroundColor ?? "");
+        tr.removeMark(segFrom, segTo, markType);
+        if (color || backgroundColor) {
+            tr.addMark(
+                segFrom,
+                segTo,
+                markType.create({ color, backgroundColor }),
+            );
+        }
+    });
+
+    dispatchClosed(view.dispatch)(tr);
+    return true;
+}
+
+export interface ActiveTableInfo {
+    tablePos: number;
+    align: "left" | "center" | "right" | null;
+    rowIndex: number;
+    colIndex: number;
+    rowCount: number;
+    colCount: number;
+}
+
+/** Returns metadata for the table enclosing the current selection, or `null`. */
+export function getActiveTableInfo(state: EditorState): ActiveTableInfo | null {
+    if (!isInTable(state)) return null;
+    try {
+        const rect = selectedRect(state);
+        const tablePos = rect.tableStart - 1;
+        const cellOffset = rect.map.positionAt(rect.top, rect.left, rect.table);
+        const cellNode = rect.table.nodeAt(cellOffset);
+        const rawAlign = cellNode?.attrs?.alignment;
+        const align = rawAlign === "left" || rawAlign === "center" ||
+                rawAlign === "right"
+            ? rawAlign
+            : null;
+        return {
+            tablePos,
+            align,
+            rowIndex: rect.top,
+            colIndex: rect.left,
+            rowCount: rect.map.height,
+            colCount: rect.map.width,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** Executes a table editing command within the Milkdown context. */
+export function executeTableCommand(ctx: Ctx, command: TableCommand): boolean {
+    const view = ctx.get(editorViewCtx);
+    if (view.composing || !isInTable(view.state)) return false;
+
+    const commands = ctx.get(commandsCtx);
+    const dispatch = dispatchClosed(view.dispatch);
+    const info = getActiveTableInfo(view.state);
+
+    switch (command) {
+        case "addRowBefore":
+            return commands.call(addRowBeforeCommand.key);
+        case "addRowAfter":
+            return commands.call(addRowAfterCommand.key);
+        case "deleteRow":
+            return deleteRow(view.state, dispatch);
+        case "addColBefore":
+            return commands.call(addColBeforeCommand.key);
+        case "addColAfter":
+            return commands.call(addColAfterCommand.key);
+        case "deleteCol":
+            return deleteColumn(view.state, dispatch);
+        case "alignLeft":
+        case "alignCenter":
+        case "alignRight": {
+            const alignment = command === "alignLeft"
+                ? "left"
+                : command === "alignCenter"
+                ? "center"
+                : "right";
+            const rect = selectedRect(view.state);
+            const tr = view.state.tr;
+            for (let row = 0; row < rect.map.height; row++) {
+                const cellOffset = rect.map.positionAt(
+                    row,
+                    rect.left,
+                    rect.table,
+                );
+                const cellPos = rect.tableStart + cellOffset;
+                const cellNode = rect.table.nodeAt(cellOffset);
+                if (cellNode) {
+                    tr.setNodeMarkup(cellPos, undefined, {
+                        ...cellNode.attrs,
+                        alignment,
+                    });
+                }
+            }
+            dispatch(tr);
+            return true;
+        }
+        case "moveRowUp":
+            if (!info || info.rowIndex <= 1) return false;
+            return commands.call(moveRowCommand.key, {
+                from: info.rowIndex,
+                to: info.rowIndex - 1,
+                pos: info.tablePos + 1,
+            });
+        case "moveRowDown":
+            if (
+                !info || info.rowIndex === 0 ||
+                info.rowIndex >= info.rowCount - 1
+            ) return false;
+            return commands.call(moveRowCommand.key, {
+                from: info.rowIndex,
+                to: info.rowIndex + 1,
+                pos: info.tablePos + 1,
+            });
+        case "moveColLeft":
+            if (!info || info.colIndex <= 0) return false;
+            return commands.call(moveColCommand.key, {
+                from: info.colIndex,
+                to: info.colIndex - 1,
+                pos: info.tablePos + 1,
+            });
+        case "moveColRight":
+            if (!info || info.colIndex >= info.colCount - 1) return false;
+            return commands.call(moveColCommand.key, {
+                from: info.colIndex,
+                to: info.colIndex + 1,
+                pos: info.tablePos + 1,
+            });
+        case "deleteTable":
+            return deleteTable(view.state, dispatch);
+        default:
+            return false;
+    }
+}
+
+export interface ActiveLinkInfo {
+    href: string;
+    title: string;
+    from: number;
+    to: number;
+}
+
+/**
+ * Returns the full contiguous range and attributes of the link mark
+ * enclosing the current selection, or `null` if not in a link.
+ */
+export function getActiveLinkInfo(state: EditorState): ActiveLinkInfo | null {
+    const linkType = state.schema.marks.link;
+    if (!linkType) return null;
+
+    const { $from, $to } = state.selection;
+    if ($from.parent !== $to.parent || !$from.parent.isTextblock) return null;
+
+    const parent = $from.parent;
+    const parentStart = $from.start();
+
+    let targetMark: Mark | null = null;
+    const caretOffset = $from.parentOffset;
+
+    if (state.selection.empty) {
+        const direct = linkType.isInSet($from.marks());
+        if (direct) {
+            targetMark = direct;
+        } else {
+            // Check text node right before or right after caret.
+            let pos = 0;
+            for (let i = 0; i < parent.childCount; i++) {
+                const child = parent.child(i);
+                const end = pos + child.nodeSize;
+                if (caretOffset >= pos && caretOffset <= end) {
+                    const found = linkType.isInSet(child.marks);
+                    if (found) {
+                        targetMark = found;
+                        break;
+                    }
+                }
+                pos = end;
+            }
+        }
+    } else {
+        let foundHref: string | null = null;
+        let uniform = true;
+        state.doc.nodesBetween(
+            state.selection.from,
+            state.selection.to,
+            (node) => {
+                if (!node.isText) return;
+                const found = linkType.isInSet(node.marks);
+                if (!found) {
+                    uniform = false;
+                    return false;
+                }
+                const href = String(found.attrs.href ?? "");
+                if (foundHref === null) {
+                    foundHref = href;
+                    targetMark = found;
+                } else if (foundHref !== href) {
+                    uniform = false;
+                    return false;
+                }
+            },
+        );
+        if (!uniform) targetMark = null;
+    }
+
+    if (!targetMark) return null;
+    const href = String(targetMark.attrs.href ?? "");
+    const title = String(targetMark.attrs.title ?? "");
+
+    // Expand across contiguous children sharing the same link href.
+    let runStart = -1;
+    let runEnd = -1;
+    let offset = 0;
+    for (let i = 0; i < parent.childCount; i++) {
+        const child = parent.child(i);
+        const childStart = offset;
+        const childEnd = offset + child.nodeSize;
+        const m = linkType.isInSet(child.marks);
+        const matches = Boolean(m && String(m.attrs.href ?? "") === href);
+
+        if (matches) {
+            if (runStart === -1) runStart = childStart;
+            runEnd = childEnd;
+        } else if (runStart !== -1) {
+            if (caretOffset >= runStart && caretOffset <= runEnd) break;
+            runStart = -1;
+            runEnd = -1;
+        }
+        offset = childEnd;
+    }
+
+    if (runStart === -1 || runEnd <= runStart) return null;
+    return {
+        href,
+        title,
+        from: parentStart + runStart,
+        to: parentStart + runEnd,
+    };
+}
+
+/** Applies or updates a link mark across `[from, to]` (or inserts link text if empty). */
+export function applyLinkAtRange(
+    view: EditorView,
+    from: number,
+    to: number,
+    href: string,
+    title = "",
+): boolean {
+    const trimmed = href.trim();
+    if (!trimmed) return false;
+    const linkType = view.state.schema.marks.link;
+    if (!linkType) return false;
+
+    const mark = linkType.create({ href: trimmed, title });
+    const tr = view.state.tr;
+    if (to > from) {
+        tr.removeMark(from, to, linkType);
+        tr.addMark(from, to, mark);
+    } else {
+        tr.insert(from, view.state.schema.text(trimmed, [mark]));
+    }
+    closeHistory(tr);
+    view.dispatch(tr.scrollIntoView());
+    return true;
+}
+
+/** Removes the link mark across `[from, to]`. */
+export function removeLinkAtRange(
+    view: EditorView,
+    from: number,
+    to: number,
+): boolean {
+    const linkType = view.state.schema.marks.link;
+    if (!linkType || to <= from) return false;
+    const tr = view.state.tr.removeMark(from, to, linkType);
+    closeHistory(tr);
+    view.dispatch(tr);
+    return true;
 }

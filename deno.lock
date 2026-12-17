@@ -69,6 +69,7 @@
     "npm:fflate@0.8.2": "0.8.2",
     "npm:happy-dom@15.11.7": "15.11.7",
     "npm:happy-dom@17.4.2": "17.4.2",
+    "npm:highlight.js@^11.11.1": "11.13.0",
     "npm:hono@4.7.4": "4.7.4",
     "npm:icojs@0.20.1": "0.20.1_@jimp+custom@0.22.12",
     "npm:images@*": "3.2.4",
@@ -3467,6 +3468,9 @@
     "help-me@5.0.0": {
       "integrity": "sha512-7xgomUX6ADmcYzFik0HzAxh/73YlKR9bmFzf51CZwR+b6YtzU2m0u49hQCqV6SvlqIqsaxovfwdvbnsw3b/zpg=="
     },
+    "highlight.js@11.13.0": {
+      "integrity": "sha512-eyn4tCkC3kKevzvqd8cCxa2q32BRvWj9unB3+4X+2O1JYYuet+bOcKi5eSmnj/T4efffovvinVoYZa0qO/PgQw=="
+    },
     "hono@4.13.1": {
       "integrity": "sha512-kdJoFVv2xmayw6cY09H7AbMJMt8Jn5jdlEdXsP7AGBdF2DIptVlKlOLKXP41yPip4/a3yQPv9gVcJYI8YY04dw=="
     },
@@ -5768,6 +5772,7 @@
       "npm:drizzle-orm@0.45.2",
       "npm:fflate@0.8.2",
       "npm:happy-dom@17.4.2",
+      "npm:highlight.js@^11.11.1",
       "npm:icojs@0.20.1",
       "npm:lucide-react@0.468.0",
       "npm:openai@7.23.0",

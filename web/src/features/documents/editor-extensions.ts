@@ -2,12 +2,14 @@ import type { MilkdownPlugin } from "@milkdown/ctx";
 import { $node, $prose, $remark } from "@milkdown/utils";
 import {
     EditorState,
+    NodeSelection,
     Plugin,
     PluginKey,
     type SelectionBookmark,
     TextSelection,
     type Transaction,
 } from "@milkdown/prose/state";
+import { closeHistory } from "@milkdown/prose/history";
 import {
     Decoration,
     DecorationSet,
@@ -19,6 +21,14 @@ import { type Node as ProseNode, Slice } from "@milkdown/prose/model";
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
 import { originMetaKey } from "../markdown-editor/runtime.ts";
 import { taskListControls } from "../markdown-editor/extensions/task-list.ts";
+import { codeBlockViewPlugin } from "../markdown-editor/extensions/code-block-view.ts";
+import { codeBlockHighlightPlugin } from "../markdown-editor/extensions/code-highlight.ts";
+import { placeholderPlugin } from "../markdown-editor/extensions/placeholder.ts";
+import {
+    MAX_IMAGE_WIDTH,
+    MIN_IMAGE_WIDTH,
+    normalizeImageWidth,
+} from "../../components/searcher/resizable-image-remark.ts";
 
 export const EXACT_PAGEBREAK = "<!-- pagebreak -->";
 export const VALID_IMAGE_MIME_TYPES: Record<string, true> = {
@@ -33,6 +43,7 @@ export interface DocumentExtensionOptions {
     onUpload: (file: File) => Promise<string>;
     onError: (message: string) => void;
     onToolbarStateChange?: (view: EditorView) => void;
+    onKeyDown?: (view: EditorView, event: KeyboardEvent) => boolean;
 }
 
 interface MdastNode {
@@ -172,33 +183,163 @@ export function resolveDocumentImageSrc(
     }`;
 }
 
-/** Custom ProseMirror NodeView preserving canonical `asset://` attributes. */
+/** Custom ProseMirror NodeView preserving canonical `asset://` attributes, caption, and drag-resize width. */
 export class DocumentImageView implements NodeView {
     readonly dom: HTMLElement;
     private readonly img: HTMLImageElement;
+    private readonly resizeHandle: HTMLSpanElement;
+    private readonly caption: HTMLSpanElement;
+    private node: ProseNode;
+    private readonly view: EditorView;
+    private readonly getPos: () => number | undefined;
     private readonly documentId: string;
+    private cleanupDrag: (() => void) | null = null;
 
     constructor(
         node: ProseNode,
-        _view: EditorView,
-        _getPos: () => number | undefined,
+        view: EditorView,
+        getPos: () => number | undefined,
         documentId: string,
     ) {
+        this.node = node;
+        this.view = view;
+        this.getPos = getPos;
         this.documentId = documentId;
-        this.img = document.createElement("img");
+
+        const doc = view.dom.ownerDocument;
+        this.dom = doc.createElement("span");
+        this.dom.className = "document-image-wrapper";
+        this.dom.setAttribute("contenteditable", "false");
+
+        this.img = doc.createElement("img");
         this.img.className = "milkdown-image document-image";
+        this.img.addEventListener("click", this.handleImageClick);
+
+        this.resizeHandle = doc.createElement("span");
+        this.resizeHandle.className = "document-image-resize-handle";
+        this.resizeHandle.setAttribute("data-editor-chrome", "true");
+        this.resizeHandle.setAttribute("role", "separator");
+        this.resizeHandle.setAttribute("aria-label", "调整图片宽度");
+        this.resizeHandle.setAttribute("aria-orientation", "vertical");
+        this.resizeHandle.addEventListener(
+            "pointerdown",
+            this.handleResizeStart,
+        );
+
+        this.caption = doc.createElement("span");
+        this.caption.className = "document-image-caption";
+
+        this.dom.append(this.img, this.resizeHandle, this.caption);
         this.updateAttributes(node);
-        this.dom = this.img;
     }
+
+    private handleImageClick = (event: MouseEvent): void => {
+        if (event.button !== 0) return;
+        const pos = this.getPos();
+        if (typeof pos !== "number" || this.view.isDestroyed) return;
+        try {
+            const tr = this.view.state.tr.setSelection(
+                NodeSelection.create(this.view.state.doc, pos),
+            );
+            this.view.dispatch(tr);
+            this.view.focus();
+        } catch {
+            // Position may no longer point to a selectable node.
+        }
+    };
+
+    private handleResizeStart = (event: PointerEvent): void => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+
+        const win = this.view.dom.ownerDocument.defaultView;
+        if (!win) return;
+
+        const startX = event.clientX;
+        const initialRect = this.img.getBoundingClientRect();
+        const startWidth = initialRect.width > 0
+            ? initialRect.width
+            : Number(normalizeImageWidth(this.node.attrs.width)) || 320;
+        const containerWidth = this.view.dom.getBoundingClientRect().width;
+        const maxWidth = Math.min(
+            MAX_IMAGE_WIDTH,
+            Math.max(MIN_IMAGE_WIDTH, Math.round(containerWidth || MAX_IMAGE_WIDTH)),
+        );
+
+        let latestWidth = Math.round(
+            Math.max(MIN_IMAGE_WIDTH, Math.min(maxWidth, startWidth)),
+        );
+        this.dom.setAttribute("data-resizing", "true");
+
+        const onMove = (moveEvent: PointerEvent) => {
+            const delta = moveEvent.clientX - startX;
+            latestWidth = Math.round(
+                Math.max(MIN_IMAGE_WIDTH, Math.min(maxWidth, startWidth + delta)),
+            );
+            this.img.style.width = `${latestWidth}px`;
+            this.img.setAttribute("width", String(latestWidth));
+        };
+
+        const finish = (commit: boolean) => {
+            win.removeEventListener("pointermove", onMove);
+            win.removeEventListener("pointerup", onUp);
+            win.removeEventListener("pointercancel", onCancel);
+            this.cleanupDrag = null;
+            this.dom.removeAttribute("data-resizing");
+            if (!commit || this.view.isDestroyed) return;
+            const pos = this.getPos();
+            if (typeof pos !== "number") return;
+            const currentNode = this.view.state.doc.nodeAt(pos);
+            if (!currentNode || currentNode.type.name !== "image") return;
+            const nextWidth = normalizeImageWidth(latestWidth);
+            if (!nextWidth || nextWidth === currentNode.attrs.width) return;
+            const tr = this.view.state.tr.setNodeMarkup(pos, undefined, {
+                ...currentNode.attrs,
+                width: nextWidth,
+            });
+            closeHistory(tr);
+            this.view.dispatch(tr);
+        };
+
+        const onUp = () => finish(true);
+        const onCancel = () => {
+            this.updateAttributes(this.node);
+            finish(false);
+        };
+
+        win.addEventListener("pointermove", onMove);
+        win.addEventListener("pointerup", onUp);
+        win.addEventListener("pointercancel", onCancel);
+        this.cleanupDrag = () => finish(false);
+    };
 
     private updateAttributes(node: ProseNode): void {
         const rawSrc = typeof node.attrs.src === "string" ? node.attrs.src : "";
         this.img.src = resolveDocumentImageSrc(rawSrc, this.documentId);
         this.img.alt = typeof node.attrs.alt === "string" ? node.attrs.alt : "";
-        if (
-            typeof node.attrs.title === "string" && node.attrs.title.length > 0
-        ) this.img.title = node.attrs.title;
-        else this.img.removeAttribute("title");
+        const title = typeof node.attrs.title === "string"
+            ? node.attrs.title
+            : "";
+        if (title.length > 0) {
+            this.img.title = title;
+            this.caption.textContent = title;
+            this.caption.hidden = false;
+        } else {
+            this.img.removeAttribute("title");
+            this.caption.textContent = "";
+            this.caption.hidden = true;
+        }
+        const width = normalizeImageWidth(node.attrs.width);
+        if (width) {
+            this.img.setAttribute("width", width);
+            this.img.style.width = `${width}px`;
+            this.dom.setAttribute("data-has-width", "true");
+        } else {
+            this.img.removeAttribute("width");
+            this.img.style.removeProperty("width");
+            this.dom.removeAttribute("data-has-width");
+        }
         this.img.setAttribute("data-canonical-src", rawSrc);
         this.img.setAttribute("contenteditable", "false");
         this.img.setAttribute("loading", "lazy");
@@ -206,16 +347,92 @@ export class DocumentImageView implements NodeView {
 
     update(node: ProseNode): boolean {
         if (node.type.name !== "image") return false;
+        this.node = node;
         this.updateAttributes(node);
         return true;
     }
 
+    stopEvent(event: Event): boolean {
+        const target = event.target;
+        return target instanceof Node &&
+            (target === this.resizeHandle ||
+                this.resizeHandle.contains(target));
+    }
+
+    ignoreMutation(): boolean {
+        return true;
+    }
+
     selectNode(): void {
+        this.dom.classList.add("ProseMirror-selectednode");
         this.img.classList.add("ProseMirror-selectednode");
     }
 
     deselectNode(): void {
+        this.dom.classList.remove("ProseMirror-selectednode");
         this.img.classList.remove("ProseMirror-selectednode");
+    }
+
+    destroy(): void {
+        this.cleanupDrag?.();
+        this.img.removeEventListener("click", this.handleImageClick);
+        this.resizeHandle.removeEventListener(
+            "pointerdown",
+            this.handleResizeStart,
+        );
+    }
+}
+
+/** Updates attributes (`src`, `alt`, `title`, `width`) on an image node at `pos`. */
+export function updateImageNodeAttrs(
+    view: EditorView,
+    pos: number,
+    attrs: { src?: string; alt?: string; title?: string; width?: string },
+): boolean {
+    if (isEditorDead(view)) return false;
+    const node = view.state.doc.nodeAt(pos);
+    if (!node || node.type.name !== "image") return false;
+    const nextAttrs = {
+        ...node.attrs,
+        ...(attrs.src !== undefined ? { src: attrs.src } : {}),
+        ...(attrs.alt !== undefined ? { alt: attrs.alt } : {}),
+        ...(attrs.title !== undefined ? { title: attrs.title } : {}),
+        ...(attrs.width !== undefined
+            ? { width: normalizeImageWidth(attrs.width) }
+            : {}),
+    };
+    const tr = view.state.tr.setNodeMarkup(pos, undefined, nextAttrs);
+    closeHistory(tr);
+    view.dispatch(tr);
+    return true;
+}
+
+/** Uploads a replacement file and updates the existing image node's `src` at `pos`. */
+export async function replaceImageWithFile(
+    view: EditorView,
+    pos: number,
+    file: File,
+    options: DocumentExtensionOptions,
+): Promise<boolean> {
+    if (!VALID_IMAGE_MIME_TYPES[file.type]) {
+        options.onError("仅支持 PNG、JPEG、WebP 图片");
+        return false;
+    }
+    if (file.size > MAX_DOCUMENT_ASSET_BYTES) {
+        options.onError("图片不能超过 10 MB");
+        return false;
+    }
+    if (isEditorDead(view)) return false;
+    try {
+        const assetId = await options.onUpload(file);
+        if (isEditorDead(view)) return false;
+        const canonicalSrc = assetId.startsWith("asset://")
+            ? assetId
+            : `asset://${assetId}`;
+        return updateImageNodeAttrs(view, pos, { src: canonicalSrc });
+    } catch (err) {
+        options.onError(err instanceof Error ? err.message : "图片上传失败");
+        return false;
     }
 }
 
@@ -733,6 +950,19 @@ export function insertDocumentPageBreak(handle: MarkdownEditorHandle): void {
     }
 }
 
+function createDocumentKeyDownPlugin(
+    onKeyDown: (view: EditorView, event: KeyboardEvent) => boolean,
+): MilkdownPlugin {
+    return $prose(() =>
+        new Plugin({
+            key: new PluginKey("documentEditorKeyDownBridge"),
+            props: {
+                handleKeyDown: (view, event) => onKeyDown(view, event),
+            },
+        })
+    );
+}
+
 export function createDocumentExtensions(
     options: DocumentExtensionOptions,
 ): MilkdownPlugin[] {
@@ -743,7 +973,13 @@ export function createDocumentExtensions(
         trailingPageBreakNormalizerPlugin,
         createDocumentImageNodeViewPlugin(() => options.documentId),
         createDocumentImageUploadPlugin(options),
+        codeBlockViewPlugin,
+        codeBlockHighlightPlugin,
+        placeholderPlugin,
         createAiSelectionHighlightPlugin(),
+        ...(options.onKeyDown
+            ? [createDocumentKeyDownPlugin(options.onKeyDown)]
+            : []),
         ...(options.onToolbarStateChange
             ? [createDocumentToolbarStatePlugin(options.onToolbarStateChange)]
             : []),

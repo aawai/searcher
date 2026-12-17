@@ -80,6 +80,22 @@
     justify-content: space-between;
 }
 
+.editor-ai-assist__header {
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+
+.editor-ai-assist__header :is(button, [role="combobox"]) {
+    cursor: pointer;
+}
+
+.editor-ai-assist__panel[data-dragging="true"],
+.editor-ai-assist__panel[data-dragging="true"] .editor-ai-assist__header {
+    cursor: grabbing;
+    user-select: none;
+}
+
 .editor-ai-assist__title-group {
     min-width: 0;
     gap: var(--space-1);

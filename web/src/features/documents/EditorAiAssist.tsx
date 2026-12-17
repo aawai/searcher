@@ -247,6 +247,8 @@ type PreviewViewMode = "rendered" | "source" | "diff";
 export interface EditorAiAssistPanelProps {
     open: boolean;
     anchorRef?: RefObject<HTMLElement | null>;
+    selectionAnchorRef?: RefObject<HTMLElement | null>;
+    dragBoundsRef?: RefObject<HTMLElement | null>;
     onClose: () => void;
     context: EditorAiContext;
     editorOwner?: string;
@@ -278,6 +280,8 @@ interface LastRunMeta {
 export function EditorAiAssistPanel({
     open,
     anchorRef,
+    selectionAnchorRef,
+    dragBoundsRef,
     onClose,
     context,
     editorOwner,
@@ -825,6 +829,93 @@ export function EditorAiAssistPanel({
 
     const getInitialFocus = useCallback(() => customInputRef.current, []);
 
+    const panelRef = useRef<HTMLDivElement>(null);
+    const cleanupDragRef = useRef<(() => void) | null>(null);
+    const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({
+        x: 0,
+        y: 0,
+    });
+    const [isDragging, setIsDragging] = useState(false);
+
+    useEffect(() => {
+        setDragOffset({ x: 0, y: 0 });
+        setIsDragging(false);
+        cleanupDragRef.current?.();
+        cleanupDragRef.current = null;
+    }, [open]);
+
+    useEffect(() => () => {
+        cleanupDragRef.current?.();
+        cleanupDragRef.current = null;
+    }, []);
+
+    const handleHeaderPointerDown = useCallback(
+        (event: React.PointerEvent<HTMLDivElement>) => {
+            if (event.button !== 0) return;
+            const target = event.target;
+            if (
+                target instanceof Element &&
+                target.closest(
+                    'button, input, select, textarea, a, [role="combobox"], [data-slot="select-trigger"]',
+                )
+            ) {
+                return;
+            }
+            const panel = panelRef.current;
+            const win = panel?.ownerDocument.defaultView;
+            if (!panel || !win) return;
+
+            event.preventDefault();
+            const startX = event.clientX;
+            const startY = event.clientY;
+            const startOffset = dragOffset;
+            const panelRect = panel.getBoundingClientRect();
+            const boundsRect = dragBoundsRef?.current?.getBoundingClientRect();
+            const pad = 8;
+
+            const minLeft = boundsRect ? boundsRect.left + pad : pad;
+            const maxRight = boundsRect
+                ? boundsRect.right - pad
+                : (win.innerWidth || 1200) - pad;
+            const minTop = boundsRect ? boundsRect.top + pad : pad;
+            const maxBottom = boundsRect
+                ? boundsRect.bottom - pad
+                : (win.innerHeight || 800) - pad;
+
+            const minDx = minLeft - panelRect.left;
+            const maxDx = Math.max(minDx, maxRight - panelRect.right);
+            const minDy = minTop - panelRect.top;
+            const maxDy = Math.max(minDy, maxBottom - panelRect.bottom);
+
+            setIsDragging(true);
+
+            const onMove = (moveEvent: PointerEvent) => {
+                const rawDx = moveEvent.clientX - startX;
+                const rawDy = moveEvent.clientY - startY;
+                const clampedDx = Math.max(minDx, Math.min(maxDx, rawDx));
+                const clampedDy = Math.max(minDy, Math.min(maxDy, rawDy));
+                setDragOffset({
+                    x: Math.round(startOffset.x + clampedDx),
+                    y: Math.round(startOffset.y + clampedDy),
+                });
+            };
+
+            const finish = () => {
+                win.removeEventListener("pointermove", onMove);
+                win.removeEventListener("pointerup", finish);
+                win.removeEventListener("pointercancel", finish);
+                cleanupDragRef.current = null;
+                setIsDragging(false);
+            };
+
+            win.addEventListener("pointermove", onMove);
+            win.addEventListener("pointerup", finish);
+            win.addEventListener("pointercancel", finish);
+            cleanupDragRef.current = finish;
+        },
+        [dragOffset, dragBoundsRef],
+    );
+
     if (!activeModel) return null;
 
     const CopyIcon = copied ? Check : Copy;
@@ -838,6 +929,13 @@ export function EditorAiAssistPanel({
     const showDefaultWriteActions = output.length > 0 &&
         !(canShowStructuredTitles && previewMode === "rendered") &&
         !(canShowStructuredTagsLinks && previewMode === "rendered");
+
+    const useSelectionAnchor = Boolean(
+        hasSelection && selectionAnchorRef?.current,
+    );
+    const resolvedAnchor = useSelectionAnchor
+        ? selectionAnchorRef?.current ?? undefined
+        : anchorRef?.current ?? undefined;
 
     return (
         <Popover
@@ -876,18 +974,26 @@ export function EditorAiAssistPanel({
             }}
         >
             <PopoverContent
-                anchor={anchorRef?.current ?? undefined}
+                ref={panelRef}
+                anchor={resolvedAnchor}
                 side="bottom"
-                align="end"
+                align={useSelectionAnchor ? "start" : "end"}
                 sideOffset={8}
                 collisionPadding={12}
                 className="editor-ai-assist__panel"
+                data-dragging={isDragging ? "true" : undefined}
+                style={dragOffset.x !== 0 || dragOffset.y !== 0
+                    ? { translate: `${dragOffset.x}px ${dragOffset.y}px` }
+                    : undefined}
                 initialFocus={getInitialFocus}
                 finalFocus="none"
                 aria-label="AI 写作辅助"
                 data-document-editor-owner={editorOwner}
             >
-                <div className="editor-ai-assist__header">
+                <div
+                    className="editor-ai-assist__header"
+                    onPointerDown={handleHeaderPointerDown}
+                >
                     <div className="editor-ai-assist__title-group">
                         <Sparkles
                             size="1em"

@@ -58,7 +58,7 @@ export async function prepareDocumentPrint(
         n.removeAttribute("contenteditable")
     );
     body.querySelectorAll(
-        ".pagination-gap, .ProseMirror-cursor, .ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak",
+        "[data-editor-chrome='true'], .pagination-gap, .ProseMirror-cursor, .ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak",
     ).forEach((n) => n.remove());
     // Selection is a class on real image/table nodes, not disposable decoration.
     body.querySelectorAll(".ProseMirror-selectednode").forEach((n) =>
