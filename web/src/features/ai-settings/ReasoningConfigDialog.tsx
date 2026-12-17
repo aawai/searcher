@@ -60,6 +60,7 @@ interface ReasoningConfigDialogProps {
         modelId: string,
         override: ReasoningOverride,
         nativeWebSearchMode: NativeWebSearchMode,
+        supportsVision: boolean,
     ) => Promise<string | null>;
     onRevert: (modelId: string) => Promise<string | null>;
 }
@@ -83,6 +84,7 @@ export function ReasoningConfigDialog({
     const [nativeWebSearchMode, setNativeWebSearchMode] = useState<
         NativeWebSearchMode
     >("disabled");
+    const [supportsVision, setSupportsVision] = useState(false);
     const [testingSearch, setTestingSearch] = useState(false);
     const [searchTestResult, setSearchTestResult] = useState<
         TestWebSearchResultDto | null
@@ -100,6 +102,7 @@ export function ReasoningConfigDialog({
         setSelectedLevels(initial.levels);
         setDefaultLevel(initial.defaultLevel);
         setNativeWebSearchMode(model.nativeWebSearchMode ?? "disabled");
+        setSupportsVision(Boolean(model.supportsVision));
         setSearchTestResult(null);
         setError("");
     }, [model]);
@@ -125,7 +128,12 @@ export function ReasoningConfigDialog({
             selectedLevels,
             defaultLevel,
         );
-        const err = await onSave(model.id, override, nativeWebSearchMode);
+        const err = await onSave(
+            model.id,
+            override,
+            nativeWebSearchMode,
+            supportsVision,
+        );
         if (err) {
             setError(err);
         }
@@ -185,6 +193,21 @@ export function ReasoningConfigDialog({
                 </DialogHeader>
                 {model && (
                     <div className="model-config-dialog-body">
+                        <div className="reasoning-toggle-row">
+                            <Checkbox
+                                id="manual-vision-toggle"
+                                checked={supportsVision}
+                                disabled={working}
+                                aria-label="支持视觉（图片输入）"
+                                onCheckedChange={setSupportsVision}
+                            />
+                            <label
+                                htmlFor="manual-vision-toggle"
+                                className="reasoning-toggle-label"
+                            >
+                                支持视觉（图片输入）
+                            </label>
+                        </div>
                         <div className="reasoning-toggle-row">
                             <Checkbox
                                 id="manual-reasoning-toggle"

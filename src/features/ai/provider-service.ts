@@ -6,9 +6,11 @@ import { decryptApiKey, encryptApiKey, maskApiKey } from "./crypto.ts";
 import {
     applyManualOverride,
     applyNativeWebSearchOverride,
+    applyVisionOverride,
     mergeModelMetadata,
     populateModelDtoCapabilities,
     resolveNativeWebSearchMode,
+    resolveVisionOverride,
 } from "./model-capabilities.ts";
 import type {
     AiGenerationDefaultsDto,
@@ -206,13 +208,16 @@ export class AiProviderService {
             const model = discovered[i];
             const existing = known.get(model.id);
             if (existing) {
+                const visionOverride = resolveVisionOverride(
+                    existing.metadataJson,
+                );
                 await db.update(aiModels).set({
                     metadataJson: mergeModelMetadata(
                         existing.metadataJson,
                         model.reasoningCapability,
                     ),
                     supportsText: model.supportsText,
-                    supportsVision: model.supportsVision,
+                    supportsVision: visionOverride ?? model.supportsVision,
                     supportsTools: model.supportsTools,
                     supportsStreaming: model.supportsStreaming,
                     updatedAt: now,
@@ -634,6 +639,12 @@ export class AiProviderService {
                     input.nativeWebSearchMode,
                 );
             }
+            if (input.supportsVision !== undefined) {
+                updatedMetadata = applyVisionOverride(
+                    updatedMetadata,
+                    input.supportsVision,
+                );
+            }
 
             await db.update(aiModels)
                 .set({
@@ -641,6 +652,9 @@ export class AiProviderService {
                     enabled: nextEnabled,
                     visibleToUsers: nextVisibleToUsers,
                     isDefault: nextIsDefault,
+                    ...(input.supportsVision !== undefined
+                        ? { supportsVision: input.supportsVision }
+                        : {}),
                     metadataJson: updatedMetadata,
                     updatedAt: now,
                 })

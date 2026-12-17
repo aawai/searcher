@@ -2,7 +2,7 @@ import type { AiMessageDto } from "./types.ts";
 import { parseReferencedNotesMessage } from "./referenced-notes.ts";
 
 /** Minimum number of user turns required before showing the conversation map. */
-export const CONVERSATION_MAP_MIN_TURNS = 3;
+export const CONVERSATION_MAP_MIN_TURNS = 2;
 
 export interface ConversationMapTurn {
     index: number;

@@ -5,14 +5,39 @@ export const ATTACHMENT_LIMITS = {
     maxFiles: 4,
     maxImageSize: 5 * 1024 * 1024, // 5 MiB
     maxTextSize: 1 * 1024 * 1024, // 1 MiB
-    allowedImageMimeTypes: ["image/png", "image/jpeg", "image/webp"] as const,
+    allowedImageMimeTypes: [
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/webp",
+    ] as const,
+    allowedImageExtensions: [".png", ".jpg", ".jpeg", ".webp"] as const,
     allowedTextMimeTypes: [
         "text/plain",
         "text/markdown",
         "text/csv",
         "application/json",
     ] as const,
+    allowedTextExtensions: [".md", ".txt", ".csv", ".json"] as const,
 };
+
+function inferAttachmentMimeType(file: File, type: "image" | "text"): string {
+    const rawMime = file.type.trim().toLowerCase();
+    if (rawMime === "image/jpg") return "image/jpeg";
+    if (rawMime) return rawMime;
+    const lowerName = file.name.toLowerCase();
+    if (type === "image") {
+        if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lowerName.endsWith(".webp")) return "image/webp";
+        return "image/png";
+    }
+    if (lowerName.endsWith(".md")) return "text/markdown";
+    if (lowerName.endsWith(".csv")) return "text/csv";
+    if (lowerName.endsWith(".json")) return "application/json";
+    return "text/plain";
+}
 
 export function validateAttachmentFile(
     file: File,
@@ -26,25 +51,29 @@ export function validateAttachmentFile(
         };
     }
 
-    const mime = file.type.toLowerCase();
+    const mime = file.type.trim().toLowerCase();
+    const lowerName = file.name.toLowerCase();
     const isImage =
         (ATTACHMENT_LIMITS.allowedImageMimeTypes as readonly string[]).includes(
             mime,
+        ) ||
+        ATTACHMENT_LIMITS.allowedImageExtensions.some((ext) =>
+            lowerName.endsWith(ext)
         );
     const isText =
         (ATTACHMENT_LIMITS.allowedTextMimeTypes as readonly string[]).includes(
             mime,
         ) ||
-        file.name.endsWith(".md") ||
-        file.name.endsWith(".txt") ||
-        file.name.endsWith(".csv") ||
-        file.name.endsWith(".json");
+        ATTACHMENT_LIMITS.allowedTextExtensions.some((ext) =>
+            lowerName.endsWith(ext)
+        );
 
     if (isImage) {
         if (!supportsVision) {
             return {
                 valid: false,
-                reason: "当前模型不支持图片，请切换支持图片的模型",
+                reason:
+                    "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
             };
         }
         if (file.size > ATTACHMENT_LIMITS.maxImageSize) {
@@ -84,7 +113,7 @@ export function processFileToAttachment(
 ): Promise<AttachmentItem> {
     const id = "att-" + createRandomId();
     const isImage = type === "image";
-    const mimeType = file.type || (isImage ? "image/png" : "text/plain");
+    const mimeType = inferAttachmentMimeType(file, type);
     const { promise, resolve, reject } = Promise.withResolvers<
         AttachmentItem
     >();

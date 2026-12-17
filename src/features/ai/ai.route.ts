@@ -94,6 +94,7 @@ const UpdateModelFields = {
     isDefault: BooleanSchema,
     reasoningOverride: v.optional(v.nullable(v.unknown())),
     nativeWebSearchMode: v.optional(v.picklist(NATIVE_WEB_SEARCH_MODES)),
+    supportsVision: BooleanSchema,
     metadataJson: v.optional(v.nullable(v.string())),
 };
 

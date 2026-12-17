@@ -394,17 +394,22 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 "false",
             );
             await appsSwitch.click();
-            const toolChipAboveInput = await page.locator(
-                ".ask-composer__active-tools",
-            ).evaluate((chips) => {
-                const textarea = document.querySelector(
-                    ".ask-composer__textarea",
+            const mobileToolIndicator = await page.locator(
+                ".ask-composer__tools-left",
+            ).evaluate((toolsLeft) => {
+                const trigger = toolsLeft.querySelector<HTMLElement>(
+                    '[data-tools-active="true"]',
                 );
-                return textarea !== null &&
-                    chips.getBoundingClientRect().bottom <=
-                        textarea.getBoundingClientRect().top;
+                const dot = toolsLeft.querySelector<HTMLElement>(
+                    ".ask-composer__tools-dot",
+                );
+                return Boolean(
+                    trigger &&
+                        dot &&
+                        getComputedStyle(dot).display !== "none",
+                );
             });
-            assertEquals(toolChipAboveInput, true);
+            assertEquals(mobileToolIndicator, true);
             await page.keyboard.press("Escape");
             await page.locator(".ask-composer__settings-panel").waitFor({
                 state: "hidden",

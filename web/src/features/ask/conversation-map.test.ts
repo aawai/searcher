@@ -64,7 +64,8 @@ Deno.test("buildConversationMapTurns: pairs user turns with assistant status and
     ];
 
     const turns = buildConversationMapTurns(branch, branch);
-    assertEquals(turns.length, CONVERSATION_MAP_MIN_TURNS);
+    assertEquals(CONVERSATION_MAP_MIN_TURNS, 2);
+    assertEquals(turns.length, 3);
     assertEquals(turns[0], {
         index: 1,
         userMessageId: "u1",

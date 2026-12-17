@@ -130,6 +130,7 @@ export interface UpdateModelInput {
     isDefault?: boolean;
     reasoningOverride?: ReasoningOverride | null;
     nativeWebSearchMode?: NativeWebSearchMode;
+    supportsVision?: boolean;
     metadataJson?: string | null;
 }
 

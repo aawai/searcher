@@ -1,11 +1,13 @@
 import { assertEquals } from "@std/assert";
 import {
     applyManualOverride,
+    applyVisionOverride,
     mergeModelMetadata,
     normalizeRawModelCapabilities,
     populateModelDtoCapabilities,
     type ReasoningCapability,
     resolveEffectiveCapability,
+    resolveVisionOverride,
     validateModelMetadata,
 } from "./model-capabilities.ts";
 
@@ -392,4 +394,40 @@ Deno.test("ModelCapabilities: populateModelDtoCapabilities filters reasoningEffo
             strict,
         );
     }
+});
+
+Deno.test("ModelCapabilities: applyVisionOverride and resolveVisionOverride preserve sibling overrides", () => {
+    assertEquals(resolveVisionOverride(null), null);
+    assertEquals(resolveVisionOverride("{}"), null);
+
+    const withReasoning = applyManualOverride(null, {
+        enabled: true,
+        levels: ["low", "high"],
+        defaultLevel: "low",
+    });
+    const withVisionTrue = applyVisionOverride(withReasoning, true);
+    assertEquals(resolveVisionOverride(withVisionTrue), true);
+    assertEquals(
+        resolveEffectiveCapability(withVisionTrue, "custom-model").status,
+        "supported",
+    );
+
+    const withVisionFalse = applyVisionOverride(withVisionTrue, false);
+    assertEquals(resolveVisionOverride(withVisionFalse), false);
+
+    // Clearing vision override preserves reasoning override
+    const cleared = applyVisionOverride(withVisionFalse, null);
+    assertEquals(resolveVisionOverride(cleared), null);
+    assertEquals(
+        resolveEffectiveCapability(cleared, "custom-model").status,
+        "supported",
+    );
+
+    // Merging newly discovered capabilities preserves manual vision override
+    const merged = mergeModelMetadata(withVisionTrue, {
+        status: "unsupported",
+        levels: [],
+        source: "provider",
+    });
+    assertEquals(resolveVisionOverride(merged), true);
 });

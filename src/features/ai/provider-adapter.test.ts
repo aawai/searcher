@@ -109,6 +109,28 @@ Deno.test("ProviderAdapter: normalizeRawModels honors explicit capability denial
         models[2].supportsTools,
         models[2].supportsStreaming,
     ], [true, true, true]);
+
+    const inferred = normalizeRawModels({
+        data: [
+            { id: "claude-sonnet-4-5" },
+            { id: "gpt-4.1-mini" },
+            { id: "o3-mini" },
+            { id: "grok-3" },
+            { id: "llama-4-scout" },
+            { id: "deepseek-chat" },
+        ],
+    });
+    assertEquals(
+        inferred.map((m) => [m.id, m.supportsVision]),
+        [
+            ["claude-sonnet-4-5", true],
+            ["gpt-4.1-mini", true],
+            ["o3-mini", true],
+            ["grok-3", true],
+            ["llama-4-scout", true],
+            ["deepseek-chat", false],
+        ],
+    );
 });
 
 Deno.test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from generic capabilities", () => {
