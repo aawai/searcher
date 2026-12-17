@@ -30,6 +30,7 @@ import type { AiConversationDto, AiMessageDto } from "./types.ts";
 import { RenameConversationDialog } from "./RenameConversationDialog.tsx";
 import { SystemInstructionDialog } from "./SystemInstructionDialog.tsx";
 import { ConversationMapHeaderButton } from "./ConversationMap.tsx";
+import { ConversationInlineSearch } from "./ConversationInlineSearch.tsx";
 import type { ConversationMapTurn } from "./conversation-map.ts";
 import {
     formatShortcut,
@@ -52,6 +53,11 @@ interface ConversationHeaderProps {
     onToggleHistory: (enabled: boolean) => Promise<void>;
     onSaveSystemInstruction: (instruction: string | null) => Promise<void>;
     onOpenSearch: () => void;
+    searchOpen?: boolean;
+    searchFocusKey?: number;
+    onSearchOpenChange?: (open: boolean) => void;
+    searchMessages?: AiMessageDto[];
+    onSelectSearchMessage?: (messageId: string) => void;
     // New conversation draft options:
     isNewConversationTemporary?: boolean;
     newConversationInstruction?: string | null;
@@ -122,6 +128,11 @@ export function ConversationHeader({
     onToggleHistory,
     onSaveSystemInstruction,
     onOpenSearch,
+    searchOpen = false,
+    searchFocusKey = 0,
+    onSearchOpenChange,
+    searchMessages,
+    onSelectSearchMessage,
     isNewConversationTemporary = false,
     newConversationInstruction = null,
     platform,
@@ -212,6 +223,7 @@ export function ConversationHeader({
             data-has-left-chrome={sidebarCollapsed || isTemporary
                 ? "true"
                 : undefined}
+            data-search-open={searchOpen ? "true" : undefined}
             aria-label="对话标题与操作"
         >
             <div className="ask-header__left">
@@ -304,27 +316,21 @@ export function ConversationHeader({
                     />
                 )}
 
-                {/* Search button (enabled when messages exist; hidden on narrow viewports where it lives in More menu) */}
-                {messages.length > 0 && (
-                    <Tooltip>
-                        <TooltipTrigger
-                            render={
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="ask-header__icon-btn ask-header__search-btn"
-                                    onClick={onOpenSearch}
-                                    aria-label={`对话内搜索（${searchHint}）`}
-                                />
-                            }
-                        >
-                            <Search size="1em" className="icon-md" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                            搜索对话（{searchHint}）
-                        </TooltipContent>
-                    </Tooltip>
+                {/* Inline window-scoped search (hover/click expand on desktop; full-width takeover on narrow/mobile) */}
+                {((searchMessages ?? messages).length > 0 || searchOpen) && (
+                    <ConversationInlineSearch
+                        open={searchOpen}
+                        focusKey={searchFocusKey}
+                        onOpenChange={(next) => {
+                            if (onSearchOpenChange) onSearchOpenChange(next);
+                            else if (next) onOpenSearch();
+                        }}
+                        conversationId={conversation?.id ?? null}
+                        messages={searchMessages ?? messages}
+                        onSelectMessage={(msgId) =>
+                            onSelectSearchMessage?.(msgId)}
+                        platform={platform}
+                    />
                 )}
 
                 {/* More options menu - ALWAYS available even on new conversations */}

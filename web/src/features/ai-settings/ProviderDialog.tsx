@@ -76,6 +76,7 @@ export function ProviderDialog({
             setName(editingProvider.name);
             setBaseUrl(editingProvider.baseUrl);
             setApiKey("");
+            setScope(editingProvider.scope);
             setProviderEnabled(editingProvider.enabled);
             setProviderEnabledTouched(false);
             setDiscoveryMode(editingProvider.discoveryMode ?? "auto");
@@ -251,8 +252,16 @@ export function ProviderDialog({
                                 />
                             </div>
                         )}
-                        {!editing && isAdmin && (
-                            <FormField label="范围">
+                        {isAdmin && (
+                            <FormField
+                                label="范围"
+                                hint={editing && editingProvider &&
+                                        scope !== editingProvider.scope
+                                    ? scope === "system"
+                                        ? "切换后所有登录用户均可使用此服务商下已启用的模型"
+                                        : "切换后将仅对你本人可见，其他用户无法再使用此服务商"
+                                    : undefined}
+                            >
                                 <RadioGroup
                                     variant="segmented"
                                     aria-label="范围"

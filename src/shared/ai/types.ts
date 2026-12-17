@@ -119,6 +119,7 @@ export interface UpdateProviderInput {
     name?: string;
     baseUrl?: string;
     apiKey?: string;
+    scope?: ProviderScope;
     discoveryMode?: DiscoveryMode;
     enabled?: boolean;
 }

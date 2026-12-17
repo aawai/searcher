@@ -167,7 +167,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
     );
 
     await t.step(
-        "Ask F opens conversation search dialog from composer and non-Ask does not register",
+        "Ask F opens inline conversation search from composer and non-Ask does not register",
         async () => {
             await page.goto(harness.origin);
             await page.locator("main.home").waitFor({ state: "visible" });
@@ -177,6 +177,12 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
                 0,
                 "Non-Ask page must not open conversation search dialog on Control+F",
             );
+            assertEquals(
+                await page.locator('.ask-inline-search[data-open="true"]')
+                    .count(),
+                0,
+                "Non-Ask page must not open inline conversation search on Control+F",
+            );
 
             await visitAsk(page, harness.origin);
             const composer = page.locator(".ask-composer__textarea");
@@ -184,15 +190,15 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
             await composer.focus();
             await page.keyboard.press("Control+f");
 
-            const searchDialog = page.locator('[role="dialog"]').filter({
-                hasText: "搜索对话",
-            });
-            await searchDialog.waitFor({ state: "visible" });
-            await searchDialog.getByRole("searchbox").waitFor({
+            const inlineSearch = page.locator(
+                '.ask-inline-search[data-open="true"]',
+            );
+            await inlineSearch.waitFor({ state: "visible" });
+            await inlineSearch.getByRole("searchbox").waitFor({
                 state: "visible",
             });
             await page.keyboard.press("Escape");
-            await searchDialog.waitFor({ state: "hidden" });
+            await inlineSearch.waitFor({ state: "hidden" });
         },
     );
 });
