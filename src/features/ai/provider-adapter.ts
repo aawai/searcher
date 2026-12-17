@@ -167,7 +167,8 @@ export function normalizeRawModels(
                 "supports_vision",
                 "supportsVision",
                 "vision",
-            ) ?? /vision|vl|-v\b|4o|gemini/i.test(modelId),
+            ) ?? /(?:vision|vl|-v\b|4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|\bo[134]\b|o[134]-|gemini|claude-3|claude-4|claude-(?:sonnet|opus|haiku)|grok-[234]|llama-4|pixtral|qwen.*omni)/i
+                .test(modelId),
             supportsTools: extractExplicitBoolean(
                 rawRecord,
                 "supports_tools",

@@ -1382,3 +1382,63 @@ Deno.test("AI Route: web search config admin-only routes, capabilities sync, and
         else Deno.env.set("SEARXNG_URL", prevSearxng);
     }
 });
+
+Deno.test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision override across provider refresh", async () => {
+    await withRouteApp(
+        TEST_USER,
+        createOpenAIMockFetch({ models: ["deepseek-chat"] }),
+        async ({ app }) => {
+            const { id: providerId } = await expectOk<{ id: string }>(
+                await reqJson(app, "POST", "/api/ai/providers", {
+                    name: "Vision Override Provider",
+                    baseUrl: "https://vision-override.example.com/v1",
+                    apiKey: "sk-vision-test-key",
+                    scope: "user",
+                }),
+            );
+
+            const initialModels = await expectOk<
+                Array<{ id: string; modelId: string; supportsVision: boolean }>
+            >(await app.request("/api/ai/models"));
+            assertEquals(initialModels.length, 1);
+            assertEquals(initialModels[0].supportsVision, false);
+
+            const modelId = initialModels[0].id;
+            const enabled = await expectOk<{
+                supportsVision: boolean;
+                metadataJson: string | null;
+            }>(
+                await reqJson(app, "PATCH", `/api/ai/models/${modelId}`, {
+                    supportsVision: true,
+                }),
+            );
+            assertEquals(enabled.supportsVision, true);
+            assertEquals(
+                JSON.parse(enabled.metadataJson ?? "{}")?.capabilities
+                    ?.overrides?.vision,
+                true,
+            );
+
+            // Refresh models from provider (still reports deepseek-chat without vision)
+            const refreshRes = await reqJson(
+                app,
+                "POST",
+                `/api/ai/providers/${providerId}/refresh`,
+            );
+            assertEquals(refreshRes.status, 200);
+
+            const afterRefresh = await expectOk<
+                Array<{ id: string; supportsVision: boolean }>
+            >(await app.request("/api/ai/models"));
+            assertEquals(afterRefresh[0].supportsVision, true);
+
+            // Toggle off again
+            const disabled = await expectOk<{ supportsVision: boolean }>(
+                await reqJson(app, "PATCH", `/api/ai/models/${modelId}`, {
+                    supportsVision: false,
+                }),
+            );
+            assertEquals(disabled.supportsVision, false);
+        },
+    );
+});

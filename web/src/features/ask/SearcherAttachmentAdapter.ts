@@ -13,8 +13,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
     private currentCount = 0;
     private supportsVision = true;
     private activeIds = new Set<string>();
-    public accept =
-        "image/png,image/jpeg,image/webp,text/plain,text/markdown,text/csv,application/json,.md,.txt,.csv,.json";
+    public accept = ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json";
 
     constructor(private onError?: (error: string) => void) {}
 
@@ -28,9 +27,10 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
 
     public updateState(supportsVision: boolean) {
         this.supportsVision = supportsVision;
-        this.accept = supportsVision
-            ? "image/png,image/jpeg,image/webp,text/plain,text/markdown,text/csv,application/json,.md,.txt,.csv,.json"
-            : "text/plain,text/markdown,text/csv,application/json,.md,.txt,.csv,.json";
+        // Always include image extensions in the OS file picker so users can
+        // see images and receive an actionable error if the current model lacks
+        // vision support, rather than seeing an empty folder with no explanation.
+        this.accept = ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json";
     }
 
     public reset() {

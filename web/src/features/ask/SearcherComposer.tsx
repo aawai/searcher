@@ -119,8 +119,8 @@ function ComposerAttachmentChip() {
                 <img
                     src={image.image}
                     alt="图片附件预览"
-                    width={20}
-                    height={20}
+                    width={28}
+                    height={28}
                     className="ask-attachment-preview"
                 />
             )}
@@ -461,79 +461,47 @@ export function SearcherComposer({
                         释放以添加附件
                     </div>
                 )}
-                {/* Assistant-UI Attachments Preview */}
-                <div className="ask-composer__attachments-bar">
+                {/* Unified Context Tray: Attachments + @Note Mentions */}
+                <div
+                    className="ask-composer__context-tray"
+                    role="group"
+                    aria-label="已添加的附件与引用笔记"
+                >
                     <ComposerPrimitive.Attachments
                         components={{
                             Attachment: ComposerAttachmentChip,
                         }}
                     />
-                </div>
-                {mentionedNotes.length > 0 && (
-                    <div
-                        className="ask-composer__mentioned-notes"
-                        role="group"
-                        aria-label="已引用的笔记"
-                    >
-                        {mentionedNotes.map((note) => (
-                            <span
-                                key={note.id}
-                                className="ask-composer__note-chip"
-                            >
-                                <FileText
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span className="ask-composer__note-chip-title">
-                                    {note.displayTitle}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="ask-composer__note-chip-remove"
-                                    aria-label={`移除引用笔记：${note.displayTitle}`}
-                                    disabled={isResolvingMentions}
-                                    onClick={() =>
-                                        handleRemoveMentionedNote(note.id)}
-                                >
-                                    <X
-                                        size="1em"
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                </button>
+                    {mentionedNotes.map((note) => (
+                        <span
+                            key={note.id}
+                            className="ask-composer__note-chip"
+                        >
+                            <FileText
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span className="ask-composer__note-chip-title">
+                                {note.displayTitle}
                             </span>
-                        ))}
-                    </div>
-                )}
-                {!isCompact && activeTools.length > 0 && (
-                    <div
-                        className="ask-composer__active-tools"
-                        role="group"
-                        aria-label="已启用的检索工具"
-                    >
-                        {activeTools.map((tool) => (
                             <button
-                                key={tool.key}
                                 type="button"
-                                className="ask-composer__tool-chip"
-                                aria-label={`关闭${tool.label}`}
+                                className="ask-composer__note-chip-remove"
+                                aria-label={`移除引用笔记：${note.displayTitle}`}
+                                disabled={isResolvingMentions}
                                 onClick={() =>
-                                    onChangeToolsConfig({
-                                        ...toolsConfig,
-                                        [tool.key]: false,
-                                    })}
+                                    handleRemoveMentionedNote(note.id)}
                             >
-                                <span>{tool.label}</span>
                                 <X
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
                             </button>
-                        ))}
-                    </div>
-                )}
+                        </span>
+                    ))}
+                </div>
 
                 {/* User-Visible Attachment / Mention Error Banner */}
                 {(attachmentError || mentionError) && (
@@ -668,7 +636,7 @@ export function SearcherComposer({
                                         className="icon-md"
                                         aria-hidden="true"
                                     />
-                                    {isCompact && activeTools.length > 0 && (
+                                    {activeTools.length > 0 && (
                                         <span
                                             className="ask-composer__tools-dot"
                                             aria-hidden="true"
@@ -812,6 +780,34 @@ export function SearcherComposer({
                                 />
                             </PopoverContent>
                         </Popover>
+                        {!isCompact && activeTools.length > 0 && (
+                            <div
+                                className="ask-composer__inline-tools"
+                                role="group"
+                                aria-label="已启用的检索工具"
+                            >
+                                {activeTools.map((tool) => (
+                                    <button
+                                        key={tool.key}
+                                        type="button"
+                                        className="ask-composer__tool-chip"
+                                        aria-label={`关闭${tool.label}`}
+                                        onClick={() =>
+                                            onChangeToolsConfig({
+                                                ...toolsConfig,
+                                                [tool.key]: false,
+                                            })}
+                                    >
+                                        <span>{tool.label}</span>
+                                        <X
+                                            size="1em"
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                     <div className="ask-composer__tools-right">
                         {/* Quick reasoning effort switcher (desktop/tablet) */}

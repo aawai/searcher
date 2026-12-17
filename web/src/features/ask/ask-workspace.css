@@ -48,7 +48,7 @@
 .ask-header__right,
 .ask-composer__drop-hint,
 .ask-composer__attachment-error,
-.ask-composer__active-tools,
+.ask-composer__inline-tools,
 .ask-composer__toolbar,
 .ask-composer__tools-left,
 .ask-composer__tools-right,
@@ -667,6 +667,16 @@
     .ask-composer-surface[data-composer-compact="true"] .model-trigger {
         max-width: 136px;
     }
+
+    .ask-composer-surface:not([data-composer-compact="true"]) .ask-composer__tools-dot {
+        display: none;
+    }
+}
+
+@container ask-composer (max-width: 559px) {
+    .ask-composer__inline-tools {
+        display: none;
+    }
 }
 
 .ask-composer-surface:has(.ask-composer__textarea:focus-visible) {
@@ -724,16 +734,23 @@
     color: var(--muted);
 }
 
-.ask-composer__attachments-bar,
-.ask-composer__active-tools {
+.ask-composer__context-tray {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
-    padding: 0 4px 4px;
+    padding: 0 4px 6px;
 }
 
-.ask-composer__attachments-bar:empty {
+.ask-composer__context-tray:empty {
     display: none;
+}
+
+.ask-composer__inline-tools {
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    margin-inline-start: 2px;
+    min-width: 0;
 }
 
 .ask-composer__attachment-chip {
@@ -767,9 +784,9 @@
 }
 
 .ask-attachment-preview {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
     box-shadow: inset 0 0 0 0.5px var(--border);
 }
 
@@ -802,8 +819,8 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    min-height: 26px;
-    padding: 0 8px 0 10px;
+    min-height: 24px;
+    padding: 0 7px 0 9px;
     border: 0;
     border-radius: var(--radius-pill);
     background: var(--accent-soft);
@@ -811,6 +828,7 @@
         transparent);
     color: var(--accent);
     font-weight: var(--font-label-weight);
+    white-space: nowrap;
     cursor: pointer;
     transition: background-color var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
@@ -2427,7 +2445,7 @@
 .ask-map-rail {
     position: absolute;
     top: 50%;
-    inset-inline-end: 2px;
+    inset-inline-end: 10px;
     z-index: var(--elevation-local-25);
     display: none;
     align-items: center;
@@ -2629,7 +2647,7 @@
         }
 
         .ask-thread[data-has-map="true"] .ask-thread__viewport {
-            padding-inline-end: var(--space-5);
+            padding-inline-end: var(--space-6);
         }
     }
 }

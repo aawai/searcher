@@ -70,12 +70,12 @@ Deno.test("SearcherAttachmentAdapter: remove, reset, accept filter, and onError 
     }
     assertEquals(adapter.count, 4);
 
-    assertEquals(adapter.accept.includes("image/png"), true);
+    assertEquals(adapter.accept, ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json");
     adapter.updateState(false);
-    assertEquals(adapter.accept.includes("image/png"), false);
-    assertEquals(adapter.accept.includes("text/plain"), true);
+    // Always keep image extensions visible in picker so user gets actionable error
+    assertEquals(adapter.accept, ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json");
     adapter.updateState(true);
-    assertEquals(adapter.accept.includes("image/png"), true);
+    assertEquals(adapter.accept, ".png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json");
 
     let reportedError: string | null = null;
     const errAdapter = new SearcherAttachmentAdapter((err) => {
@@ -90,7 +90,10 @@ Deno.test("SearcherAttachmentAdapter: remove, reset, accept filter, and onError 
                 }),
             }),
         Error,
-        "当前模型不支持图片，请切换支持图片的模型",
+        "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
     );
-    assertEquals(reportedError, "当前模型不支持图片，请切换支持图片的模型");
+    assertEquals(
+        reportedError,
+        "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
+    );
 });

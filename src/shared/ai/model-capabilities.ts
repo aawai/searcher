@@ -85,6 +85,7 @@ export interface ModelMetadata {
             reasoning?: ReasoningOverride;
             transport?: ReasoningTransport;
             nativeWebSearch?: NativeWebSearchOverride;
+            vision?: boolean;
         };
         transport?: ReasoningTransport;
     };
@@ -308,6 +309,12 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                     nativeWebSearch: {
                         mode: overRecord.nativeWebSearch.mode,
                     },
+                };
+            }
+            if (typeof overRecord.vision === "boolean") {
+                capabilities.overrides = {
+                    ...capabilities.overrides,
+                    vision: overRecord.vision,
                 };
             }
         }
@@ -701,6 +708,44 @@ export function applyNativeWebSearchOverride(
         delete metadata.capabilities.overrides.nativeWebSearch;
     } else {
         metadata.capabilities.overrides.nativeWebSearch = { mode };
+    }
+
+    return JSON.stringify(metadata);
+}
+
+/**
+ * Resolve manual vision capability override from model metadata.
+ * Returns null if no manual override has been set (use auto-detected value).
+ */
+export function resolveVisionOverride(
+    metadataJson?: string | null,
+): boolean | null {
+    const metadata = parseModelMetadata(metadataJson);
+    const vision = metadata.capabilities?.overrides?.vision;
+    return typeof vision === "boolean" ? vision : null;
+}
+
+/**
+ * Apply or clear manual vision capability override in metadata JSON string without
+ * clobbering reasoning or nativeWebSearch overrides.
+ */
+export function applyVisionOverride(
+    existingMetadataJson: string | null | undefined,
+    supportsVision: boolean | null,
+): string {
+    const metadata = parseModelMetadata(existingMetadataJson);
+    metadata.capabilities = metadata.capabilities || {};
+
+    if (supportsVision === null) {
+        if (metadata.capabilities.overrides) {
+            delete metadata.capabilities.overrides.vision;
+            if (Object.keys(metadata.capabilities.overrides).length === 0) {
+                delete metadata.capabilities.overrides;
+            }
+        }
+    } else {
+        metadata.capabilities.overrides = metadata.capabilities.overrides || {};
+        metadata.capabilities.overrides.vision = supportsVision;
     }
 
     return JSON.stringify(metadata);

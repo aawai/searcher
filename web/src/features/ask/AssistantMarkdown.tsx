@@ -1,11 +1,229 @@
-import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { Button } from "../../components/ui/button.tsx";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from "../../components/ui/dialog.tsx";
+import { prepareSvgPreview } from "./svg-preview.ts";
 import "../../components/searcher/markdown.css";
 import "./ask-answer.css";
+
+function SvgCodeBlock({
+    lang,
+    className,
+    rawCode,
+    sanitizedSvg,
+    children,
+}: {
+    lang: string;
+    className?: string;
+    rawCode: string;
+    sanitizedSvg: string;
+    children?: React.ReactNode;
+}) {
+    const [mode, setMode] = useState<"preview" | "code">("preview");
+    const [renderFailed, setRenderFailed] = useState(false);
+    const [lightboxOpen, setLightboxOpen] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const [copyError, setCopyError] = useState(false);
+    const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+        setRenderFailed(false);
+        const blob = new Blob([sanitizedSvg], {
+            type: "image/svg+xml;charset=utf-8",
+        });
+        const url = URL.createObjectURL(blob);
+        setBlobUrl(url);
+        return () => {
+            URL.revokeObjectURL(url);
+        };
+    }, [sanitizedSvg]);
+
+    async function handleCopy() {
+        setCopyError(false);
+        try {
+            await navigator.clipboard.writeText(rawCode);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            setCopyError(true);
+        }
+    }
+
+    function handleDownload() {
+        if (!blobUrl) return;
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = "diagram.svg";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    const showPreview = mode === "preview" && !renderFailed && Boolean(blobUrl);
+    const CopyIcon = copied ? Check : Copy;
+
+    return (
+        <div className="ask-codeblock ask-codeblock--svg">
+            <div className="ask-codeblock__header">
+                <div className="ask-codeblock__header-left">
+                    <span className="ask-codeblock__lang">
+                        {lang || "svg"}
+                    </span>
+                    <div
+                        className="ask-svg-preview__tabs"
+                        role="group"
+                        aria-label="SVG 视图切换"
+                    >
+                        <button
+                            type="button"
+                            className="ask-svg-preview__tab"
+                            aria-pressed={showPreview}
+                            disabled={renderFailed}
+                            onClick={() => setMode("preview")}
+                        >
+                            <Eye
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>预览</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="ask-svg-preview__tab"
+                            aria-pressed={!showPreview}
+                            onClick={() => setMode("code")}
+                        >
+                            <Code2
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>代码</span>
+                        </button>
+                    </div>
+                </div>
+                <div className="ask-codeblock__actions">
+                    {showPreview && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setLightboxOpen(true)}
+                            className="ask-codeblock__copy-btn"
+                            aria-label="放大查看 SVG 图像"
+                        >
+                            <Maximize2
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>放大</span>
+                        </Button>
+                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleDownload}
+                        disabled={!blobUrl}
+                        className="ask-codeblock__copy-btn"
+                        aria-label="下载 SVG 图像"
+                    >
+                        <Download
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>下载</span>
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleCopy}
+                        className="ask-codeblock__copy-btn"
+                        aria-label={copied ? "已复制代码" : "复制代码"}
+                    >
+                        <CopyIcon
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>{copied ? "已复制" : "复制"}</span>
+                    </Button>
+                </div>
+            </div>
+            {copyError && (
+                <p role="alert" className="ask-codeblock__error">
+                    复制失败
+                </p>
+            )}
+            {renderFailed && (
+                <p role="status" className="ask-svg-preview__fallback-note">
+                    SVG 渲染失败，已切换至源码
+                </p>
+            )}
+            {showPreview && blobUrl
+                ? (
+                    <div
+                        className="ask-svg-preview__stage"
+                        role="region"
+                        aria-label="SVG 图像预览区域"
+                    >
+                        <button
+                            type="button"
+                            className="ask-svg-preview__canvas-btn"
+                            onClick={() => setLightboxOpen(true)}
+                            aria-label="点击放大查看 SVG 图像"
+                        >
+                            <img
+                                src={blobUrl}
+                                alt="SVG 图像预览"
+                                className="ask-svg-preview__img"
+                                onError={() => {
+                                    setRenderFailed(true);
+                                    setMode("code");
+                                }}
+                            />
+                        </button>
+                    </div>
+                )
+                : (
+                    <pre
+                        className="ask-codeblock__pre"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="代码块"
+                    >
+                        <code className={className}>{children}</code>
+                    </pre>
+                )}
+
+            <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
+                <DialogContent className="ask-svg-lightbox">
+                    <DialogHeader>
+                        <DialogTitle>SVG 图像预览</DialogTitle>
+                    </DialogHeader>
+                    <div className="ask-svg-lightbox__body">
+                        {blobUrl && (
+                            <img
+                                src={blobUrl}
+                                alt="SVG 图像放大预览"
+                                className="ask-svg-lightbox__img"
+                            />
+                        )}
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}
 
 function CodeBlock({
     className,
@@ -20,6 +238,27 @@ function CodeBlock({
     const lang = match ? match[1] : "";
     const rawText = String(children ?? "");
     const rawCode = rawText.replace(/\n$/, "");
+    const svgPreview = useMemo(
+        () => prepareSvgPreview(lang, rawCode),
+        [lang, rawCode],
+    );
+
+    if (!match && !rawText.includes("\n")) {
+        return <code className="ask-inline-code">{children}</code>;
+    }
+
+    if (svgPreview.ok) {
+        return (
+            <SvgCodeBlock
+                lang={lang}
+                className={className}
+                rawCode={rawCode}
+                sanitizedSvg={svgPreview.sanitized}
+            >
+                {children}
+            </SvgCodeBlock>
+        );
+    }
 
     async function handleCopy() {
         setCopyError(false);
@@ -30,10 +269,6 @@ function CodeBlock({
         } catch {
             setCopyError(true);
         }
-    }
-
-    if (!match && !rawText.includes("\n")) {
-        return <code className="ask-inline-code">{children}</code>;
     }
 
     const CopyIcon = copied ? Check : Copy;

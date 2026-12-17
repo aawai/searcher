@@ -179,6 +179,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         reasoningOverride: ReasoningOverride | null,
         successMessage: string,
         nativeWebSearchMode?: NativeWebSearchMode,
+        supportsVision?: boolean,
     ): Promise<string | null> {
         setWorking(true);
         setStatus("");
@@ -190,6 +191,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     ...(nativeWebSearchMode !== undefined
                         ? { nativeWebSearchMode }
                         : {}),
+                    ...(supportsVision !== undefined ? { supportsVision } : {}),
                 },
                 { showPageError: false },
             );
@@ -514,12 +516,18 @@ export function AiSettings({ host }: { host: PageHost }) {
                 onClose={() => {
                     if (!working) setConfiguringModel(null);
                 }}
-                onSave={(modelId, override, nativeWebSearchMode) =>
+                onSave={(
+                    modelId,
+                    override,
+                    nativeWebSearchMode,
+                    supportsVision,
+                ) =>
                     updateModelReasoning(
                         modelId,
                         override,
                         "已保存",
                         nativeWebSearchMode,
+                        supportsVision,
                     )}
                 onRevert={(modelId) =>
                     updateModelReasoning(
