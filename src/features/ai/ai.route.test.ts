@@ -1281,7 +1281,11 @@ Deno.test("AI Route: web search config admin-only routes, capabilities sync, and
             const { app: userApp } = buildRouteApp(store, TEST_USER, mockFetch);
 
             // Non-admin blocked on /api/ai/web-search
-            const forbidden = await reqJson(userApp, "GET", "/api/ai/web-search");
+            const forbidden = await reqJson(
+                userApp,
+                "GET",
+                "/api/ai/web-search",
+            );
             assertEquals(forbidden.status, 403);
 
             // Capabilities starts unconfigured
@@ -1293,12 +1297,17 @@ Deno.test("AI Route: web search config admin-only routes, capabilities sync, and
             assertEquals(cap0.data.tools.webSearch, false);
 
             // Admin saves Serper config
-            const putRes = await reqJson(adminApp, "PUT", "/api/ai/web-search", {
-                providerType: "serper",
-                enabled: true,
-                apiKey: "serper-key-9999",
-                preferNative: true,
-            });
+            const putRes = await reqJson(
+                adminApp,
+                "PUT",
+                "/api/ai/web-search",
+                {
+                    providerType: "serper",
+                    enabled: true,
+                    apiKey: "serper-key-9999",
+                    preferNative: true,
+                },
+            );
             assertEquals(putRes.status, 200);
             const putJson = await putRes.json();
             assertEquals(putJson.data.providerType, "serper");
@@ -1439,6 +1448,74 @@ Deno.test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision ove
                 }),
             );
             assertEquals(disabled.supportsVision, false);
+        },
+    );
+});
+
+Deno.test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejects non-admin escalation", async () => {
+    await withRouteApp(
+        ADMIN_USER,
+        createOpenAIMockFetch({ models: ["scope-m1"] }),
+        async ({ app }) => {
+            const created = await expectOk<{
+                id: string;
+                scope: string;
+                ownerUserId: string | null;
+            }>(
+                await reqJson(app, "POST", "/api/ai/providers", {
+                    name: "Switchable Provider",
+                    baseUrl: "https://switchable.example.com/v1",
+                    apiKey: "sk-switch-route",
+                    scope: "user",
+                }),
+            );
+            assertEquals(created.scope, "user");
+            assertEquals(created.ownerUserId, ADMIN_USER.id);
+
+            const toSystem = await expectOk<{
+                scope: string;
+                ownerUserId: string | null;
+            }>(
+                await reqJson(app, "PUT", `/api/ai/providers/${created.id}`, {
+                    scope: "system",
+                }),
+            );
+            assertEquals(toSystem.scope, "system");
+            assertEquals(toSystem.ownerUserId, null);
+
+            const toUser = await expectOk<{
+                scope: string;
+                ownerUserId: string | null;
+            }>(
+                await reqJson(app, "PUT", `/api/ai/providers/${created.id}`, {
+                    scope: "user",
+                }),
+            );
+            assertEquals(toUser.scope, "user");
+            assertEquals(toUser.ownerUserId, ADMIN_USER.id);
+        },
+    );
+
+    await withRouteApp(
+        TEST_USER,
+        createOpenAIMockFetch({ models: ["user-m1"] }),
+        async ({ app }) => {
+            const created = await expectOk<{ id: string }>(
+                await reqJson(app, "POST", "/api/ai/providers", {
+                    name: "Normal User Provider",
+                    baseUrl: "https://normal.example.com/v1",
+                    apiKey: "sk-normal-route",
+                    scope: "user",
+                }),
+            );
+
+            const res = await reqJson(
+                app,
+                "PUT",
+                `/api/ai/providers/${created.id}`,
+                { scope: "system" },
+            );
+            assertEquals(res.status, 403);
         },
     );
 });

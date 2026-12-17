@@ -220,6 +220,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     ...(payload.apiKey.trim()
                         ? { apiKey: payload.apiKey.trim() }
                         : {}),
+                    ...(user.role === "admin" ? { scope: payload.scope } : {}),
                     discoveryMode: payload.discoveryMode,
                     enabled: payload.enabled,
                 }
@@ -521,14 +522,13 @@ export function AiSettings({ host }: { host: PageHost }) {
                     override,
                     nativeWebSearchMode,
                     supportsVision,
-                ) =>
-                    updateModelReasoning(
-                        modelId,
-                        override,
-                        "已保存",
-                        nativeWebSearchMode,
-                        supportsVision,
-                    )}
+                ) => updateModelReasoning(
+                    modelId,
+                    override,
+                    "已保存",
+                    nativeWebSearchMode,
+                    supportsVision,
+                )}
                 onRevert={(modelId) =>
                     updateModelReasoning(
                         modelId,

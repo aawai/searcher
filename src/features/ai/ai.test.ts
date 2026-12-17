@@ -1195,3 +1195,130 @@ Deno.test("AI Service: updateProvider toggles enabled and blocks enabling import
         },
     );
 });
+
+Deno.test("AI Service: admin can switch provider scope between user and system while non-admin is rejected", async () => {
+    await withAiService(
+        { mock: { models: ["m-alpha", "m-beta"] }, withProvider: false },
+        async ({ service }) => {
+            const adminProvider = await service.createProvider(
+                "admin-1",
+                {
+                    name: "Admin Personal",
+                    baseUrl: "https://switch.example.com/v1",
+                    apiKey: "sk-switch-key",
+                    scope: "user",
+                },
+                true,
+            );
+            assertEquals(adminProvider.scope, "user");
+            assertEquals(adminProvider.ownerUserId, "admin-1");
+
+            const initialModels = await service.listModels(
+                "admin-1",
+                adminProvider.id,
+                true,
+            );
+            const alpha = initialModels.find((m) => m.modelId === "m-alpha")!;
+            const beta = initialModels.find((m) => m.modelId === "m-beta")!;
+
+            // Disable m-beta before promoting to system
+            await service.updateModel(
+                "admin-1",
+                beta.id,
+                { enabled: false },
+                true,
+            );
+
+            // Normal user cannot see personal provider models
+            assertEquals(
+                (await service.listModels("user-2", undefined, false)).length,
+                0,
+            );
+
+            // Promote user -> system
+            const promoted = await service.updateProvider(
+                "admin-1",
+                adminProvider.id,
+                { scope: "system" },
+                true,
+            );
+            assertEquals(promoted.scope, "system");
+            assertEquals(promoted.ownerUserId, null);
+
+            // Normal user now sees only enabled m-alpha (disabled m-beta stays hidden)
+            const userModels = await service.listModels(
+                "user-2",
+                undefined,
+                false,
+            );
+            assertEquals(userModels.map((m) => m.modelId), ["m-alpha"]);
+
+            // Hide m-alpha from normal users while still system, then demote system -> user
+            await service.updateModel(
+                "admin-1",
+                alpha.id,
+                { visibleToUsers: false },
+                true,
+            );
+            assertEquals(
+                (await service.listModels("user-2", undefined, false)).length,
+                0,
+            );
+
+            const demoted = await service.updateProvider(
+                "admin-1",
+                adminProvider.id,
+                { scope: "user" },
+                true,
+            );
+            assertEquals(demoted.scope, "user");
+            assertEquals(demoted.ownerUserId, "admin-1");
+
+            // Normal user still cannot see any models
+            assertEquals(
+                (await service.listModels("user-2", undefined, false)).length,
+                0,
+            );
+
+            // m-alpha (enabled: true) was synced to visibleToUsers: true so admin owner can use it
+            const afterDemote = await service.listModels(
+                "admin-1",
+                adminProvider.id,
+                true,
+            );
+            assertEquals(
+                afterDemote.find((m) => m.id === alpha.id)?.visibleToUsers,
+                true,
+            );
+            assertEquals(
+                afterDemote.find((m) => m.id === beta.id)?.visibleToUsers,
+                false,
+            );
+
+            // Non-admin cannot escalate own provider to system
+            const userProvider = await service.createProvider(
+                "user-2",
+                {
+                    name: "User Own",
+                    baseUrl: "https://user-own.example.com/v1",
+                    apiKey: "sk-user-own",
+                    scope: "user",
+                },
+                false,
+            );
+            assertEquals(
+                (await assertRejects(
+                    () =>
+                        service.updateProvider(
+                            "user-2",
+                            userProvider.id,
+                            { scope: "system" },
+                            false,
+                        ),
+                    AiServiceError,
+                )).statusCode,
+                403,
+            );
+        },
+    );
+});

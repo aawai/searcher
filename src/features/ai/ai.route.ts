@@ -36,10 +36,7 @@ import {
     ICON_PROMPT_MAX_LENGTH,
 } from "@shared/icon-prompts.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
-import {
-    IMAGE_PROTOCOLS,
-    WEB_SEARCH_PROVIDER_TYPES,
-} from "./types.ts";
+import { IMAGE_PROTOCOLS, WEB_SEARCH_PROVIDER_TYPES } from "./types.ts";
 import type { ChatStreamRequest, ReasoningOverride } from "./types.ts";
 
 const ProviderNameSchema = v.pipe(
@@ -81,6 +78,7 @@ const UpdateProviderFields = {
     name: v.optional(ProviderNameSchema),
     baseUrl: v.optional(BaseUrlSchema),
     apiKey: v.optional(ApiKeySchema),
+    scope: ScopeSchema,
     discoveryMode: DiscoveryModeSchema,
     enabled: BooleanSchema,
 };
@@ -479,8 +477,10 @@ export function registerAiRoutes(
     routes.get(
         "/api/ai/web-search",
         (c) =>
-            withAdmin(c, () =>
-                aiResponse(c, () => service.getWebSearchConfig())),
+            withAdmin(
+                c,
+                () => aiResponse(c, () => service.getWebSearchConfig()),
+            ),
     );
 
     // 11.8.2. PUT /api/ai/web-search - 管理员保存外置联网搜索配置
@@ -511,8 +511,10 @@ export function registerAiRoutes(
         "/api/ai/web-search/test",
         validator(jsonFields(TestWebSearchFields)),
         (c, data) =>
-            withAdmin(c, () =>
-                aiResponse(c, () => service.testWebSearchConfig(data))),
+            withAdmin(
+                c,
+                () => aiResponse(c, () => service.testWebSearchConfig(data)),
+            ),
     );
 
     // 11.9. GET /api/ai/blobs/:id - 获取持久化附件

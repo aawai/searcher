@@ -364,6 +364,11 @@ export class AiProviderService {
                 "无权修改该服务商",
             )
         );
+        const nextScope: ProviderScope = input.scope ??
+            (existing.scope as ProviderScope);
+        if (nextScope !== existing.scope && !isAdmin) {
+            throw new AiServiceError("只有管理员可以修改服务商范围", 403);
+        }
         const baseUrl = input.baseUrl?.trim() ?? existing.baseUrl;
         const discoveryMode = input.discoveryMode ??
             (existing.discoveryMode as DiscoveryMode) ?? "auto";
@@ -424,19 +429,44 @@ export class AiProviderService {
             }
             const name = input.name?.trim() ?? current.name;
             const enabled = input.enabled ?? current.enabled;
+            const scopeChanged = nextScope !== current.scope;
+            const nextOwnerUserId = nextScope === "system"
+                ? null
+                : scopeChanged
+                ? userId
+                : current.ownerUserId;
             await db.update(aiProviders).set({
                 name,
                 baseUrl,
                 encryptedApiKey,
+                scope: nextScope,
+                ownerUserId: nextOwnerUserId,
                 discoveryMode,
                 enabled,
                 updatedAt: now,
             }).where(eq(aiProviders.id, providerId)).run();
+            if (scopeChanged && nextScope === "user") {
+                const providerModels = await db
+                    .select()
+                    .from(aiModels)
+                    .where(eq(aiModels.providerId, providerId))
+                    .all();
+                for (const m of providerModels) {
+                    if (m.visibleToUsers !== m.enabled) {
+                        await db.update(aiModels).set({
+                            visibleToUsers: m.enabled,
+                            updatedAt: now,
+                        }).where(eq(aiModels.id, m.id)).run();
+                    }
+                }
+            }
             await this.#audit(db, userId, "ai.provider.update", providerId);
             return this.#toProviderDto({
                 ...current,
                 name,
                 baseUrl,
+                scope: nextScope,
+                ownerUserId: nextOwnerUserId,
                 discoveryMode,
                 enabled,
                 updatedAt: now,
