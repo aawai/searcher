@@ -115,6 +115,7 @@ async function trashTile(page: Page, tile: Locator) {
 async function deleteAskConversation(page: Page, title: string) {
     const item = page.locator(".ask-sidebar__item").filter({ hasText: title });
     await item.waitFor({ state: "visible" });
+    await item.hover();
     await item.locator('button[aria-label*="操作"]').click();
     const deleteItem = page.getByRole("menuitem", {
         name: "删除",

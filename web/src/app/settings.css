@@ -573,6 +573,16 @@
     pointer-events: none;
 }
 
+.settings-dock-system-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.settings-dock-system-label > svg {
+    color: var(--muted);
+}
+
 /* Wallpaper source and current preview */
 .wallpaper-source-editor {
     display: grid;

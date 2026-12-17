@@ -9,14 +9,17 @@ import type {
 } from "playwright";
 import { users } from "../../src/db/schema.ts";
 import {
+    closeDockSettings,
     collapseDockViaMenu,
     dockAppButton,
     dockManagementModal,
     dockNav,
     dockOptionsMenu,
+    dockSettingsSection,
     dockSystemButton,
     expandBall,
     openDockManagement,
+    openDockOptions,
     setDockEdgeViaManagement,
     userMenuTrigger,
 } from "./helpers/dock.ts";
@@ -570,9 +573,47 @@ Deno.test("workspace dock contracts", async (t) => {
             );
 
             await t.step(
-                "management configures system visibility without duplicating app actions",
+                "interactive divider and item context menu open options without extra buttons, and 管理 opens inline Settings",
                 async () => {
-                    await dockOptionsMenu(page).click();
+                    const nav = dockNav(page);
+                    const divider = dockOptionsMenu(page);
+                    assertEquals(
+                        await page.locator(".dock-satellite").count(),
+                        0,
+                        "desktop dock must not render any detached satellite button",
+                    );
+                    assertEquals(
+                        await nav.locator(".dock-divider").count(),
+                        1,
+                        "only the system/apps divider should render (no trailing more-button divider)",
+                    );
+                    assertEquals(
+                        await divider.count(),
+                        1,
+                        "system/apps divider acts as desktop taskbar options trigger",
+                    );
+
+                    // Left-clicking the interactive divider opens dock options directly
+                    await divider.click();
+                    await page.locator(".dock-options-menu").waitFor({
+                        state: "visible",
+                    });
+                    await page.keyboard.press("Escape");
+                    await page.locator(".dock-options-menu").waitFor({
+                        state: "hidden",
+                    });
+
+                    // Right-clicking the divider also opens dock options directly
+                    await divider.click({ button: "right" });
+                    await page.locator(".dock-options-menu").waitFor({
+                        state: "visible",
+                    });
+                    await page.keyboard.press("Escape");
+                    await page.locator(".dock-options-menu").waitFor({
+                        state: "hidden",
+                    });
+
+                    await openDockOptions(page);
                     assertEquals(
                         await page.locator("[data-dock-overflow-app]").count(),
                         0,
@@ -580,42 +621,57 @@ Deno.test("workspace dock contracts", async (t) => {
                     );
                     await page.getByRole("menuitem", { name: "管理" })
                         .click();
-                    const modal = dockManagementModal(page);
-                    await modal.waitFor({ state: "visible" });
+                    const section = dockSettingsSection(page);
+                    await section.waitFor({ state: "visible" });
+                    await section.locator("[data-dock-system-toggle]").first()
+                        .waitFor({ state: "visible" });
                     assertEquals(
-                        await modal.locator("[data-dock-system-toggle]")
+                        await dockManagementModal(page).count(),
+                        0,
+                        "management modal dialog must no longer exist",
+                    );
+                    assertEquals(
+                        await page.locator(".dock-container").getAttribute(
+                            "data-modal-active",
+                        ),
+                        null,
+                        "inline settings window must not dim the live dock",
+                    );
+                    assertEquals(
+                        await section.locator("[data-dock-system-toggle]")
                             .count(),
                         6,
                     );
                     assertEquals(
-                        await modal.locator("[data-dock-auto-hide-toggle]")
+                        await section.locator("[data-dock-auto-hide-toggle]")
                             .count(),
                         1,
                     );
                     assertEquals(
-                        await modal.getByRole("radiogroup", {
+                        await section.getByRole("radiogroup", {
                             name: "任务栏位置",
                         }).count(),
                         1,
                     );
                     assertEquals(
-                        await modal.getByRole("radiogroup", {
+                        await section.getByRole("radiogroup", {
                             name: "任务栏展示模式",
                         }).count(),
                         0,
                     );
                     assertEquals(
-                        await modal.getByRole("heading", { name: /^固定应用/ })
+                        await section.getByRole("heading", {
+                            name: /^固定应用/,
+                        })
                             .count(),
                         0,
                     );
                     for (const label of ["AI", "设置", "回收站"]) {
-                        await modal.getByRole("switch", {
+                        await section.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
                     }
-                    await modal.getByRole("button", { name: "关闭" }).click();
-                    await modal.waitFor({ state: "hidden" });
+                    await closeDockSettings(page);
                     for (const id of ["settings", "trash"]) {
                         assertEquals(
                             await dockNav(page).locator(
@@ -624,15 +680,13 @@ Deno.test("workspace dock contracts", async (t) => {
                             0,
                         );
                     }
-                    const restoreModal = await openDockManagement(page);
+                    const restoreSection = await openDockManagement(page);
                     for (const label of ["设置", "回收站"]) {
-                        await restoreModal.getByRole("switch", {
+                        await restoreSection.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
                     }
-                    await restoreModal.getByRole("button", { name: "关闭" })
-                        .click();
-                    await restoreModal.waitFor({ state: "hidden" });
+                    await closeDockSettings(page);
                     assertEquals(
                         await dockNav(page).locator('[data-dock-id="ai"]')
                             .count(),
@@ -648,6 +702,12 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appA.name).click({
                         button: "right",
                     });
+                    assertEquals(
+                        await page.getByRole("menuitem", { name: "任务栏…" })
+                            .count(),
+                        1,
+                        "item context menu exposes unified 任务栏… entry at bottom",
+                    );
                     await page.getByRole("menuitem", { name: "右移" })
                         .click();
                     await waitForDockOrder(page, "data-dock-app-id", [
@@ -735,7 +795,7 @@ Deno.test("workspace dock contracts", async (t) => {
             });
 
             await t.step(
-                "settings no longer duplicates taskbar controls",
+                "settings general hosts canonical taskbar controls while appearance does not duplicate them",
                 async () => {
                     await page.goto(`${origin}/settings/appearance`);
                     await page.getByRole("navigation", { name: "设置分类" })
@@ -749,28 +809,33 @@ Deno.test("workspace dock contracts", async (t) => {
                         }).count(),
                         0,
                     );
+
+                    await page.goto(`${origin}/settings/general`);
+                    const section = dockSettingsSection(page);
+                    await section.waitFor({ state: "visible" });
                     assertEquals(
-                        await page.getByRole("radiogroup", {
-                            name: "任务栏位置",
-                        }).count(),
-                        0,
-                    );
-                    assertEquals(
-                        await page.getByRole("switch", { name: "显示 笔记" })
+                        await section.locator("[data-dock-system-toggle]")
                             .count(),
                         0,
+                        "system entries disclosure starts collapsed on direct general visit",
+                    );
+                    await section.getByTestId("dock-system-entries-toggle")
+                        .click();
+                    assertEquals(
+                        await section.locator("[data-dock-system-toggle]")
+                            .count(),
+                        6,
                     );
 
                     await page.goto(`${origin}/`);
                     await dockNav(page).waitFor({ state: "visible" });
-                    const modal = await openDockManagement(page);
+                    const managed = await openDockManagement(page);
                     for (const label of ["笔记", "AI"]) {
-                        await modal.getByRole("switch", {
+                        await managed.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
                     }
-                    await modal.getByRole("button", { name: "关闭" }).click();
-                    await modal.waitFor({ state: "hidden" });
+                    await closeDockSettings(page);
                     assertEquals(
                         await dockNav(page).locator('[data-dock-id="notes"]')
                             .count(),
@@ -905,7 +970,7 @@ Deno.test("workspace dock contracts", async (t) => {
             });
             const { page, context } = s;
             const appIds: string[] = [];
-            for (let i = 1; i <= 14; i++) {
+            for (let i = 1; i <= 16; i++) {
                 const pinned = await createWebApp(context, origin, {
                     name: `Boundary App ${i}`,
                     url: `https://boundary-${i}.example.test/`,
@@ -1534,20 +1599,26 @@ Deno.test("workspace dock contracts", async (t) => {
             await page.setViewportSize({ width: 390, height: 844 });
             await page.reload();
             await dockNav(page).waitFor({ state: "visible" });
+            assertEquals(
+                await dockOptionsMenu(page).count(),
+                0,
+                "mobile dock must not render persistent more button",
+            );
             await page.waitForFunction(() =>
                 document.querySelector(".dock-group--apps")?.hasAttribute(
                     "data-overflow-end",
                 )
             );
-            await dockOptionsMenu(page).tap();
+            await longPress(dockSystemButton(page, "首页"));
+            await page.getByRole("menuitem", { name: "任务栏…" }).tap();
             await page.getByRole("menuitem", { name: "Overflow 2" }).tap();
             await page.getByRole("menuitem", { name: "取消固定" }).tap();
             await waitForAppUnpinned(page, extraApps[2].id);
 
-            // 393x852 mobile overflow: 6 system items + 5 pinned apps must snap system group to
-            // whole slots (3 * 44 + 2 * 4 = 140px) with no fractional trailing whitespace.
+            // 390x844 mobile overflow: 5 visible system items + 6 pinned apps must guarantee
+            // at least 3 full system slots (3 * 44 + 2 * 4 = 140px) and reclaim space for 4 apps.
             const moreApps = [];
-            for (let i = 0; i < 2; i++) {
+            for (let i = 0; i < 3; i++) {
                 moreApps.push(
                     await createWebApp(touchContext, origin, {
                         name: `Overflow Extra ${i}`,
@@ -1556,6 +1627,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 );
             }
             await patchDockPrefs(touchContext, origin, {
+                hiddenSystemIds: ["trash"],
                 appIds: [
                     app1.id,
                     extraApps[0].id,
@@ -1563,7 +1635,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     ...moreApps.map((item) => item.id),
                 ],
             });
-            await page.setViewportSize({ width: 393, height: 852 });
+            await page.setViewportSize({ width: 390, height: 844 });
             await page.reload();
             await dockNav(page).waitFor({ state: "visible" });
             await page.waitForFunction(() =>
@@ -1596,14 +1668,34 @@ Deno.test("workspace dock contracts", async (t) => {
             assertEquals(
                 snapped.sysWidth,
                 3 * snapped.itemSize + 2 * snapped.gap,
-                `expected whole-slot system width, got ${JSON.stringify(snapped)}`,
+                `expected 3 whole-slot system width, got ${
+                    JSON.stringify(snapped)
+                }`,
             );
             assert(
-                snapped.appsWidth >= 3 * snapped.itemSize + 2 * snapped.gap,
-                `freed space should let 3 pinned apps fit unclipped, got ${JSON.stringify(snapped)}`,
+                snapped.appsWidth >= 4 * snapped.itemSize + 3 * snapped.gap,
+                `reclaimed space without more button should fit 4 pinned apps, got ${
+                    JSON.stringify(snapped)
+                }`,
             );
             assert(snapped.sysOverflowEnd);
             assert(snapped.appsOverflowEnd);
+
+            // Activating an overflowed 5th system entry scrolls it into the visible system group.
+            await page.goto(`${origin}/settings/general`);
+            await dockNav(page).waitFor({ state: "visible" });
+            await page.waitForFunction(() => {
+                const sys = document.querySelector<HTMLElement>(
+                    ".dock-group--system",
+                );
+                const settingsBtn = sys?.querySelector<HTMLElement>(
+                    '[data-dock-id="settings"]',
+                );
+                if (!sys || !settingsBtn) return false;
+                const sr = sys.getBoundingClientRect();
+                const br = settingsBtn.getBoundingClientRect();
+                return br.left >= sr.left - 1 && br.right <= sr.right + 1;
+            });
         },
     );
 });
