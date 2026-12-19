@@ -568,6 +568,24 @@
     transition: transform var(--motion-fast) var(--ease-standard);
 }
 
+.theme-celestial-glyph--enter {
+    transform-box: view-box;
+    transform-origin: 10px 10px;
+    animation: theme-celestial-enter var(--motion-panel) var(--ease-out-expo) both;
+}
+
+@keyframes theme-celestial-enter {
+    from {
+        opacity: 0.45;
+        transform: rotate(-28deg) scale(0.84);
+    }
+
+    to {
+        opacity: 1;
+        transform: rotate(0deg) scale(1);
+    }
+}
+
 .app-shell[data-home][data-wallpaper-image="true"] .theme-celestial-icon {
     filter: var(--wallpaper-glyph-shadow);
 }
@@ -1477,6 +1495,10 @@
 
     .appearance-toggle:hover .theme-celestial-icon {
         transform: none;
+    }
+
+    .theme-celestial-glyph--enter {
+        animation: none;
     }
 
     .status-banner[data-presentation="floating"],

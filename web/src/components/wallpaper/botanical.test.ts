@@ -11,6 +11,7 @@ import {
     type BotanicalTexturePack,
     buildBotanicalPalette,
     type ConcreteBotanicalSpecies,
+    createBotanicalCachePool,
     createBotanicalRenderCache,
     createBotanicalRuntimeState,
     evalBranchBendBasis,
@@ -4720,4 +4721,120 @@ Deno.test("4K offscreen cache bounds: atmosphereCanvas caps long edge <= 1920 an
             `${species}: frame 2 on 4K must reuse cached surfaces without reallocating`,
         );
     }
+});
+
+Deno.test("BotanicalCachePool: keeps Light and Dark warm with 0 reallocations on toggle, shares branchScratch, and caps mobile atmosphere <= 1024", () => {
+    const washImg = { tag: "washMask" } as unknown as CanvasImageSource;
+    const dryImg = { tag: "dryBrushMask" } as unknown as CanvasImageSource;
+    const mockTextures: BotanicalTexturePack = {
+        washMask: washImg,
+        dryBrushMask: dryImg,
+        dryBrushProfile: null,
+    };
+
+    const allocated: Array<{ w: number; h: number }> = [];
+    const factory: SurfaceFactory = (pw, ph) => {
+        allocated.push({ w: pw, h: ph });
+        const { ctx } = createMockCanvasContext();
+        const raw = ctx as unknown as Record<string, unknown>;
+        raw.createPattern = () => ({});
+        raw.fillRect = () => {};
+        raw.globalAlpha = 1;
+        return {
+            canvas: { width: pw, height: ph } as unknown as HTMLCanvasElement,
+            ctx,
+        };
+    };
+
+    const scene = generateBotanicalScene(
+        MODULES.plum,
+        390,
+        844,
+        "2026-12-19",
+        false,
+    );
+    const pool = createBotanicalCachePool<BotanicalPalette>(factory, 2);
+    const { ctx: mainCtx } = createMockCanvasContext();
+    const geom = "1|390x844|2|right|tex";
+
+    // Cold light render
+    const light1 = pool.acquire("light", geom, () =>
+        rosePalette(false, false, 12, "plum")
+    );
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx: mainCtx,
+            scene,
+            width: 390,
+            height: 844,
+            palette: light1.palette,
+            cache: light1.cache,
+            textures: mockTextures,
+            dpr: 2,
+            frameSeq: 1,
+        }),
+    );
+    const atmo = light1.cache.atmosphereCanvas as unknown as {
+        width: number;
+        height: number;
+    };
+    assert(
+        Math.max(atmo.width, atmo.height) <= 1024 &&
+            Math.max(atmo.width, atmo.height) <= 844,
+        `expected mobile atmosphereCanvas at 1x (<=844px), got ${atmo.width}x${atmo.height}`,
+    );
+    const lightScratch = light1.cache.branchScratch;
+    assert(lightScratch !== null, "expected shared branchScratch");
+
+    // Cold dark render shares branchScratch from light slot
+    const dark1 = pool.acquire("dark", geom, () =>
+        rosePalette(true, false, 12, "plum")
+    );
+    assertEquals(dark1.cache.branchScratch, lightScratch);
+    renderBotanicalFrame(
+        makeFrameArgs({
+            ctx: mainCtx,
+            scene,
+            width: 390,
+            height: 844,
+            palette: dark1.palette,
+            cache: dark1.cache,
+            textures: mockTextures,
+            dpr: 2,
+            frameSeq: 2,
+        }),
+    );
+    assertEquals(pool.size(), 2);
+    const warmCount = allocated.length;
+
+    // Repeated Light -> Dark -> Light toggles must allocate 0 new surfaces
+    for (const [idx, key] of (["light", "dark", "light", "dark"] as const).entries()) {
+        const entry = pool.acquire(key, geom, () => {
+            throw new Error(`unexpected cold palette rebuild for ${key}`);
+        });
+        renderBotanicalFrame(
+            makeFrameArgs({
+                ctx: mainCtx,
+                scene,
+                width: 390,
+                height: 844,
+                palette: entry.palette,
+                cache: entry.cache,
+                textures: mockTextures,
+                dpr: 2,
+                frameSeq: 10 + idx,
+            }),
+        );
+    }
+    assertEquals(
+        allocated.length,
+        warmCount,
+        "Expected 0 offscreen canvas allocations when toggling between warm Light and Dark slots",
+    );
+
+    // Geometry change clears both slots
+    pool.acquire("light", "2|1440x900|1|right|tex", () =>
+        rosePalette(false, false, 12, "plum")
+    );
+    assertEquals(pool.size(), 1);
 });
