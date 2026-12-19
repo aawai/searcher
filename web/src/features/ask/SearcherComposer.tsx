@@ -607,6 +607,7 @@ export function SearcherComposer({
                         ? isResolvingMentions || isComposerEmpty
                         : undefined}
                     className="ask-composer__send-btn"
+                    data-ask-action="send"
                     data-empty={isComposerEmpty ? "true" : undefined}
                     aria-label={sendTooltip}
                     onClick={mentionedNotes.length > 0 && !hasPendingAttachments
@@ -842,6 +843,7 @@ export function SearcherComposer({
                                                     variant="ghost"
                                                     size="icon"
                                                     className="ask-composer__icon-btn"
+                                                    data-ask-action="settings"
                                                     data-tools-active={activeTools
                                                             .length > 0
                                                         ? "true"
@@ -955,6 +957,7 @@ export function SearcherComposer({
                                                         )}
                                                     <Switch
                                                         id={opt.id}
+                                                        data-ask-tool={opt.key}
                                                         aria-label={opt.label}
                                                         size="sm"
                                                         disabled={optionDisabled}
@@ -1147,6 +1150,7 @@ export function SearcherComposer({
                                             <Button
                                                 variant="default"
                                                 size="icon"
+                                                data-ask-action="stop"
                                                 className="ask-composer__send-btn ask-composer__stop-btn"
                                                 aria-label="停止生成"
                                             />

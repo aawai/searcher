@@ -58,13 +58,13 @@ function makeMessage(
 }
 
 async function selectModel(page: Page, name: RegExp) {
-    await page.getByRole("button", { name: "选择 AI 模型" }).click();
+    await page.locator('[data-ask-action="model"]').click();
     await page.getByRole("menuitemradio", { name }).click();
 }
 
 async function sendPrompt(page: Page, composer: Locator, text: string) {
     await composer.fill(text);
-    await page.getByRole("button", { name: /发送（Enter）/ }).click();
+    await page.locator('[data-ask-action="send"]').click();
 }
 
 async function assertCompletedNoAlert(page: Page, text: string) {
@@ -348,10 +348,8 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 0,
             );
             // Window title-bar targets are covered by touch-targets.test.ts.
-            const history = await page.getByRole("button", {
-                name: "打开历史对话",
-                exact: true,
-            }).boundingBox();
+            const history = await page.locator('[data-ask-action="history"]')
+                .boundingBox();
             assert(history && history.width >= 44 && history.height >= 44);
 
             const toolbarFits = await page.locator(".ask-composer__toolbar")
@@ -366,11 +364,9 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 });
             assertEquals(toolbarFits, true, "390px composer controls must fit");
 
-            const moreSettings = page.getByRole("button", { name: "更多设置" });
-            const documentSwitch = page.getByRole("switch", {
-                name: "搜索笔记",
-            });
-            const appsSwitch = page.getByRole("switch", { name: "搜索应用" });
+            const moreSettings = page.locator('[data-ask-action="settings"]');
+            const documentSwitch = page.locator('[data-ask-tool="documents"]');
+            const appsSwitch = page.locator('[data-ask-tool="apps"]');
 
             await moreSettings.click();
             await selectModel(page, /无工具模型/);
@@ -443,9 +439,9 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await failedMessage.getByText("Provider failure Try again", {
                 exact: true,
             }).waitFor({ state: "visible" });
-            const retryButton = failedMessage.getByRole("button", {
-                name: "重试生成",
-            });
+            const retryButton = failedMessage.locator(
+                '[data-ask-action="retry"]',
+            );
             assertEquals(
                 await retryButton.evaluate((b) =>
                     b.getBoundingClientRect().height >= 44
@@ -512,8 +508,8 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await page.keyboard.press("Escape");
             await sendPrompt(page, composer, "停下来后继续");
             await page.getByText("中断前的内容", { exact: true }).waitFor();
-            await page.getByRole("button", { name: "停止生成" }).click();
-            await failedMessage.getByText("生成已中断", { exact: true })
+            await page.locator('[data-ask-action="stop"]').click();
+            await page.locator('[data-ask-status="interrupted"]')
                 .waitFor({ state: "visible" });
             await retryButton.click();
             await assertCompletedNoAlert(page, "中断后重试成功");

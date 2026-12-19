@@ -232,6 +232,7 @@ export function ConversationSidebar({
                 <div className="ask-sidebar__top-row">
                     <Button
                         variant="outline"
+                        data-ask-action="new"
                         className="ask-sidebar__new-btn"
                         onClick={() => {
                             onNewConversation();

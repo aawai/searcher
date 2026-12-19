@@ -54,8 +54,8 @@ async function openAi(page: Page, origin: string) {
 }
 
 async function turnTemporary(page: Page) {
-    await page.getByRole("button", { name: "更多操作" }).click();
-    await page.getByRole("menuitem", { name: "临时对话" }).click();
+    await page.locator('[data-ask-action="menu"]').click();
+    await page.locator('[data-ask-action="toggle-history"]').click();
 }
 
 async function dismissDialog(
@@ -487,7 +487,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await ask(page, "退出前的问题");
                     await windowText(page, FIRST_WORDS);
                     await userMenuTrigger(page).click();
-                    await page.getByRole("menuitem", { name: "退出" })
+                    await page.locator('[data-user-menu-item="logout"]')
                         .click();
                     await dismissDialog(page, "取消", "退出登录？");
                     assert(await aiWindow(page).isVisible());
@@ -513,9 +513,8 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                         await page.reload();
                         await aiWindow(page).waitFor({ state: "visible" });
                         await windowText(page, "暂无可用模型");
-                        const drawerToggle = aiWindow(page).getByRole(
-                            "button",
-                            { name: "打开历史对话", exact: true },
+                        const drawerToggle = aiWindow(page).locator(
+                            '[data-ask-action="history"]',
                         );
                         await drawerToggle.waitFor({ state: "visible" });
                         await drawerToggle.click();
@@ -649,7 +648,7 @@ Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", asy
         async (page) => {
             await loginAndVisit(page, harness.origin, "/ask", user);
             await composer(page).waitFor({ state: "visible" });
-            await page.getByRole("button", { name: "更多设置" }).click();
+            await page.locator('[data-ask-action="settings"]').click();
             await page.getByRole("button", { name: "生成参数" }).click();
             const popup = page.getByRole("dialog", { name: "问答设置" });
             await popup.waitFor({ state: "visible" });
@@ -775,7 +774,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
             await dismissDialog(page, "取消", "未发送的内容");
 
             // 3. Switch to empty conversation, verify rapid IME there, then switch back and restore draft.
-            await page.getByRole("button", { name: /新建对话/ }).click();
+            await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");
             await waitComposerValue(page, "");
 
@@ -811,7 +810,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
             await page.unroute("**/api/ai/chat/stream");
 
             await composer(page).fill("");
-            await page.getByRole("button", { name: /新建对话/ }).click();
+            await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");
             await waitComposerValue(page, "测试");
             await composer(page).fill("");

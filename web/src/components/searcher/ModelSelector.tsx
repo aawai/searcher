@@ -29,6 +29,7 @@ export function ModelSelector(
         <DropdownMenu>
             <DropdownMenuTrigger
                 className="model-pill model-trigger"
+                data-ask-action="model"
                 aria-label="选择 AI 模型"
                 title={current?.label ?? "选择模型"}
             >
