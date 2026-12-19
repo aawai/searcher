@@ -10,6 +10,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
+import { HighlightedCode } from "./HighlightedCode.tsx";
 import { prepareSvgPreview } from "./svg-preview.ts";
 import "../../components/searcher/markdown.css";
 import "./ask-answer.css";
@@ -17,15 +18,15 @@ import "./ask-answer.css";
 function SvgCodeBlock({
     lang,
     className,
+    rawText,
     rawCode,
     sanitizedSvg,
-    children,
 }: {
     lang: string;
     className?: string;
+    rawText: string;
     rawCode: string;
     sanitizedSvg: string;
-    children?: React.ReactNode;
 }) {
     const [mode, setMode] = useState<"preview" | "code">("preview");
     const [renderFailed, setRenderFailed] = useState(false);
@@ -201,7 +202,11 @@ function SvgCodeBlock({
                         role="region"
                         aria-label="代码块"
                     >
-                        <code className={className}>{children}</code>
+                        <HighlightedCode
+                            className={className}
+                            lang={lang || "svg"}
+                            code={rawText}
+                        />
                     </pre>
                 )}
 
@@ -252,11 +257,10 @@ function CodeBlock({
             <SvgCodeBlock
                 lang={lang}
                 className={className}
+                rawText={rawText}
                 rawCode={rawCode}
                 sanitizedSvg={svgPreview.sanitized}
-            >
-                {children}
-            </SvgCodeBlock>
+            />
         );
     }
 
@@ -302,7 +306,11 @@ function CodeBlock({
                 role="region"
                 aria-label="代码块"
             >
-                <code className={className}>{children}</code>
+                <HighlightedCode
+                    className={className}
+                    lang={lang}
+                    code={rawText}
+                />
             </pre>
         </div>
     );

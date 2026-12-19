@@ -677,26 +677,26 @@
     --masthead-accent-text: light-dark(var(--masthead-accent-pair-light), var(--masthead-accent-pair-dark));
 }
 
-/* Wallpaper-derived palette defaults (blue fallback without a readable wallpaper). */
+/* Wallpaper-derived palette defaults (ink-blue fallback without a readable wallpaper). */
 :root {
-    --wallpaper-accent: light-dark(#1d4ed8, #60a5fa);
-    --wallpaper-accent-hover: light-dark(#1e40af, #93c5fd);
-    --wallpaper-accent-active: light-dark(#172554, #bfdbfe);
-    --wallpaper-accent-foreground: light-dark(#ffffff, #090d16);
-    --wallpaper-accent-masthead: light-dark(#112f82, #90c0fc);
-    --wallpaper-accent-light: #1d4ed8;
-    --wallpaper-accent-dark: #60a5fa;
-    --wallpaper-accent-hover-light: #1e40af;
-    --wallpaper-accent-hover-dark: #93c5fd;
-    --wallpaper-accent-active-light: #172554;
-    --wallpaper-accent-active-dark: #bfdbfe;
-    --wallpaper-accent-foreground-light: #ffffff;
-    --wallpaper-accent-foreground-dark: #090d16;
-    --wallpaper-accent-masthead-light: #112f82;
-    --wallpaper-accent-masthead-dark: #90c0fc;
-    --wallpaper-accent-hc: light-dark(#0d36b2, #99c6ff);
-    --wallpaper-accent-hc-hover: light-dark(#021b9b, #c0dcff);
-    --wallpaper-accent-hc-active: light-dark(#01007c, #e7f1ff);
+    --wallpaper-accent: light-dark(#294C7A, #7DA8DC);
+    --wallpaper-accent-hover: light-dark(#1F3C63, #9DC0E8);
+    --wallpaper-accent-active: light-dark(#162C4A, #BED7F3);
+    --wallpaper-accent-foreground: light-dark(#FFFFFF, #090D16);
+    --wallpaper-accent-masthead: light-dark(#1B3557, #9AC0EC);
+    --wallpaper-accent-light: #294C7A;
+    --wallpaper-accent-dark: #7DA8DC;
+    --wallpaper-accent-hover-light: #1F3C63;
+    --wallpaper-accent-hover-dark: #9DC0E8;
+    --wallpaper-accent-active-light: #162C4A;
+    --wallpaper-accent-active-dark: #BED7F3;
+    --wallpaper-accent-foreground-light: #FFFFFF;
+    --wallpaper-accent-foreground-dark: #090D16;
+    --wallpaper-accent-masthead-light: #1B3557;
+    --wallpaper-accent-masthead-dark: #9AC0EC;
+    --wallpaper-accent-hc: light-dark(#163864, #A3C8F5);
+    --wallpaper-accent-hc-hover: light-dark(#0F294D, #C2DCFA);
+    --wallpaper-accent-hc-active: light-dark(#081C38, #E0EEFD);
 }
 [data-accent="wallpaper"] {
     --accent: var(--wallpaper-accent);
@@ -1496,7 +1496,7 @@
         --space-page-block: var(--space-4);
         --search-height: 46px;
         --home-hero-inset: max(60px, calc(46dvh - var(--topbar-height) - var(--search-height) / 2));
-        --home-hero-inset-zen: max(68px, calc(54dvh - var(--topbar-height) - var(--search-height) / 2));
+        --home-hero-inset-zen: clamp(210px, 35dvh, 288px);
         --home-hero-inset-engaged: clamp(56px, 15dvh, 132px);
         --space-search-inset-block: var(--space-1);
         --space-search-inset-inline: 6px;

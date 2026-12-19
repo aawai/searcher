@@ -174,6 +174,8 @@ export interface WindowFrameProps {
     /** Receives the mount point for the view's own controls in the title bar. */
     toolbarRef?: (node: HTMLElement | null) => void;
     onHostWidthChange: (width: number) => void;
+    /** Reports the live viewport rectangle while visible and not exiting. */
+    onVisibleRectChange?: (rect: Rect | null) => void;
     children: ReactNode;
 }
 
@@ -192,6 +194,7 @@ export function WindowFrame(
         libraryView,
         toolbarRef,
         onHostWidthChange,
+        onVisibleRectChange,
         children,
     }: WindowFrameProps,
 ) {
@@ -694,6 +697,21 @@ export function WindowFrame(
         flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
     }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
     const presence = usePresence<HTMLElement>(visible);
+    const visibleRect = visible && !presence.ending ? rect : null;
+    const reportRectRef = useRef(onVisibleRectChange);
+    reportRectRef.current = onVisibleRectChange;
+    useEffect(() => {
+        reportRectRef.current?.(visibleRect);
+    }, [
+        visibleRect?.x,
+        visibleRect?.y,
+        visibleRect?.width,
+        visibleRect?.height,
+        Boolean(visibleRect),
+    ]);
+    useEffect(() => () => {
+        reportRectRef.current?.(null);
+    }, []);
     const prevOpenRef = useRef(open);
     const sessionKeyRef = useRef(0);
     if (open && !prevOpenRef.current) {

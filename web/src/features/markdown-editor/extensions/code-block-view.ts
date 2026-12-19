@@ -3,7 +3,7 @@ import type { Node as ProseNode } from "@milkdown/prose/model";
 import { Plugin, PluginKey } from "@milkdown/prose/state";
 import type { EditorView, NodeView } from "@milkdown/prose/view";
 
-import { SUPPORTED_CODE_LANGUAGES } from "./code-languages.ts";
+import { SUPPORTED_CODE_LANGUAGES } from "../../../lib/code-highlight/code-languages.ts";
 
 class DocumentCodeBlockView implements NodeView {
     readonly dom: HTMLElement;

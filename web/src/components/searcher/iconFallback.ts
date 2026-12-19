@@ -1,13 +1,35 @@
-export interface IconFallbackStyle {
-    background: string;
-    color: string;
-    boxShadow: string;
-    fontWeight: number;
-}
+import type { CSSProperties } from "react";
 
-/** Website identity surface, independent of path or display name.
- * Low-chroma cool-gray paper tint with hairline inner rim and 600 monogram;
- * light and dark pairs keep every hue above WCAG AA. */
+export type IconFallbackStyle = CSSProperties & {
+    "--icon-fallback-bg": string;
+    "--icon-fallback-fg": string;
+    "--icon-fallback-border": string;
+};
+
+/**
+ * Curated Morandi paper-tint hues avoiding muddy yellow-greens while offering
+ * distinct visual anchors across both light and dark themes.
+ */
+export const ICON_FALLBACK_HUES: readonly number[] = [
+    15,
+    32,
+    48,
+    152,
+    178,
+    202,
+    224,
+    248,
+    272,
+    305,
+    336,
+    352,
+];
+
+/**
+ * Domain-stable Morandi paper fallback palette delivered purely through CSS
+ * custom properties so high-contrast and forced-color stylesheets override
+ * `.webapp-glyph[data-fallback="true"]` cleanly without `!important`.
+ */
 export function iconFallback(url: string): IconFallbackStyle {
     let domain: string;
     try {
@@ -19,12 +41,13 @@ export function iconFallback(url: string): IconFallbackStyle {
     for (const char of domain) {
         hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
     }
-    const hue = (hash >>> 0) % 360;
+    const hue = ICON_FALLBACK_HUES[(hash >>> 0) % ICON_FALLBACK_HUES.length];
     return {
-        background: `light-dark(hsl(${hue} 10% 93%), hsl(${hue} 10% 21%))`,
-        color: "var(--foreground)",
-        boxShadow:
-            "inset 0 0 0 1px var(--border), var(--shadow-elevation-glyph)",
-        fontWeight: 600,
+        "--icon-fallback-bg":
+            `light-dark(oklch(0.945 0.030 ${hue}), oklch(0.245 0.032 ${hue}))`,
+        "--icon-fallback-fg":
+            `light-dark(oklch(0.36 0.085 ${hue}), oklch(0.86 0.060 ${hue}))`,
+        "--icon-fallback-border":
+            `light-dark(oklch(0.86 0.038 ${hue} / 0.72), oklch(0.40 0.042 ${hue} / 0.56))`,
     };
 }

@@ -218,6 +218,48 @@
     line-height: inherit;
 }
 
+/* Shared syntax highlighting tokens for both read-only markdown/AI and Milkdown editor. */
+:is(.markdown pre code, .ProseMirror) :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-link) {
+    color: var(--syntax-keyword);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-template-variable) {
+    color: var(--syntax-string);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable) {
+    color: var(--syntax-number);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-comment, .hljs-quote) {
+    color: var(--syntax-comment);
+    font-style: italic;
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-title, .hljs-type, .hljs-class, .hljs-function) {
+    color: var(--syntax-title);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-selector-attr, .hljs-selector-class) {
+    color: var(--syntax-attr);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-built_in, .hljs-name, .hljs-tag) {
+    color: var(--syntax-builtin);
+}
+
+:is(.markdown pre code, .ProseMirror) :is(.hljs-meta, .hljs-doctag) {
+    color: var(--syntax-meta);
+}
+
+:is(.markdown pre code, .ProseMirror) .hljs-addition {
+    color: var(--syntax-addition);
+}
+
+:is(.markdown pre code, .ProseMirror) .hljs-deletion {
+    color: var(--syntax-deletion);
+}
+
 .markdown table {
     display: block;
     overflow-x: auto;

@@ -113,15 +113,15 @@ export function WallpaperSurface({
     testId,
     children,
 }: WallpaperSurfaceProps) {
-    const botanicalSpecies = !disableScene && !derived
-        ? (normalizeBotanicalSpecies(botanicalScene) ??
-            parseBotanicalSceneSource(source))
-        : null;
     const wallpaperUrl = extractWallpaperUrl(source);
     const wallpaperCss = wallpaperUrl
         ? `url(${JSON.stringify(wallpaperUrl)})`
         : "none";
     const hasImage = wallpaperCss !== "none" && mode !== "canvas";
+    const botanicalSpecies = !disableScene && !(derived && hasImage)
+        ? (normalizeBotanicalSpecies(botanicalScene) ??
+            parseBotanicalSceneSource(source))
+        : null;
     const [displayedCss, setDisplayedCss] = useState<string>(() =>
         hasImage ? wallpaperCss : "none"
     );

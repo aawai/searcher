@@ -123,6 +123,7 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
         assertObjectMatch(await getPrefs(ctx, second.token), {
             defaultEngine: "bing",
             theme: "system",
+            botanicalScene: "auto",
             homeMastheadCollapsed: true,
             searchShape: "rounded",
             glassIntensity: "regular",

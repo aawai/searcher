@@ -240,6 +240,12 @@
     transition: opacity var(--motion-base) var(--ease-standard);
 }
 
+/* Recede silently when overlapped by a visible window while staying mounted and interactive. */
+.app-shell[data-home="true"][data-masthead-occluded="true"] .home-masthead[data-mode="side"] .home-masthead__column:not(:hover):not(:focus-within),
+.app-shell[data-home="true"][data-masthead-occluded="true"] .home-masthead[data-mode="side"] .home-masthead__stamp:not(:hover):not(:focus-visible) {
+    opacity: 0.18;
+}
+
 .home-masthead[data-mode="side"] .home-masthead__column:focus:not(:focus-visible) {
     outline: none;
 }
@@ -827,7 +833,18 @@
     gap: var(--space-2);
     font-weight: var(--font-title-weight);
     letter-spacing: 0.16em;
-    color: var(--accent);
+    color: var(--muted);
+}
+
+.home-masthead__section-head::before {
+    content: "";
+    flex-shrink: 0;
+    align-self: center;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--accent) 68%, var(--muted));
+    transform: translateY(-1px);
 }
 
 .home-masthead__section-head::after {
@@ -871,9 +888,10 @@
 
 .home-masthead__task {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--space-3);
     min-height: calc(var(--font-body-line-height) + var(--space-2));
+    padding-block: var(--space-1);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     transition: opacity var(--motion-fast) var(--ease-standard);
@@ -888,10 +906,18 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    min-height: var(--font-body-line-height);
+}
+
+.home-masthead__task-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-half);
 }
 
 .home-masthead__task-text {
-    flex: 1;
     min-width: 0;
     transition: color var(--motion-base) var(--ease-standard);
 }
@@ -939,11 +965,15 @@
 }
 
 .home-masthead__task-source {
-    flex-shrink: 0;
-    max-width: 96px;
+    max-width: 100%;
     font-weight: var(--font-body-weight);
-    color: var(--muted);
+    color: var(--ink-faint);
     opacity: var(--masthead-task-source-opacity);
+}
+
+.home-masthead[data-wallpaper-image="true"]:is([data-backdrop-tone="textured"], [data-backdrop-tone="contrast"]) .home-masthead__task-source,
+[data-contrast="more"] .home-masthead__task-source {
+    color: var(--muted);
 }
 
 .home-masthead__quick-todo {
@@ -1213,7 +1243,7 @@
 
 [data-slot="button"].home-masthead__all-notes {
     align-items: center;
-    color: var(--accent);
+    color: color-mix(in oklab, var(--accent) 84%, var(--foreground));
     font: inherit;
     font-weight: var(--font-title-weight);
 }

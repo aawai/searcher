@@ -1085,15 +1085,18 @@
 .tooltip-content {
     inset: auto;
     margin: 0;
-    border: 0;
+    border: 1px solid var(--border);
     overflow: visible;
     z-index: var(--elevation-tooltip);
     pointer-events: none;
     max-width: min(var(--workspace-width), calc(100vw - var(--space-8)));
     padding: var(--space-1) var(--space-2);
-    border-radius: calc(var(--control-radius) - 2px);
-    background: var(--foreground);
-    color: var(--background);
+    border-radius: calc(var(--control-radius) - 1px);
+    background: var(--material-thick-sheen), var(--material-thick);
+    -webkit-backdrop-filter: var(--material-thick-filter);
+    backdrop-filter: var(--material-thick-filter);
+    box-shadow: var(--shadow-material-edge), var(--shadow-l2-framed);
+    color: var(--foreground);
     overflow-wrap: anywhere;
 }
 
@@ -1394,6 +1397,13 @@
 
     [data-contrast="more"] .switch[data-checked] .switch-thumb {
         background: var(--accent-foreground);
+    }
+
+    [data-contrast="more"] .tooltip-content {
+        background: var(--surface-solid);
+        color: var(--foreground);
+        border-color: var(--border-control);
+        box-shadow: none;
     }
 
     [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked],

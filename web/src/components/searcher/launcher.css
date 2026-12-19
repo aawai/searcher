@@ -27,6 +27,9 @@
     background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 .webapp-glyph {
+    --icon-fallback-bg: var(--surface-soft);
+    --icon-fallback-fg: var(--foreground);
+    --icon-fallback-border: var(--border);
     position: relative;
     display: grid;
     place-items: center;
@@ -51,9 +54,21 @@
     box-shadow: var(--shadow-glyph-edge);
     pointer-events: none;
 }
-/* Fallback monograms carry their own hairline inner rim via iconFallback(). */
+/* Fallback monograms consume CSS custom properties injected by iconFallback(). */
+.webapp-glyph[data-fallback="true"] {
+    background: var(--icon-fallback-bg);
+    color: var(--icon-fallback-fg);
+    font-weight: var(--font-title-weight);
+    box-shadow: inset 0 0 0 1px var(--icon-fallback-border),
+        var(--shadow-elevation-glyph);
+}
 .webapp-glyph[data-fallback="true"]::after {
     box-shadow: none;
+}
+[data-contrast="more"] .webapp-glyph[data-fallback="true"] {
+    background: var(--surface-soft);
+    color: var(--foreground);
+    box-shadow: inset 0 0 0 1px var(--border-control);
 }
 /* Server-normalized images own their canvas and proportional inset. */
 .webapp-glyph img {
@@ -674,5 +689,10 @@
     .launcher-folder-surface {
         outline: 1px solid CanvasText;
         outline-offset: -1px;
+    }
+    .webapp-glyph[data-fallback="true"] {
+        background: Canvas;
+        color: CanvasText;
+        box-shadow: none;
     }
 }

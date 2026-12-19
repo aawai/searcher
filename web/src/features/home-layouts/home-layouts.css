@@ -18,6 +18,11 @@
 
 .hero {
     padding: var(--space-home-hero-inset) var(--space-4) 0;
+    transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+.app-shell[data-home="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
+    opacity: 0.12;
 }
 
 @media (max-width: 767px) {
@@ -29,7 +34,8 @@
         );
         padding-block-start: var(--hero-rest-inset);
         transform: translate3d(0, 0, 0);
-        transition: transform var(--motion-panel) var(--ease-out-expo);
+        transition: transform var(--motion-panel) var(--ease-out-expo),
+            opacity var(--motion-base) var(--ease-standard);
     }
 
     .hero:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
@@ -39,6 +45,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     .hero {
-        transition: none;
+        transition: opacity var(--motion-fast) linear;
     }
 }

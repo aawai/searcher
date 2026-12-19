@@ -134,8 +134,15 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
                     "only the sign-in's note creation carries the share",
                 );
                 assertEquals(
-                    await page.evaluate(() => sessionStorage.length),
-                    0,
+                    await page.evaluate(() => ({
+                        pending: sessionStorage.getItem(
+                            "searcher:share:pending",
+                        ),
+                        leaked: Object.values(sessionStorage).some((v) =>
+                            v.includes("guest-secret-238")
+                        ),
+                    })),
+                    { pending: null, leaked: false },
                 );
             });
         },

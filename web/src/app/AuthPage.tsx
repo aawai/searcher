@@ -236,6 +236,12 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
             <div className="narrow-form">
                 <div className="auth-panel">
                     <header className="auth-header">
+                        <div className="auth-brand" aria-hidden="true">
+                            <span className="auth-brand-mark">
+                                s<span className="auth-brand-dot">.</span>
+                            </span>
+                            <span className="auth-brand-name">Searcher</span>
+                        </div>
                         <h1 className="auth-title">{pageTitles[kind]}</h1>
                     </header>
                     <div className="auth-body">

@@ -2,6 +2,7 @@ import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
 import {
     avatarDisplayUrl,
+    DEFAULT_BOTANICAL_SCENE,
     type RegistrationInitialPreferences,
     type UserDto,
 } from "@shared/contracts.ts";
@@ -495,9 +496,9 @@ export class AuthService {
                     ...(initialPrefs?.darkWallpaperMode !== undefined
                         ? { darkWallpaperMode: initialPrefs.darkWallpaperMode }
                         : {}),
-                    ...(initialPrefs?.botanicalScene !== undefined
-                        ? { botanicalScene: initialPrefs.botanicalScene }
-                        : {}),
+                    botanicalScene: initialPrefs?.botanicalScene === undefined
+                        ? DEFAULT_BOTANICAL_SCENE
+                        : initialPrefs.botanicalScene,
                     ...(initialPrefs?.showHomeDate !== undefined
                         ? { showHomeDate: initialPrefs.showHomeDate }
                         : {}),

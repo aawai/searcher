@@ -43,7 +43,7 @@ class MemoryStorage implements Storage {
 
 const DEFAULT_GUEST_FRAME = {
     theme: "system",
-    accent: "rose",
+    accent: "wallpaper",
     shape: "rounded",
     glassIntensity: "regular",
     tabIcon: "editorial",

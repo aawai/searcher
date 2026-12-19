@@ -27,6 +27,12 @@ import {
     Upload,
 } from "lucide-react";
 import { AccentSwatches } from "../components/searcher/AccentSwatches.tsx";
+import {
+    APPEARANCE_PRESETS,
+    applyAppearancePresetPatch,
+    matchAppearancePreset,
+    resolveActiveCustomWallpaperSlot,
+} from "../components/searcher/appearance-presets.ts";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 import { isHighContrastTheme } from "../design-system/theme.ts";
 import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
@@ -563,6 +569,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     });
     const currentWallpaperSource = parseWallpaperSource(slotWallpaper);
     const hasImageWallpaper = Boolean(slotWallpaper);
+    const activePresetWallpaperSlot = resolveActiveCustomWallpaperSlot({
+        scheme: resolvedScheme,
+        wallpaper: appearance.wallpaper,
+        darkWallpaper: appearance.darkWallpaper,
+        darkWallpaperMode: appearance.darkWallpaperMode,
+    });
     const hasBotanicalScene = appearance.botanicalScene !== null;
     const [lastBotanicalSpecies, setLastBotanicalSpecies] = useState<
         BotanicalSpecies
@@ -587,6 +599,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     >(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const [mastheadDetailsOpen, setMastheadDetailsOpen] = useState(false);
+    const [advancedAppearanceOpen, setAdvancedAppearanceOpen] = useState(false);
     const cardHover = useDismissibleCardHover();
     const [toast, setToast] = useState<
         { message: string; tone: "success" | "error" } | null
@@ -1245,6 +1258,105 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 <>
                     <SettingsGroup title="界面风格">
                         <SettingsRow
+                            title="氛围预设"
+                            className="settings-row--vertical"
+                        >
+                            <div
+                                className="settings-preset-grid"
+                                role="group"
+                                aria-label="氛围预设"
+                            >
+                                {APPEARANCE_PRESETS.map((preset) => {
+                                    const active =
+                                        matchAppearancePreset(appearance) ===
+                                            preset.id;
+                                    return (
+                                        <button
+                                            key={preset.id}
+                                            type="button"
+                                            className="settings-preset-card"
+                                            data-appearance-preset={preset.id}
+                                            aria-pressed={active}
+                                            onClick={(event) => {
+                                                const patch =
+                                                    applyAppearancePresetPatch(
+                                                        preset,
+                                                    );
+                                                const commit = () =>
+                                                    void setAppearance(patch)
+                                                        .catch((
+                                                            error: unknown,
+                                                        ) => showToast(
+                                                            toastErrorMessage(
+                                                                error,
+                                                                "预设应用失败",
+                                                            ),
+                                                            "error",
+                                                        ));
+                                                if (
+                                                    patch.theme !== undefined &&
+                                                    patch.theme !==
+                                                        appearance.theme
+                                                ) {
+                                                    void runThemeIrisTransition(
+                                                        event.currentTarget,
+                                                        commit,
+                                                    );
+                                                } else {
+                                                    commit();
+                                                }
+                                            }}
+                                        >
+                                            <span
+                                                className="settings-preset-swatch"
+                                                aria-hidden="true"
+                                                style={{
+                                                    "--preset-canvas": preset
+                                                        .swatchCanvas,
+                                                    "--preset-accent": preset
+                                                        .swatchAccent,
+                                                    "--preset-secondary": preset
+                                                        .swatchSecondary,
+                                                } as React.CSSProperties}
+                                            >
+                                                <span className="settings-preset-swatch__dot" />
+                                            </span>
+                                            <span className="settings-preset-meta">
+                                                <span className="settings-preset-label">
+                                                    {preset.label}
+                                                </span>
+                                                <span className="settings-preset-subtitle">
+                                                    {preset.subtitle}
+                                                </span>
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {activePresetWallpaperSlot && (
+                                <div className="settings-preset-wallpaper-note">
+                                    <span>当前保留自定义壁纸</span>
+                                    <Button
+                                        type="button"
+                                        variant="link"
+                                        size="sm"
+                                        data-appearance-action="clear-wallpaper"
+                                        onClick={() =>
+                                            void runAppearanceAction(
+                                                {
+                                                    [activePresetWallpaperSlot]:
+                                                        "",
+                                                },
+                                                "已切换为纯画布",
+                                                "切换失败",
+                                            )}
+                                    >
+                                        切回纯画布
+                                    </Button>
+                                </div>
+                            )}
+                        </SettingsRow>
+                        <SettingsRow
                             title="主题"
                             className="settings-row--vertical"
                         >
@@ -1264,66 +1376,96 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 onValueChange={(v) => set("accent", v)}
                             />
                         </SettingsRow>
-                        <SettingsRow title="标签图标">
-                            <RadioGroup
-                                className="settings-tab-icon-cards"
-                                value={appearance.tabIcon}
-                                onValueChange={(next) =>
-                                    set("tabIcon", next as TabIcon)}
-                                aria-label="标签图标"
+                        <SettingsRow title="高级外观">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                aria-expanded={advancedAppearanceOpen}
+                                aria-controls="settings-appearance-advanced-options"
+                                onClick={() =>
+                                    setAdvancedAppearanceOpen((open) => !open)}
+                                data-appearance-advanced-toggle=""
                             >
-                                <RadioGroupItem
-                                    value="editorial"
-                                    className="settings-tab-icon-card"
-                                >
-                                    <img
-                                        src="/icons/favicon-editorial.svg"
-                                        alt=""
-                                        width={16}
-                                        height={16}
-                                        className="settings-tab-icon-card__img"
-                                    />
-                                    <span>刊头 s.</span>
-                                </RadioGroupItem>
-                                <RadioGroupItem
-                                    value="keycap"
-                                    className="settings-tab-icon-card"
-                                >
-                                    <img
-                                        src="/icons/favicon-keycap.svg"
-                                        alt=""
-                                        width={16}
-                                        height={16}
-                                        className="settings-tab-icon-card__img"
-                                    />
-                                    <span>键帽 /</span>
-                                </RadioGroupItem>
-                            </RadioGroup>
+                                <span>
+                                    {advancedAppearanceOpen ? "收起" : "展开"}
+                                </span>
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm settings-disclosure-chevron"
+                                    data-expanded={advancedAppearanceOpen ||
+                                        undefined}
+                                    aria-hidden="true"
+                                />
+                            </Button>
                         </SettingsRow>
-                        <Choices
-                            title="控件形状"
-                            control="segmented"
-                            value={appearance.shape}
-                            values={[
-                                ["rounded", "利落"],
-                                ["pill", "胶囊"],
-                            ] as const}
-                            select={(v) => set("shape", v)}
-                        />
-                        <Choices
-                            title="玻璃效果"
-                            description={reducedTransparency
-                                ? "已随系统减弱透明，暂显示实色"
-                                : highContrast
-                                ? "高对比主题下以实色显示"
-                                : appearance.glassIntensity === "clear"
-                                ? "透出壁纸，文字可读性受壁纸影响"
-                                : undefined}
-                            control="segmented"
-                            value={appearance.glassIntensity}
-                            values={GLASS_CHOICES}
-                            select={(v) => set("glassIntensity", v)}
-                        />
+                        {advancedAppearanceOpen && (
+                            <div
+                                id="settings-appearance-advanced-options"
+                                className="settings-disclosure-rows"
+                            >
+                                <SettingsRow title="标签图标">
+                                    <RadioGroup
+                                        className="settings-tab-icon-cards"
+                                        value={appearance.tabIcon}
+                                        onValueChange={(next) =>
+                                            set("tabIcon", next as TabIcon)}
+                                        aria-label="标签图标"
+                                    >
+                                        <RadioGroupItem
+                                            value="editorial"
+                                            className="settings-tab-icon-card"
+                                        >
+                                            <img
+                                                src="/icons/favicon-editorial.svg"
+                                                alt=""
+                                                width={16}
+                                                height={16}
+                                                className="settings-tab-icon-card__img"
+                                            />
+                                            <span>刊头 s.</span>
+                                        </RadioGroupItem>
+                                        <RadioGroupItem
+                                            value="keycap"
+                                            className="settings-tab-icon-card"
+                                        >
+                                            <img
+                                                src="/icons/favicon-keycap.svg"
+                                                alt=""
+                                                width={16}
+                                                height={16}
+                                                className="settings-tab-icon-card__img"
+                                            />
+                                            <span>键帽 /</span>
+                                        </RadioGroupItem>
+                                    </RadioGroup>
+                                </SettingsRow>
+                                <Choices
+                                    title="控件形状"
+                                    control="segmented"
+                                    value={appearance.shape}
+                                    values={[
+                                        ["rounded", "利落"],
+                                        ["pill", "胶囊"],
+                                    ] as const}
+                                    select={(v) => set("shape", v)}
+                                />
+                                <Choices
+                                    title="玻璃效果"
+                                    description={reducedTransparency
+                                        ? "已随系统减弱透明，暂显示实色"
+                                        : highContrast
+                                        ? "高对比主题下以实色显示"
+                                        : appearance.glassIntensity === "clear"
+                                        ? "透出壁纸，文字可读性受壁纸影响"
+                                        : undefined}
+                                    control="segmented"
+                                    value={appearance.glassIntensity}
+                                    values={GLASS_CHOICES}
+                                    select={(v) => set("glassIntensity", v)}
+                                />
+                            </div>
+                        )}
                     </SettingsGroup>
                     <SettingsGroup
                         title="壁纸与插画"

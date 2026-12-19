@@ -290,6 +290,12 @@ export function MastheadSections({
         void onReorder(arrayMove(noteIds, index, target));
     };
 
+    const distinctTaskNoteCount = useMemo(
+        () => new Set(tasksModel.items.map((task) => task.noteId)).size,
+        [tasksModel.items],
+    );
+    const hideTaskSourceVisually = distinctTaskNoteCount <= 1;
+
     const tasksSection = (tasksModel.total > 0 ||
         (notes.length > 0 && onQuickAddTask)) && (
         <section className="home-masthead__section" aria-label="待办">
@@ -363,13 +369,19 @@ export function MastheadSections({
                                         }}
                                     />
                                 </span>
-                                <span className="home-masthead__task-text">
-                                    <span className="home-masthead__task-label">
-                                        {task.text}
+                                <span className="home-masthead__task-body">
+                                    <span className="home-masthead__task-text">
+                                        <span className="home-masthead__task-label">
+                                            {task.text}
+                                        </span>
                                     </span>
-                                </span>
-                                <span className="home-masthead__task-source">
-                                    {task.noteTitle}
+                                    <span
+                                        className={hideTaskSourceVisually
+                                            ? "home-masthead__task-source sr-only"
+                                            : "home-masthead__task-source"}
+                                    >
+                                        {task.noteTitle}
+                                    </span>
                                 </span>
                             </li>
                         );

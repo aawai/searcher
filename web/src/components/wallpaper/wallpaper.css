@@ -207,6 +207,22 @@
     backdrop-filter: var(--canvas-derived-filter);
 }
 
+.wallpaper-surface--derived .wallpaper-surface__scene {
+    opacity: 0.48;
+}
+
+@media (forced-colors: active), (prefers-reduced-transparency: reduce) {
+    .wallpaper-surface--derived .wallpaper-surface__scene {
+        display: none;
+    }
+}
+
+@media (forced-colors: none) {
+    [data-contrast="more"] .wallpaper-surface--derived .wallpaper-surface__scene {
+        display: none;
+    }
+}
+
 /* Static simulation of the home search over the wallpaper */
 .wallpaper-stage-context-preview {
     position: absolute;

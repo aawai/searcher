@@ -20,7 +20,7 @@ import {
 import {
     highlightCodeToSpans,
     parseHljsHtmlToSpans,
-} from "./extensions/code-highlight-loader.ts";
+} from "../../lib/code-highlight/code-highlight-loader.ts";
 import {
     detectSlashQuery,
     filterSlashMenuItems,

@@ -4,8 +4,8 @@ import { Plugin, PluginKey } from "@milkdown/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/prose/view";
 
 import { originMetaKey } from "../runtime.ts";
-import { normalizeCodeLanguage } from "./code-languages.ts";
-import type { HighlightSpan } from "./code-highlight-loader.ts";
+import { normalizeCodeLanguage } from "../../../lib/code-highlight/code-languages.ts";
+import type { HighlightSpan } from "../../../lib/code-highlight/code-highlight-loader.ts";
 
 type HighlightFn = (code: string, language: string) => HighlightSpan[];
 
@@ -15,12 +15,17 @@ let loadingPromise: Promise<HighlightFn | null> | null = null;
 function loadHighlighter(): Promise<HighlightFn | null> {
     if (cachedHighlighter) return Promise.resolve(cachedHighlighter);
     if (!loadingPromise) {
-        loadingPromise = import("./code-highlight-loader.ts")
+        loadingPromise = import(
+            "../../../lib/code-highlight/code-highlight-loader.ts"
+        )
             .then((mod) => {
                 cachedHighlighter = mod.highlightCodeToSpans;
                 return cachedHighlighter;
             })
-            .catch(() => null);
+            .catch(() => {
+                loadingPromise = null;
+                return null;
+            });
     }
     return loadingPromise;
 }
