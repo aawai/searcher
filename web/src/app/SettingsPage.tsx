@@ -1138,6 +1138,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 <RadioGroupItem
                                                     key={edge}
                                                     value={edge}
+                                                    data-dock-edge={edge}
                                                 >
                                                     {label}
                                                 </RadioGroupItem>
@@ -1622,6 +1623,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 <>
                     <div
                         className="settings-sync-strip"
+                        data-settings-status={user ? "synced" : "guest"}
                         data-synced={Boolean(user) || undefined}
                     >
                         <span

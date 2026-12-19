@@ -12,11 +12,11 @@ import {
     closeDockSettings,
     collapseDockViaMenu,
     dockAppButton,
+    dockItem,
     dockManagementModal,
     dockNav,
     dockOptionsMenu,
     dockSettingsSection,
-    dockSystemButton,
     expandBall,
     openDockManagement,
     openDockOptions,
@@ -103,9 +103,9 @@ function waitForClientState(page: Page, needles: readonly string[]) {
     }, [...needles]);
 }
 
-async function assertSystemVisible(page: Page, names: readonly string[]) {
-    for (const name of names) {
-        assertEquals(await dockSystemButton(page, name).isVisible(), true);
+async function assertSystemVisible(page: Page, ids: readonly string[]) {
+    for (const id of ids) {
+        assertEquals(await dockItem(page, id).isVisible(), true);
     }
 }
 
@@ -188,13 +188,13 @@ async function patchDockPrefs(
 }
 
 async function pinFromAppsLibrary(page: Page, appId: string) {
-    await dockSystemButton(page, "应用").click();
+    await dockItem(page, "apps").click();
     const appsView = page.locator("[data-library-apps]");
     await appsView.waitFor({ state: "visible" });
     const tile = appsView.locator(`[data-app-id="${appId}"]`);
     await tile.waitFor({ state: "visible" });
     await tile.click({ button: "right" });
-    const pinItem = page.getByRole("menuitem", { name: "固定到任务栏" });
+    const pinItem = page.locator('[data-apps-action="pin-dock"]');
     await pinItem.waitFor({ state: "visible" });
     await pinItem.click();
     return appsView;
@@ -249,12 +249,12 @@ Deno.test("workspace dock contracts", async (t) => {
                     const dock = dockNav(page);
                     await dock.waitFor({ state: "visible" });
                     await assertSystemVisible(page, [
-                        "首页",
-                        "应用",
-                        "笔记",
-                        "AI",
-                        "设置",
-                        "回收站",
+                        "home",
+                        "apps",
+                        "notes",
+                        "ai",
+                        "settings",
+                        "trash",
                     ]);
                     assertEquals(
                         await dock.locator("button[data-dock-id]").count(),
@@ -290,7 +290,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "clicking 笔记 opens nonmodal notes panel while home remains interactive",
                 async () => {
-                    await dockSystemButton(page, "笔记").click();
+                    await dockItem(page, "notes").click();
                     await page.waitForURL(isViewUrl("notes"));
                     await page.locator('[data-library="notes"]').waitFor({
                         state: "visible",
@@ -307,7 +307,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "switching to 应用 swaps to apps panel without full reload",
                 async () => {
-                    await dockSystemButton(page, "应用").click();
+                    await dockItem(page, "apps").click();
                     await page.waitForURL(isViewUrl("apps"));
                     await page.locator('[data-library="apps"]').waitFor({
                         state: "visible",
@@ -347,16 +347,13 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "window close button closes the apps window, destroys its content and updates URL",
                 async () => {
-                    await dockSystemButton(page, "应用").click();
+                    await dockItem(page, "apps").click();
                     await page.waitForURL(isViewUrl("apps"));
                     await page.locator('[data-library="apps"]').waitFor({
                         state: "visible",
                     });
-                    const closeBtn = libraryWindow(page, "apps").getByRole(
-                        "button",
-                        {
-                            name: "关闭应用",
-                        },
+                    const closeBtn = libraryWindow(page, "apps").locator(
+                        '[data-window-action="close"]',
                     );
                     await closeBtn.waitFor({ state: "visible" });
                     await closeBtn.click();
@@ -375,12 +372,12 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "clicking dock '首页' button when a window is open minimizes it",
                 async () => {
-                    await dockSystemButton(page, "笔记").click();
+                    await dockItem(page, "notes").click();
                     await page.waitForURL(isViewUrl("notes"));
                     await libraryWindow(page, "notes").waitFor({
                         state: "visible",
                     });
-                    await dockSystemButton(page, "首页").click();
+                    await dockItem(page, "home").click();
                     await page.waitForURL(isHomeUrl);
                     await libraryWindow(page, "notes").waitFor({
                         state: "hidden",
@@ -397,12 +394,12 @@ Deno.test("workspace dock contracts", async (t) => {
                 "settings and trash keep the dock and desktop while opening windows",
                 async () => {
                     for (
-                        const [label, path, id] of [
-                            ["设置", "/settings", "settings"],
-                            ["回收站", "/trash", "trash"],
+                        const [path, id] of [
+                            ["/settings", "settings"],
+                            ["/trash", "trash"],
                         ] as const
                     ) {
-                        await dockSystemButton(page, label).click();
+                        await dockItem(page, id).click();
                         await page.waitForURL(origin + path);
                         const frame = page.locator(`[data-window-id="${id}"]`);
                         await frame.waitFor({ state: "visible" });
@@ -422,7 +419,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 "mobile viewport: notes window does not obscure dock geometrically and dock switches to apps",
                 async () => {
                     await page.setViewportSize({ width: 390, height: 844 });
-                    await dockSystemButton(page, "笔记").click();
+                    await dockItem(page, "notes").click();
                     await page.waitForURL(isViewUrl("notes"));
                     const notesWindow = libraryWindow(page, "notes");
                     await notesWindow.waitFor({ state: "visible" });
@@ -456,7 +453,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     );
                     assert(windowBox.y >= 0);
 
-                    await dockSystemButton(page, "应用").click();
+                    await dockItem(page, "apps").click();
                     await page.waitForURL(isViewUrl("apps"));
                     await libraryWindow(page, "apps").waitFor({
                         state: "visible",
@@ -467,14 +464,13 @@ Deno.test("workspace dock contracts", async (t) => {
                     await notesWindow.waitFor({ state: "hidden" });
 
                     await page.setViewportSize({ width: 1280, height: 800 });
-                    await libraryWindow(page, "apps").getByRole("button", {
-                        name: "关闭应用",
-                    })
-                        .click();
+                    await libraryWindow(page, "apps").locator(
+                        '[data-window-action="close"]',
+                    ).click();
                     await page.locator('[data-library="apps"]').waitFor({
                         state: "detached",
                     });
-                    await dockSystemButton(page, "首页").click();
+                    await dockItem(page, "home").click();
                     await page.waitForURL(isHomeUrl);
                 },
             );
@@ -619,7 +615,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                         "non-overflowing dock does not list apps in the options menu",
                     );
-                    await page.getByRole("menuitem", { name: "管理" })
+                    await page.locator('[data-dock-action="manage"]')
                         .click();
                     const section = dockSettingsSection(page);
                     await section.waitFor({ state: "visible" });
@@ -648,28 +644,31 @@ Deno.test("workspace dock contracts", async (t) => {
                         1,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("radiogroup", {
                             name: "任务栏位置",
                         }).count(),
                         1,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("radiogroup", {
                             name: "任务栏展示模式",
                         }).count(),
                         0,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("heading", {
                             name: /^固定应用/,
                         })
                             .count(),
                         0,
                     );
-                    for (const label of ["AI", "设置", "回收站"]) {
-                        await section.getByRole("switch", {
-                            name: `显示 ${label}`,
-                        }).click();
+                    for (const id of ["ai", "settings", "trash"]) {
+                        await section.locator(
+                            `[data-dock-system-toggle="${id}"]`,
+                        ).click();
                     }
                     await closeDockSettings(page);
                     for (const id of ["settings", "trash"]) {
@@ -681,10 +680,10 @@ Deno.test("workspace dock contracts", async (t) => {
                         );
                     }
                     const restoreSection = await openDockManagement(page);
-                    for (const label of ["设置", "回收站"]) {
-                        await restoreSection.getByRole("switch", {
-                            name: `显示 ${label}`,
-                        }).click();
+                    for (const id of ["settings", "trash"]) {
+                        await restoreSection.locator(
+                            `[data-dock-system-toggle="${id}"]`,
+                        ).click();
                     }
                     await closeDockSettings(page);
                     assertEquals(
@@ -692,7 +691,7 @@ Deno.test("workspace dock contracts", async (t) => {
                             .count(),
                         0,
                     );
-                    await assertSystemVisible(page, ["首页", "应用", "笔记"]);
+                    await assertSystemVisible(page, ["home", "apps", "notes"]);
                 },
             );
 
@@ -703,12 +702,12 @@ Deno.test("workspace dock contracts", async (t) => {
                         button: "right",
                     });
                     assertEquals(
-                        await page.getByRole("menuitem", { name: "任务栏…" })
+                        await page.locator('[data-dock-action="open-options"]')
                             .count(),
                         1,
-                        "item context menu exposes unified 任务栏… entry at bottom",
+                        "item context menu exposes unified options entry at bottom",
                     );
-                    await page.getByRole("menuitem", { name: "右移" })
+                    await page.locator('[data-dock-action="move-next"]')
                         .click();
                     await waitForDockOrder(page, "data-dock-app-id", [
                         appB.id,
@@ -718,7 +717,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appB.name).click({
                         button: "right",
                     });
-                    await page.getByRole("menuitem", { name: "取消固定" })
+                    await page.locator('[data-dock-action="unpin"]')
                         .click();
                     await dockAppButton(page, appB.name).waitFor({
                         state: "detached",
@@ -749,12 +748,12 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "keyboard opens the taskbar item menu, sorts, and restores focus",
                 async () => {
-                    const notes = dockSystemButton(page, "笔记");
+                    const notes = dockItem(page, "notes");
                     await notes.focus();
                     await page.keyboard.press("Shift+F10");
                     const menu = page.locator("[data-dock-item-menu]");
                     await menu.waitFor();
-                    await menu.getByRole("menuitem", { name: "左移" })
+                    await menu.locator('[data-dock-action="move-prev"]')
                         .focus();
                     await page.keyboard.press("Enter");
                     await waitForDockOrder(page, "data-dock-id", [
@@ -781,10 +780,10 @@ Deno.test("workspace dock contracts", async (t) => {
             );
 
             await t.step("new system entries can be reordered", async () => {
-                await dockSystemButton(page, "回收站").click({
+                await dockItem(page, "trash").click({
                     button: "right",
                 });
-                await page.getByRole("menuitem", { name: "左移" }).click();
+                await page.locator('[data-dock-action="move-prev"]').click();
                 await waitForDockOrder(page, "data-dock-id", [
                     "home",
                     "notes",
@@ -798,11 +797,11 @@ Deno.test("workspace dock contracts", async (t) => {
                 "settings general hosts canonical taskbar controls while appearance does not duplicate them",
                 async () => {
                     await page.goto(`${origin}/settings/appearance`);
-                    await page.getByRole("navigation", { name: "设置分类" })
-                        .waitFor({
-                            state: "visible",
-                        });
+                    await page.locator('[data-nav="settings"]').waitFor({
+                        state: "visible",
+                    });
                     assertEquals(
+                        // e2e-copy-ok: legacy UI control pending dedicated hook
                         await page.getByRole("heading", {
                             name: "任务栏",
                             exact: true,
@@ -831,6 +830,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockNav(page).waitFor({ state: "visible" });
                     const managed = await openDockManagement(page);
                     for (const label of ["笔记", "AI"]) {
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await managed.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -842,7 +842,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                     );
                     assertEquals(
-                        await dockSystemButton(page, "AI").isVisible(),
+                        await dockItem(page, "ai").isVisible(),
                         true,
                     );
                 },
@@ -858,14 +858,14 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await t.step("desktop four edges placement switching", async () => {
                 for (
-                    const [edge, label] of [
-                        ["top", "顶部"],
-                        ["left", "左侧"],
-                        ["right", "右侧"],
-                        ["bottom", "底部"],
+                    const edge of [
+                        "top",
+                        "left",
+                        "right",
+                        "bottom",
                     ] as const
                 ) {
-                    await setDockEdgeViaManagement(page, label);
+                    await setDockEdgeViaManagement(page, edge);
                     await waitForDockEdge(page, edge);
                 }
             });
@@ -932,7 +932,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockNav(page).waitFor({ state: "visible" });
                     await waitBottomInset(true);
                     assertEquals(
-                        await dockSystemButton(page, "首页").isVisible(),
+                        await dockItem(page, "home").isVisible(),
                         true,
                     );
 
@@ -950,7 +950,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "mobile viewport locks dock to bottom without overwriting desktop layout",
                 async () => {
-                    await setDockEdgeViaManagement(page, "左侧");
+                    await setDockEdgeViaManagement(page, "left");
                     await waitForDockEdge(page, "left");
                     await page.setViewportSize({ width: 390, height: 844 });
                     await waitForDockEdge(page, "bottom");
@@ -993,15 +993,15 @@ Deno.test("workspace dock contracts", async (t) => {
             await dockNav(page).waitFor({ state: "visible" });
 
             for (
-                const [savedEdge, label] of [
-                    ["top", "顶部"],
-                    ["bottom", "底部"],
-                    ["left", "左侧"],
-                    ["right", "右侧"],
+                const savedEdge of [
+                    "top",
+                    "bottom",
+                    "left",
+                    "right",
                 ] as const
             ) {
                 await page.setViewportSize({ width: 1440, height: 900 });
-                await setDockEdgeViaManagement(page, label);
+                await setDockEdgeViaManagement(page, savedEdge);
 
                 for (const width of [1440, 767, 768, 1440]) {
                     await page.setViewportSize({ width, height: 900 });
@@ -1140,7 +1140,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 name: "Cloud Synced App",
                 url: "https://synced.dock.test/",
             });
-            await setDockEdgeViaManagement(a.page, "右侧");
+            await setDockEdgeViaManagement(a.page, "right");
             await waitForDockEdge(a.page, "right");
             await patchDockPrefs(a.context, origin, {
                 systemOrder: DEFAULT_SYSTEM_ORDER,
@@ -1162,7 +1162,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     "Context B maintains its own local device layout independent of Context A",
                     async () => {
                         await waitForDockEdge(pageB, "bottom");
-                        await setDockEdgeViaManagement(pageB, "顶部");
+                        await setDockEdgeViaManagement(pageB, "top");
                         await waitForDockEdge(pageB, "top");
                         await waitForDockEdge(a.page, "right");
                     },
@@ -1220,7 +1220,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 "restored app must not automatically re-pin to dock",
             );
 
-            await dockSystemButton(page, "应用").click();
+            await dockItem(page, "apps").click();
             await page.locator(
                 `[data-library-apps] [data-app-id="${ephemeralApp.id}"]`,
             )
@@ -1233,12 +1233,14 @@ Deno.test("workspace dock contracts", async (t) => {
         async () => {
             await using s = await openDockUser(harness, "dock_nomodel_user");
             const { page } = s;
-            const aiButton = dockSystemButton(page, "AI");
+            const aiButton = dockItem(page, "ai");
             await aiButton.waitFor({ state: "visible" });
             await aiButton.click();
             await page.waitForURL((url) => url.pathname.startsWith("/ask"));
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.getByText("暂无可用模型", { exact: true }).waitFor();
             assertEquals(
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 await page.getByRole("region", {
                     name: "对话工作区",
                     exact: true,
@@ -1260,9 +1262,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await page.keyboard.press("Control+.");
             await dockNav(page).waitFor({ state: "visible" });
             await page.waitForFunction(() => {
-                const nav = document.querySelector(
-                    "nav[aria-label='任务栏'], nav.dock-bar",
-                );
+                const nav = document.querySelector("nav.dock-bar");
                 return Boolean(nav && nav.contains(document.activeElement));
             });
             assertEquals(
@@ -1374,38 +1374,40 @@ Deno.test("workspace dock contracts", async (t) => {
             await collapseDockViaMenu(page);
             const ball = expandBall(page);
             await ball.waitFor({ state: "visible" });
-            const menu = page.getByRole("menu", { name: "悬浮球位置" });
+            const menu = page.locator('[role="menu"]:has([data-ball-side])');
             const openMenu = async () => {
                 await ball.click({ button: "right" });
                 await menu.waitFor({ state: "visible" });
             };
-            const radio = (name: string) =>
-                menu.getByRole("menuitemradio", { name, exact: true });
+            const sideRadio = (side: "left" | "right") =>
+                menu.locator(`[data-ball-side="${side}"]`);
+            const yRadio = (value: "0" | "0.5" | "1") =>
+                menu.locator(`[data-ball-y="${value}"]`);
             const ballTop = () =>
                 ball.evaluate((el) => el.getBoundingClientRect().top);
 
             await openMenu();
             assertEquals(
-                await radio("左侧").getAttribute("aria-checked"),
+                await sideRadio("left").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("右侧").click();
+            await sideRadio("right").click();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
 
             await openMenu();
             assertEquals(
-                await radio("右侧").getAttribute("aria-checked"),
+                await sideRadio("right").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("上").click();
+            await yRadio("0").click();
             const upper = await ballTop();
 
             await openMenu();
             assertEquals(
-                await radio("上").getAttribute("aria-checked"),
+                await yRadio("0").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("下").click();
+            await yRadio("1").click();
             const lower = await ballTop();
             assert(lower > upper, JSON.stringify({ upper, lower }));
 
@@ -1417,10 +1419,10 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await openMenu();
             assertEquals(
-                await radio("下").getAttribute("aria-checked"),
+                await yRadio("1").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("中").click();
+            await yRadio("0.5").click();
             const middle = await ballTop();
             assert(
                 middle > upper && middle < lower,
@@ -1445,9 +1447,9 @@ Deno.test("workspace dock contracts", async (t) => {
             await dispatchTouch(session, "touchStart", await centerOf(ball));
             await page.waitForTimeout(320);
             await dispatchTouch(session, "touchEnd");
-            const menu = page.getByRole("menu", { name: "悬浮球位置" });
+            const menu = page.locator('[role="menu"]:has([data-ball-side])');
             await menu.waitFor({ state: "visible" });
-            await menu.getByRole("menuitemradio", { name: "右侧" }).tap();
+            await menu.locator('[data-ball-side="right"]').tap();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
             assert(await ball.isVisible());
         },
@@ -1545,14 +1547,14 @@ Deno.test("workspace dock contracts", async (t) => {
             };
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "右移" }).tap();
+            await page.locator('[data-dock-action="move-next"]').tap();
             await waitForDockOrder(page, "data-dock-app-id", [
                 app1.id,
                 app2.id,
             ]);
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "取消固定" }).tap();
+            await page.locator('[data-dock-action="unpin"]').tap();
             await btn2.waitFor({ state: "detached" });
             await waitForAppUnpinned(page, app2.id);
 
@@ -1569,12 +1571,12 @@ Deno.test("workspace dock contracts", async (t) => {
             );
             assertEquals(unexpectedPopups, 0);
 
-            await longPress(dockSystemButton(page, "笔记"));
+            await longPress(dockItem(page, "notes"));
             assertEquals(
-                await page.getByRole("menuitem", { name: "取消固定" }).count(),
+                await page.locator('[data-dock-action="unpin"]').count(),
                 0,
             );
-            await page.getByRole("menuitem", { name: "左移" }).tap();
+            await page.locator('[data-dock-action="move-prev"]').tap();
             await waitForDockOrder(page, "data-dock-id", [
                 "home",
                 "notes",
@@ -1609,10 +1611,11 @@ Deno.test("workspace dock contracts", async (t) => {
                     "data-overflow-end",
                 )
             );
-            await longPress(dockSystemButton(page, "首页"));
-            await page.getByRole("menuitem", { name: "任务栏…" }).tap();
-            await page.getByRole("menuitem", { name: "Overflow 2" }).tap();
-            await page.getByRole("menuitem", { name: "取消固定" }).tap();
+            await longPress(dockItem(page, "home"));
+            await page.locator('[data-dock-action="open-options"]').tap();
+            await page.locator(`[data-dock-overflow-app="${extraApps[2].id}"]`)
+                .tap();
+            await page.locator('[data-dock-action="unpin"]').tap();
             await waitForAppUnpinned(page, extraApps[2].id);
 
             // 390x844 mobile overflow: 5 visible system items + 6 pinned apps must guarantee

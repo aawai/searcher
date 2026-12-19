@@ -57,6 +57,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         "guest direct access, active tab state, and refresh persistence",
         async () => {
             await visit("/settings/shortcuts");
+            // e2e-copy-ok: verifies shortcuts page h1 heading contract
             const heading = page.getByRole("heading", {
                 level: 1,
                 name: "快捷键",
@@ -82,8 +83,9 @@ Deno.test("production settings shortcuts contracts", async (t) => {
                 0,
             );
 
-            const navLink = page.getByRole("navigation", { name: "设置分类" })
-                .getByRole("link", { name: "快捷键", exact: true });
+            const navLink = page.locator(
+                '[data-nav="settings"] a[href="/settings/shortcuts"]',
+            );
             assertEquals(await navLink.getAttribute("aria-current"), "page");
 
             const reloadResponse = await page.reload();
@@ -106,10 +108,10 @@ Deno.test("production settings shortcuts contracts", async (t) => {
                 ]
             ) {
                 await visit(badPath);
-                await page.getByRole("heading", { name: "页面不存在" }).waitFor(
-                    { state: "visible" },
-                );
-                await page.getByRole("link", { name: "返回首页", exact: true })
+                await page.locator('[data-page="not-found"]').waitFor({
+                    state: "visible",
+                });
+                await page.locator('[data-page="not-found"] a[href="/"]')
                     .click();
                 await page.waitForURL(harness.origin + "/");
             }

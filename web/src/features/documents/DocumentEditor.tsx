@@ -2230,6 +2230,7 @@ export function DocumentEditor({
                         ref={setTitleInput}
                         type="text"
                         className="document-title-input"
+                        data-notes-field="title"
                         placeholder="无标题笔记"
                         aria-label="笔记标题"
                         value={snapshot.title}
@@ -2304,6 +2305,7 @@ export function DocumentEditor({
                                                     type="button"
                                                     variant="ghost"
                                                     size="icon"
+                                                    data-notes-action="more"
                                                     aria-label="更多操作"
                                                 />
                                             }
@@ -2363,6 +2365,7 @@ export function DocumentEditor({
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
+                                    data-notes-action="print"
                                     disabled={snapshot.loading}
                                     onClick={() => {
                                         if (!richMode) {
@@ -2378,6 +2381,7 @@ export function DocumentEditor({
                                     <span>打印 / PDF</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                    data-notes-action="page-setup"
                                     disabled={snapshot.loading}
                                     onClick={() => setPaperOpen(true)}
                                 >
@@ -2506,6 +2510,7 @@ export function DocumentEditor({
                                 <Textarea
                                     ref={sourceTextareaRef}
                                     className="document-source-textarea"
+                                    data-notes-field="source"
                                     placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"
                                     value={snapshot.body}

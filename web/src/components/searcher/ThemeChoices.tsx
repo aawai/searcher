@@ -67,6 +67,7 @@ export function ThemeChoices(
                 <RadioGroupItem
                     key={id}
                     value={id}
+                    data-theme-option={id}
                     className="theme-choice"
                     onClick={(e) => {
                         pointerOriginRef.current = e.currentTarget;

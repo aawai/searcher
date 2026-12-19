@@ -58,10 +58,10 @@ const stylesheet = (page: Page) =>
         .getAttribute("href");
 
 const updateBanner = (page: Page) =>
-    page.locator(".connection-banner", { hasText: "新版本已就绪" });
+    page.locator('.connection-banner[data-banner-kind="update"]');
 
 async function refreshViaBanner(page: Page, expectedHref: string) {
-    await updateBanner(page).getByRole("button", { name: "刷新" }).click();
+    await updateBanner(page).locator('[data-banner-action="refresh"]').click();
     await page.waitForFunction(
         (href) =>
             document.querySelector(`link[rel="stylesheet"][href="${href}"]`),
@@ -131,7 +131,9 @@ Deno.test("pwa: installs without errors and opens the cached shell offline", asy
     await context.setOffline(true);
     await page.reload();
     await page.locator(".topbar").waitFor();
-    const offline = page.locator(".connection-banner", { hasText: "当前离线" });
+    const offline = page.locator(
+        '.connection-banner[data-banner-kind="offline"]',
+    );
     await offline.waitFor();
     assertEquals(await offline.getByRole("button").count(), 0);
     assertEquals(

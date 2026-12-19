@@ -33,7 +33,7 @@ export function NotFoundContent(
             : undefined);
     return (
         <PageShell archetype="utility">
-            <div className="narrow-form">
+            <div className="narrow-form" data-page="not-found">
                 <Illustration
                     name="not-found"
                     size="md"

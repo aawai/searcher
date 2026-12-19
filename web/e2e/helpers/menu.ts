@@ -29,3 +29,35 @@ export async function highlightMenuItem(
     }
     throw new Error(`menu item "${name}" not reached by ArrowDown`);
 }
+
+/**
+ * Moves the highlight of an open menu to the item matching `selector` with
+ * ArrowDown only, avoiding reliance on mutable visible menu text.
+ */
+export async function highlightMenuItemBySelector(
+    page: Page,
+    selector: string,
+    maxSteps = 16,
+): Promise<void> {
+    await page.locator(selector).waitFor();
+    for (let step = 0; step < maxSteps; step++) {
+        const matched = await page.evaluate(
+            (sel) =>
+                Boolean(
+                    document.querySelector('[role="menuitem"][data-highlighted]')
+                        ?.matches(sel),
+                ),
+            selector,
+        );
+        if (matched) return;
+        const before = await highlighted(page);
+        await page.keyboard.press("ArrowDown");
+        await page.waitForFunction(
+            (prev) =>
+                (document.querySelector('[role="menuitem"][data-highlighted]')
+                    ?.textContent ?? null) !== prev,
+            before,
+        );
+    }
+    throw new Error(`menu item matching "${selector}" not reached by ArrowDown`);
+}

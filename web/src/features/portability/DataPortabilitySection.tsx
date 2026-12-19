@@ -218,6 +218,7 @@ export function DataPortabilitySection({
         <>
             <SettingsGroup
                 title="数据管理"
+                data-portability-section=""
                 data-testid="data-portability-group"
             >
                 <SettingsRow

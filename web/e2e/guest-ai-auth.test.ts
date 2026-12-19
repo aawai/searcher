@@ -32,9 +32,12 @@ Deno.test("guests see no AI entry on home; a conversation link signs in and retu
             await page.keyboard.press("Escape");
             await search.fill("/ai guest submit contract");
             await search.press("Alt+Enter");
-            assertEquals(await page.getByText("问 AI：").count(), 0);
             assertEquals(
-                await page.getByRole("region", { name: "AI 回答" }).count(),
+                await page.locator('[data-omnibox-group="ai"]').count(),
+                0,
+            );
+            assertEquals(
+                await page.locator(".inline-ai-card").count(),
                 0,
             );
             assertEquals(new URL(page.url()).pathname, "/");
@@ -42,10 +45,7 @@ Deno.test("guests see no AI entry on home; a conversation link signs in and retu
             // A conversation deep link still asks a guest to sign in, then returns to it.
             const conversation = `/ask/${credentials.conversationId}`;
             await page.goto(harness.origin + conversation);
-            const login = page.locator("main").getByRole("link", {
-                name: "登录",
-                exact: true,
-            });
+            const login = page.locator('main a[href^="/login"]');
             await login.waitFor({ state: "visible" });
             assertEquals(
                 await login.getAttribute("href"),

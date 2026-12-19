@@ -79,6 +79,7 @@ export function AskHeaderNavControls({
             <Button
                 variant="ghost"
                 size="icon"
+                data-ask-action="history"
                 className="ask-header__drawer-toggle"
                 onClick={onOpenDrawer}
                 aria-label="打开历史对话"
@@ -164,6 +165,7 @@ export function ConversationHeader({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
+                                data-ask-action="new"
                                 className={className}
                                 onClick={onNewConversation}
                                 aria-label="新建对话"
@@ -344,6 +346,7 @@ export function ConversationHeader({
                                             type="button"
                                             variant="ghost"
                                             size="icon"
+                                            data-ask-action="menu"
                                             className="ask-header__icon-btn"
                                             aria-label="更多操作"
                                         />
@@ -395,6 +398,7 @@ export function ConversationHeader({
                         )}
 
                         <DropdownMenuItem
+                            data-ask-action="toggle-history"
                             onClick={() => void onToggleHistory(isTemporary)}
                         >
                             <HistoryIcon

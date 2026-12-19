@@ -272,6 +272,7 @@ export function NotesTree({
                 <div
                     ref={container}
                     role="tree"
+                    data-notes-tree=""
                     aria-label={label}
                     {...focusContainer}
                     className="documents-tree"

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import { visitAsk } from "./helpers/ask.ts";
-import { dockItem, dockSystemButton, windowFrame } from "./helpers/dock.ts";
+import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { createEvidenceDirectory, layoutThemes } from "./helpers/evidence.ts";
 import {
     mockWebSearch,
@@ -83,9 +83,8 @@ const transitionsOf = (page: Page) =>
     page.evaluate<TransitionRecord[]>("window.__transitions");
 
 const searchBox = (page: Page) => page.locator("#search-query");
-const card = (page: Page) => page.getByRole("region", { name: "AI 回答" });
-const suggestions = (page: Page) =>
-    page.getByRole("listbox", { name: "搜索建议" });
+const card = (page: Page) => page.locator("[data-inline-ai-card]");
+const suggestions = (page: Page) => page.getByRole("listbox");
 
 async function openHome(page: Page, origin: string) {
     await page.goto(origin);
@@ -95,7 +94,7 @@ async function openHome(page: Page, origin: string) {
 async function askWithAltEnter(page: Page, text = QUESTION) {
     const search = searchBox(page);
     await search.fill(text);
-    await page.getByRole("group", { name: "问 AI" }).getByRole("option")
+    await page.locator('[data-omnibox-group="ai"] [role="option"]')
         .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
@@ -110,7 +109,7 @@ const waitCardDone = (page: Page) =>
 
 async function expandCard(page: Page) {
     await waitCardDone(page);
-    await card(page).getByRole("button", { name: "继续对话" }).click();
+    await card(page).locator('[data-inline-ai-action="expand"]').click();
     await page.waitForURL(/\/ask\/[^/?]+$/);
 }
 
@@ -143,7 +142,10 @@ async function assertNoAiEntry(page: Page, origin: string) {
     const search = searchBox(page);
     await search.fill("灵感");
     await search.press("Alt+Enter");
-    assertEquals(await page.getByRole("group", { name: "问 AI" }).count(), 0);
+    assertEquals(
+        await page.locator('[data-omnibox-group="ai"]').count(),
+        0,
+    );
     assertEquals(await card(page).count(), 0);
     await search.fill("/");
     await page.getByRole("option").first().waitFor();
@@ -308,7 +310,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     await openHome(page, origin);
                     await assertNoTopBarOrEngineAi(page);
                     // Keyboard only: the dock leads to the AI workspace.
-                    const aiButton = dockSystemButton(page, "AI");
+                    const aiButton = dockItem(page, "ai");
                     await aiButton.focus();
                     await page.keyboard.press("Enter");
                     await page.waitForURL(origin + "/ask");
@@ -330,8 +332,9 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                             "true",
                         );
                         assertEquals(
-                            await answer.getByRole("button", { name: "继续对话" })
-                                .isEnabled(),
+                            await answer.locator(
+                                '[data-inline-ai-action="expand"]',
+                            ).isEnabled(),
                             true,
                             "expanding is enabled as soon as meta provides a conversationId",
                         );
@@ -371,13 +374,14 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         assertEquals(fake.abortCount(), beforeSwitch);
                         await answer.getByText(LAST_TOKENS).waitFor();
                         assertEquals(
-                            await answer.getByRole("button", { name: "继续对话" })
-                                .isEnabled(),
+                            await answer.locator(
+                                '[data-inline-ai-action="expand"]',
+                            ).isEnabled(),
                             true,
                         );
                         await searchBox(page).press("Escape");
                         await suggestions(page).waitFor({ state: "hidden" });
-                        await page.getByRole("button", { name: "关闭回答" })
+                        await page.locator('[data-inline-ai-action="close"]')
                             .click();
                         await card(page).waitFor({ state: "detached" });
                         await waitSearchFocus(page, true);
@@ -599,7 +603,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     const latest = (await transitionsOf(page)).at(-1)!;
                     assertEquals(latest.before, ["ask-handoff-body"]);
                     assertEquals(latest.after, ["ask-handoff-body"]);
-                    await page.getByRole("link", { name: "Searcher 首页" })
+                    await page.locator('[data-topbar-action="home"]')
                         .click();
                     await searchBox(page).waitFor({ state: "visible" });
                     await waitSearchFocus(page, false);
@@ -622,7 +626,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         new URL(page.url()).pathname,
                         `/ask/${conversationId}`,
                     );
-                    await page.getByRole("button", { name: "新建对话" })
+                    await page.locator('[data-ask-action="new"]:visible')
                         .click();
                     await page.waitForURL(`${origin}/ask`);
                     await page.locator(".ask-user-msg-container").waitFor({

@@ -185,6 +185,7 @@ function AlertRow(p: {
 
 function SidebarIconButton(p: {
     buttonRef?: RefObject<HTMLButtonElement | null>;
+    action?: string;
     label: string;
     tooltip: string;
     icon: ReactNode;
@@ -202,6 +203,7 @@ function SidebarIconButton(p: {
                         type="button"
                         variant="ghost"
                         size="icon"
+                        data-notes-action={p.action}
                         className="documents-heading-action"
                         aria-label={p.label}
                         aria-expanded={p.expanded}
@@ -903,11 +905,15 @@ export function DocumentsSidebar({
                                         </Item>
                                     )}
                                     <Separator />
-                                    <Item onClick={() => ops.rename(notebook)}>
+                                    <Item
+                                        data-notes-action="rename"
+                                        onClick={() => ops.rename(notebook)}
+                                    >
                                         <Pencil className="icon-md" />
                                         <span>重命名</span>
                                     </Item>
                                     <Item
+                                        data-notes-action="move"
                                         disabled={hasChildren}
                                         onClick={() => ops.move(notebook)}
                                     >
@@ -915,6 +921,7 @@ export function DocumentsSidebar({
                                         <span>移动</span>
                                     </Item>
                                     <Item
+                                        data-notes-action="move-up"
                                         disabled={siblingIndex === 0}
                                         onClick={() =>
                                             ops.reorder(entry.node, "up")}
@@ -923,6 +930,7 @@ export function DocumentsSidebar({
                                         <span>上移</span>
                                     </Item>
                                     <Item
+                                        data-notes-action="move-down"
                                         disabled={siblingIndex ===
                                             siblings.length - 1}
                                         onClick={() =>
@@ -1167,6 +1175,7 @@ export function DocumentsSidebar({
                     <Button
                         key={type}
                         variant="ghost"
+                        data-notes-view={type}
                         className="documents-entry"
                         aria-pressed={!isSearching && scope.type === type}
                         onClick={() => selectScope({ type })}
@@ -1209,6 +1218,7 @@ export function DocumentsSidebar({
                     <HeadingTag className="documents-notebooks-heading">
                         <Button
                             variant="ghost"
+                            data-notes-view="tree"
                             className="documents-entry"
                             aria-current={treeMode ? "true" : undefined}
                             aria-label={treeMode
@@ -1229,12 +1239,14 @@ export function DocumentsSidebar({
                         </Button>
                     </HeadingTag>
                     <SidebarIconButton
+                        action="create"
                         label="新建笔记"
                         tooltip={createTargetTitle(createTarget)}
                         icon={<Plus className="icon-md" />}
                         onClick={() => newNote(createTarget.notebookId)}
                     />
                     <SidebarIconButton
+                        action="create-notebook"
                         label="新建笔记本"
                         tooltip={parentName
                             ? `在“${parentName}”下新建子笔记本`

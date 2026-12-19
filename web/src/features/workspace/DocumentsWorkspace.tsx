@@ -324,7 +324,11 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     ? "documents-sidebar"
                     : "documents-sidebar documents-sidebar--drawer"}
             >
-                <nav aria-label="笔记侧栏" id="notes-sidebar">
+                <nav
+                    aria-label="笔记侧栏"
+                    id="notes-sidebar"
+                    data-notes-sidebar=""
+                >
                     <DocumentsSidebar
                         state={props.state}
                         dragDisabled={props.fullScreen}
@@ -355,6 +359,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     <button
                         type="button"
                         className="documents-drawer-dismiss"
+                        data-notes-action="close-sidebar"
                         aria-label="关闭笔记侧栏"
                         onClick={() => closeDrawer(true)}
                     />

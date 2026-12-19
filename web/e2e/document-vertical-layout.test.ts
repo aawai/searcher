@@ -425,9 +425,13 @@ function uploadFixtureImage(page: Page, documentId: string) {
     }, documentId);
 }
 
-async function openMoreMenuItem(win: Locator, page: Page, name: string) {
-    await win.getByRole("button", { name: "更多操作", exact: true }).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+async function openMoreMenuItem(
+    win: Locator,
+    page: Page,
+    action: "print" | "page-setup",
+) {
+    await win.locator('[data-notes-action="more"]').click();
+    await page.locator(`[data-notes-action="${action}"]`).click();
 }
 
 async function openMatrixPage(
@@ -446,7 +450,7 @@ async function openMatrixPage(
     await openNoteRows(page);
     await page.locator(`[data-document-id="${docId}"] h4 button`).click();
     await page.locator(".ProseMirror").waitFor();
-    await switchDocumentMode(page, "分页");
+    await switchDocumentMode(page, "page");
     await stableLayout(page);
     await page.waitForFunction(() =>
         Number(
@@ -473,7 +477,7 @@ async function verifyPrintFixture(
         fixture.breaks,
         `${fixture.name} retains its canonical editor breaks`,
     );
-    await openMoreMenuItem(win, page, "打印 / PDF");
+    await openMoreMenuItem(win, page, "print");
     const printRoot = page.locator(".document-print-root[data-print-active]");
     await printRoot.waitFor({ state: "attached" });
     const printLayout = await page.evaluate((f) => {
@@ -630,7 +634,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         ) contentPatches.push(req.postData() ?? "");
     });
 
-    await switchDocumentMode(win, "分页");
+    await switchDocumentMode(win, "page");
     await page.waitForFunction(() =>
         document.querySelector(".pagination-viewport")
             ?.getAttribute("data-page-count") === "3"
@@ -821,14 +825,14 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     const contentPatchCountBeforeSettings = contentPatches.length;
 
     async function setPaper(size: PaperSize, orientation: Orientation) {
-        await openMoreMenuItem(win, page, "页面设置");
+        await openMoreMenuItem(win, page, "page-setup");
         const dialog = page.getByRole("dialog");
         const pick = (group: string, option: string) =>
             dialog.getByRole("radiogroup", { name: group, exact: true })
                 .getByRole("radio", { name: option, exact: true }).click();
         await pick("纸张规格", size === "a4" ? "A4" : "US Letter");
         await pick("版面方向", orientation === "portrait" ? "纵向" : "横向");
-        await dialog.getByRole("button", { name: "保存", exact: true }).click();
+        await dialog.locator('button[type="submit"]').click();
         await dialog.waitFor({ state: "hidden" });
         await stableLayout(page);
         await assertSameEditorMounted(
@@ -931,8 +935,10 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     );
     assert(unchanged.body.includes("LAYOUTHISTORY147"));
 
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     await win.getByRole("button", { name: "撤销", exact: true }).click();
     await waitDoc((d) => !d.body.includes("LAYOUTHISTORY147"));
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     await win.getByRole("button", { name: "重做", exact: true }).click();
     await waitDoc((d) => d.body.includes("LAYOUTHISTORY147"));
     await assertSameEditorMounted(
@@ -1051,14 +1057,11 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         markdown: string,
         expectedPages?: number,
     ) {
-        await switchDocumentMode(win, "源码");
-        const source = win.getByRole("textbox", {
-            name: "Markdown 源码正文",
-            exact: true,
-        });
+        await switchDocumentMode(win, "source");
+        const source = win.locator('[data-notes-field="source"]');
         await source.waitFor();
         await source.fill(markdown);
-        await switchDocumentMode(win, "分页");
+        await switchDocumentMode(win, "page");
         if (expectedPages === undefined) {
             await page.waitForFunction(() =>
                 !!document.querySelector(

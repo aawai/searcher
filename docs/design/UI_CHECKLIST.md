@@ -33,6 +33,22 @@
 | `保存` | `保存修改`、`保存设置` |
 | `仅管理员` | `仅管理员创建` |
 
+## E2E 定位与断言规范
+
+- [ ] **动作定位解耦文案**：E2E 定位交互控件优先使用稳定语义 `data-*` 属性、路由 `href` 或控件语义（如 `button[type="submit"]`），避免依赖易变的中文按钮、菜单项、placeholder 或标题措辞。
+- [ ] **状态断言聚焦实体与结构**：断言可见性、无障碍角色（`role`、`aria-*`）、焦点回收、Escape 层栈与动态业务实体（如新建笔记标题、搜索命中项、AI 流式正文），不锁整句 Toast、空态或副文模板。
+- [ ] **合法中文例外**：仅允许两类场景保留中文匹配——测试夹具动态创建的业务实体名，以及明确验证 `aria-label` 可访问名称契约的回归断言；需在同行或紧邻上一行标注 `// e2e-copy-ok: <reason>`（理由不可为空）。
+- [ ] **防回潮守卫**：运行 `deno task check:e2e` 自动拦截无豁免的新增中文 UI 固定文案定位器。
+
+### `data-*` 语义命名域
+
+按**语义动作或角色**命名，不耦合视觉样式类名：
+
+| 作用域 | 命名域 | 示例 |
+| :--- | :--- | :--- |
+| 共享壳层与反馈 | `data-dock-*`、`data-window-*`、`data-omnibox-*`、`data-dialog`、`data-banner-kind`、`data-slot`、`data-toast-kind`、`data-doc-mode` | `data-dock-action="manage"`、`data-window-preset="left"`、`data-banner-kind="offline"` |
+| 业务域 | `data-nav`、`data-user-menu-item`、`data-command-id`、`data-theme-option`、`data-ask-*`、`data-notes-*`、`data-apps-*`、`data-masthead-*` | `data-nav="settings"`、`data-ask-action="send"`、`data-notes-view="recent"` |
+
 ## 卫生门禁
 
 - [ ] **静态检查**：`deno task check:ui` 通过（无未定义的 CSS 变量引用、无原生 `confirm()`、无裸原生选择控件）。

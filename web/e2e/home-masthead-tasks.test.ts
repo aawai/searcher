@@ -45,7 +45,7 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
     await waitForNoteCards(page, 1);
 
     const masthead = page.locator(".home-masthead");
-    const tasksList = masthead.getByRole("list", { name: "待办", exact: true });
+    const tasksList = masthead.locator("[data-masthead-tasks]");
     await tasksList.waitFor();
     const taskItems = tasksList.locator(".home-masthead__task");
 
@@ -83,6 +83,7 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
 
     await Promise.all([
         waitDocPatch(page, note.id),
+        // e2e-copy-ok: dynamic fixture entity text
         taskItems.nth(0).getByRole("checkbox", { name: "第一项", exact: true })
             .click(),
     ]);
@@ -99,6 +100,7 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
 
     await Promise.all([
         waitDocPatch(page, note.id),
+        // e2e-copy-ok: dynamic fixture entity text
         taskItems.nth(1).getByRole("checkbox", { name: "第二项", exact: true })
             .click(),
     ]);
@@ -131,7 +133,7 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     });
 
     const masthead = page.locator(".home-masthead");
-    const tasksList = masthead.getByRole("list", { name: "待办", exact: true });
+    const tasksList = masthead.locator("[data-masthead-tasks]");
     await tasksList.waitFor();
     assertEquals(
         await masthead.locator(".home-masthead__section-count").first()
@@ -140,7 +142,9 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     );
 
     const saved = waitDocPatch(page, note.id);
+    // e2e-copy-ok: dynamic fixture entity text
     await tasksList.getByRole("checkbox", { name: "甲", exact: true }).click();
+    // e2e-copy-ok: dynamic fixture entity text
     await tasksList.getByRole("checkbox", { name: "乙", exact: true }).focus();
     await page.keyboard.press("Space");
     await saved;
@@ -157,6 +161,7 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     const editor = page.locator(".document-editor-container .ProseMirror");
     await editor.waitFor({ state: "visible" });
 
+    // e2e-copy-ok: dynamic fixture entity text
     const remaining = tasksList.getByRole("checkbox", {
         name: "丙",
         exact: true,
@@ -178,6 +183,7 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     );
     await page.keyboard.press("End");
     await page.keyboard.insertText("（补充）");
+    // e2e-copy-ok: dynamic fixture entity text
     await tasksList.getByRole("checkbox", { name: "甲", exact: true }).click();
 
     await page.waitForFunction(() =>

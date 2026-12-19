@@ -182,6 +182,7 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                     <Link
                         to={routes.ask}
                         viewTransition
+                        data-topbar-action="ai"
                         className={active
                             ? "topbar-link topbar-link--active"
                             : "topbar-link"}
@@ -216,6 +217,7 @@ function SettingsTopbarLink({ active }: { active: boolean }) {
                     <Link
                         to={routes.settings()}
                         viewTransition
+                        data-topbar-action="settings"
                         className={active
                             ? "topbar-link topbar-link--active"
                             : "topbar-link"}
@@ -414,6 +416,7 @@ function Layout() {
                         className="wordmark-small"
                         to={routes.home}
                         viewTransition
+                        data-topbar-action="home"
                         aria-label="Searcher 首页"
                     >
                         s<span className="wordmark-dot">.</span>
@@ -481,6 +484,7 @@ function Layout() {
                                         </div>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
+                                            data-user-menu-item="settings"
                                             onClick={() =>
                                                 navigate(routes.settings(), {
                                                     viewTransition: true,
@@ -494,6 +498,7 @@ function Layout() {
                                             <span>设置</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
+                                            data-user-menu-item="account"
                                             onClick={() =>
                                                 navigate(routes.account, {
                                                     viewTransition: true,
@@ -507,6 +512,7 @@ function Layout() {
                                             <span>账户</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
+                                            data-user-menu-item="trash"
                                             onClick={() =>
                                                 navigate(routes.trash, {
                                                     viewTransition: true,
@@ -521,6 +527,7 @@ function Layout() {
                                         </DropdownMenuItem>
                                         {user.role === "admin" && (
                                             <DropdownMenuItem
+                                                data-user-menu-item="admin"
                                                 onClick={() =>
                                                     navigate(routes.admin(), {
                                                         viewTransition: true,
@@ -536,6 +543,7 @@ function Layout() {
                                         )}
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
+                                            data-user-menu-item="logout"
                                             variant="destructive"
                                             disabled={logoutBusy}
                                             onClick={() => void requestLogout()}
@@ -570,6 +578,11 @@ function Layout() {
                 {(!online || connectionError || syncFailed) && (
                     <aside
                         className="connection-banner"
+                        data-banner-kind={!online
+                            ? "offline"
+                            : connectionError
+                            ? "connection"
+                            : "sync"}
                         role="status"
                         aria-live="polite"
                     >
@@ -585,6 +598,7 @@ function Layout() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                data-banner-action="retry"
                                 onClick={() => void retryConnection()}
                             >
                                 重试
@@ -595,6 +609,7 @@ function Layout() {
                 {serviceWorker.updateReady && (
                     <aside
                         className="connection-banner"
+                        data-banner-kind="update"
                         role="status"
                         aria-live="polite"
                     >
@@ -603,6 +618,7 @@ function Layout() {
                             type="button"
                             variant="outline"
                             size="sm"
+                            data-banner-action="refresh"
                             onClick={serviceWorker.reload}
                         >
                             刷新

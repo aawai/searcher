@@ -311,6 +311,7 @@ export function EmptyState(
         : null;
     return (
         <div
+            data-slot="empty-state"
             className={cn("empty-state", className)}
             data-density={density}
             {...props}
@@ -392,6 +393,7 @@ export function LoadingState(
 ) {
     return (
         <div
+            data-slot="loading-state"
             className={cn("loading-state", className)}
             data-density={density}
             data-delayed-reveal={delay ? "true" : undefined}
@@ -475,6 +477,7 @@ function UndoToastLayer(
             {...props}
             ref={layerRef}
             className={cn("undo-toast", className)}
+            data-toast-kind="undo"
             data-placement={placement}
             data-ending-style={ending ? "" : undefined}
             inert={ending}
@@ -507,6 +510,7 @@ function UndoToastLayer(
             <span>{message}</span>
             <Button
                 variant="ghost"
+                data-toast-action="undo"
                 disabled={undoDisabled}
                 onClick={onUndo}
             >
@@ -517,6 +521,7 @@ function UndoToastLayer(
                 <Button
                     variant="ghost"
                     size="icon"
+                    data-toast-action="close"
                     aria-label="关闭撤销提示"
                     onClick={onClose}
                 >

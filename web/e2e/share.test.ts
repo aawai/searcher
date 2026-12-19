@@ -49,7 +49,9 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
                 text: "Worth reading",
                 url: "https://example.com/a",
             }));
-            await page.getByText("已记为笔记：“Example Domain”").waitFor();
+            await page.locator('[data-toast-kind="undo"]').filter({
+                hasText: "Example Domain",
+            }).waitFor();
             assertEquals(page.url(), harness.origin + "/");
             const [note] = await activeNotes(page);
             assertEquals(note.title, "Example Domain");
@@ -60,17 +62,20 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
             // The share was consumed: a reload records nothing again.
             await page.reload();
             await page.locator("main").waitFor();
-            await page.getByText("已记为笔记").waitFor({ state: "detached" });
+            await page.locator('[data-toast-kind="undo"]').waitFor({
+                state: "detached",
+            });
             assertEquals((await activeNotes(page)).length, 1);
 
             await page.goto(shareUrl(harness.origin, {
                 title: "Second share",
                 url: "https://example.com/b",
             }));
-            const secondToast = page.getByText("已记为笔记：“Second share”");
+            const secondToast = page.locator('[data-toast-kind="undo"]').filter(
+                { hasText: "Second share" },
+            );
             await secondToast.waitFor();
-            await page.getByRole("button", { name: "撤销", exact: true })
-                .click();
+            await secondToast.locator('[data-toast-action="undo"]').click();
             await secondToast.waitFor({ state: "detached" });
             assertEquals(
                 (await activeNotes(page)).map((item) => item.title),
@@ -108,7 +113,9 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
                 await page.locator("#auth-username").fill(user.username);
                 await page.locator("#auth-password").fill(user.password);
                 await page.locator('form button[type="submit"]').click();
-                await page.getByText("已记为笔记：“Guest share”").waitFor();
+                await page.locator('[data-toast-kind="undo"]').filter({
+                    hasText: "Guest share",
+                }).waitFor();
                 assertEquals(page.url(), harness.origin + "/");
                 const note = (await activeNotes(page)).find((item) =>
                     item.title === "Guest share"

@@ -16,7 +16,7 @@ const isFocused = (locator: Locator) =>
     locator.evaluate((el) => el === document.activeElement);
 
 const titleInput = (scope: Page | Locator) =>
-    scope.getByRole("textbox", { name: "笔记标题", exact: true });
+    scope.locator('[data-notes-field="title"]');
 
 Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
     await using harness = await openE2eHarness();
@@ -42,11 +42,12 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
     await waitForNoteCards(page, 1);
     await homeNote(page, "焦点入口笔记").click();
     await assertNotFocused();
-    await frame.getByRole("button", { name: "关闭笔记", exact: true }).click();
+    await frame.locator('[data-window-action="close"]').click();
     await frame.waitFor({ state: "hidden" });
 
     await page.locator('[data-dock-id="notes"]').click();
-    const treeItem = frame.getByRole("tree", { name: "笔记本", exact: true })
+    const treeItem = frame.locator("[data-notes-tree]")
+        // e2e-copy-ok: dynamic fixture entity text
         .getByRole("treeitem", { name: "焦点入口笔记" });
     await treeItem.click();
     await assertNotFocused();
@@ -58,9 +59,9 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
     await frame.locator(`[data-document-id="${doc.id}"] h4 button`).click();
     await assertNotFocused();
 
-    await frame.getByRole("button", { name: "新建笔记", exact: true }).click();
+    await frame.locator('[data-notes-action="create"]').click();
     await page.waitForFunction(() =>
-        document.activeElement?.getAttribute("aria-label") === "笔记标题"
+        document.activeElement?.getAttribute("data-notes-field") === "title"
     );
     assertEquals(await isFocused(title), true);
 
@@ -85,6 +86,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
         async (narrow) => {
             await narrow.goto(harness.origin + "/?view=notes");
             const narrowFrame = libraryWindow(narrow, "notes");
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const toggle = narrowFrame.getByRole("button", {
                 name: "笔记侧栏",
                 exact: true,
@@ -96,6 +98,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             await titleInput(narrowFrame).waitFor();
             await toggle.click();
             await drawerState("open");
+            // e2e-copy-ok: dynamic fixture entity text
             await narrowFrame.getByRole("treeitem", { name: "焦点入口笔记" })
                 .click();
             await drawerState("closed");
@@ -110,6 +113,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             // field; a pointer opening draws no focus ring.
             await toggle.click();
             await drawerState("open");
+            // e2e-copy-ok: dynamic fixture entity text
             const current = narrowFrame.getByRole("treeitem", {
                 name: "焦点入口笔记",
             });
@@ -187,7 +191,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
             const countBefore = writes.length;
             await title.focus();
             await prosemirror.focus();
-            await editor.getByRole("button", { name: /^视图模式，当前：/ })
+            await editor.locator("[data-doc-mode-trigger]")
                 .focus();
             await assertNoPatch(500);
             assertEquals(

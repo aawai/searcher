@@ -1,4 +1,5 @@
 import { walk } from "@std/fs/walk";
+import { checkE2eCopyDecoupling } from "./copy-decoupling.ts";
 
 // File paths live here once. Deno `--parallel` starts files in argument order,
 // so every suite lists files longest-first (per-file JUnit time, jobs=4,
@@ -381,4 +382,5 @@ export async function checkSuites(): Promise<void> {
             }`,
         );
     }
+    await checkE2eCopyDecoupling();
 }

@@ -58,13 +58,13 @@ function makeMessage(
 }
 
 async function selectModel(page: Page, name: RegExp) {
-    await page.getByRole("button", { name: "选择 AI 模型" }).click();
+    await page.locator('[data-ask-action="model"]').click();
     await page.getByRole("menuitemradio", { name }).click();
 }
 
 async function sendPrompt(page: Page, composer: Locator, text: string) {
     await composer.fill(text);
-    await page.getByRole("button", { name: /发送（Enter）/ }).click();
+    await page.locator('[data-ask-action="send"]').click();
 }
 
 async function assertCompletedNoAlert(page: Page, text: string) {
@@ -334,6 +334,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             }, citationDocument);
 
             assertEquals(
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 await page.getByRole("group", { name: "示例问题" }).count(),
                 0,
             );
@@ -343,15 +344,14 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await composer.fill("用一个生活化例子解释机器学习");
             // The window's own title bar replaces the page's return-home control.
             assertEquals(
-                await page.getByRole("link", { name: "返回首页", exact: true })
-                    .count(),
+                await page.locator('a[href="/"].ask-back-home').or(
+                    page.locator('main a[href="/"]'),
+                ).count(),
                 0,
             );
             // Window title-bar targets are covered by touch-targets.test.ts.
-            const history = await page.getByRole("button", {
-                name: "打开历史对话",
-                exact: true,
-            }).boundingBox();
+            const history = await page.locator('[data-ask-action="history"]')
+                .boundingBox();
             assert(history && history.width >= 44 && history.height >= 44);
 
             const toolbarFits = await page.locator(".ask-composer__toolbar")
@@ -366,15 +366,14 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 });
             assertEquals(toolbarFits, true, "390px composer controls must fit");
 
-            const moreSettings = page.getByRole("button", { name: "更多设置" });
-            const documentSwitch = page.getByRole("switch", {
-                name: "搜索笔记",
-            });
-            const appsSwitch = page.getByRole("switch", { name: "搜索应用" });
+            const moreSettings = page.locator('[data-ask-action="settings"]');
+            const documentSwitch = page.locator('[data-ask-tool="documents"]');
+            const appsSwitch = page.locator('[data-ask-tool="apps"]');
 
             await moreSettings.click();
             await selectModel(page, /无工具模型/);
             await moreSettings.click();
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.getByText(
                 "当前模型不支持工具",
                 { exact: true },
@@ -424,6 +423,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 (globalThis as AskFixtureGlobals).__askStreamControls?.[1]
                     ?.appendToken("回答")
             );
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByText("部分回答", { exact: true }).waitFor();
             assertEquals(await liveStatus.textContent(), "正在生成回答。");
             await page.evaluate(() =>
@@ -443,9 +443,9 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await failedMessage.getByText("Provider failure Try again", {
                 exact: true,
             }).waitFor({ state: "visible" });
-            const retryButton = failedMessage.getByRole("button", {
-                name: "重试生成",
-            });
+            const retryButton = failedMessage.locator(
+                '[data-ask-action="retry"]',
+            );
             assertEquals(
                 await retryButton.evaluate((b) =>
                     b.getBoundingClientRect().height >= 44
@@ -464,11 +464,13 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 apps: true,
                 webSearch: false,
             });
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const documentCitation = page.getByRole("button", {
                 name: `打开笔记：${createdDocument.displayTitle}`,
             });
             await documentCitation.waitFor({ state: "visible" });
             assertEquals(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await page.getByText("笔记", { exact: true }).count() > 0,
                 true,
             );
@@ -478,8 +480,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 url.pathname === "/" &&
                 (url.search === "" || url.search === "?view=notes")
             );
-            await page.getByRole("textbox", { name: "笔记标题", exact: true })
-                .waitFor();
+            await page.locator('[data-notes-field="title"]').waitFor();
             assertEquals(requests[1].tools, requests[0].tools);
 
             await page.route("**/api/ai/capabilities", async (route) => {
@@ -511,9 +512,10 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             );
             await page.keyboard.press("Escape");
             await sendPrompt(page, composer, "停下来后继续");
+            // e2e-copy-ok: dynamic fixture entity text
             await page.getByText("中断前的内容", { exact: true }).waitFor();
-            await page.getByRole("button", { name: "停止生成" }).click();
-            await failedMessage.getByText("生成已中断", { exact: true })
+            await page.locator('[data-ask-action="stop"]').click();
+            await page.locator('[data-ask-status="interrupted"]')
                 .waitFor({ state: "visible" });
             await retryButton.click();
             await assertCompletedNoAlert(page, "中断后重试成功");

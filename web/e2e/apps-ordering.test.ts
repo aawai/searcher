@@ -39,9 +39,9 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
     const grid = page.locator("[data-library-apps-grid]");
     const tiles = grid.locator(".launcher-tile[data-tile-id]");
     await tiles.first().waitFor();
-    await page.getByRole("button", { name: "更多应用操作" }).click();
-    await page.getByRole("menuitem", { name: "整理布局" }).click();
-    await page.getByRole("button", { name: "完成", exact: true }).waitFor();
+    await page.locator('[data-apps-action="more"]').click();
+    await page.locator('[data-apps-action="organize"]').click();
+    await page.locator('button[data-apps-action="done"]').waitFor();
 
     const initial = await readTileIds(tiles);
     assertEquals(initial.length, 3);
@@ -92,6 +92,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
             error: "Controlled ordering failure",
         }),
     });
+    // e2e-copy-ok: asserts localized error feedback alert is displayed
     await page.getByRole("alert").filter({ hasText: "操作失败" }).waitFor();
     const server = await page.request.get(`${origin}/api/webapps`);
     const confirmed = (await server.json()).data
@@ -101,7 +102,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
         .map((item: { id: string }) => item.id);
     assertEquals(confirmed, afterSecond);
     await waitLibraryOrder(confirmed);
-    await page.getByRole("button", { name: "完成", exact: true }).click();
+    await page.locator('button[data-apps-action="done"]').click();
     await page.reload();
     await tiles.first().waitFor();
     assertEquals(await readTileIds(tiles), confirmed);
@@ -193,14 +194,14 @@ Deno.test("app menu ordering persists in the apps window and in folders", async 
                     }
                     await page.getByRole("menu").waitFor();
                 };
-                const choose = async (name: string) => {
+                const choose = async (action: "move-up" | "move-down") => {
                     const saved = waitForApiResponse(
                         page,
                         "PUT",
                         "/api/webapps/reorder",
                         true,
                     );
-                    await page.getByRole("menuitem", { name, exact: true })
+                    await page.locator(`[data-apps-action="${action}"]`)
                         .click();
                     await saved;
                 };
@@ -219,12 +220,10 @@ Deno.test("app menu ordering persists in the apps window and in folders", async 
                 ]);
                 await openMenu(grid.locator(`[data-tile-id="${first}"]`));
                 assert(
-                    await page.getByRole("menuitem", {
-                        name: "上移",
-                        exact: true,
-                    }).isDisabled(),
+                    await page.locator('[data-apps-action="move-up"]')
+                        .isDisabled(),
                 );
-                await choose("下移");
+                await choose("move-down");
                 const expectedWindow = [
                     middle,
                     first,
@@ -245,12 +244,10 @@ Deno.test("app menu ordering persists in the apps window and in folders", async 
                 await members.first().waitFor();
                 await openMenu(grid.locator(`[data-tile-id="${memberB}"]`));
                 assert(
-                    await page.getByRole("menuitem", {
-                        name: "下移",
-                        exact: true,
-                    }).isDisabled(),
+                    await page.locator('[data-apps-action="move-down"]')
+                        .isDisabled(),
                 );
-                await choose("上移");
+                await choose("move-up");
                 assertEquals(await readTileIds(members), [memberB, memberA]);
                 await page.reload();
                 await openGridFolder();

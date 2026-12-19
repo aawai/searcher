@@ -56,9 +56,9 @@ Deno.test("masthead entries follow homeSortOrder, reorder via menu and drag with
 
     const first = homeNote(page, "顺序 0");
     await first.hover();
-    await first.getByRole("button", { name: "更多操作", exact: true }).click();
+    await first.locator('[data-masthead-action="menu"]').click();
     const menuSaved = homeOrderPatch(page);
-    await page.getByRole("menuitem", { name: "下移", exact: true }).click();
+    await page.locator('[data-masthead-action="move-down"]').click();
     await menuSaved;
 
     assertEquals(await readTitles(), ["顺序 1", "顺序 0", "顺序 2", "顺序 3"]);

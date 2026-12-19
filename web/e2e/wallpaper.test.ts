@@ -93,6 +93,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         const path = `${files}/subject-${focalX}.png`;
         await writeCanvasPng(page, path, 1600, 900, focalX);
         await page.getByTestId("wallpaper-file-input").setInputFiles(path);
+        // e2e-copy-ok: localized feedback/confirm dialog contract assertion
         await page.getByTestId("wallpaper-toast").filter({ hasText: "已上传" })
             .waitFor();
         const source = (await prefs()).backgroundImage;
@@ -428,18 +429,19 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             });
             await input.fill("https://example.com/recovered.png");
             await page.getByTestId("wallpaper-apply-btn").click();
-            await page.locator(".connection-banner").filter({
-                hasText: "设置同步失败",
-            }).waitFor();
+            await page.locator(
+                '.connection-banner[data-banner-kind="sync"]',
+            ).waitFor();
+            // e2e-copy-ok: explicit a11y/label contract assertion
             const theme = page.getByRole("button", { name: /^切换到/ });
             await theme.click();
             await held.promise;
             await theme.click();
             release.resolve();
             await waitCurrent("https://example.com/recovered.png");
-            await page.locator(".connection-banner").filter({
-                hasText: "设置同步失败",
-            }).waitFor({
+            await page.locator(
+                '.connection-banner[data-banner-kind="sync"]',
+            ).waitFor({
                 state: "detached",
             });
             await page.waitForFunction(async () => {
@@ -480,6 +482,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
                     `${files}/subject-0.2.png`,
                 );
                 await guest.getByTestId("wallpaper-toast").filter({
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     hasText: "已应用壁纸",
                 }).waitFor();
                 await guest.reload();

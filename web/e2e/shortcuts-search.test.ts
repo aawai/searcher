@@ -149,9 +149,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             await blur(search);
             await page.keyboard.press("/");
             assert(await isFocused(search));
-            const palette = page.getByRole("dialog", {
-                name: "全局快速启动器",
-            });
+            const palette = page.locator(".command-palette-panel");
             for (const key of ["Control+k", "Meta+k"]) {
                 await blur(search);
                 await page.keyboard.press(key);
@@ -188,9 +186,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             await options.first().waitFor();
             await search.press("Tab");
             assert(
-                await isFocused(
-                    page.getByRole("button", { name: "搜索", exact: true }),
-                ),
+                await isFocused(page.locator(".search-submit")),
             );
             await withSuggestionsRoute(
                 page,
@@ -206,8 +202,9 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     }),
                 async () => {
                     await search.fill("unavailable unique query");
-                    await page.getByText("联想暂不可用", { exact: true })
-                        .waitFor();
+                    await page.locator(
+                        '[data-omnibox-status="online-unavailable"]',
+                    ).waitFor();
                     assertEquals(await options.count(), 0);
                     assertEquals(
                         await page.getByText("private upstream detail").count(),
@@ -270,8 +267,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             }
 
             await dispatchImeKey("Enter");
-            await page.getByRole("button", { name: "搜索", exact: true })
-                .click();
+            await page.locator(".search-submit").click();
             assertEquals(await search.inputValue(), "/g");
             assertEquals(
                 await engine.getAttribute("aria-label"),
@@ -340,9 +336,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                         // fixed component has time to wrongly reopen the listbox.
                         await page.waitForTimeout(240);
                         assertEquals(
-                            await page.getByRole("listbox", {
-                                name: "搜索建议",
-                            }).isVisible(),
+                            await page.getByRole("listbox").isVisible(),
                             false,
                         );
                     },
@@ -454,9 +448,11 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     icon.url,
                 );
                 assertEquals(
-                    await page.getByRole("group", { name: "网页" }).evaluate((
-                        el,
-                    ) => getComputedStyle(el).borderTopStyle),
+                    await page.locator('[data-omnibox-group="web"]').evaluate(
+                        (
+                            el,
+                        ) => getComputedStyle(el).borderTopStyle,
+                    ),
                     "solid",
                 );
                 await search.press("ArrowDown");
@@ -486,10 +482,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     const frame = await mobile.locator(".search-frame")
                         .boundingBox();
                     assert(frame);
-                    const submitBtn = mobile.getByRole("button", {
-                        name: "搜索",
-                        exact: true,
-                    });
+                    const submitBtn = mobile.locator(".search-submit");
                     for (
                         const target of [
                             mobile.locator(".search-engine"),

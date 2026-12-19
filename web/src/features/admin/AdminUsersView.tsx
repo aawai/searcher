@@ -143,6 +143,7 @@ function UserRowActions({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    data-admin-user-action="reset"
                     onClick={(event) =>
                         onAction("reset", user, event.currentTarget)}
                 >
@@ -203,6 +204,7 @@ function UserRowActions({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent sideOffset={4}>
                     <DropdownMenuItem
+                        data-admin-user-action="reset"
                         onClick={() =>
                             onAction("reset", user, menuTriggerRef.current)}
                     >

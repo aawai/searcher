@@ -156,6 +156,7 @@ export function InlineAnswerCard(
         <section
             ref={presence.ref}
             className="inline-ai-card"
+            data-inline-ai-card=""
             aria-label="AI 回答"
             aria-busy={!settled}
             data-status={shown.status}
@@ -188,6 +189,7 @@ export function InlineAnswerCard(
                                         type="button"
                                         variant="ghost"
                                         size="icon"
+                                        data-inline-ai-action="close"
                                         className="inline-ai-close"
                                         aria-label="关闭回答"
                                         onClick={onClose}
@@ -338,6 +340,7 @@ export function InlineAnswerCard(
                     type="button"
                     variant="ghost"
                     size="sm"
+                    data-inline-ai-action="expand"
                     className="inline-ai-action inline-ai-expand"
                     disabled={!canExpand}
                     onPointerEnter={warmAskPageChunk}

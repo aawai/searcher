@@ -4,7 +4,7 @@ import type { BrowserContext, CDPSession, Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import { dockItem, userMenuTrigger, windowFrame } from "./helpers/dock.ts";
 import { scopedEnv, startFakeAiProvider } from "./helpers/fake-ai.ts";
-import { highlightMenuItem } from "./helpers/menu.ts";
+import { highlightMenuItemBySelector } from "./helpers/menu.ts";
 import { loginAndVisit, openE2eHarness } from "./helpers/production-app.ts";
 
 const FIRST_WORDS = "你好，";
@@ -13,12 +13,12 @@ const ENCRYPTION_KEY = "ai-window-e2e-key";
 
 const aiWindow = (page: Page) => windowFrame(page, "ai");
 const composer = (page: Page) =>
-    aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
+    aiWindow(page).locator(".ask-composer__textarea");
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "关闭AI" });
+    aiWindow(page).locator('[data-window-action="close"]');
 const minimizeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "最小化AI" });
+    aiWindow(page).locator('[data-window-action="minimize"]');
 const conversationId = (page: Page) =>
     new URL(page.url()).pathname.split("/")[2];
 const asked = (page: Page) => page.waitForURL(/\/ask\/[^/]+$/);
@@ -54,8 +54,8 @@ async function openAi(page: Page, origin: string) {
 }
 
 async function turnTemporary(page: Page) {
-    await page.getByRole("button", { name: "更多操作" }).click();
-    await page.getByRole("menuitem", { name: "临时对话" }).click();
+    await page.locator('[data-ask-action="menu"]').click();
+    await page.locator('[data-ask-action="toggle-history"]').click();
 }
 
 async function dismissDialog(
@@ -249,6 +249,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     assertEquals(fake.abortCount(), aborts);
 
                     await closeAiBtn(page).click();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await dialog(page).getByRole("button", { name: "关闭" })
                         .click();
                     await page.waitForURL(origin + "/");
@@ -295,6 +296,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 );
                 assertEquals(releases.length, 0);
                 await closeAiBtn(page).click();
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await dialog(page).getByRole("button", { name: "关闭" })
                     .click();
                 await aiWindow(page).waitFor({ state: "hidden" });
@@ -342,7 +344,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await openAi(page, origin);
                     await askAndWait(page, "第一轮问题");
                     fake.hold();
-                    await page.getByRole("button", { name: /新建对话/ })
+                    await page.locator('[data-ask-action="new"]:visible')
                         .click();
                     await page.waitForURL(origin + "/ask");
                     await page.waitForFunction(() =>
@@ -354,6 +356,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     const streaming = page.url();
                     const aborts = fake.abortCount();
 
+                    // e2e-copy-ok: dynamic fixture entity text
                     await aiWindow(page).locator(".ask-sidebar").getByRole(
                         "button",
                         { name: "第一轮问题", exact: true },
@@ -370,6 +373,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
 
                     await page.goBack();
                     await dialog(page).waitFor();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await dialog(page).getByRole("button", { name: "切换" })
                         .click();
                     await page.waitForURL((url) =>
@@ -430,31 +434,31 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await openAi(page, origin);
                 const before = await aiWindow(page).boundingBox();
                 assert(before);
-                await page.getByRole("button", { name: "AI窗口菜单" })
+                await page.locator('[data-window-id="ai"] [data-window-menu]')
                     .focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "移动与缩放");
+                await highlightMenuItemBySelector(
+                    page,
+                    '[data-window-submenu="move-resize"]',
+                );
                 await page.keyboard.press("ArrowRight");
-                const subMenu = page.getByRole("menu", {
-                    name: "移动与缩放",
-                });
-                const moveItem = subMenu.getByRole("menuitem", {
-                    name: "移动",
-                    exact: true,
-                });
+                const subMenu = page.locator(
+                    '[data-window-submenu-content="move-resize"]',
+                );
+                const moveItem = subMenu.locator('[data-window-op="move"]');
                 await moveItem.waitFor({ state: "visible" });
                 for (let step = 0; step < 12; step++) {
                     const current = await subMenu.evaluate((el) =>
                         el.querySelector('[role="menuitem"][data-highlighted]')
-                            ?.textContent?.trim() ?? null
+                            ?.getAttribute("data-window-op") ?? null
                     );
-                    if (current === "移动") break;
+                    if (current === "move") break;
                     await page.keyboard.press("ArrowDown");
                 }
                 await page.keyboard.press("Enter");
                 await page.waitForFunction(() =>
                     !document.querySelector(
-                        '[aria-label="AI窗口菜单"][aria-expanded="true"]',
+                        '[data-window-id="ai"] [data-window-menu][aria-expanded="true"]',
                     )
                 );
                 await page.keyboard.press("ArrowRight");
@@ -490,7 +494,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await ask(page, "退出前的问题");
                     await windowText(page, FIRST_WORDS);
                     await userMenuTrigger(page).click();
-                    await page.getByRole("menuitem", { name: "退出" })
+                    await page.locator('[data-user-menu-item="logout"]')
                         .click();
                     await dismissDialog(page, "取消", "退出登录？");
                     assert(await aiWindow(page).isVisible());
@@ -516,9 +520,8 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                         await page.reload();
                         await aiWindow(page).waitFor({ state: "visible" });
                         await windowText(page, "暂无可用模型");
-                        const drawerToggle = aiWindow(page).getByRole(
-                            "button",
-                            { name: "打开历史对话", exact: true },
+                        const drawerToggle = aiWindow(page).locator(
+                            '[data-ask-action="history"]',
                         );
                         await drawerToggle.waitFor({ state: "visible" });
                         await drawerToggle.click();
@@ -652,14 +655,18 @@ Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", asy
         async (page) => {
             await loginAndVisit(page, harness.origin, "/ask", user);
             await composer(page).waitFor({ state: "visible" });
-            await page.getByRole("button", { name: "更多设置" }).click();
+            await page.locator('[data-ask-action="settings"]').click();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByRole("button", { name: "生成参数" }).click();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const popup = page.getByRole("dialog", { name: "问答设置" });
             await popup.waitFor({ state: "visible" });
+            // e2e-copy-ok: explicit a11y/label contract assertion
             const region = popup.getByRole("region", { name: "生成参数设置" });
             await region.waitFor({ state: "visible" });
             const popupBox = (await popup.boundingBox())!;
             assert(popupBox.y >= 0 && popupBox.y + popupBox.height <= 844);
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const save = region.getByRole("button", { name: "设为默认" });
             await save.scrollIntoViewIfNeeded();
             const saveBox = (await save.boundingBox())!;
@@ -778,7 +785,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
             await dismissDialog(page, "取消", "未发送的内容");
 
             // 3. Switch to empty conversation, verify rapid IME there, then switch back and restore draft.
-            await page.getByRole("button", { name: /新建对话/ }).click();
+            await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");
             await waitComposerValue(page, "");
 
@@ -789,6 +796,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
                 "测试",
             );
 
+            // e2e-copy-ok: dynamic fixture entity text
             await aiWindow(page).locator(".ask-sidebar").getByRole("button", {
                 name: "排版与代码块几何测试",
                 exact: true,
@@ -814,7 +822,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
             await page.unroute("**/api/ai/chat/stream");
 
             await composer(page).fill("");
-            await page.getByRole("button", { name: /新建对话/ }).click();
+            await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");
             await waitComposerValue(page, "测试");
             await composer(page).fill("");

@@ -80,7 +80,10 @@ export function AppMenuItems(
                 />
                 <span>打开</span>
             </Item>
-            <Item onClick={() => void dock.setPinned(app.id, !dockPinned)}>
+            <Item
+                data-apps-action={dockPinned ? "unpin-dock" : "pin-dock"}
+                onClick={() => void dock.setPinned(app.id, !dockPinned)}
+            >
                 <DockPinIcon
                     size="1em"
                     className="icon-sm"
@@ -137,6 +140,7 @@ export function AppMenuItems(
             {reorder && (
                 <>
                     <Item
+                        data-apps-action="move-up"
                         disabled={!reorder.canMoveUp}
                         onClick={() => reorder.move(-1)}
                     >
@@ -148,6 +152,7 @@ export function AppMenuItems(
                         <span>上移</span>
                     </Item>
                     <Item
+                        data-apps-action="move-down"
                         disabled={!reorder.canMoveDown}
                         onClick={() => reorder.move(1)}
                     >
@@ -161,7 +166,11 @@ export function AppMenuItems(
                 </>
             )}
             <Separator />
-            <Item variant="destructive" onClick={() => actions.onDelete(app)}>
+            <Item
+                data-apps-action="trash"
+                variant="destructive"
+                onClick={() => actions.onDelete(app)}
+            >
                 <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
                 <span>移至回收站</span>
             </Item>

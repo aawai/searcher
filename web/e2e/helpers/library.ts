@@ -1,7 +1,7 @@
 import type { Locator, Page } from "playwright";
 
 export function workspaceDock(page: Page): Locator {
-    return page.getByRole("navigation", { name: "任务栏", exact: true });
+    return page.locator("nav.dock-bar:not([data-ending-style])");
 }
 
 /** A window entry's name carries its open state, so address it by identity. */
@@ -13,24 +13,22 @@ export function workspaceAppsTrigger(page: Page): Locator {
     return workspaceDock(page).locator('[data-dock-id="apps"]');
 }
 
-export type DocumentModeLabel = "连续" | "分页" | "源码";
+export type DocumentMode = "continuous" | "page" | "source";
 
 export async function switchDocumentMode(
     scope: Page | Locator,
-    mode: DocumentModeLabel,
+    mode: DocumentMode,
 ): Promise<void> {
-    const trigger = scope.getByRole("button", { name: /^视图模式，当前：/ });
-    const label = await trigger.getAttribute("aria-label");
-    if (label?.endsWith(`当前：${mode}`)) return;
+    const trigger = scope.locator("[data-doc-mode-trigger]");
+    const current = await trigger.getAttribute("data-doc-mode-current");
+    if (current === mode) return;
     const page = "page" in scope ? scope.page() : scope;
-    const menu = page.locator(
-        '[role="menu"][aria-label="视图模式"]:not([data-ending-style])',
-    );
+    const menu = page.locator("[data-doc-mode-menu]:not([data-ending-style])");
     if ((await trigger.getAttribute("aria-expanded")) !== "true") {
         await trigger.click();
         await menu.waitFor({ state: "visible" });
     }
-    await menu.getByRole("menuitemradio", { name: mode, exact: true }).click();
+    await menu.locator(`[data-doc-mode="${mode}"]`).click();
 }
 
 async function waitForEditorFocusBarrier(target: Locator): Promise<void> {
@@ -120,7 +118,7 @@ export async function ensureSidebarOpen(page: Page): Promise<void> {
 export async function openNoteRows(page: Page): Promise<Locator> {
     const panel = await openNotes(page);
     await ensureSidebarOpen(page);
-    await panel.getByRole("button", { name: "最近", exact: true }).click();
+    await panel.locator('[data-notes-view="recent"]').click();
     await panel.locator("[data-sidebar-mode='list']").waitFor();
     return panel;
 }
@@ -141,8 +139,6 @@ export async function openNotesByKeyboard(page: Page): Promise<Locator> {
 
 /** Closing destroys the window and its content, like leaving the old panel. */
 export async function closeLibrary(page: Page): Promise<void> {
-    await libraryPanel(page).locator(
-        '[data-window-dismiss][aria-label^="关闭"]',
-    ).click();
+    await libraryPanel(page).locator('[data-window-action="close"]').click();
     await libraryPanel(page).waitFor({ state: "detached" });
 }

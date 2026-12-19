@@ -49,10 +49,8 @@ const waitForTheme = (page: Page, theme: "light" | "dark") =>
         theme,
     );
 
-const settingsNav = (page: Page) =>
-    page.getByRole("navigation", { name: "设置分类" });
-const adminNav = (page: Page) =>
-    page.getByRole("navigation", { name: "管理后台主导航" });
+const settingsNav = (page: Page) => page.locator('[data-nav="settings"]');
+const adminNav = (page: Page) => page.locator('[data-nav="admin"]');
 const link = (scope: Page | Locator, name: string | RegExp) =>
     scope.getByRole(
         "link",
@@ -63,9 +61,12 @@ const heading1 = (page: Page, name: string) =>
 const headingsAt = (scope: Page | Locator, level: number) =>
     scope.getByRole("heading", { level }).allTextContents();
 
-async function clickUserMenuItem(page: Page, name: string) {
+async function clickUserMenuItem(
+    page: Page,
+    item: "settings" | "account" | "trash" | "admin" | "logout",
+) {
     await userMenuTrigger(page).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+    await page.locator(`[data-user-menu-item="${item}"]`).click();
 }
 
 async function assertWithinWidth(
@@ -87,7 +88,7 @@ async function assertNotFoundPage(
     path: string,
     back?: { label: string; to: string },
 ) {
-    await heading1(page, "页面不存在").waitFor();
+    await page.locator('[data-page="not-found"]').waitFor();
     assertEquals(
         (await page.locator("main:visible").last().getByRole("link")
             .allTextContents()).map((l) => l.trim()),
@@ -96,8 +97,9 @@ async function assertNotFoundPage(
     );
     if (back) {
         assertEquals(
-            await link(page, back.label).getAttribute("href"),
-            back.to,
+            await page.locator(`[data-page="not-found"] a[href="${back.to}"]`)
+                .count(),
+            1,
             `${path} back target`,
         );
     }
@@ -116,7 +118,7 @@ async function assertNotFoundPage(
     });
     assert(column.width <= column.max, `${path} narrow column`);
     assert(column.offCenter < 1, `${path} centered column`);
-    await link(page, "返回首页").click();
+    await page.locator('[data-page="not-found"] a[href="/"]').click();
     await page.waitForURL(origin + "/");
 }
 
@@ -153,8 +155,8 @@ Deno.test("production navigation contracts", async (t) => {
     }
 
     async function signOut(target: Page = page) {
-        await clickUserMenuItem(target, "退出");
-        await link(target, "登录").waitFor();
+        await clickUserMenuItem(target, "logout");
+        await target.locator('a[href^="/login"]').waitFor();
     }
 
     async function verifyAdminTabs(tabs: ReadonlyArray<[string, string]>) {
@@ -197,7 +199,8 @@ Deno.test("production navigation contracts", async (t) => {
             await visit("/");
             const search = page.locator("#search-query");
             await search.fill("/快捷键");
-            await page.getByRole("option", { name: /查看快捷键/ }).waitFor();
+            await page.locator('[data-omnibox-kind="command"]').first()
+                .waitFor();
             await search.press("ArrowDown");
             await search.press("Enter");
             await at("/settings/shortcuts");
@@ -206,7 +209,7 @@ Deno.test("production navigation contracts", async (t) => {
 
             await search.click();
             await search.fill("/settings");
-            await page.getByRole("option", { name: /打开设置/ }).click();
+            await page.locator('[data-omnibox-kind="command"]').first().click();
             await at("/settings");
             for (const label of ["外观", "AI", "数据", "快捷键"]) {
                 await link(settingsNav(page), label).click();
@@ -230,11 +233,10 @@ Deno.test("production navigation contracts", async (t) => {
         "anonymous device appearance survives reload without an account",
         async () => {
             await visit("/settings/appearance");
-            await page.getByRole("radio", { name: "浅色", exact: true })
-                .click();
+            await page.locator('[data-theme-option="light"]').click();
             await waitForTheme(page, "light");
 
-            await page.getByRole("link", { name: "Searcher 首页" }).click();
+            await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
 
@@ -305,7 +307,7 @@ Deno.test("production navigation contracts", async (t) => {
                     r.url().endsWith("/api/preferences") &&
                     r.request().method() === "PATCH" && r.ok()
                 ),
-                page.getByRole("radio", { name: "深色", exact: true }).click(),
+                page.locator('[data-theme-option="dark"]').click(),
             ]);
             await page.reload();
             await waitForTheme(page, "dark");
@@ -378,35 +380,34 @@ Deno.test("production navigation contracts", async (t) => {
         async () => {
             await harness.withPage({}, async (guest) => {
                 await visit("/settings/data", guest);
-                await guest.getByText("本地访客模式", { exact: true })
+                await guest.locator('[data-settings-status="guest"]')
                     .waitFor();
                 assertEquals(
-                    await guest.getByText("已同步", { exact: true }).count(),
+                    await guest.locator('[data-settings-status="synced"]')
+                        .count(),
                     0,
                 );
-                await guest.getByText(
-                    "仅存本机，登录后可跨设备同步。",
-                    { exact: true },
-                ).waitFor();
-                assertEquals(await link(guest, "打开设计实验室").count(), 0);
                 assertEquals(
-                    await guest.getByRole("heading", { name: "数据迁移与管理" })
-                        .count(),
+                    await guest.locator('a[href="/design-lab"]').count(),
+                    0,
+                );
+                assertEquals(
+                    await guest.locator("[data-portability-section]").count(),
                     0,
                 );
             });
 
             await visit("/settings/data");
-            await link(page, "打开回收站").waitFor();
+            await page.locator("[data-portability-section]").waitFor();
+            await page.locator('a[href="/trash"]').first().waitFor();
             assertEquals(
-                await page.getByText("已同步", { exact: true }).count(),
+                await page.locator('[data-settings-status="synced"]').count(),
+                1,
+            );
+            assertEquals(
+                await page.locator('a[href="/design-lab"]').count(),
                 0,
             );
-            await page.getByText(
-                "数据跨设备同步，任务栏位置仅存本机。",
-                { exact: true },
-            ).waitFor();
-            assertEquals(await link(page, "打开设计实验室").count(), 0);
         },
     );
 
@@ -445,11 +446,12 @@ Deno.test("production navigation contracts", async (t) => {
                 false,
             );
             assertEquals(
-                await page.locator('.top-actions [aria-label="设置"]').count(),
+                await page.locator('.top-actions [data-topbar-action="settings"]')
+                    .count(),
                 0,
                 "signed-in desktops keep only theme and identity in the top bar",
             );
-            await link(nav, "外观").click();
+            await nav.locator('a[href="/settings/appearance"]').click();
             await at("/settings/appearance");
             await heading1(page, "外观").waitFor();
             assertEquals(await accountLink.getAttribute("aria-current"), null);
@@ -462,10 +464,10 @@ Deno.test("production navigation contracts", async (t) => {
             );
 
             await visit("/");
-            await clickUserMenuItem(page, "账户");
+            await clickUserMenuItem(page, "account");
             await at("/account");
             await accountHeading.waitFor();
-            await link(nav, "快捷键").click();
+            await nav.locator('a[href="/settings/shortcuts"]').click();
             await at("/settings/shortcuts");
             await page.goBack();
             await at("/");
@@ -520,7 +522,7 @@ Deno.test("production navigation contracts", async (t) => {
             );
             await openSettings(page);
             assertEquals(await viewTransitions(page, 2), 2, "user menu again");
-            await page.getByRole("link", { name: "Searcher 首页" }).click();
+            await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
             assertEquals(await viewTransitions(page, 3), 3, "home wordmark");
@@ -613,7 +615,7 @@ Deno.test("production navigation contracts", async (t) => {
             await verifyAdminTabs([["/admin/users", "用户"]]);
 
             await visit("/");
-            await clickUserMenuItem(page, "管理后台");
+            await clickUserMenuItem(page, "admin");
             for (const label of ["用户", "设置", "审计", "备份"]) {
                 await link(adminNav(page), label).click();
             }
@@ -633,7 +635,7 @@ Deno.test("production navigation contracts", async (t) => {
         "settings data tab shows the Design Lab entry to admins",
         async () => {
             await visit("/settings/data");
-            await link(page, "打开设计实验室").click();
+            await page.locator('a[href="/design-lab"]').click();
             await at("/design-lab");
         },
     );
@@ -642,10 +644,8 @@ Deno.test("production navigation contracts", async (t) => {
         "admin dialog keyboard close restores focus to its opener",
         async () => {
             await visit("/admin/users");
-            const opener = page.getByRole("button", {
-                name: "重置密码",
-                exact: true,
-            }).first();
+            const opener = page.locator('[data-admin-user-action="reset"]')
+                .first();
             const handle = await opener.elementHandle();
             assertEquals(handle !== null, true);
             await opener.click();
@@ -687,7 +687,7 @@ Deno.test("production navigation contracts", async (t) => {
             await nav.waitFor();
             await assertWithinWidth(nav, 320, "/admin/backup");
             await assertWithinWidth(
-                link(nav, "备份"),
+                nav.locator('a[href="/admin/backup"]'),
                 320,
                 "last admin tab within viewport",
             );
@@ -698,7 +698,7 @@ Deno.test("production navigation contracts", async (t) => {
                 })),
                 { start: false, end: false },
             );
-            await link(nav, "概览").click();
+            await nav.locator('a[href="/admin"]').click();
             await at("/admin");
         },
     );

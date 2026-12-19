@@ -255,11 +255,19 @@ function DockMoveMenuItems({
 }) {
     return (
         <>
-            <DropdownMenuItem disabled={disablePrev} onClick={onMovePrev}>
+            <DropdownMenuItem
+                data-dock-action="move-prev"
+                disabled={disablePrev}
+                onClick={onMovePrev}
+            >
                 <MenuIcon icon={vertical ? ArrowUp : ArrowLeft} />
                 {vertical ? "上移" : "左移"}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={disableNext} onClick={onMoveNext}>
+            <DropdownMenuItem
+                data-dock-action="move-next"
+                disabled={disableNext}
+                onClick={onMoveNext}
+            >
                 <MenuIcon icon={vertical ? ArrowDown : ArrowRight} />
                 {vertical ? "下移" : "右移"}
             </DropdownMenuItem>
@@ -1307,6 +1315,7 @@ export function WorkspaceDock(
                         <DropdownMenuRadioItem
                             key={side}
                             value={side}
+                            data-ball-side={side}
                             closeOnClick
                         >
                             {label}
@@ -1324,6 +1333,7 @@ export function WorkspaceDock(
                         <DropdownMenuRadioItem
                             key={value}
                             value={value}
+                            data-ball-y={value}
                             closeOnClick
                         >
                             {label}
@@ -1733,6 +1743,7 @@ export function WorkspaceDock(
                     收起
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                    data-dock-action="manage"
                     onClick={() => {
                         setOptionsMenuOpen(false);
                         setOptionsMenuAnchor(null);
@@ -1786,6 +1797,7 @@ export function WorkspaceDock(
                                         />
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
+                                            data-dock-action="unpin"
                                             onClick={() =>
                                                 void setPinned(app.id, false)}
                                         >
@@ -1858,6 +1870,7 @@ export function WorkspaceDock(
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
+                            data-dock-action="unpin"
                             onClick={() => {
                                 closeItemMenu();
                                 void setPinned(menuApp.id, false);

@@ -432,6 +432,7 @@ export function SearcherAssistantMessage() {
             {(isInterrupted || isFailed) && (
                 <div
                     className="ask-interrupted-banner"
+                    data-ask-status={isFailed ? "failed" : "interrupted"}
                     role="alert"
                 >
                     <div className="ask-interrupted-banner__content">
@@ -459,6 +460,7 @@ export function SearcherAssistantMessage() {
                             <Button
                                 type="button"
                                 variant="outline"
+                                data-ask-action="retry"
                                 className="ask-message-retry"
                                 aria-label="重试生成"
                             >

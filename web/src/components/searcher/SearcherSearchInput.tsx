@@ -824,7 +824,11 @@ export function SearcherSearchInput(
                         }}
                     />
                     {visible.onlineUnavailable && (
-                        <p className="search-suggestions-status" role="status">
+                        <p
+                            className="search-suggestions-status"
+                            data-omnibox-status="online-unavailable"
+                            role="status"
+                        >
                             联想暂不可用
                         </p>
                     )}

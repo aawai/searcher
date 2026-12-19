@@ -137,6 +137,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
             await openNoteRows(page);
             const documentItem = page.locator(
                 '[data-library="notes"] [data-document-id] h4 button',
+// e2e-copy-ok: dynamic fixture note title
             ).filter({ hasText: "加载隔离笔记" }).first();
             await documentItem.waitFor();
             assert(
@@ -158,11 +159,8 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     file === editorVendorChunk || file === sharedRuntimeChunk
                 );
             const editorLoads = filterEditorLoads();
-            await switchDocumentMode(page, "源码");
-            const source = page.getByRole("textbox", {
-                name: "Markdown 源码正文",
-                exact: true,
-            });
+            await switchDocumentMode(page, "source");
+            const source = page.locator('[data-notes-field="source"]');
             await source.waitFor();
             await source.fill(
                 "测试笔记内容，用于验证 Source 编辑与加载隔离。",

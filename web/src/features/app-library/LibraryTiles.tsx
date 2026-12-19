@@ -119,7 +119,10 @@ export function LibraryBlankMenuItems({
                 <FolderPlus size="1em" className="icon-sm" aria-hidden="true" />
                 <span>新建文件夹</span>
             </Item>
-            <Item onClick={onToggleManaging}>
+            <Item
+                data-apps-action={managing ? "done" : "organize"}
+                onClick={onToggleManaging}
+            >
                 <ManageIcon size="1em" className="icon-sm" aria-hidden="true" />
                 <span>{managing ? "完成整理" : "整理布局"}</span>
             </Item>
@@ -153,7 +156,12 @@ export function LibraryManagingBar({
             >
                 补全图标
             </Button>
-            <Button size="sm" variant="default" onClick={onDone}>
+            <Button
+                size="sm"
+                variant="default"
+                data-apps-action="done"
+                onClick={onDone}
+            >
                 完成
             </Button>
         </div>

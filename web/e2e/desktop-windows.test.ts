@@ -11,7 +11,7 @@ import {
     setDockEdgeViaManagement,
     windowFrame,
 } from "./helpers/dock.ts";
-import { highlightMenuItem } from "./helpers/menu.ts";
+import { highlightMenuItemBySelector } from "./helpers/menu.ts";
 import {
     apiRequest,
     loginAndVisit,
@@ -79,26 +79,26 @@ async function waitForFrame(page: Page, id: string, expected: RectBox) {
     }
 }
 
+type WindowPresetAction = "left" | "right" | "center" | "default";
+type WindowOpAction = "move" | "resize-n" | "resize-s" | "resize-w" | "resize-e";
+
 async function choosePreset(
     page: Page,
     frame: Locator,
-    name: string,
+    action: WindowPresetAction | WindowOpAction,
     waitClosed = false,
 ) {
-    await frame.getByRole("button", { name: "设置窗口菜单" }).click();
-    if (
-        name === "移动" || name === "左边" || name === "右边" ||
-        name === "上边" || name === "下边"
-    ) {
-        await page.getByRole("menuitem", {
-            name: "移动与缩放",
-            exact: true,
-        }).click();
+    const trigger = frame.locator("[data-window-menu]");
+    await trigger.click();
+    if (action === "move" || action.startsWith("resize-")) {
+        await page.locator('[data-window-submenu="move-resize"]').click();
+        await page.locator(`[data-window-op="${action}"]`).click();
+    } else {
+        await page.locator(`[data-window-preset="${action}"]`).click();
     }
-    await page.getByRole("menuitem", { name, exact: true }).click();
     if (waitClosed) {
         await page.waitForFunction(() =>
-            !document.querySelector('[aria-label="设置窗口菜单"]')
+            !document.querySelector('[data-window-id="settings"] [data-window-menu]')
                 ?.getAttribute("aria-expanded")?.includes("true")
         );
     }
@@ -136,10 +136,11 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForURL(`${origin}/settings/appearance`);
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await trash.getByRole("tab", { name: /笔记/ }).click();
                 assert(await settings.isVisible());
 
-                await trash.getByRole("button", { name: "最小化回收站" })
+                await trash.locator('[data-window-action="minimize"]')
                     .click();
                 await page.waitForURL(`${origin}/settings/appearance`);
                 await trash.waitFor({ state: "hidden" });
@@ -147,6 +148,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
                         "aria-selected",
                     ),
@@ -196,16 +198,18 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
                         "aria-selected",
                     ),
                     "true",
                 );
-                await trash.getByRole("button", { name: "关闭回收站" }).click();
+                await trash.locator('[data-window-action="close"]').click();
                 await page.waitForURL(`${origin}/`);
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /应用/ }).getAttribute(
                         "aria-selected",
                     ),
@@ -225,7 +229,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await opener.evaluate((el) => {
                     (el as HTMLElement).style.display = "none";
                 });
-                await frame.getByRole("button", { name: "关闭应用" }).click();
+                await frame.locator('[data-window-action="close"]').click();
                 await page.waitForURL(`${origin}/`);
                 await page.waitForFunction(() =>
                     document.activeElement ===
@@ -278,14 +282,12 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.getByRole("link", {
-                    name: "账户",
-                    exact: true,
-                }).click();
+                await settings.locator('[data-nav="settings"] a[href="/account"]')
+                    .click();
                 await settings.locator(".account-device-list").waitFor();
                 // Closing the settings window must keep its section during exit
                 // instead of flashing the 404 screen after the URL leaves settings.
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(
@@ -308,7 +310,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 const before = await frame.boundingBox();
                 assert(before);
 
-                await choosePreset(page, frame, "移动", true);
+                await choosePreset(page, frame, "move", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (x) =>
@@ -324,7 +326,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     before.x,
                 );
 
-                await choosePreset(page, frame, "左边", true);
+                await choosePreset(page, frame, "resize-w", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (width) =>
@@ -339,7 +341,8 @@ Deno.test("desktop windows contracts", async (t) => {
                         resized.width < before.width,
                 );
 
-                await choosePreset(page, frame, "左边");
+                await choosePreset(page, frame, "resize-w");
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 const wallpaper = frame.getByRole("textbox", {
                     name: "壁纸来源",
                 });
@@ -353,9 +356,8 @@ Deno.test("desktop windows contracts", async (t) => {
                     "https://example.com/image".length - 1,
                 );
                 assertEquals((await frame.boundingBox())?.width, resized.width);
-                await frame.locator(".window-frame__operation").getByRole(
-                    "button",
-                    { name: "取消", exact: true },
+                await frame.locator(
+                    '[data-window-operation-bar] [data-window-op-action="cancel"]',
                 ).click();
             }),
     );
@@ -399,24 +401,19 @@ Deno.test("desktop windows contracts", async (t) => {
                     });
                 };
                 const beginResize = async () => {
-                    await frame.getByRole("button", { name: "设置窗口菜单" })
+                    await frame.locator("[data-window-menu]").tap();
+                    await page.locator('[data-window-submenu="move-resize"]')
                         .tap();
-                    await page.getByRole("menuitem", {
-                        name: "移动与缩放",
-                        exact: true,
-                    }).tap();
-                    await page.getByRole("menuitem", { name: "左边" })
-                        .tap();
-                    await frame.getByText("拖动或按方向键调整大小")
+                    await page.locator('[data-window-op="resize-w"]').tap();
+                    await frame.locator("[data-window-operation-bar]")
                         .waitFor();
                 };
 
                 await beginResize();
-                for (const name of ["取消", "完成"]) {
+                for (const action of ["cancel", "confirm"] as const) {
                     const size = await hitSize(
-                        frame.locator(".window-frame__operation").getByRole(
-                            "button",
-                            { name, exact: true },
+                        frame.locator(
+                            `[data-window-operation-bar] [data-window-op-action="${action}"]`,
                         ),
                     );
                     assert(
@@ -424,11 +421,10 @@ Deno.test("desktop windows contracts", async (t) => {
                         JSON.stringify(size),
                     );
                 }
-                await frame.locator(".window-frame__operation").getByRole(
-                    "button",
-                    { name: "取消", exact: true },
+                await frame.locator(
+                    '[data-window-operation-bar] [data-window-op-action="cancel"]',
                 ).tap();
-                await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
+                await frame.locator("[data-window-operation-bar]").waitFor({
                     state: "detached",
                 });
 
@@ -453,7 +449,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await frame.waitFor({ state: "visible" });
                 await beginResize();
                 await drag(before.x + 60, before.y + 22, 300);
-                await frame.getByText("拖动标题栏或按方向键调整大小").waitFor({
+                await frame.locator("[data-window-operation-bar]").waitFor({
                     state: "detached",
                 });
                 const completed = await frame.boundingBox();
@@ -462,6 +458,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         completed.width < before.width,
                 );
 
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 const swatches = frame.getByRole("radiogroup", {
                     name: "强调色",
                 }).getByRole("radio");
@@ -492,9 +489,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 const halves = async (label: string) => {
                     const area = await workArea(page);
                     const width = Math.floor((area.width - area.margin) / 2);
-                    await choosePreset(page, frame, "左半屏");
+                    await choosePreset(page, frame, "left");
                     await waitForFrame(page, "settings", { ...area, width });
-                    await choosePreset(page, frame, "右半屏");
+                    await choosePreset(page, frame, "right");
                     const right = {
                         ...area,
                         x: area.x + area.width - width,
@@ -518,14 +515,14 @@ Deno.test("desktop windows contracts", async (t) => {
                     await page.setViewportSize({ width, height });
                     const right = await halves(`${width}x${height}`);
                     const area = await workArea(page);
-                    await choosePreset(page, frame, "居中");
+                    await choosePreset(page, frame, "center");
                     await waitForFrame(page, "settings", {
                         x: area.x + (area.width - right.width) / 2,
                         y: area.y + (area.height - right.height) / 2,
                         width: right.width,
                         height: right.height,
                     });
-                    await choosePreset(page, frame, "默认大小");
+                    await choosePreset(page, frame, "default");
                     const size = {
                         width: Math.min(900, area.width),
                         height: Math.min(680, area.height),
@@ -539,24 +536,27 @@ Deno.test("desktop windows contracts", async (t) => {
 
                 // A preset leaves maximized state and becomes the remembered place.
                 await page.setViewportSize({ width: 1440, height: 900 });
-                await frame.getByRole("button", { name: "最大化设置" }).click();
+                await frame.locator('[data-window-action="maximize"]').click();
                 await waitForFrame(page, "settings", await workArea(page));
                 const right = await halves("from maximized");
-                await frame.getByRole("button", { name: "还原设置" }).waitFor({
+                await frame.locator('[data-window-action="restore"]').waitFor({
                     state: "detached",
                 });
-                for (const action of ["最小化设置", "关闭设置"] as const) {
-                    await frame.getByRole("button", { name: action }).click();
+                for (const action of ["minimize", "close"] as const) {
+                    await frame.locator(`[data-window-action="${action}"]`)
+                        .click();
                     await frame.waitFor({ state: "hidden" });
                     await dockItem(page, "settings").click();
                     await waitForFrame(page, "settings", right);
                 }
 
                 // Keyboard: open the menu, move to an item and choose it.
-                await frame.getByRole("button", { name: "设置窗口菜单" })
-                    .focus();
+                await frame.locator("[data-window-menu]").focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "左半屏");
+                await highlightMenuItemBySelector(
+                    page,
+                    '[data-window-preset="left"]',
+                );
                 await page.keyboard.press("Enter");
                 const area = await workArea(page);
                 await waitForFrame(page, "settings", {
@@ -564,23 +564,25 @@ Deno.test("desktop windows contracts", async (t) => {
                     width: Math.floor((area.width - area.margin) / 2),
                 });
                 await page.waitForFunction(() =>
-                    document.activeElement?.getAttribute("aria-label") ===
-                        "设置窗口菜单"
+                    document.activeElement?.hasAttribute("data-window-menu") &&
+                    document.activeElement?.closest(
+                        '[data-window-id="settings"]',
+                    ) !== null
                 );
-                await page.locator(".window-frame__status").filter({
-                    hasText: "窗口已移到左半屏",
-                }).waitFor({ state: "attached" });
+                await page.locator(
+                    '[data-window-id="settings"] + .window-frame__status',
+                ).filter({ hasText: /\S/ }).waitFor({ state: "attached" });
 
                 // Every Dock edge is kept clear.
                 for (
-                    const [edge, name] of [
-                        ["left", "左侧"],
-                        ["top", "顶部"],
-                        ["right", "右侧"],
-                        ["bottom", "底部"],
+                    const edge of [
+                        "left",
+                        "top",
+                        "right",
+                        "bottom",
                     ] as const
                 ) {
-                    await setDockEdgeViaManagement(page, name);
+                    await setDockEdgeViaManagement(page, edge);
                     await page.locator(`.dock-container[data-edge="${edge}"]`)
                         .waitFor();
                     await halves(edge);
@@ -622,7 +624,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 async (page) => {
                     const settings = windowFrame(page, "settings");
                     await page.goto(`${origin}/`);
-                    await page.getByRole("link", { name: "设置", exact: true })
+                    await page.locator('[data-topbar-action="settings"]')
                         .click();
                     await page.waitForURL(`${origin}/settings`);
                     await settings.waitFor({ state: "visible" });
@@ -630,7 +632,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         state: "visible",
                     });
                     assertEquals(
-                        await page.locator('nav[aria-label="任务栏"]').count(),
+                        await page.locator("nav.dock-bar").count(),
                         0,
                     );
                     assertEquals(
@@ -638,12 +640,11 @@ Deno.test("desktop windows contracts", async (t) => {
                         1,
                     );
                     assertEquals(
-                        await settings.getByRole("button", {
-                            name: "最小化设置",
-                        }).count(),
+                        await settings.locator('[data-window-action="minimize"]')
+                            .count(),
                         0,
                     );
-                    await page.getByRole("link", { name: "Searcher 首页" })
+                    await page.locator('[data-topbar-action="home"]')
                         .click();
                     await page.waitForURL(`${origin}/`);
                     await settings.waitFor({ state: "hidden" });
@@ -669,22 +670,23 @@ Deno.test("desktop windows contracts", async (t) => {
                 const tile = windowFrame(page, "apps").locator(
                     ".launcher-tile",
                 ).filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
                 await tile.waitFor({ state: "visible" });
                 await tile.click({ button: "right" });
-                await page.getByRole("menuitem", {
-                    name: "移至回收站",
-                    exact: true,
-                }).click();
+                await page.locator('[data-apps-action="trash"]').click();
                 const undo = page.locator(".undo-toast").filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
                 await undo.waitFor({ state: "visible" });
                 await dockItem(page, "trash").click();
                 const row = windowFrame(page, "trash").locator("tr").filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await row.getByRole("button", { name: "恢复", exact: true })
                     .click();
                 await row.waitFor({ state: "hidden" });
@@ -700,7 +702,7 @@ Deno.test("desktop windows contracts", async (t) => {
             withUser("dw_step_10", "/settings", async (page) => {
                 const settings = windowFrame(page, "settings");
                 const trash = windowFrame(page, "trash");
-                await choosePreset(page, settings, "移动", true);
+                await choosePreset(page, settings, "move", true);
                 for (let i = 0; i < 12; i++) {
                     await page.keyboard.press("ArrowRight");
                 }
@@ -713,6 +715,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 await trash.waitFor({ state: "visible" });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 const focused = trash.getByRole("tab", { name: /笔记/ });
                 await focused.focus();
                 let historyLength = await page.evaluate(() => history.length);
@@ -734,7 +737,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.locator('button[aria-label="关闭设置"]').click();
+                await settings.locator('[data-window-action="close"]').click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(
                     await page.evaluate(() =>
@@ -760,7 +763,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 historyLength = await page.evaluate(() => history.length);
-                await settings.locator('button[aria-label="最小化设置"]')
+                await settings.locator('[data-window-action="minimize"]')
                     .click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(new URL(page.url()).pathname, "/trash");
@@ -970,7 +973,7 @@ Deno.test("desktop windows contracts", async (t) => {
             harness.withPage(DESKTOP, async (page) => {
                 const settings = windowFrame(page, "settings");
                 const settingsTrigger = page.locator(
-                    '.topbar a[aria-label="设置"]',
+                    '.topbar [data-topbar-action="settings"]',
                 );
                 const wallpaper = page.getByTestId("home-wallpaper-surface");
 
@@ -985,25 +988,25 @@ Deno.test("desktop windows contracts", async (t) => {
                 await settings.waitFor({ state: "visible" });
                 await wallpaper.waitFor({ state: "visible" });
                 assertEquals(
-                    await settings.getByRole("link", {
-                        name: "账户",
-                        exact: true,
-                    }).count(),
+                    await settings.locator(
+                        '[data-nav="settings"] a[href="/account"]',
+                    ).count(),
                     0,
                 );
                 assertEquals(
-                    await settings.getByRole("button", { name: "最小化设置" })
+                    await settings.locator('[data-window-action="minimize"]')
                         .count(),
                     0,
                 );
-                await settings.getByRole("button", { name: "最大化设置" })
+                await settings.locator('[data-window-action="maximize"]')
                     .waitFor({ state: "visible" });
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .waitFor({ state: "visible" });
 
                 await settings.locator('a[href="/settings/appearance"]')
                     .click();
                 await page.waitForURL(`${origin}/settings/appearance`);
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await settings.getByRole("heading", {
                     level: 1,
                     name: "外观",
@@ -1033,7 +1036,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .click();
                 await page.waitForURL(`${origin}/`);
                 await settings.waitFor({ state: "hidden" });
@@ -1049,13 +1052,11 @@ Deno.test("desktop windows contracts", async (t) => {
                 );
 
                 await page.keyboard.press("Control+k");
-                const palette = page.getByRole("dialog", {
-                    name: "全局快速启动器",
-                });
+                const palette = page.locator(".command-palette-panel");
                 await palette.waitFor({ state: "visible" });
-                const settingsOption = palette.getByRole("option", {
-                    name: /设置/,
-                }).first();
+                const settingsOption = palette.locator(
+                    '[data-command-id="win:settings"]',
+                );
                 await settingsOption.waitFor({ state: "visible" });
                 assertEquals(
                     (await settingsOption.textContent())?.includes("已最小化"),
@@ -1064,11 +1065,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.keyboard.press("Escape");
 
                 await page.goto(`${origin}/settings/unknown`);
-                await page.getByRole("heading", {
-                    level: 1,
-                    name: "页面不存在",
-                    exact: true,
-                }).waitFor({ state: "visible" });
+                await page.locator('[data-page="not-found"]').waitFor({
+                    state: "visible",
+                });
                 assertEquals(await settings.count(), 0);
             }),
     );
@@ -1085,26 +1084,22 @@ Deno.test("desktop windows contracts", async (t) => {
                 const chooseWindowPreset = async (
                     frame: Locator,
                     id: string,
-                    title: string,
-                    preset: "左半屏" | "右半屏",
+                    preset: "left" | "right",
                 ) => {
                     const area = await workArea(page);
                     const width = Math.floor((area.width - area.margin) / 2);
-                    const expected = preset === "左半屏"
+                    const expected = preset === "left"
                         ? { ...area, width }
                         : { ...area, x: area.x + area.width - width, width };
-                    const label = `${title}窗口菜单`;
-                    await frame.getByRole("button", { name: label }).click();
-                    await page.getByRole("menuitem", {
-                        name: preset,
-                        exact: true,
-                    }).click();
+                    await frame.locator("[data-window-menu]").click();
+                    await page.locator(`[data-window-preset="${preset}"]`)
+                        .click();
                     await page.waitForFunction(
-                        (menuLabel) =>
+                        (windowId) =>
                             !document.querySelector(
-                                `[aria-label="${menuLabel}"]`,
+                                `[data-window-id="${windowId}"] [data-window-menu]`,
                             )?.getAttribute("aria-expanded")?.includes("true"),
-                        label,
+                        id,
                     );
                     await waitForFrame(page, id, expected);
                     await settleAnimations(page, `[data-window-id="${id}"]`);
@@ -1134,7 +1129,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await settings.locator(".settings-layout").waitFor({
                     state: "visible",
                 });
-                await chooseWindowPreset(settings, "settings", "设置", "右半屏");
+                await chooseWindowPreset(settings, "settings", "right");
 
                 assertEquals(await settings.getAttribute("data-active"), "true");
                 assertEquals(await notes.getAttribute("data-active"), "false");
@@ -1177,7 +1172,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await apps.locator(".library-window").waitFor({
                     state: "visible",
                 });
-                await chooseWindowPreset(apps, "apps", "应用", "左半屏");
+                await chooseWindowPreset(apps, "apps", "left");
 
                 await clickSettingsBody();
                 await page.waitForURL(`${origin}/settings`);
@@ -1211,7 +1206,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.locator(
                     '[data-window-id="settings"][data-active="true"]',
                 ).waitFor();
-                await apps.locator('button[aria-label="最小化应用"]').click();
+                await apps.locator('[data-window-action="minimize"]').click();
                 await apps.waitFor({ state: "hidden" });
                 assertEquals(new URL(page.url()).pathname, "/settings");
                 assertEquals(await settings.getAttribute("data-active"), "true");
