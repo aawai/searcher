@@ -4,7 +4,7 @@ import type { BrowserContext, CDPSession, Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import { dockItem, userMenuTrigger, windowFrame } from "./helpers/dock.ts";
 import { scopedEnv, startFakeAiProvider } from "./helpers/fake-ai.ts";
-import { highlightMenuItem } from "./helpers/menu.ts";
+import { highlightMenuItemBySelector } from "./helpers/menu.ts";
 import { loginAndVisit, openE2eHarness } from "./helpers/production-app.ts";
 
 const FIRST_WORDS = "你好，";
@@ -13,8 +13,7 @@ const ENCRYPTION_KEY = "ai-window-e2e-key";
 
 const aiWindow = (page: Page) => windowFrame(page, "ai");
 const composer = (page: Page) =>
-    // e2e-copy-ok: explicit a11y/label contract assertion
-    aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
+    aiWindow(page).locator(".ask-composer__textarea");
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
     aiWindow(page).locator('[data-window-action="close"]');
@@ -345,8 +344,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await openAi(page, origin);
                     await askAndWait(page, "第一轮问题");
                     fake.hold();
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await page.getByRole("button", { name: /新建对话/ })
+                    await page.locator('[data-ask-action="new"]:visible')
                         .click();
                     await page.waitForURL(origin + "/ask");
                     await page.waitForFunction(() =>
@@ -439,7 +437,10 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await page.locator('[data-window-id="ai"] [data-window-menu]')
                     .focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "移动与缩放");
+                await highlightMenuItemBySelector(
+                    page,
+                    '[data-window-submenu="move-resize"]',
+                );
                 await page.keyboard.press("ArrowRight");
                 const subMenu = page.locator(
                     '[data-window-submenu-content="move-resize"]',

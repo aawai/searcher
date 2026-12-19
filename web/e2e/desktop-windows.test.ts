@@ -11,7 +11,7 @@ import {
     setDockEdgeViaManagement,
     windowFrame,
 } from "./helpers/dock.ts";
-import { highlightMenuItem } from "./helpers/menu.ts";
+import { highlightMenuItemBySelector } from "./helpers/menu.ts";
 import {
     apiRequest,
     loginAndVisit,
@@ -79,45 +79,22 @@ async function waitForFrame(page: Page, id: string, expected: RectBox) {
     }
 }
 
-const WINDOW_PRESET_MAP: Record<string, string> = {
-    "左半屏": "left",
-    "右半屏": "right",
-    "居中": "center",
-    "默认大小": "default",
-    left: "left",
-    right: "right",
-    center: "center",
-    default: "default",
-};
-
-const WINDOW_OP_MAP: Record<string, string> = {
-    "移动": "move",
-    "上边": "resize-n",
-    "下边": "resize-s",
-    "左边": "resize-w",
-    "右边": "resize-e",
-    move: "move",
-    "resize-n": "resize-n",
-    "resize-s": "resize-s",
-    "resize-w": "resize-w",
-    "resize-e": "resize-e",
-};
+type WindowPresetAction = "left" | "right" | "center" | "default";
+type WindowOpAction = "move" | "resize-n" | "resize-s" | "resize-w" | "resize-e";
 
 async function choosePreset(
     page: Page,
     frame: Locator,
-    name: string,
+    action: WindowPresetAction | WindowOpAction,
     waitClosed = false,
 ) {
     const trigger = frame.locator("[data-window-menu]");
     await trigger.click();
-    const op = WINDOW_OP_MAP[name];
-    if (op) {
+    if (action === "move" || action.startsWith("resize-")) {
         await page.locator('[data-window-submenu="move-resize"]').click();
-        await page.locator(`[data-window-op="${op}"]`).click();
+        await page.locator(`[data-window-op="${action}"]`).click();
     } else {
-        const preset = WINDOW_PRESET_MAP[name] ?? name;
-        await page.locator(`[data-window-preset="${preset}"]`).click();
+        await page.locator(`[data-window-preset="${action}"]`).click();
     }
     if (waitClosed) {
         await page.waitForFunction(() =>
@@ -305,11 +282,8 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                // e2e-copy-ok: legacy UI control pending dedicated hook
-                await settings.getByRole("link", {
-                    name: "账户",
-                    exact: true,
-                }).click();
+                await settings.locator('[data-nav="settings"] a[href="/account"]')
+                    .click();
                 await settings.locator(".account-device-list").waitFor();
                 // Closing the settings window must keep its section during exit
                 // instead of flashing the 404 screen after the URL leaves settings.
@@ -336,7 +310,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 const before = await frame.boundingBox();
                 assert(before);
 
-                await choosePreset(page, frame, "移动", true);
+                await choosePreset(page, frame, "move", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (x) =>
@@ -352,7 +326,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     before.x,
                 );
 
-                await choosePreset(page, frame, "左边", true);
+                await choosePreset(page, frame, "resize-w", true);
                 await page.keyboard.press("ArrowRight");
                 await page.waitForFunction(
                     (width) =>
@@ -367,7 +341,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         resized.width < before.width,
                 );
 
-                await choosePreset(page, frame, "左边");
+                await choosePreset(page, frame, "resize-w");
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 const wallpaper = frame.getByRole("textbox", {
                     name: "壁纸来源",
@@ -515,9 +489,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 const halves = async (label: string) => {
                     const area = await workArea(page);
                     const width = Math.floor((area.width - area.margin) / 2);
-                    await choosePreset(page, frame, "左半屏");
+                    await choosePreset(page, frame, "left");
                     await waitForFrame(page, "settings", { ...area, width });
-                    await choosePreset(page, frame, "右半屏");
+                    await choosePreset(page, frame, "right");
                     const right = {
                         ...area,
                         x: area.x + area.width - width,
@@ -541,14 +515,14 @@ Deno.test("desktop windows contracts", async (t) => {
                     await page.setViewportSize({ width, height });
                     const right = await halves(`${width}x${height}`);
                     const area = await workArea(page);
-                    await choosePreset(page, frame, "居中");
+                    await choosePreset(page, frame, "center");
                     await waitForFrame(page, "settings", {
                         x: area.x + (area.width - right.width) / 2,
                         y: area.y + (area.height - right.height) / 2,
                         width: right.width,
                         height: right.height,
                     });
-                    await choosePreset(page, frame, "默认大小");
+                    await choosePreset(page, frame, "default");
                     const size = {
                         width: Math.min(900, area.width),
                         height: Math.min(680, area.height),
@@ -579,7 +553,10 @@ Deno.test("desktop windows contracts", async (t) => {
                 // Keyboard: open the menu, move to an item and choose it.
                 await frame.locator("[data-window-menu]").focus();
                 await page.keyboard.press("Enter");
-                await highlightMenuItem(page, "左半屏");
+                await highlightMenuItemBySelector(
+                    page,
+                    '[data-window-preset="left"]',
+                );
                 await page.keyboard.press("Enter");
                 const area = await workArea(page);
                 await waitForFrame(page, "settings", {
@@ -598,14 +575,14 @@ Deno.test("desktop windows contracts", async (t) => {
 
                 // Every Dock edge is kept clear.
                 for (
-                    const [edge, name] of [
-                        ["left", "左侧"],
-                        ["top", "顶部"],
-                        ["right", "右侧"],
-                        ["bottom", "底部"],
+                    const edge of [
+                        "left",
+                        "top",
+                        "right",
+                        "bottom",
                     ] as const
                 ) {
-                    await setDockEdgeViaManagement(page, name);
+                    await setDockEdgeViaManagement(page, edge);
                     await page.locator(`.dock-container[data-edge="${edge}"]`)
                         .waitFor();
                     await halves(edge);
@@ -725,7 +702,7 @@ Deno.test("desktop windows contracts", async (t) => {
             withUser("dw_step_10", "/settings", async (page) => {
                 const settings = windowFrame(page, "settings");
                 const trash = windowFrame(page, "trash");
-                await choosePreset(page, settings, "移动", true);
+                await choosePreset(page, settings, "move", true);
                 for (let i = 0; i < 12; i++) {
                     await page.keyboard.press("ArrowRight");
                 }
@@ -1011,11 +988,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 await settings.waitFor({ state: "visible" });
                 await wallpaper.waitFor({ state: "visible" });
                 assertEquals(
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await settings.getByRole("link", {
-                        name: "账户",
-                        exact: true,
-                    }).count(),
+                    await settings.locator(
+                        '[data-nav="settings"] a[href="/account"]',
+                    ).count(),
                     0,
                 );
                 assertEquals(
@@ -1079,10 +1054,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.keyboard.press("Control+k");
                 const palette = page.locator(".command-palette-panel");
                 await palette.waitFor({ state: "visible" });
-                // e2e-copy-ok: legacy UI control pending dedicated hook
-                const settingsOption = palette.getByRole("option", {
-                    name: /设置/,
-                }).first();
+                const settingsOption = palette.locator(
+                    '[data-command-id="win:settings"]',
+                );
                 await settingsOption.waitFor({ state: "visible" });
                 assertEquals(
                     (await settingsOption.textContent())?.includes("已最小化"),

@@ -14,32 +14,21 @@ export function workspaceAppsTrigger(page: Page): Locator {
 }
 
 export type DocumentMode = "continuous" | "page" | "source";
-export type DocumentModeLabel = "连续" | "分页" | "源码" | DocumentMode;
-
-const DOC_MODE_MAP: Record<DocumentModeLabel, DocumentMode> = {
-    "连续": "continuous",
-    "分页": "page",
-    "源码": "source",
-    continuous: "continuous",
-    page: "page",
-    source: "source",
-};
 
 export async function switchDocumentMode(
     scope: Page | Locator,
-    mode: DocumentModeLabel,
+    mode: DocumentMode,
 ): Promise<void> {
-    const targetMode = DOC_MODE_MAP[mode];
     const trigger = scope.locator("[data-doc-mode-trigger]");
     const current = await trigger.getAttribute("data-doc-mode-current");
-    if (current === targetMode) return;
+    if (current === mode) return;
     const page = "page" in scope ? scope.page() : scope;
     const menu = page.locator("[data-doc-mode-menu]:not([data-ending-style])");
     if ((await trigger.getAttribute("aria-expanded")) !== "true") {
         await trigger.click();
         await menu.waitFor({ state: "visible" });
     }
-    await menu.locator(`[data-doc-mode="${targetMode}"]`).click();
+    await menu.locator(`[data-doc-mode="${mode}"]`).click();
 }
 
 async function waitForEditorFocusBarrier(target: Locator): Promise<void> {

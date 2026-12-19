@@ -159,7 +159,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                     file === editorVendorChunk || file === sharedRuntimeChunk
                 );
             const editorLoads = filterEditorLoads();
-            await switchDocumentMode(page, "源码");
+            await switchDocumentMode(page, "source");
             const source = page.locator('[data-notes-field="source"]');
             await source.waitFor();
             await source.fill(

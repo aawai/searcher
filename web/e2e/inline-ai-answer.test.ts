@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import { visitAsk } from "./helpers/ask.ts";
-import { dockItem, dockSystemButton, windowFrame } from "./helpers/dock.ts";
+import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { createEvidenceDirectory, layoutThemes } from "./helpers/evidence.ts";
 import {
     mockWebSearch,
@@ -310,7 +310,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     await openHome(page, origin);
                     await assertNoTopBarOrEngineAi(page);
                     // Keyboard only: the dock leads to the AI workspace.
-                    const aiButton = dockSystemButton(page, "AI");
+                    const aiButton = dockItem(page, "ai");
                     await aiButton.focus();
                     await page.keyboard.press("Enter");
                     await page.waitForURL(origin + "/ask");

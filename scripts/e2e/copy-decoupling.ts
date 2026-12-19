@@ -25,8 +25,68 @@ function normalizePath(path: string): string {
     return path.replaceAll("\\", "/");
 }
 
-function shouldSkipPath(relPath: string): boolean {
-    return SKIP_PREFIXES.some((prefix) => relPath.includes(`/${prefix}`) || relPath.startsWith(prefix));
+function shouldSkipPath(relPath: string, root: string): boolean {
+    const normalizedRoot = normalizePath(root).replace(/\/+$/, "");
+    const relToRoot = relPath.startsWith(`${normalizedRoot}/`)
+        ? relPath.slice(normalizedRoot.length + 1)
+        : relPath;
+    return SKIP_PREFIXES.some((prefix) => relToRoot.startsWith(prefix));
+}
+
+/**
+ * Extracts the raw expression assigned to the `name:` property inside an
+ * options object, respecting quotes, template strings, regex literals (including
+ * `{m,n}` quantifiers and character classes), and nested parentheses/braces.
+ */
+function extractNameValue(text: string): string | null {
+    const keyRe = /\bname\s*:\s*/g;
+    let m: RegExpExecArray | null;
+    while ((m = keyRe.exec(text)) !== null) {
+        let i = m.index + m[0].length;
+        const start = i;
+        let depth = 0;
+        let inSingle = false;
+        let inDouble = false;
+        let inTemplate = false;
+        let inRegex = false;
+        let inCharClass = false;
+        for (; i < text.length; i++) {
+            const ch = text[i];
+            const prev = i > start ? text[i - 1] : "";
+            if (inRegex) {
+                if (prev === "\\") continue;
+                if (ch === "[") inCharClass = true;
+                else if (ch === "]") inCharClass = false;
+                else if (ch === "/" && !inCharClass) inRegex = false;
+                continue;
+            }
+            if (inSingle) {
+                if (prev !== "\\" && ch === "'") inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (prev !== "\\" && ch === '"') inDouble = false;
+                continue;
+            }
+            if (inTemplate) {
+                if (prev !== "\\" && ch === "`") inTemplate = false;
+                continue;
+            }
+            if (ch === "'") inSingle = true;
+            else if (ch === '"') inDouble = true;
+            else if (ch === "`") inTemplate = true;
+            else if (ch === "/" && i === start) inRegex = true;
+            else if (ch === "(" || ch === "{" || ch === "[") depth++;
+            else if (ch === ")" || ch === "}" || ch === "]") {
+                if (depth === 0) break;
+                depth--;
+            } else if (ch === "," && depth === 0) {
+                break;
+            }
+        }
+        return text.slice(start, i).trim();
+    }
+    return null;
 }
 
 function stripLineComment(line: string): string {
@@ -185,8 +245,8 @@ export function scanE2eCopySource(
                 const openCol = match.index + match[0].length - 1;
                 const { text, endIdx } = collectBalancedCall(lines, i, openCol);
                 if (requireNameProp) {
-                    const nameMatch = /\bname\s*:\s*([^,}]+)/.exec(text);
-                    if (!nameMatch || !CJK_RE.test(nameMatch[1])) continue;
+                    const nameValue = extractNameValue(text);
+                    if (!nameValue || !CJK_RE.test(nameValue)) continue;
                 } else {
                     if (!matchQuotedOrRegexCjk(text)) continue;
                 }
@@ -251,7 +311,7 @@ export async function findE2eCopyViolations(
     for await (const entry of walk(root, { includeDirs: false })) {
         if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
         const rel = normalizePath(entry.path);
-        if (shouldSkipPath(rel)) continue;
+        if (shouldSkipPath(rel, root)) continue;
         const source = await Deno.readTextFile(entry.path);
         violations.push(...scanE2eCopySource(rel, source));
     }

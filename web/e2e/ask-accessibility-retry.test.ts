@@ -344,9 +344,9 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await composer.fill("用一个生活化例子解释机器学习");
             // The window's own title bar replaces the page's return-home control.
             assertEquals(
-                // e2e-copy-ok: legacy UI control pending dedicated hook
-                await page.getByRole("link", { name: "返回首页", exact: true })
-                    .count(),
+                await page.locator('a[href="/"].ask-back-home').or(
+                    page.locator('main a[href="/"]'),
+                ).count(),
                 0,
             );
             // Window title-bar targets are covered by touch-targets.test.ts.

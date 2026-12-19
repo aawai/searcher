@@ -2365,6 +2365,7 @@ export function DocumentEditor({
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
+                                    data-notes-action="print"
                                     disabled={snapshot.loading}
                                     onClick={() => {
                                         if (!richMode) {
@@ -2380,6 +2381,7 @@ export function DocumentEditor({
                                     <span>打印 / PDF</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                    data-notes-action="page-setup"
                                     disabled={snapshot.loading}
                                     onClick={() => setPaperOpen(true)}
                                 >

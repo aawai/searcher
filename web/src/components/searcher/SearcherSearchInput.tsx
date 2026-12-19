@@ -845,7 +845,6 @@ export function SearcherSearchInput(
                                 type="button"
                                 tabIndex={-1}
                                 className="suggestion-capture-btn"
-                                data-omnibox-action="capture"
                                 disabled={disabled}
                                 onPointerDown={(event) =>
                                     event.preventDefault()}

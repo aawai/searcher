@@ -1,4 +1,4 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Locator, Page, Route } from "playwright";
 import { aiConversations, aiProviders } from "../../src/db/ai-schema.ts";
 import { documents, users, webapps } from "../../src/db/schema.ts";
@@ -115,7 +115,7 @@ async function deleteAskConversation(page: Page, title: string) {
     const item = page.locator(".ask-sidebar__item").filter({ hasText: title });
     await item.waitFor({ state: "visible" });
     await item.hover();
-    // e2e-copy-ok: explicit a11y/label contract assertion
+    // e2e-copy-ok: conversation row menu trigger pending dedicated hook
     await item.locator('button[aria-label*="操作"]').click();
     // e2e-copy-ok: legacy UI control pending dedicated hook
     const deleteItem = page.getByRole("menuitem", {
@@ -240,6 +240,10 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             await banner.waitFor({ state: "visible" });
             const networkMessage = await banner.innerText();
+            assert(
+                networkMessage.trim().length > 0,
+                "connection banner must show a non-empty fallback message",
+            );
             assertEquals(
                 networkMessage.includes("private server diagnostic"),
                 false,
@@ -282,10 +286,13 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             await syncBanner.waitFor({ state: "visible" });
             assertEquals(await syncBanner.getAttribute("role"), "status");
+            const syncMessage = await syncBanner.innerText();
+            assert(
+                syncMessage.trim().length > 0,
+                "sync banner must show a non-empty fallback message",
+            );
             assertEquals(
-                (await syncBanner.innerText()).includes(
-                    "private sync diagnostic",
-                ),
+                syncMessage.includes("private sync diagnostic"),
                 false,
             );
             // e2e-copy-ok: explicit a11y/label contract assertion

@@ -80,7 +80,10 @@ export function AppMenuItems(
                 />
                 <span>打开</span>
             </Item>
-            <Item onClick={() => void dock.setPinned(app.id, !dockPinned)}>
+            <Item
+                data-apps-action={dockPinned ? "unpin-dock" : "pin-dock"}
+                onClick={() => void dock.setPinned(app.id, !dockPinned)}
+            >
                 <DockPinIcon
                     size="1em"
                     className="icon-sm"

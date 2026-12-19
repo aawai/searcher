@@ -344,11 +344,11 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 "true",
             );
 
-            await btn(panel, "最近").click();
+            await panel.locator('[data-notes-view="recent"]').click();
             await section("最近笔记").waitFor();
             await waitForRowCount(4);
 
-            await btn(panel, "返回笔记本，当前：最近").click();
+            await panel.locator('[data-notes-view="tree"]').click();
             const tree = panel.locator("[data-notes-tree]");
             await tree.getByRole("treeitem", { name: "Delta Document" })
                 .waitFor();

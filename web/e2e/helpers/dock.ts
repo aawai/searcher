@@ -106,22 +106,10 @@ export async function openDockManagement(page: Page): Promise<Locator> {
     return section;
 }
 
-const DOCK_EDGE_LABEL_TO_ID: Record<string, string> = {
-    "底部": "bottom",
-    "顶部": "top",
-    "左侧": "left",
-    "右侧": "right",
-    bottom: "bottom",
-    top: "top",
-    left: "left",
-    right: "right",
-};
-
 export async function setDockEdgeViaManagement(
     page: Page,
-    edgeOrLabel: string,
+    edge: "bottom" | "top" | "left" | "right",
 ): Promise<void> {
-    const edge = DOCK_EDGE_LABEL_TO_ID[edgeOrLabel] ?? edgeOrLabel;
     const wasOpen = await windowFrame(page, "settings").isVisible();
     const section = await openDockManagement(page);
     await section.locator(`[data-dock-edge="${edge}"]`).click();

@@ -61,9 +61,12 @@ const heading1 = (page: Page, name: string) =>
 const headingsAt = (scope: Page | Locator, level: number) =>
     scope.getByRole("heading", { level }).allTextContents();
 
-async function clickUserMenuItem(page: Page, name: string) {
+async function clickUserMenuItem(
+    page: Page,
+    item: "settings" | "account" | "trash" | "admin" | "logout",
+) {
     await userMenuTrigger(page).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+    await page.locator(`[data-user-menu-item="${item}"]`).click();
 }
 
 async function assertWithinWidth(
@@ -85,7 +88,7 @@ async function assertNotFoundPage(
     path: string,
     back?: { label: string; to: string },
 ) {
-    await heading1(page, "页面不存在").waitFor();
+    await page.locator('[data-page="not-found"]').waitFor();
     assertEquals(
         (await page.locator("main:visible").last().getByRole("link")
             .allTextContents()).map((l) => l.trim()),
@@ -94,8 +97,9 @@ async function assertNotFoundPage(
     );
     if (back) {
         assertEquals(
-            await link(page, back.label).getAttribute("href"),
-            back.to,
+            await page.locator(`[data-page="not-found"] a[href="${back.to}"]`)
+                .count(),
+            1,
             `${path} back target`,
         );
     }
@@ -114,7 +118,7 @@ async function assertNotFoundPage(
     });
     assert(column.width <= column.max, `${path} narrow column`);
     assert(column.offCenter < 1, `${path} centered column`);
-    await link(page, "返回首页").click();
+    await page.locator('[data-page="not-found"] a[href="/"]').click();
     await page.waitForURL(origin + "/");
 }
 
@@ -151,8 +155,8 @@ Deno.test("production navigation contracts", async (t) => {
     }
 
     async function signOut(target: Page = page) {
-        await clickUserMenuItem(target, "退出");
-        await link(target, "登录").waitFor();
+        await clickUserMenuItem(target, "logout");
+        await target.locator('a[href^="/login"]').waitFor();
     }
 
     async function verifyAdminTabs(tabs: ReadonlyArray<[string, string]>) {
@@ -387,9 +391,14 @@ Deno.test("production navigation contracts", async (t) => {
                     await guest.locator('a[href="/design-lab"]').count(),
                     0,
                 );
+                assertEquals(
+                    await guest.locator("[data-portability-section]").count(),
+                    0,
+                );
             });
 
             await visit("/settings/data");
+            await page.locator("[data-portability-section]").waitFor();
             await page.locator('a[href="/trash"]').first().waitFor();
             assertEquals(
                 await page.locator('[data-settings-status="synced"]').count(),
@@ -442,7 +451,7 @@ Deno.test("production navigation contracts", async (t) => {
                 0,
                 "signed-in desktops keep only theme and identity in the top bar",
             );
-            await link(nav, "外观").click();
+            await nav.locator('a[href="/settings/appearance"]').click();
             await at("/settings/appearance");
             await heading1(page, "外观").waitFor();
             assertEquals(await accountLink.getAttribute("aria-current"), null);
@@ -455,10 +464,10 @@ Deno.test("production navigation contracts", async (t) => {
             );
 
             await visit("/");
-            await clickUserMenuItem(page, "账户");
+            await clickUserMenuItem(page, "account");
             await at("/account");
             await accountHeading.waitFor();
-            await link(nav, "快捷键").click();
+            await nav.locator('a[href="/settings/shortcuts"]').click();
             await at("/settings/shortcuts");
             await page.goBack();
             await at("/");
@@ -606,7 +615,7 @@ Deno.test("production navigation contracts", async (t) => {
             await verifyAdminTabs([["/admin/users", "用户"]]);
 
             await visit("/");
-            await clickUserMenuItem(page, "管理后台");
+            await clickUserMenuItem(page, "admin");
             for (const label of ["用户", "设置", "审计", "备份"]) {
                 await link(adminNav(page), label).click();
             }
@@ -626,7 +635,7 @@ Deno.test("production navigation contracts", async (t) => {
         "settings data tab shows the Design Lab entry to admins",
         async () => {
             await visit("/settings/data");
-            await link(page, "打开设计实验室").click();
+            await page.locator('a[href="/design-lab"]').click();
             await at("/design-lab");
         },
     );
@@ -678,7 +687,7 @@ Deno.test("production navigation contracts", async (t) => {
             await nav.waitFor();
             await assertWithinWidth(nav, 320, "/admin/backup");
             await assertWithinWidth(
-                link(nav, "备份"),
+                nav.locator('a[href="/admin/backup"]'),
                 320,
                 "last admin tab within viewport",
             );
@@ -689,7 +698,7 @@ Deno.test("production navigation contracts", async (t) => {
                 })),
                 { start: false, end: false },
             );
-            await link(nav, "概览").click();
+            await nav.locator('a[href="/admin"]').click();
             await at("/admin");
         },
     );

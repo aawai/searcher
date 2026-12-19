@@ -1,5 +1,6 @@
 import { assertEquals } from "@std/assert";
-import { scanE2eCopySource } from "./copy-decoupling.ts";
+import { join } from "@std/path";
+import { findE2eCopyViolations, scanE2eCopySource } from "./copy-decoupling.ts";
 
 Deno.test("copy-decoupling: catches single-line and multi-line Chinese UI locators", () => {
     const src = `
@@ -62,4 +63,43 @@ await page.getByRole("dialog").waitFor();
 await page.getByText("Example Domain").waitFor();
 `;
     assertEquals(scanE2eCopySource("web/e2e/clean.test.ts", src), []);
+});
+
+Deno.test("copy-decoupling: handles regex quantifiers/braces inside getByRole name", () => {
+    const src = `
+await page.getByRole("button", { name: /a{1,2}中文/ }).click();
+await page.getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
+await page.getByRole("button", { name: /item,\\s*中文/i, exact: true }).click();
+`;
+    const violations = scanE2eCopySource("web/e2e/regex.test.ts", src);
+    assertEquals(
+        violations.map((v) => ({ line: v.line, kind: v.kind })),
+        [
+            { line: 2, kind: "getByRole-name" },
+            { line: 3, kind: "getByRole-name" },
+            { line: 4, kind: "getByRole-name" },
+        ],
+    );
+});
+
+Deno.test("copy-decoupling: skips only root-relative fixtures/ and data/ directories", async () => {
+    const base = await Deno.makeTempDir({ prefix: "copy_guard_data_" });
+    try {
+        // Parent path contains "/data/" — files directly inside root must still be scanned.
+        const root = join(base, "data", "e2e");
+        await Deno.mkdir(join(root, "data"), { recursive: true });
+        await Deno.mkdir(join(root, "fixtures"), { recursive: true });
+        const bad = `await page.getByText("暂无笔记").waitFor();\n`;
+        await Deno.writeTextFile(join(root, "real.test.ts"), bad);
+        await Deno.writeTextFile(join(root, "data", "ignored.ts"), bad);
+        await Deno.writeTextFile(join(root, "fixtures", "ignored.ts"), bad);
+
+        const found = await findE2eCopyViolations(root);
+        assertEquals(
+            found.map((v) => v.file.endsWith("/real.test.ts")),
+            [true],
+        );
+    } finally {
+        await Deno.remove(base, { recursive: true });
+    }
 });

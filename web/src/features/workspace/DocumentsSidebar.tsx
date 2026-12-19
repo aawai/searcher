@@ -1218,6 +1218,7 @@ export function DocumentsSidebar({
                     <HeadingTag className="documents-notebooks-heading">
                         <Button
                             variant="ghost"
+                            data-notes-view="tree"
                             className="documents-entry"
                             aria-current={treeMode ? "true" : undefined}
                             aria-label={treeMode
