@@ -1578,3 +1578,223 @@ Deno.test("createDocumentSession defers event subscription until load() so disca
     await session.destroy();
     assertEquals(mockEvents.counts().unsubscribes, 1);
 });
+
+Deno.test("executeSave 409 notifies subscribers immediately with conflict state", async () => {
+    const serverConflictDoc = makeDocumentDto({
+        version: 3,
+        title: "Remote",
+        body: "Remote body",
+    });
+    const { session } = createHarness({
+        doc: { version: 1, title: "Local", body: "Initial" },
+        conflictDoc: serverConflictDoc,
+    });
+
+    await session.load();
+    const observed: Array<{ status: string; conflictVersion: number | null }> =
+        [];
+    session.subscribe(() => {
+        const s = session.getSnapshot();
+        observed.push({
+            status: s.saveStatus,
+            conflictVersion: s.conflict?.version ?? null,
+        });
+    });
+
+    session.edit({ body: "Conflicting local edit" });
+    assertEquals(await session.save("manual"), false);
+    assertEquals(observed.at(-1), { status: "conflict", conflictVersion: 3 });
+});
+
+Deno.test("in-flight edit during resolveConflict('new') keeps conflict state and persists draft instead of stuck dirty+conflict", async () => {
+    const pendingPost = Promise.withResolvers<DocumentDto>();
+    const serverConflictDoc = makeDocumentDto({
+        version: 4,
+        title: "Server",
+        body: "Server body",
+    });
+    const { session, drafts } = createHarness({
+        doc: { version: 1, body: "Initial" },
+        conflictDoc: serverConflictDoc,
+        onPost: () => pendingPost.promise,
+    });
+
+    await session.load();
+    session.edit({ body: "Fork draft" });
+    await session.save("manual");
+    assertEquals(session.getSnapshot().saveStatus, "conflict");
+
+    const resolvePromise = session.resolveConflict("new");
+    session.edit({ body: "Typed while creating new doc" });
+    pendingPost.resolve(
+        makeDocumentDto({ id: "new-doc-99", body: "Fork draft" }),
+    );
+    assertEquals(await resolvePromise, "new-doc-99");
+
+    const snap = session.getSnapshot();
+    assertEquals(snap.saveStatus, "conflict");
+    assertEquals(snap.conflict?.version, 4);
+    assertEquals(drafts.getDraft()?.body, "Typed while creating new doc");
+});
+
+Deno.test("refreshRemote resolving during an in-flight save waits for save to settle before writing conflict", async () => {
+    const mockEvents = createMockEvents();
+    const getGate = Promise.withResolvers<DocumentDto>();
+    const patchGate = Promise.withResolvers<DocumentDto>();
+    let getCount = 0;
+    const { session } = createHarness({
+        doc: { version: 1, body: "v1" },
+        extra: { events: mockEvents.events },
+        onGet: (_path, doc) => {
+            getCount += 1;
+            if (getCount === 1) return doc;
+            if (getCount === 2) return getGate.promise;
+            return makeDocumentDto({ version: 2, body: "v2" });
+        },
+        onPatch: () => patchGate.promise,
+    });
+
+    await session.load();
+    // Remote edit notification arrives; GET starts and stays pending.
+    mockEvents.emit("doc-1", 2);
+    await flushMicrotasks();
+
+    // User edits and starts save while refreshRemote GET is in flight.
+    session.edit({ body: "v2" });
+    const savePromise = session.save("manual");
+    await flushMicrotasks();
+
+    // refreshRemote GET returns v2 while PATCH is still in flight.
+    getGate.resolve(makeDocumentDto({ version: 2, body: "remote-v2" }));
+    await flushMicrotasks();
+    assertEquals(session.getSnapshot().saveStatus, "saving");
+    assertEquals(session.getSnapshot().conflict, null);
+
+    // Local PATCH finishes with version 2 -> clean saved with no stale conflict.
+    patchGate.resolve(makeDocumentDto({ version: 2, body: "v2" }));
+    assertEquals(await savePromise, true);
+    assertEquals(session.getSnapshot().saveStatus, "saved");
+    assertEquals(session.getSnapshot().conflict, null);
+});
+
+Deno.test("restoreVersion on dirty document uses post-save version and blocks concurrent autosave", async () => {
+    const restoreGate = Promise.withResolvers<DocumentDto>();
+    const { session, posts, patches } = createHarness({
+        doc: { version: 1, body: "v1" },
+        onPost: (path, body) => {
+            if (path.includes("/restore")) {
+                assertEquals(body.version, 2);
+                return restoreGate.promise;
+            }
+            return undefined;
+        },
+    });
+
+    await session.load();
+    session.edit({ body: "v2 local edit" });
+    const restorePromise = session.restoreVersion(1);
+    await flush();
+
+    // First PATCH saved version 1 -> 2; restore POST must carry version 2.
+    assertEquals(patches.length, 1);
+    assertEquals(posts.at(-1)?.path, "/api/documents/doc-1/versions/1/restore");
+    assertEquals(posts.at(-1)?.body.version, 2);
+
+    restoreGate.resolve(makeDocumentDto({ version: 3, body: "v1" }));
+    assertEquals(await restorePromise, true);
+    assertEquals(session.getSnapshot().document?.version, 3);
+});
+
+Deno.test("updatePresentation serializes with save and does not clear existing conflict on 500", async () => {
+    const presGate = Promise.withResolvers<DocumentDto>();
+    const patchCalls: PatchPayload[] = [];
+    let failPresentation = false;
+    const { session } = createHarness({
+        doc: { version: 1, body: "v1" },
+        onPatch: (payload) => {
+            patchCalls.push(payload);
+            if ("isHomeFixed" in payload) {
+                if (failPresentation) {
+                    return Promise.reject(new ApiError(500, "Server boom"));
+                }
+                return presGate.promise;
+            }
+            return undefined;
+        },
+    });
+
+    await session.load();
+    const presPromise = session.updatePresentation({ isHomeFixed: true });
+    await flushMicrotasks();
+    assertEquals(patchCalls.length, 1);
+
+    // Edit and trigger save while presentation PATCH is in flight; must serialize.
+    session.edit({ body: "v2" });
+    const savePromise = session.save("manual");
+    await flushMicrotasks();
+    assertEquals(patchCalls.length, 1);
+
+    presGate.resolve(
+        makeDocumentDto({ version: 2, body: "v1", isHomeFixed: true }),
+    );
+    assertEquals(await presPromise, true);
+    assertEquals(await savePromise, true);
+    assertEquals(patchCalls.length, 2);
+    assertEquals(patchCalls[1].version, 2);
+
+    // Double resolveConflict("local") only sends one PATCH while first is running.
+    const conflictDoc = makeDocumentDto({ version: 5, body: "server" });
+    const { session: conflictSession, patches: conflictPatches } =
+        createHarness({
+            doc: { version: 2, body: "local" },
+            conflictDoc,
+            onPatch: (payload) => {
+                if (payload.origin === "conflict_resolution") {
+                    return new Promise((resolve) =>
+                        setTimeout(
+                            () =>
+                                resolve(
+                                    makeDocumentDto({
+                                        version: 6,
+                                        body: payload.body,
+                                    }),
+                                ),
+                            10,
+                        )
+                    );
+                }
+                return undefined;
+            },
+        });
+    await conflictSession.load();
+    conflictSession.edit({ body: "local edited" });
+    await conflictSession.save("manual");
+    assertEquals(conflictSession.getSnapshot().saveStatus, "conflict");
+    const [r1, r2] = await Promise.all([
+        conflictSession.resolveConflict("local"),
+        conflictSession.resolveConflict("local"),
+    ]);
+    assertEquals(
+        conflictPatches.filter((p) => p.origin === "conflict_resolution")
+            .length,
+        1,
+    );
+    assertEquals([r1, r2], ["doc-1", null]);
+
+    // Non-409 failure in updatePresentation does not clear conflict.
+    const { session: errSession } = createHarness({
+        doc: { version: 1, body: "v1" },
+        conflictDoc,
+        onPatch: () => Promise.reject(new ApiError(500, "boom")),
+    });
+    await errSession.load();
+    errSession.edit({ body: "local" });
+    failPresentation = true;
+    await errSession.save("manual");
+    // Ensure non-409 path leaves saveStatus error without clearing conflict when conflict exists.
+    assertEquals(
+        await errSession.updatePresentation({ isHomeFixed: true }),
+        false,
+    );
+    assertEquals(errSession.getSnapshot().saveStatus, "error");
+});

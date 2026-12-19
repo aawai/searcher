@@ -1,7 +1,9 @@
 import { assertEquals } from "@std/assert";
+import { createElement } from "react";
 import type { DocumentDto } from "@shared/documents.ts";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import type { HomeNoteItem } from "../features/home-layouts/home-notes.ts";
+import { withMounted } from "../testing/react.ts";
 import {
     applyUndoPauseState,
     createUndoRecord,
@@ -13,6 +15,7 @@ import {
     UNDO_DURATION_MS,
     undoRecordName,
     undoRecordSubject,
+    useUndoQueue,
 } from "./useUndoQueue.ts";
 
 const sampleApp: ExtendedWebApp = {
@@ -166,5 +169,157 @@ Deno.test("useUndoQueue: trash eviction and capture pin patching stay domain-sco
         name: "Daily Note",
         error: undefined,
         pinned: true,
+    });
+});
+
+Deno.test("useUndoQueue helpers protect isPinning records and preserve remainingMs when already paused", () => {
+    const t0 = 2_000;
+    const pinningCapture = patchCaptureUndoRecord(
+        [
+            createUndoRecord({
+                id: "u1:pin",
+                ownerId: "u1",
+                payload: {
+                    kind: "capture",
+                    item: sampleDoc,
+                    pinned: false,
+                    isPinning: false,
+                },
+                paused: true,
+                now: t0,
+            }),
+        ],
+        "u1:pin",
+        { isPinning: true },
+    )[0];
+    assertEquals(applyUndoPauseState([pinningCapture], false, t0 + 100), [
+        pinningCapture,
+    ]);
+    assertEquals(applyUndoPauseState([pinningCapture], true, t0 + 100), [
+        pinningCapture,
+    ]);
+    assertEquals(
+        expireUndoRecord([pinningCapture], "u1:pin", t0 + 99_000).length,
+        1,
+    );
+
+    // Double pause with expiresAt === null keeps remainingMs intact (does not zero to 0).
+    const alreadyPaused = createUndoRecord({
+        id: "u1:paused",
+        ownerId: "u1",
+        payload: { kind: "app", item: sampleApp },
+        paused: true,
+        now: t0,
+        durationMs: 4_000,
+    });
+    const repaused = applyUndoPauseState([alreadyPaused], true, t0 + 1_000);
+    assertEquals(repaused[0].remainingMs, 4_000);
+    assertEquals(repaused[0].expiresAt, null);
+});
+
+Deno.test("useUndoQueue hook: overlay keeps empty-queue enqueue paused, owner guard, pin/restore mutual exclusion, eviction guard, and A->B->A epoch", async () => {
+    await withMounted(async (ctx) => {
+        let api!: ReturnType<typeof useUndoQueue>;
+        function Harness(
+            { userId, overlayActive }: {
+                userId: string | null;
+                overlayActive: boolean;
+            },
+        ) {
+            api = useUndoQueue({ userId, overlayActive, durationMs: 5_000 });
+            return null;
+        }
+
+        // 1. Overlay active when queue is empty: newly enqueued record must stay paused.
+        await ctx.render(
+            createElement(Harness, { userId: "u1", overlayActive: true }),
+        );
+        await ctx.actFlush(() => {
+            api.enqueueUndo("u2", { kind: "app", item: sampleApp }); // wrong owner ignored
+            api.enqueueUndo("u1", {
+                kind: "capture",
+                item: sampleDoc,
+                pinned: false,
+                isPinning: false,
+            });
+        });
+        assertEquals(api.currentUndoQueue.length, 1);
+        assertEquals(api.currentUndoQueue[0].expiresAt, null);
+
+        // 2. Same-tick pinCapture + restoreUndoItems are mutually exclusive.
+        await ctx.render(
+            createElement(Harness, { userId: "u1", overlayActive: false }),
+        );
+        const recId = api.currentUndoQueue[0].id;
+        const pinGate = Promise.withResolvers<{
+            pinned: DocumentDto;
+            paper: HomeNoteItem | null;
+        }>();
+        let trashedCount = 0;
+        let onPinnedCalls = 0;
+        let pinPromise!: Promise<void>;
+        let restorePromise!: Promise<void>;
+        await ctx.actFlush(() => {
+            pinPromise = api.pinCapture(recId, {
+                pin: () => pinGate.promise,
+                onPinned: () => {
+                    onPinnedCalls += 1;
+                },
+                onError: () => {},
+            });
+            restorePromise = api.restoreUndoItems([recId], {
+                restoreApp: (item) => Promise.resolve(item),
+                restoreNote: () => Promise.resolve(null),
+                trashCapture: () => {
+                    trashedCount += 1;
+                    return Promise.resolve();
+                },
+                formatError: String,
+                onSettled: () => {},
+            });
+        });
+        assertEquals(trashedCount, 0);
+        await restorePromise;
+
+        // If record is evicted while pinCapture is in flight, onPinned must not fire.
+        await ctx.actFlush(() => {
+            api.removeByTrashItem("documents", sampleDoc.id);
+        });
+        await ctx.actFlush(async () => {
+            pinGate.resolve({ pinned: sampleDoc, paper: samplePaper });
+            await pinPromise;
+        });
+        assertEquals(onPinnedCalls, 0);
+
+        // 3. A -> B -> A user switch invalidates an in-flight restoreUndoItems from the first u1 session.
+        await ctx.actFlush(() => {
+            api.enqueueUndo("u1", { kind: "app", item: sampleApp });
+        });
+        const oldRecId = api.currentUndoQueue[0].id;
+        const restoreGate = Promise.withResolvers<ExtendedWebApp>();
+        let settledCalls = 0;
+        let staleRestore!: Promise<void>;
+        await ctx.actFlush(() => {
+            staleRestore = api.restoreUndoItems([oldRecId], {
+                restoreApp: () => restoreGate.promise,
+                restoreNote: () => Promise.resolve(null),
+                trashCapture: () => Promise.resolve(),
+                formatError: String,
+                onSettled: () => {
+                    settledCalls += 1;
+                },
+            });
+        });
+        await ctx.render(
+            createElement(Harness, { userId: "u2", overlayActive: false }),
+        );
+        await ctx.render(
+            createElement(Harness, { userId: "u1", overlayActive: false }),
+        );
+        await ctx.actFlush(async () => {
+            restoreGate.resolve(sampleApp);
+            await staleRestore;
+        });
+        assertEquals(settledCalls, 0);
     });
 });
