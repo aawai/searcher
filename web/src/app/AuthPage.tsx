@@ -243,6 +243,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                             registrationAvailability !== "open" && (
                             <div className="auth-registration">
                                 <StatusBanner
+                                    data-auth-status={registrationAvailability}
                                     tone={registrationAvailability === "unknown"
                                         ? "warning"
                                         : "info"}
@@ -254,6 +255,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         type="button"
                                         variant="outline"
                                         size="sm"
+                                        data-auth-action="retry"
                                         className="auth-retry"
                                         disabled={busy}
                                         onClick={() =>

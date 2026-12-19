@@ -101,7 +101,11 @@ export function SettingsShell(
                     ? "list"
                     : "detail"}
             >
-                <nav className="settings-nav" aria-label="设置分类">
+                <nav
+                    className="settings-nav"
+                    data-nav="settings"
+                    aria-label="设置分类"
+                >
                     <h1 className="settings-nav-title">设置</h1>
                     {user && (
                         <div className="settings-nav-profile-wrap">

@@ -248,8 +248,7 @@ Deno.test("registration status 503 is not open and can recover after retry", asy
         assertEquals(registrationPosts, 0);
     };
 
-    await page.getByText("无法获取注册状态，请重试", { exact: false })
-        .waitFor();
+    await page.locator('[data-auth-status="unknown"]').waitFor();
     assertEquals(await submit.isDisabled(), true);
     await page.locator("#auth-username").fill("auth_recovery_199");
     await page.locator("#auth-display-name").fill("Auth Recovery");
@@ -257,11 +256,11 @@ Deno.test("registration status 503 is not open and can recover after retry", asy
     await assertBlocked("无法获取注册状态，请重试");
 
     availability = "closed";
-    await page.getByRole("button", { name: "重试" }).click();
+    await page.locator('[data-auth-action="retry"]').click();
     await assertBlocked("当前未开放注册");
 
     availability = "open";
-    await page.getByRole("button", { name: "重试" }).click();
+    await page.locator('[data-auth-action="retry"]').click();
     await page.waitForFunction(() => {
         const button = document.querySelector<HTMLButtonElement>(
             '.narrow-form form button[type="submit"]',
@@ -288,7 +287,7 @@ Deno.test("login keeps the form in place and gates only the register link", asyn
         await pendingCheck;
         await fulfillRegisterAvailability(route, availability);
     });
-    const registerLink = page.getByRole("link", { name: "注册", exact: true });
+    const registerLink = page.locator('a[href^="/register"]');
     const statusMessages = page.locator(
         ".auth-body :is([role=status], [role=alert])",
     );
@@ -382,7 +381,7 @@ Deno.test("login accepts an email longer than the username limit", async () => {
     assertEquals(logout.status(), 200);
 
     await visit(page, origin, "/login");
-    const identifier = page.getByLabel("用户名或邮箱");
+    const identifier = page.locator("#auth-username");
     await identifier.fill(email);
     assertEquals(await identifier.inputValue(), email);
     await page.locator("#auth-password").fill(password);

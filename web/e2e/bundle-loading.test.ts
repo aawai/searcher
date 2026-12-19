@@ -164,7 +164,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
             );
             assert(
                 await page.locator(
-                    '.wordmark-small[aria-label="Searcher 首页"]',
+                    '.wordmark-small[data-topbar-action="home"]',
                 ).isVisible(),
                 "Wordmark must remain visible during route chunk loading",
             );
@@ -237,7 +237,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
                 "Topbar must remain visible during route chunk failure",
             );
 
-            await page.locator('.wordmark-small[aria-label="Searcher 首页"]')
+            await page.locator('.wordmark-small[data-topbar-action="home"]')
                 .click();
             await boundary.waitFor({ state: "detached" });
             await page.locator(".hero, form.search-form").first().waitFor();

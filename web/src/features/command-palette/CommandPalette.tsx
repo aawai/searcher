@@ -548,6 +548,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                                             key={id}
                                             id={optionDomId(id)}
                                             value={id}
+                                            data-command-id={id}
                                             data-selection-source={selected
                                                 ? selectionSource
                                                 : undefined}

@@ -114,7 +114,11 @@ export function AdminShell({
                         />
                     </div>
 
-                    <nav className="admin-nav" aria-label="管理后台主导航">
+                    <nav
+                        className="admin-nav"
+                        data-nav="admin"
+                        aria-label="管理后台主导航"
+                    >
                         {ADMIN_NAV_ITEMS.map(({ id, label, icon: Icon }) => (
                             <Link
                                 key={id}

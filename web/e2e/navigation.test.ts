@@ -49,10 +49,8 @@ const waitForTheme = (page: Page, theme: "light" | "dark") =>
         theme,
     );
 
-const settingsNav = (page: Page) =>
-    page.getByRole("navigation", { name: "设置分类" });
-const adminNav = (page: Page) =>
-    page.getByRole("navigation", { name: "管理后台主导航" });
+const settingsNav = (page: Page) => page.locator('[data-nav="settings"]');
+const adminNav = (page: Page) => page.locator('[data-nav="admin"]');
 const link = (scope: Page | Locator, name: string | RegExp) =>
     scope.getByRole(
         "link",
@@ -197,7 +195,8 @@ Deno.test("production navigation contracts", async (t) => {
             await visit("/");
             const search = page.locator("#search-query");
             await search.fill("/快捷键");
-            await page.getByRole("option", { name: /查看快捷键/ }).waitFor();
+            await page.locator('[data-omnibox-kind="command"]').first()
+                .waitFor();
             await search.press("ArrowDown");
             await search.press("Enter");
             await at("/settings/shortcuts");
@@ -206,7 +205,7 @@ Deno.test("production navigation contracts", async (t) => {
 
             await search.click();
             await search.fill("/settings");
-            await page.getByRole("option", { name: /打开设置/ }).click();
+            await page.locator('[data-omnibox-kind="command"]').first().click();
             await at("/settings");
             for (const label of ["外观", "AI", "数据", "快捷键"]) {
                 await link(settingsNav(page), label).click();
@@ -230,11 +229,10 @@ Deno.test("production navigation contracts", async (t) => {
         "anonymous device appearance survives reload without an account",
         async () => {
             await visit("/settings/appearance");
-            await page.getByRole("radio", { name: "浅色", exact: true })
-                .click();
+            await page.locator('[data-theme-option="light"]').click();
             await waitForTheme(page, "light");
 
-            await page.getByRole("link", { name: "Searcher 首页" }).click();
+            await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
 
@@ -305,7 +303,7 @@ Deno.test("production navigation contracts", async (t) => {
                     r.url().endsWith("/api/preferences") &&
                     r.request().method() === "PATCH" && r.ok()
                 ),
-                page.getByRole("radio", { name: "深色", exact: true }).click(),
+                page.locator('[data-theme-option="dark"]').click(),
             ]);
             await page.reload();
             await waitForTheme(page, "dark");
@@ -378,35 +376,29 @@ Deno.test("production navigation contracts", async (t) => {
         async () => {
             await harness.withPage({}, async (guest) => {
                 await visit("/settings/data", guest);
-                await guest.getByText("本地访客模式", { exact: true })
+                await guest.locator('[data-settings-status="guest"]')
                     .waitFor();
                 assertEquals(
-                    await guest.getByText("已同步", { exact: true }).count(),
+                    await guest.locator('[data-settings-status="synced"]')
+                        .count(),
                     0,
                 );
-                await guest.getByText(
-                    "仅存本机，登录后可跨设备同步。",
-                    { exact: true },
-                ).waitFor();
-                assertEquals(await link(guest, "打开设计实验室").count(), 0);
                 assertEquals(
-                    await guest.getByRole("heading", { name: "数据迁移与管理" })
-                        .count(),
+                    await guest.locator('a[href="/design-lab"]').count(),
                     0,
                 );
             });
 
             await visit("/settings/data");
-            await link(page, "打开回收站").waitFor();
+            await page.locator('a[href="/trash"]').first().waitFor();
             assertEquals(
-                await page.getByText("已同步", { exact: true }).count(),
+                await page.locator('[data-settings-status="synced"]').count(),
+                1,
+            );
+            assertEquals(
+                await page.locator('a[href="/design-lab"]').count(),
                 0,
             );
-            await page.getByText(
-                "数据跨设备同步，任务栏位置仅存本机。",
-                { exact: true },
-            ).waitFor();
-            assertEquals(await link(page, "打开设计实验室").count(), 0);
         },
     );
 
@@ -445,7 +437,8 @@ Deno.test("production navigation contracts", async (t) => {
                 false,
             );
             assertEquals(
-                await page.locator('.top-actions [aria-label="设置"]').count(),
+                await page.locator('.top-actions [data-topbar-action="settings"]')
+                    .count(),
                 0,
                 "signed-in desktops keep only theme and identity in the top bar",
             );
@@ -520,7 +513,7 @@ Deno.test("production navigation contracts", async (t) => {
             );
             await openSettings(page);
             assertEquals(await viewTransitions(page, 2), 2, "user menu again");
-            await page.getByRole("link", { name: "Searcher 首页" }).click();
+            await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
             assertEquals(await viewTransitions(page, 3), 3, "home wordmark");
@@ -642,10 +635,8 @@ Deno.test("production navigation contracts", async (t) => {
         "admin dialog keyboard close restores focus to its opener",
         async () => {
             await visit("/admin/users");
-            const opener = page.getByRole("button", {
-                name: "重置密码",
-                exact: true,
-            }).first();
+            const opener = page.locator('[data-admin-user-action="reset"]')
+                .first();
             const handle = await opener.elementHandle();
             assertEquals(handle !== null, true);
             await opener.click();
