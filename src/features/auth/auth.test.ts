@@ -523,3 +523,66 @@ Deno.test("auth contract: register rejects invalid initialPreferences values", a
         }
     });
 });
+
+Deno.test("auth security: concurrent password change or disable during login returns uniform 400 with no cookie or session", async () => {
+    await withAuthTestApp(async ({ store, auth, request, registerUser }) => {
+        const reg = await registerUser("login_race_user");
+        const origVerify = auth.verifyPassword.bind(auth);
+        let mode: "bump" | "disable" = "bump";
+        auth.verifyPassword = async (candidate: string, hash: string) => {
+            const ok = await origVerify(candidate, hash);
+            await store.run(async (db) => {
+                if (mode === "bump") {
+                    await db.update(users)
+                        .set({ authVersion: sql`auth_version + 1` })
+                        .where(eq(users.id, reg.user.id));
+                } else {
+                    await db.update(users)
+                        .set({ disabled: true })
+                        .where(eq(users.id, reg.user.id));
+                }
+            });
+            return ok;
+        };
+
+        // 1. Concurrent authVersion bump during PBKDF2 verify
+        const bumpRes = await request("/api/auth/login", {
+            method: "POST",
+            body: { username: "login_race_user", password: TEST_PASSWORD },
+        });
+        assertEquals(bumpRes.status, STATUS_CODE.BadRequest);
+        assertEquals(bumpRes.headers.get("set-cookie"), null);
+        const bumpBody = await bumpRes.json();
+        assertEquals(
+            bumpBody.message,
+            "用户名、邮箱或密码错误。忘记密码请联系管理员重置。",
+        );
+
+        // 2. Concurrent disable during PBKDF2 verify
+        mode = "disable";
+        const disableRes = await request("/api/auth/login", {
+            method: "POST",
+            body: { username: "login_race_user", password: TEST_PASSWORD },
+        });
+        assertEquals(disableRes.status, STATUS_CODE.BadRequest);
+        assertEquals(disableRes.headers.get("set-cookie"), null);
+    });
+});
+
+Deno.test("auth security: listUserSessions excludes sessions with stale authVersion", async () => {
+    await withAuthTestApp(async ({ store, auth, registerUser }) => {
+        const reg = await registerUser("stale_session_list");
+        // Insert a stale authVersion=1 session, then bump user.authVersion to 2 and insert a fresh session.
+        await auth.createSession(reg.user.id, 1);
+        await store.run(async (db) => {
+            await db.update(users)
+                .set({ authVersion: 2 })
+                .where(eq(users.id, reg.user.id));
+        });
+        const fresh = await auth.createSession(reg.user.id, 2);
+
+        const listed = await auth.listUserSessions(reg.user.id, fresh.token);
+        assertEquals(listed.length, 1);
+        assertEquals(listed[0].isCurrent, true);
+    });
+});

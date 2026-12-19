@@ -279,7 +279,7 @@ export function registerAuthRoutes(
                 );
             }
 
-            const session = await auth.createSession(
+            const session = await auth.createSessionIfUserActive(
                 foundUser.id,
                 foundUser.authVersion,
                 {
@@ -288,6 +288,13 @@ export function registerAuthRoutes(
                     ip,
                 },
             );
+            if (!session) {
+                return failResponse(
+                    c,
+                    400,
+                    "用户名、邮箱或密码错误。忘记密码请联系管理员重置。",
+                );
+            }
             setSessionCookie(c, session.token, session.maxAgeSeconds);
 
             return c.success({

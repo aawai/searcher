@@ -160,16 +160,36 @@ export class DatabaseStore {
                 this.#statementCache.clear();
                 this.native.close();
             }
-            for (const suffix of ["-wal", "-shm"]) {
-                await Deno.remove(this.path + suffix).catch((cause) => {
-                    if (!(cause instanceof Deno.errors.NotFound)) throw cause;
-                });
+            let reopenedDb: DatabaseSync | undefined;
+            try {
+                for (const suffix of ["-wal", "-shm"]) {
+                    await Deno.remove(this.path + suffix).catch((cause) => {
+                        if (!(cause instanceof Deno.errors.NotFound)) {
+                            throw cause;
+                        }
+                    });
+                }
+                if (moved) await Deno.rename(previous, this.path);
+                reopenedDb = new DatabaseSync(this.path);
+                reopenedDb.exec(WAL_INIT_PRAGMAS);
+                this.native = reopenedDb;
+                this.#statementCache.clear();
+                this.#db = createDrizzle(this.native, this.#statementCache);
+            } catch (rollbackError) {
+                if (reopenedDb) {
+                    try {
+                        reopenedDb.close();
+                    } catch {
+                        // Ignore close failure while failing closed.
+                    }
+                }
+                this.#statementCache.clear();
+                this.#closed = true;
+                throw new AggregateError(
+                    [error, rollbackError],
+                    "Failed to restore SQLite and rollback failed",
+                );
             }
-            if (moved) await Deno.rename(previous, this.path);
-            this.native = new DatabaseSync(this.path);
-            this.native.exec(WAL_INIT_PRAGMAS);
-            this.#statementCache.clear();
-            this.#db = createDrizzle(this.native, this.#statementCache);
             throw error;
         } finally {
             await Deno.remove(staged).catch((error) => {

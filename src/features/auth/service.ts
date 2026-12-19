@@ -123,6 +123,67 @@ export class AuthService {
         return { token, tokenHash, expiresAt, maxAgeSeconds };
     }
 
+    async createSessionIfUserActive(
+        userId: string,
+        expectedAuthVersion: number,
+        options: {
+            rememberMe?: boolean;
+            userAgent?: string;
+            ip?: string;
+        } = {},
+    ): Promise<
+        {
+            token: string;
+            tokenHash: string;
+            expiresAt: number;
+            maxAgeSeconds: number;
+        } | null
+    > {
+        const token = this.generateSessionToken();
+        const tokenHash = await this.hashToken(token);
+        const createdAt = this.#now();
+        const maxAgeSeconds = options.rememberMe
+            ? SESSION_REMEMBER_MAX_AGE_SECONDS
+            : SESSION_NORMAL_MAX_AGE_SECONDS;
+        const expiresAt = createdAt + maxAgeSeconds * 1000;
+
+        const inserted = await this.#store.run((db) =>
+            db.transaction(async (tx) => {
+                const [current] = await tx
+                    .select({
+                        authVersion: users.authVersion,
+                        disabled: users.disabled,
+                        softDeletedAt: users.softDeletedAt,
+                    })
+                    .from(users)
+                    .where(eq(users.id, userId))
+                    .limit(1)
+                    .all();
+                if (
+                    !current ||
+                    current.disabled ||
+                    current.softDeletedAt !== null ||
+                    current.authVersion !== expectedAuthVersion
+                ) {
+                    return false;
+                }
+                await tx.insert(sessions).values({
+                    tokenHash,
+                    userId,
+                    authVersion: expectedAuthVersion,
+                    lastActiveAt: createdAt,
+                    userAgent: options.userAgent ?? null,
+                    ip: options.ip ?? null,
+                    expiresAt,
+                    createdAt,
+                });
+                return true;
+            })
+        );
+
+        return inserted ? { token, tokenHash, expiresAt, maxAgeSeconds } : null;
+    }
+
     async authenticateSessionToken(
         token: string,
         options: { updateActivity?: boolean } = {},
@@ -241,6 +302,20 @@ export class AuthService {
         const currentTime = this.#now();
 
         return await this.#store.run(async (db) => {
+            const [user] = await db
+                .select({
+                    authVersion: users.authVersion,
+                    disabled: users.disabled,
+                    softDeletedAt: users.softDeletedAt,
+                })
+                .from(users)
+                .where(eq(users.id, userId))
+                .limit(1)
+                .all();
+            if (!user || user.disabled || user.softDeletedAt !== null) {
+                return [];
+            }
+
             const rows = await db
                 .select()
                 .from(sessions)
@@ -248,7 +323,10 @@ export class AuthService {
                 .all();
 
             return rows
-                .filter((s) => s.expiresAt > currentTime)
+                .filter((s) =>
+                    s.expiresAt > currentTime &&
+                    s.authVersion === user.authVersion
+                )
                 .map((s) => ({
                     id: s.tokenHash.slice(0, 16),
                     isCurrent: currentTokenHash !== null &&

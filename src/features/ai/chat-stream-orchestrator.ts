@@ -383,6 +383,8 @@ export class AiChatStreamOrchestrator {
         let branchStartParentId: string | null = null;
         const branchChain: typeof aiMessages.$inferSelect[] = [];
         let registered = false;
+        let createdNewConv = false;
+        let metaYielded = false;
         let temporaryLease: { id: string; expiresAt: number } | undefined;
         let pendingAssistantId: string | undefined;
 
@@ -498,6 +500,7 @@ export class AiChatStreamOrchestrator {
                     }
                     this.#activeStreams.register(newConvId);
                     registered = true;
+                    createdNewConv = true;
                 });
             }
 
@@ -570,6 +573,7 @@ export class AiChatStreamOrchestrator {
             pendingAssistantId = assistantMsgId;
 
             // Emit meta event
+            metaYielded = true;
             yield {
                 event: "meta",
                 data: {
@@ -631,6 +635,8 @@ export class AiChatStreamOrchestrator {
 
             let fullContent = "";
             let finalStatus: "complete" | "interrupted" | "failed" = "complete";
+            let completedNormally = false;
+            let donePayloadToEmit: AiStreamDonePayload | null = null;
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
             const assistantParts: MessageContentPart[] = [];
@@ -1002,6 +1008,7 @@ export class AiChatStreamOrchestrator {
                     finalStatus = "failed";
                     fullContent = "工具调用次数过多，未能生成完整回答，请重试";
                 }
+                completedNormally = true;
             } catch {
                 finalStatus = signal?.aborted ? "interrupted" : "failed";
                 yield {
@@ -1013,7 +1020,10 @@ export class AiChatStreamOrchestrator {
             } finally {
                 const finishedNow = this.#now();
                 const durationMs = Math.max(0, Date.now() - streamStartedAt);
-                if (signal?.aborted) {
+                if (
+                    signal?.aborted ||
+                    (!completedNormally && finalStatus === "complete")
+                ) {
                     finalStatus = "interrupted";
                 }
 
@@ -1058,15 +1068,20 @@ export class AiChatStreamOrchestrator {
                         .run();
                 });
 
-                // NOW emit done event AFTER persistence is committed!
-                if (finalStatus === "complete") {
+                // Prepare done event to yield OUTSIDE finally so early gen.return()
+                // never suspends cleanup in outer finally.
+                if (
+                    completedNormally &&
+                    finalStatus === "complete" &&
+                    !signal?.aborted
+                ) {
                     const finalInputTokens = totalInputTokens > 0
                         ? totalInputTokens
                         : null;
                     const finalOutputTokens = totalOutputTokens > 0
                         ? totalOutputTokens
                         : null;
-                    const donePayload: AiStreamDonePayload = {
+                    donePayloadToEmit = {
                         conversationId: convId!,
                         assistantMessageId: assistantMsgId,
                         status: "complete",
@@ -1083,16 +1098,24 @@ export class AiChatStreamOrchestrator {
                         updatedAt: finishedNow,
                         activeLeafMessageId: assistantMsgId,
                     };
-                    yield {
-                        event: "done",
-                        data: donePayload,
-                    };
                 }
+            }
+            if (donePayloadToEmit && !signal?.aborted) {
+                yield {
+                    event: "done",
+                    data: donePayloadToEmit,
+                };
             }
         } finally {
             if (registered) {
                 try {
-                    if (pendingAssistantId) {
+                    if (createdNewConv && historyEnabled && !metaYielded) {
+                        await this.#store.run(async (db) => {
+                            await db.delete(aiConversations).where(
+                                eq(aiConversations.id, convId!),
+                            ).run();
+                        });
+                    } else if (pendingAssistantId) {
                         await this.#store.run(async (db) => {
                             await db.update(aiMessages).set({
                                 status: "interrupted",

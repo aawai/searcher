@@ -34,11 +34,11 @@ interface StagedWallpaper {
     bytes: Uint8Array;
 }
 
-interface PrefsRollbackState {
-    backgroundImage: string | null;
-    darkBackgroundImage: string | null;
-    wallpaperCompositions: string | null;
-    wallpaperPresentations: string | null;
+interface PrefsRollbackDelta {
+    backgroundImage?: string;
+    darkBackgroundImage?: string;
+    compositions: Record<string, WallpaperComposition>;
+    presentations: Record<string, WallpaperPresentation>;
 }
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -249,10 +249,12 @@ function matchesCanonicalTarget(
 function pruneMatchingKeys<T>(
     map: Record<string, T>,
     targets: ReadonlySet<string>,
+    removed?: Record<string, T>,
 ): boolean {
     let changed = false;
     for (const key of Object.keys(map)) {
         if (matchesCanonicalTarget(key, targets)) {
+            if (removed) removed[key] = map[key];
             delete map[key];
             changed = true;
         }
@@ -416,9 +418,9 @@ export class WallpaperService {
     async #clearWallpaperRefs(
         userId: string,
         canonicalTargets: ReadonlySet<string>,
-    ): Promise<PrefsRollbackState | null> {
+    ): Promise<PrefsRollbackDelta | null> {
         if (!this.#store || canonicalTargets.size === 0) return null;
-        let rollbackState: PrefsRollbackState | null = null;
+        let delta: PrefsRollbackDelta | null = null;
         await this.#store.run(async (db) => {
             const [row] = await db.select({
                 backgroundImage: preferences.backgroundImage,
@@ -435,11 +437,17 @@ export class WallpaperService {
             let needsUpdate = false;
             let newBg = row.backgroundImage;
             let newDarkBg = row.darkBackgroundImage;
+            const nextDelta: PrefsRollbackDelta = {
+                compositions: {},
+                presentations: {},
+            };
             if (matchesCanonicalTarget(newBg, canonicalTargets)) {
+                nextDelta.backgroundImage = newBg!;
                 newBg = null;
                 needsUpdate = true;
             }
             if (matchesCanonicalTarget(newDarkBg, canonicalTargets)) {
+                nextDelta.darkBackgroundImage = newDarkBg!;
                 newDarkBg = null;
                 needsUpdate = true;
             }
@@ -448,18 +456,30 @@ export class WallpaperService {
                 row.wallpaperCompositions,
                 normalizeWallpaperCompositions,
             );
-            if (pruneMatchingKeys(comps, canonicalTargets)) {
+            if (
+                pruneMatchingKeys(
+                    comps,
+                    canonicalTargets,
+                    nextDelta.compositions,
+                )
+            ) {
                 needsUpdate = true;
             }
             const presentations = parseJsonRecord<WallpaperPresentation>(
                 row.wallpaperPresentations,
             );
-            if (pruneMatchingKeys(presentations, canonicalTargets)) {
+            if (
+                pruneMatchingKeys(
+                    presentations,
+                    canonicalTargets,
+                    nextDelta.presentations,
+                )
+            ) {
                 needsUpdate = true;
             }
 
             if (needsUpdate) {
-                rollbackState = { ...row };
+                delta = nextDelta;
                 await db.update(preferences)
                     .set({
                         backgroundImage: newBg,
@@ -471,20 +491,83 @@ export class WallpaperService {
                     .run();
             }
         });
-        return rollbackState;
+        return delta;
     }
 
     async #restorePreferences(
         userId: string,
-        previous: PrefsRollbackState | null,
+        delta: PrefsRollbackDelta | null,
     ): Promise<void> {
-        if (!previous || !this.#store) return;
-        await this.#store.run((db) =>
-            db.update(preferences)
-                .set(previous)
+        if (!delta || !this.#store) return;
+        await this.#store.run(async (db) => {
+            const [row] = await db.select({
+                backgroundImage: preferences.backgroundImage,
+                darkBackgroundImage: preferences.darkBackgroundImage,
+                wallpaperCompositions: preferences.wallpaperCompositions,
+                wallpaperPresentations: preferences.wallpaperPresentations,
+            })
+                .from(preferences)
                 .where(eq(preferences.userId, userId))
-                .run()
-        );
+                .limit(1)
+                .all();
+            if (!row) return;
+
+            let changed = false;
+            const patch: Partial<typeof preferences.$inferInsert> = {};
+
+            if (
+                row.backgroundImage === null &&
+                delta.backgroundImage !== undefined
+            ) {
+                patch.backgroundImage = delta.backgroundImage;
+                changed = true;
+            }
+            if (
+                row.darkBackgroundImage === null &&
+                delta.darkBackgroundImage !== undefined
+            ) {
+                patch.darkBackgroundImage = delta.darkBackgroundImage;
+                changed = true;
+            }
+
+            const comps = parseJsonRecord<WallpaperComposition>(
+                row.wallpaperCompositions,
+                normalizeWallpaperCompositions,
+            );
+            let compsChanged = false;
+            for (const [key, value] of Object.entries(delta.compositions)) {
+                if (!(key in comps)) {
+                    comps[key] = value;
+                    compsChanged = true;
+                }
+            }
+            if (compsChanged) {
+                patch.wallpaperCompositions = JSON.stringify(comps);
+                changed = true;
+            }
+
+            const presentations = parseJsonRecord<WallpaperPresentation>(
+                row.wallpaperPresentations,
+            );
+            let presentationsChanged = false;
+            for (const [key, value] of Object.entries(delta.presentations)) {
+                if (!(key in presentations)) {
+                    presentations[key] = value;
+                    presentationsChanged = true;
+                }
+            }
+            if (presentationsChanged) {
+                patch.wallpaperPresentations = JSON.stringify(presentations);
+                changed = true;
+            }
+
+            if (changed) {
+                await db.update(preferences)
+                    .set(patch)
+                    .where(eq(preferences.userId, userId))
+                    .run();
+            }
+        });
     }
 
     /**
@@ -529,28 +612,18 @@ export class WallpaperService {
             const filePath = join(this.#storageDir, `${id}.bin`);
             const tempFilePath = `${filePath}.tmp`;
 
-            // Step A: Stage write new payload to temp file
+            // Step A: Write new payload to temp file and install live .bin BEFORE manifest references it
             await Deno.writeFile(tempFilePath, bytes);
-
-            // Step B: Stage evicted payloads for 100% recoverable rollback
-            const evictedPayloads: StagedWallpaper[] = [];
-            const restoreEvictedSteps = () =>
-                evictedPayloads.map((item) => () =>
-                    restoreStagedWallpaper(item)
-                );
             try {
-                for (const evicted of toEvict) {
-                    evictedPayloads.push(await this.#stageDeletion(evicted.id));
-                }
-            } catch (stageErr) {
-                return await rollbackWallpaperMutation(stageErr, [
-                    ...restoreEvictedSteps(),
+                await Deno.rename(tempFilePath, filePath);
+            } catch (renameErr) {
+                return await rollbackWallpaperMutation(renameErr, [
                     () => removeWallpaperFile(tempFilePath),
                 ]);
             }
 
-            // Step C: Clear DB references & compositions for evicted items
-            let dbRollbackState: PrefsRollbackState | null = null;
+            // Step B: Clear DB references & compositions for evicted items
+            let dbRollbackDelta: PrefsRollbackDelta | null = null;
             if (toEvict.length > 0) {
                 try {
                     const targets = new Set(
@@ -558,14 +631,13 @@ export class WallpaperService {
                             `/api/wallpaper/${e.id.toLowerCase()}`
                         ),
                     );
-                    dbRollbackState = await this.#clearWallpaperRefs(
+                    dbRollbackDelta = await this.#clearWallpaperRefs(
                         userId,
                         targets,
                     );
                 } catch (dbErr) {
                     return await rollbackWallpaperMutation(dbErr, [
-                        ...restoreEvictedSteps(),
-                        () => removeWallpaperFile(tempFilePath),
+                        () => removeWallpaperFile(filePath),
                     ]);
                 }
             }
@@ -581,11 +653,11 @@ export class WallpaperService {
             };
             userRecords.push(record);
 
-            // Step D: Commit manifest atomically
+            // Step C: Commit manifest atomically (new .bin is on disk; evicted IDs leave cache now)
             const restoreManifest = () =>
                 this.#atomicWriteManifest(Array.from(manifest.values()));
             const restoreDb = () =>
-                this.#restorePreferences(userId, dbRollbackState);
+                this.#restorePreferences(userId, dbRollbackDelta);
 
             try {
                 await this.#atomicWriteManifest([
@@ -594,30 +666,26 @@ export class WallpaperService {
                 ]);
             } catch (manifestError) {
                 return await rollbackWallpaperMutation(manifestError, [
-                    ...restoreEvictedSteps(),
                     restoreDb,
-                    () => removeWallpaperFile(tempFilePath),
+                    () => removeWallpaperFile(filePath),
                 ]);
             }
 
-            // Step E: Commit payload & unlink staged evictions
+            // Step D: Stage all evicted payloads (.bin -> .deleting) then unlink
+            const evictedPayloads: StagedWallpaper[] = [];
+            const restoreEvictedSteps = () =>
+                evictedPayloads.map((item) => () =>
+                    restoreStagedWallpaper(item)
+                );
             try {
-                await Deno.rename(tempFilePath, filePath);
-            } catch (renameErr) {
-                return await rollbackWallpaperMutation(renameErr, [
-                    ...restoreEvictedSteps(),
-                    restoreManifest,
-                    restoreDb,
-                    () => removeWallpaperFile(tempFilePath),
-                ]);
-            }
-
-            try {
+                for (const evicted of toEvict) {
+                    evictedPayloads.push(await this.#stageDeletion(evicted.id));
+                }
                 for (const item of evictedPayloads) {
                     await Deno.remove(item.staged);
                 }
-            } catch (unlinkErr) {
-                return await rollbackWallpaperMutation(unlinkErr, [
+            } catch (evictErr) {
+                return await rollbackWallpaperMutation(evictErr, [
                     ...restoreEvictedSteps(),
                     restoreManifest,
                     restoreDb,
@@ -681,31 +749,36 @@ export class WallpaperService {
             const record = manifest.get(id);
             if (!record || record.userId !== userId) return false;
 
-            // Step A: Stage payload by renaming to .deleting
-            const staged = await this.#stageDeletion(id);
-            const restoreFile = () => restoreStagedWallpaper(staged);
-
-            // Step B: Clear DB references & compositions
-            let dbRollbackState: PrefsRollbackState | null = null;
-            try {
-                dbRollbackState = await this.#clearWallpaperRefs(
-                    userId,
-                    new Set([`/api/wallpaper/${id.toLowerCase()}`]),
-                );
-            } catch (dbErr) {
-                return await rollbackWallpaperMutation(dbErr, [restoreFile]);
-            }
-
+            // Step A: Clear DB references & compositions
+            const dbRollbackDelta = await this.#clearWallpaperRefs(
+                userId,
+                new Set([`/api/wallpaper/${id.toLowerCase()}`]),
+            );
             const restoreDb = () =>
-                this.#restorePreferences(userId, dbRollbackState);
+                this.#restorePreferences(userId, dbRollbackDelta);
 
-            // Step C: Manifest commit
+            // Step B: Commit manifest removing record BEFORE moving .bin so lockless reads never 404 mid-swap
             manifest.delete(id);
             try {
                 await this.#atomicWriteManifest(Array.from(manifest.values()));
             } catch (manifestError) {
                 return await rollbackWallpaperMutation(manifestError, [
-                    restoreFile,
+                    restoreDb,
+                ]);
+            }
+
+            const restoreManifest = () => {
+                manifest.set(id, record);
+                return this.#atomicWriteManifest(Array.from(manifest.values()));
+            };
+
+            // Step C: Stage payload by renaming .bin -> .deleting
+            let staged: StagedWallpaper;
+            try {
+                staged = await this.#stageDeletion(id);
+            } catch (stageErr) {
+                return await rollbackWallpaperMutation(stageErr, [
+                    restoreManifest,
                     restoreDb,
                 ]);
             }
@@ -714,13 +787,9 @@ export class WallpaperService {
             try {
                 await Deno.remove(staged.staged);
             } catch (unlinkErr) {
-                manifest.set(id, record);
                 return await rollbackWallpaperMutation(unlinkErr, [
-                    restoreFile,
-                    () =>
-                        this.#atomicWriteManifest(
-                            Array.from(manifest.values()),
-                        ),
+                    () => restoreStagedWallpaper(staged),
+                    restoreManifest,
                     restoreDb,
                 ]);
             }

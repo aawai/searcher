@@ -149,9 +149,19 @@ export class SystemService {
     }
 
     #withAssetLock<T>(fn: () => Promise<T>): Promise<T> {
-        return this.#withLock(() =>
-            this.#wallpaperService ? this.#wallpaperService.withLock(fn) : fn()
-        );
+        return this.#withLock(() => {
+            const runWithIcon = () =>
+                this.#iconService ? this.#iconService.withLock(fn) : fn();
+            return this.#wallpaperService
+                ? this.#wallpaperService.withLock(runWithIcon)
+                : runWithIcon();
+        });
+    }
+
+    updateSettings(
+        patch: Partial<SystemSettingsDto>,
+    ): Promise<SystemSettingsDto> {
+        return this.#withLock(() => this.#settingsStore.update(patch));
     }
 
     async getOverview(): Promise<SystemOverviewDto> {
@@ -298,129 +308,145 @@ export class SystemService {
         config: unknown,
     ): Promise<ConfigImportResultDto> {
         const cfg = this.#parseConfig(config);
-        const providersToImport = cfg.systemAiProviders;
-        let createdProvidersCount = 0;
-        let updatedProvidersCount = 0;
-        let importedModelsCount = 0;
+        return await this.#withLock(async () => {
+            const providersToImport = cfg.systemAiProviders;
+            let createdProvidersCount = 0;
+            let updatedProvidersCount = 0;
+            let importedModelsCount = 0;
 
-        if (providersToImport && providersToImport.length > 0) {
-            // 缺少主加密密钥时严格 Fail Closed，禁止使用伪造字符串
-            const emptyKeyCipher = await encryptApiKey("");
-            const now = this.#now();
+            if (providersToImport && providersToImport.length > 0) {
+                // 缺少主加密密钥时严格 Fail Closed，禁止使用伪造字符串
+                const emptyKeyCipher = await encryptApiKey("");
+                const now = this.#now();
 
-            await this.#store.run(async (db) => {
-                for (const p of providersToImport) {
-                    const existingRows = await db
-                        .select()
-                        .from(aiProviders)
-                        .where(eq(aiProviders.name, p.name))
-                        .limit(1)
-                        .all();
-
-                    const existing = existingRows[0];
-                    if (existing && existing.scope !== "system") {
-                        // 永远不覆盖或冲突同名的用户私有 Provider
-                        continue;
-                    }
-
-                    let providerId: string;
-                    if (existing) {
-                        providerId = existing.id;
-                        await db
-                            .update(aiProviders)
-                            .set({
-                                baseUrl: p.baseUrl,
-                                enabled: p.enabled,
-                                updatedAt: now,
-                            })
-                            .where(eq(aiProviders.id, providerId))
-                            .run();
-                        updatedProvidersCount++;
-                    } else {
-                        providerId = crypto.randomUUID();
-                        await db
-                            .insert(aiProviders)
-                            .values({
-                                id: providerId,
-                                ownerUserId: null,
-                                scope: "system",
-                                name: p.name,
-                                baseUrl: p.baseUrl,
-                                encryptedApiKey: emptyKeyCipher,
-                                enabled: false, // 强制新导入的 Provider 处于禁用状态，直到管理员配置 API Key 并刷新模型
-                                createdAt: now,
-                                updatedAt: now,
-                            })
-                            .run();
-                        createdProvidersCount++;
-                    }
-
-                    // 同步该 Provider 下的模型定义
-                    if (p.models && p.models.length > 0) {
-                        for (const m of p.models) {
-                            const existingModelRows = await db
+                await this.#store.run((db) =>
+                    db.transaction(async (tx) => {
+                        for (const p of providersToImport) {
+                            const existingRows = await tx
                                 .select()
-                                .from(aiModels)
-                                .where(
-                                    and(
-                                        eq(aiModels.providerId, providerId),
-                                        eq(aiModels.modelId, m.modelId),
-                                    ),
-                                )
+                                .from(aiProviders)
+                                .where(eq(aiProviders.name, p.name))
                                 .limit(1)
                                 .all();
 
-                            const existingModel = existingModelRows[0];
-                            if (existingModel) {
-                                await db
-                                    .update(aiModels)
-                                    .set({
-                                        displayName: m.displayName,
-                                        enabled: m.enabled,
-                                        visibleToUsers: m.visibleToUsers,
-                                        isDefault: m.isDefault,
-                                        updatedAt: now,
-                                    })
-                                    .where(eq(aiModels.id, existingModel.id))
-                                    .run();
-                            } else {
-                                await db
-                                    .insert(aiModels)
-                                    .values({
-                                        id: crypto.randomUUID(),
-                                        providerId,
-                                        modelId: m.modelId,
-                                        displayName: m.displayName,
-                                        enabled: m.enabled,
-                                        visibleToUsers: m.visibleToUsers,
-                                        isDefault: m.isDefault,
-                                        supportsText: true,
-                                        supportsVision: false,
-                                        supportsTools: false,
-                                        supportsStreaming: true,
-                                        metadataJson: null,
-                                        updatedAt: now,
-                                    })
-                                    .run();
+                            const existing = existingRows[0];
+                            if (existing && existing.scope !== "system") {
+                                // 永远不覆盖或冲突同名的用户私有 Provider
+                                continue;
                             }
-                            importedModelsCount++;
+
+                            let providerId: string;
+                            if (existing) {
+                                providerId = existing.id;
+                                await tx
+                                    .update(aiProviders)
+                                    .set({
+                                        baseUrl: p.baseUrl,
+                                        enabled: p.enabled,
+                                        updatedAt: now,
+                                    })
+                                    .where(eq(aiProviders.id, providerId))
+                                    .run();
+                                updatedProvidersCount++;
+                            } else {
+                                providerId = crypto.randomUUID();
+                                await tx
+                                    .insert(aiProviders)
+                                    .values({
+                                        id: providerId,
+                                        ownerUserId: null,
+                                        scope: "system",
+                                        name: p.name,
+                                        baseUrl: p.baseUrl,
+                                        encryptedApiKey: emptyKeyCipher,
+                                        enabled: false, // 强制新导入的 Provider 处于禁用状态，直到管理员配置 API Key 并刷新模型
+                                        createdAt: now,
+                                        updatedAt: now,
+                                    })
+                                    .run();
+                                createdProvidersCount++;
+                            }
+
+                            // 同步该 Provider 下的模型定义
+                            if (p.models && p.models.length > 0) {
+                                for (const m of p.models) {
+                                    const existingModelRows = await tx
+                                        .select()
+                                        .from(aiModels)
+                                        .where(
+                                            and(
+                                                eq(
+                                                    aiModels.providerId,
+                                                    providerId,
+                                                ),
+                                                eq(aiModels.modelId, m.modelId),
+                                            ),
+                                        )
+                                        .limit(1)
+                                        .all();
+
+                                    const existingModel = existingModelRows[0];
+                                    if (existingModel) {
+                                        await tx
+                                            .update(aiModels)
+                                            .set({
+                                                displayName: m.displayName,
+                                                enabled: m.enabled,
+                                                visibleToUsers:
+                                                    m.visibleToUsers,
+                                                isDefault: m.isDefault,
+                                                updatedAt: now,
+                                            })
+                                            .where(
+                                                eq(
+                                                    aiModels.id,
+                                                    existingModel.id,
+                                                ),
+                                            )
+                                            .run();
+                                    } else {
+                                        await tx
+                                            .insert(aiModels)
+                                            .values({
+                                                id: crypto.randomUUID(),
+                                                providerId,
+                                                modelId: m.modelId,
+                                                displayName: m.displayName,
+                                                enabled: m.enabled,
+                                                visibleToUsers:
+                                                    m.visibleToUsers,
+                                                isDefault: m.isDefault,
+                                                supportsText: true,
+                                                supportsVision: false,
+                                                supportsTools: false,
+                                                supportsStreaming: true,
+                                                metadataJson: null,
+                                                updatedAt: now,
+                                            })
+                                            .run();
+                                    }
+                                    importedModelsCount++;
+                                }
+                            }
                         }
-                    }
-                }
-            });
-        }
+                    })
+                );
+            }
 
-        // 仅在加密密钥检查与数据库持久化全部成功后更新系统设置，杜绝部分应用
-        const updatedSettings = await this.#settingsStore.update(cfg.settings);
+            // 仅在加密密钥检查与数据库持久化全部成功后更新系统设置，杜绝部分应用
+            const updatedSettings = await this.#settingsStore.update(
+                cfg.settings,
+            );
 
-        return {
-            settings: updatedSettings,
-            importedProvidersCount: createdProvidersCount +
+            return {
+                settings: updatedSettings,
+                importedProvidersCount: createdProvidersCount +
+                    updatedProvidersCount,
+                createdProvidersCount,
                 updatedProvidersCount,
-            createdProvidersCount,
-            updatedProvidersCount,
-            importedModelsCount,
-        };
+                importedModelsCount,
+            };
+        });
     }
 
     async #snapshotNative(native: DatabaseSync): Promise<Uint8Array> {
@@ -753,6 +779,9 @@ export class SystemService {
                             }
                         }
                     }
+                    // Invalidate caches before swapping directories so lockless reads miss and wait on withLock.
+                    this.#wallpaperService?.invalidateCache();
+                    this.#iconService?.invalidateCache();
                     for (const item of staged) {
                         try {
                             await Deno.rename(item.dir, item.old);

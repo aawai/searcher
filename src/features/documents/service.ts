@@ -888,6 +888,12 @@ export class DocumentsService {
         const result = await this.#tx(async (tx) => {
             const { doc: current, notebookName } = await this
                 .#findDocWithNotebook(tx, userId, id);
+            if (current.deletedAt === null) {
+                return {
+                    dto: this.#toDocumentDto(current, notebookName),
+                    changed: false,
+                };
+            }
             let finalNotebookId = current.notebookId;
             let finalNotebookName = notebookName;
 
@@ -923,13 +929,23 @@ export class DocumentsService {
                 .where(docWhere(userId, id))
                 .run();
 
-            return this.#toDocumentDto(
-                { ...current, ...patch },
-                finalNotebookName,
-            );
+            return {
+                dto: this.#toDocumentDto(
+                    { ...current, ...patch },
+                    finalNotebookName,
+                ),
+                changed: true,
+            };
         });
-        this.#emitUpdated(userId, id, result.version, result.updatedAt);
-        return result;
+        if (result.changed) {
+            this.#emitUpdated(
+                userId,
+                id,
+                result.dto.version,
+                result.dto.updatedAt,
+            );
+        }
+        return result.dto;
     }
 
     async permanentDelete(
