@@ -334,6 +334,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             }, citationDocument);
 
             assertEquals(
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 await page.getByRole("group", { name: "示例问题" }).count(),
                 0,
             );
@@ -343,6 +344,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await composer.fill("用一个生活化例子解释机器学习");
             // The window's own title bar replaces the page's return-home control.
             assertEquals(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await page.getByRole("link", { name: "返回首页", exact: true })
                     .count(),
                 0,
@@ -371,6 +373,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             await moreSettings.click();
             await selectModel(page, /无工具模型/);
             await moreSettings.click();
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.getByText(
                 "当前模型不支持工具",
                 { exact: true },
@@ -420,6 +423,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 (globalThis as AskFixtureGlobals).__askStreamControls?.[1]
                     ?.appendToken("回答")
             );
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByText("部分回答", { exact: true }).waitFor();
             assertEquals(await liveStatus.textContent(), "正在生成回答。");
             await page.evaluate(() =>
@@ -460,11 +464,13 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 apps: true,
                 webSearch: false,
             });
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const documentCitation = page.getByRole("button", {
                 name: `打开笔记：${createdDocument.displayTitle}`,
             });
             await documentCitation.waitFor({ state: "visible" });
             assertEquals(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await page.getByText("笔记", { exact: true }).count() > 0,
                 true,
             );
@@ -506,6 +512,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             );
             await page.keyboard.press("Escape");
             await sendPrompt(page, composer, "停下来后继续");
+            // e2e-copy-ok: dynamic fixture entity text
             await page.getByText("中断前的内容", { exact: true }).waitFor();
             await page.locator('[data-ask-action="stop"]').click();
             await page.locator('[data-ask-status="interrupted"]')

@@ -92,6 +92,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
             error: "Controlled ordering failure",
         }),
     });
+    // e2e-copy-ok: asserts localized error feedback alert is displayed
     await page.getByRole("alert").filter({ hasText: "操作失败" }).waitFor();
     const server = await page.request.get(`${origin}/api/webapps`);
     const confirmed = (await server.json()).data

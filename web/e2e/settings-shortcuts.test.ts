@@ -57,6 +57,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         "guest direct access, active tab state, and refresh persistence",
         async () => {
             await visit("/settings/shortcuts");
+            // e2e-copy-ok: verifies shortcuts page h1 heading contract
             const heading = page.getByRole("heading", {
                 level: 1,
                 name: "快捷键",

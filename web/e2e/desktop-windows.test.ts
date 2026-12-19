@@ -159,10 +159,11 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForURL(`${origin}/settings/appearance`);
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await trash.getByRole("tab", { name: /笔记/ }).click();
                 assert(await settings.isVisible());
 
-                await trash.getByRole("button", { name: "最小化回收站" })
+                await trash.locator('[data-window-action="minimize"]')
                     .click();
                 await page.waitForURL(`${origin}/settings/appearance`);
                 await trash.waitFor({ state: "hidden" });
@@ -170,6 +171,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
                         "aria-selected",
                     ),
@@ -219,16 +221,18 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
                         "aria-selected",
                     ),
                     "true",
                 );
-                await trash.getByRole("button", { name: "关闭回收站" }).click();
+                await trash.locator('[data-window-action="close"]').click();
                 await page.waitForURL(`${origin}/`);
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await trash.getByRole("tab", { name: /应用/ }).getAttribute(
                         "aria-selected",
                     ),
@@ -248,7 +252,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await opener.evaluate((el) => {
                     (el as HTMLElement).style.display = "none";
                 });
-                await frame.getByRole("button", { name: "关闭应用" }).click();
+                await frame.locator('[data-window-action="close"]').click();
                 await page.waitForURL(`${origin}/`);
                 await page.waitForFunction(() =>
                     document.activeElement ===
@@ -301,6 +305,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await settings.getByRole("link", {
                     name: "账户",
                     exact: true,
@@ -308,7 +313,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await settings.locator(".account-device-list").waitFor();
                 // Closing the settings window must keep its section during exit
                 // instead of flashing the 404 screen after the URL leaves settings.
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(
@@ -363,6 +368,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 );
 
                 await choosePreset(page, frame, "左边");
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 const wallpaper = frame.getByRole("textbox", {
                     name: "壁纸来源",
                 });
@@ -478,6 +484,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         completed.width < before.width,
                 );
 
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 const swatches = frame.getByRole("radiogroup", {
                     name: "强调色",
                 }).getByRole("radio");
@@ -640,7 +647,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 async (page) => {
                     const settings = windowFrame(page, "settings");
                     await page.goto(`${origin}/`);
-                    await page.getByRole("link", { name: "设置", exact: true })
+                    await page.locator('[data-topbar-action="settings"]')
                         .click();
                     await page.waitForURL(`${origin}/settings`);
                     await settings.waitFor({ state: "visible" });
@@ -648,7 +655,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         state: "visible",
                     });
                     assertEquals(
-                        await page.locator('nav[aria-label="任务栏"]').count(),
+                        await page.locator("nav.dock-bar").count(),
                         0,
                     );
                     assertEquals(
@@ -656,12 +663,11 @@ Deno.test("desktop windows contracts", async (t) => {
                         1,
                     );
                     assertEquals(
-                        await settings.getByRole("button", {
-                            name: "最小化设置",
-                        }).count(),
+                        await settings.locator('[data-window-action="minimize"]')
+                            .count(),
                         0,
                     );
-                    await page.getByRole("link", { name: "Searcher 首页" })
+                    await page.locator('[data-topbar-action="home"]')
                         .click();
                     await page.waitForURL(`${origin}/`);
                     await settings.waitFor({ state: "hidden" });
@@ -687,22 +693,23 @@ Deno.test("desktop windows contracts", async (t) => {
                 const tile = windowFrame(page, "apps").locator(
                     ".launcher-tile",
                 ).filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
                 await tile.waitFor({ state: "visible" });
                 await tile.click({ button: "right" });
-                await page.getByRole("menuitem", {
-                    name: "移至回收站",
-                    exact: true,
-                }).click();
+                await page.locator('[data-apps-action="trash"]').click();
                 const undo = page.locator(".undo-toast").filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
                 await undo.waitFor({ state: "visible" });
                 await dockItem(page, "trash").click();
                 const row = windowFrame(page, "trash").locator("tr").filter({
+                    // e2e-copy-ok: dynamic fixture entity text
                     hasText: "窗口同步应用",
                 });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await row.getByRole("button", { name: "恢复", exact: true })
                     .click();
                 await row.waitFor({ state: "hidden" });
@@ -731,6 +738,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 await trash.waitFor({ state: "visible" });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 const focused = trash.getByRole("tab", { name: /笔记/ });
                 await focused.focus();
                 let historyLength = await page.evaluate(() => history.length);
@@ -752,7 +760,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.locator('button[aria-label="关闭设置"]').click();
+                await settings.locator('[data-window-action="close"]').click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(
                     await page.evaluate(() =>
@@ -778,7 +786,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 historyLength = await page.evaluate(() => history.length);
-                await settings.locator('button[aria-label="最小化设置"]')
+                await settings.locator('[data-window-action="minimize"]')
                     .click();
                 await settings.waitFor({ state: "hidden" });
                 assertEquals(new URL(page.url()).pathname, "/trash");
@@ -988,7 +996,7 @@ Deno.test("desktop windows contracts", async (t) => {
             harness.withPage(DESKTOP, async (page) => {
                 const settings = windowFrame(page, "settings");
                 const settingsTrigger = page.locator(
-                    '.topbar a[aria-label="设置"]',
+                    '.topbar [data-topbar-action="settings"]',
                 );
                 const wallpaper = page.getByTestId("home-wallpaper-surface");
 
@@ -1003,6 +1011,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await settings.waitFor({ state: "visible" });
                 await wallpaper.waitFor({ state: "visible" });
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await settings.getByRole("link", {
                         name: "账户",
                         exact: true,
@@ -1010,18 +1019,19 @@ Deno.test("desktop windows contracts", async (t) => {
                     0,
                 );
                 assertEquals(
-                    await settings.getByRole("button", { name: "最小化设置" })
+                    await settings.locator('[data-window-action="minimize"]')
                         .count(),
                     0,
                 );
-                await settings.getByRole("button", { name: "最大化设置" })
+                await settings.locator('[data-window-action="maximize"]')
                     .waitFor({ state: "visible" });
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .waitFor({ state: "visible" });
 
                 await settings.locator('a[href="/settings/appearance"]')
                     .click();
                 await page.waitForURL(`${origin}/settings/appearance`);
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await settings.getByRole("heading", {
                     level: 1,
                     name: "外观",
@@ -1051,7 +1061,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.getByRole("button", { name: "关闭设置" })
+                await settings.locator('[data-window-action="close"]')
                     .click();
                 await page.waitForURL(`${origin}/`);
                 await settings.waitFor({ state: "hidden" });
@@ -1067,10 +1077,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 );
 
                 await page.keyboard.press("Control+k");
-                const palette = page.getByRole("dialog", {
-                    name: "全局快速启动器",
-                });
+                const palette = page.locator(".command-palette-panel");
                 await palette.waitFor({ state: "visible" });
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 const settingsOption = palette.getByRole("option", {
                     name: /设置/,
                 }).first();
@@ -1082,11 +1091,9 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.keyboard.press("Escape");
 
                 await page.goto(`${origin}/settings/unknown`);
-                await page.getByRole("heading", {
-                    level: 1,
-                    name: "页面不存在",
-                    exact: true,
-                }).waitFor({ state: "visible" });
+                await page.locator('[data-page="not-found"]').waitFor({
+                    state: "visible",
+                });
                 assertEquals(await settings.count(), 0);
             }),
     );

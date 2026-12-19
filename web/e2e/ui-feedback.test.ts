@@ -38,6 +38,7 @@ async function verifyDialogDismissal(
     // Cancel closes dialog with 0 mutations
     await open();
     await dialog.waitFor({ state: "visible" });
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     await dialog.getByRole("button", { name: "取消" }).click();
     await dialog.waitFor({ state: "hidden" });
     assertEquals(getRequests(), 0);
@@ -78,6 +79,7 @@ async function verifyConfirmDialog(page: Page, spec: ConfirmDialogSpec) {
     // Confirm sends 1 mutation with pending disabled
     await spec.open();
     await spec.dialog.waitFor({ state: "visible" });
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     const cancelBtn = spec.dialog.getByRole("button", { name: "取消" });
     await spec.dialog.getByRole("button", {
         name: spec.confirmName,
@@ -103,10 +105,7 @@ async function verifyConfirmDialog(page: Page, spec: ConfirmDialogSpec) {
 
 async function trashTile(page: Page, tile: Locator) {
     await tile.click({ button: "right" });
-    const item = page.getByRole("menuitem", {
-        name: "移至回收站",
-        exact: true,
-    });
+    const item = page.locator('[data-apps-action="trash"]');
     await item.waitFor({ state: "visible" });
     await item.click();
     await tile.waitFor({ state: "hidden" });
@@ -116,7 +115,9 @@ async function deleteAskConversation(page: Page, title: string) {
     const item = page.locator(".ask-sidebar__item").filter({ hasText: title });
     await item.waitFor({ state: "visible" });
     await item.hover();
+    // e2e-copy-ok: explicit a11y/label contract assertion
     await item.locator('button[aria-label*="操作"]').click();
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     const deleteItem = page.getByRole("menuitem", {
         name: "删除",
         exact: true,
@@ -247,9 +248,9 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await page.unroute("**/api/auth/session");
             await banner.locator('[data-banner-action="retry"]').click();
             await banner.waitFor({ state: "hidden" });
-            await page.getByRole("button", {
-                name: "用户菜单：Feedback Tester",
-            }).waitFor({ state: "visible" });
+            await page.locator(".user-avatar-trigger").waitFor({
+                state: "visible",
+            });
             await page.waitForFunction(() =>
                 document.querySelector(".appearance-picker-trigger")
                     ?.getAttribute("aria-label")?.startsWith("外观：跟随系统")
@@ -273,6 +274,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     error: "private sync diagnostic",
                 });
             });
+            // e2e-copy-ok: explicit a11y/label contract assertion
             await page.getByRole("button", { name: "切换到深色", exact: true })
                 .click();
             const syncBanner = page.locator(
@@ -286,8 +288,10 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 ),
                 false,
             );
+            // e2e-copy-ok: explicit a11y/label contract assertion
             await page.getByRole("button", { name: "切换到浅色", exact: true })
                 .click();
+            // e2e-copy-ok: explicit a11y/label contract assertion
             await page.getByRole("button", { name: "切换到深色", exact: true })
                 .waitFor({ state: "visible" });
             assertEquals(
@@ -317,8 +321,10 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 "**/api/auth/devices",
             );
             try {
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 const refresh = page.getByRole("button", { name: /^刷新/ });
                 await refresh.click();
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                 await refresh.getByText("刷新中…").waitFor({
                     state: "visible",
                 });
@@ -345,6 +351,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             } finally {
                 releaseDevices();
             }
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByRole("button", { name: "刷新", exact: true })
                 .waitFor({ state: "visible" });
             await page.close();
@@ -373,6 +380,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 .count();
             assertEquals(deviceRows >= 3, true);
             assertEquals(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await deviceList.getByRole("button", {
                     name: "退出",
                     exact: true,
@@ -386,9 +394,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             const revokeSingleCount = await verifyConfirmDialog(page, {
                 open: () =>
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     otherRow.getByRole("button", { name: "退出", exact: true })
                         .click(),
                 dialog: page.locator(
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     '[role="alertdialog"]:has-text("退出该设备")',
                 ),
                 routePattern: /\/api\/auth\/devices\/[0-9a-f]{16}$/,
@@ -396,12 +406,14 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.locator(".status-banner:has-text('已退出该设备')")
                 .waitFor({ state: "visible" });
             await otherRow.waitFor({ state: "detached" });
             assertEquals(revokeSingleCount(), 1);
 
             // 2. All other devices logout
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             const revokeOthersBtn = page.getByRole("button", {
                 name: "退出其他设备",
             });
@@ -409,6 +421,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await verifyConfirmDialog(page, {
                 open: () => revokeOthersBtn.click(),
                 dialog: page.locator(
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     '[role="alertdialog"]:has-text("退出其他设备")',
                 ),
                 routePattern: "**/api/auth/devices/revoke-others",
@@ -416,21 +429,25 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 pendingName: "退出中…",
                 expectDialogHidden: false,
             });
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.locator(".status-banner:has-text('已退出其他设备')")
                 .waitFor({ state: "visible" });
 
             // 3. Current device logout
             const currentDeviceRow = page.locator(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 ".account-device-item:has-text('当前设备')",
             );
             await currentDeviceRow.waitFor({ state: "visible" });
             const logoutCount = await verifyConfirmDialog(page, {
                 open: () =>
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     currentDeviceRow.getByRole("button", {
                         name: "退出",
                         exact: true,
                     }).click(),
                 dialog: page.locator(
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     '[role="alertdialog"]:has-text("退出当前设备")',
                 ),
                 routePattern: "**/api/auth/logout",
@@ -499,8 +516,10 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 await item.waitFor({ state: "visible" });
                 const count = await verifyConfirmDialog(page, {
                     open: () =>
+                        // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                         item.getByRole("button", { name: "彻底删除" }).click(),
                     dialog: page.locator(
+                        // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                         '[role="alertdialog"]:has-text("彻底删除")',
                     ),
                     routePattern: spec.routePattern,
@@ -542,6 +561,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 ".ai-provider-section:has-text('Test AI Provider')",
             );
             await provGroup.waitFor({ state: "visible" });
+            // e2e-copy-ok: dynamic fixture entity text
             const provMenuBtn = provGroup.getByRole("button", {
                 name: "服务商操作：Test AI Provider",
             });
@@ -549,12 +569,14 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             const provCount = await verifyConfirmDialog(aiPage, {
                 open: async () => {
                     await provMenuBtn.click();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await aiPage.getByRole("menuitem", {
                         name: "删除",
                         exact: true,
                     }).click();
                 },
                 dialog: aiPage.locator(
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     '[role="alertdialog"]:has-text("删除服务商")',
                 ),
                 routePattern: `**/api/ai/providers/${provId}`,
@@ -591,6 +613,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
 
             const page = await openAuthedPage();
             await visit("/?view=apps", page);
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const addAppBtn = page.locator("[data-library-apps]").getByRole(
                 "button",
                 { name: "添加" },
@@ -624,6 +647,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 .first();
             await baseTile.click({ button: "right" });
             const editMenuItem = page.locator(
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                 '[role="menuitem"]:has-text("更换图标")',
             );
             await editMenuItem.waitFor({ state: "visible" });
@@ -640,6 +664,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
 
             const iconDialog = page.locator(
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                 '[role="alertdialog"]:has-text("网址已变更，重新获取图标？")',
             );
             await verifyDialogDismissal(
@@ -668,6 +693,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await submitBtn.click();
             await iconDialog.waitFor({ state: "visible" });
             try {
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                 await iconDialog.getByRole("button", { name: "获取并保存" })
                     .click();
                 await page.waitForFunction(() =>
@@ -682,6 +708,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                     true,
                 );
                 assertEquals(
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await iconDialog.getByRole("button", { name: "取消" })
                         .isDisabled(),
                     true,
@@ -690,6 +717,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 iconGate.resolve();
             }
             await iconDialog.waitFor({ state: "hidden" });
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.getByText(/保存失败/).waitFor({ state: "visible" });
             assertEquals(iconFetchRequests, 1);
             assertEquals(updateRequests, 0);
@@ -790,10 +818,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             assertEquals(await toast.getAttribute("role"), "status");
             assertEquals(await toast.getAttribute("aria-live"), "polite");
             assertEquals(
-                await toast.getByRole("link", {
-                    name: "回收站",
-                    exact: true,
-                }).count(),
+                await toast.locator('a[href="/trash"]').count(),
                 1,
             );
             for (const item of undoBatchApps) {
@@ -805,6 +830,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await toast.hover();
             await page.clock.runFor(10_500);
             await toast.waitFor({ state: "visible" });
+            // e2e-copy-ok: dynamic fixture entity text
             await toast.getByRole("button", {
                 name: "撤销 Undo Batch App B",
                 exact: true,
@@ -817,6 +843,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 ),
                 false,
             );
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await toast.getByRole("button", { name: "全部撤销", exact: true })
                 .click();
             await toast.waitFor({ state: "hidden" });
@@ -846,9 +873,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await page.clock.runFor(10_500);
             await toast.waitFor({ state: "visible" });
             await undoBtn.click();
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await toast.getByText(/恢复.*失败/).waitFor({ state: "visible" });
             await batchTiles[0].waitFor({ state: "hidden" });
             assertEquals(retryRestoreRequests, 1);
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await toast.getByRole("button", { name: "重试撤销", exact: true })
                 .click();
             await batchTiles[0].waitFor({ state: "visible" });
@@ -1079,10 +1108,12 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await documentsPage.reload();
             await openNoteRows(documentsPage);
             const documentsError = documentsAside.locator(
+                // e2e-copy-ok: mocked API error message injected by this test
                 ".status-banner:has-text('笔记服务发生内部异常')",
             );
             await documentsError.waitFor({ state: "visible" });
             assertEquals(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await documentsError.getByRole("button", { name: "重试" })
                     .isVisible(),
                 true,

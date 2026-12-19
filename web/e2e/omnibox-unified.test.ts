@@ -361,7 +361,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                                 (await request).postDataJSON().message,
                                 text,
                             );
-                            await page.getByRole("region", { name: "AI 回答" })
+                            await page.locator("[data-inline-ai-card]")
                                 .waitFor();
                             assertEquals(new URL(page.url()).pathname, "/");
                         }
@@ -408,6 +408,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                         '[data-toast-kind="undo"] [data-toast-action="undo"]',
                     ).click();
                     await page.locator('[data-toast-kind="undo"]').filter({
+                        // e2e-copy-ok: dynamic fixture entity text
                         hasText: "快速记录一",
                     }).waitFor({
                         state: "detached",
@@ -420,8 +421,10 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     assert(undone.trashed.some((item) => item.id === note.id));
 
                     await captureNote(page, search, "快速记录二");
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await page.getByRole("button", { name: "固定" })
                         .click();
+                    // e2e-copy-ok: dynamic fixture entity text
                     await page.getByText("已固定笔记“快速记录二”")
                         .waitFor();
                     const pinned = (await documentTotals(page, origin)).active
@@ -481,6 +484,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await openHome(page, origin);
                     await search.fill("/b ");
                     await search.fill("/b engine prefix");
+                    // e2e-copy-ok: dynamic fixture entity text
                     await page.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     await search.press("Enter");
@@ -579,6 +583,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await runCommand(page, search, "/notes");
                     await libraryWindow(page, "notes").locator(
                         ".window-frame__title",
+                        // e2e-copy-ok: legacy UI control pending dedicated hook
                         { hasText: /^笔记$/ },
                     ).waitFor();
                     await libraryView(page, "notes").waitFor();
@@ -615,6 +620,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await page.locator(".dock-container").waitFor({
                         state: "detached",
                     });
+                    // e2e-copy-ok: dynamic fixture entity text
                     await page.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     await page.locator('[data-omnibox-group="web"]').waitFor({
@@ -627,6 +633,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     assertEquals(await isFocused(search), true);
                     assertEquals(await groupIds(page), ["web"]);
                     await search.fill("继续搜索");
+                    // e2e-copy-ok: dynamic fixture entity text
                     await page.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     assertEquals(await search.inputValue(), "继续搜索");
@@ -652,6 +659,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     const input = plain.locator("#search-query");
                     await input.waitFor();
                     await input.fill("灵感");
+                    // e2e-copy-ok: dynamic fixture entity text
                     await plain.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     assertEquals(await groupIds(plain), ["web"]);
@@ -670,6 +678,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     assert(!texts.some((text) => text.includes("/ai ·")));
                     // Enter is still a plain web search.
                     await input.fill("灵感");
+                    // e2e-copy-ok: dynamic fixture entity text
                     await plain.getByRole("option", { name: /灵感网页/ })
                         .waitFor();
                     await input.press("Enter");
@@ -692,7 +701,7 @@ Deno.test("focusing an empty search never opens suggestions", async () => {
         await loginAndVisit(page, harness.origin, "/", credentials);
         const search = page.locator("#search-query");
         await search.waitFor();
-        const listbox = page.getByRole("listbox", { name: "搜索建议" });
+        const listbox = page.getByRole("listbox");
 
         await search.click();
         await expectExpanded(search, "false");
@@ -702,6 +711,7 @@ Deno.test("focusing an empty search never opens suggestions", async () => {
         await expectExpanded(search, "false");
 
         await search.fill("灵感");
+        // e2e-copy-ok: dynamic fixture entity text
         await page.getByRole("option", { name: /灵感网页/ }).waitFor();
         await search.blur();
         await expectExpanded(search, "false");

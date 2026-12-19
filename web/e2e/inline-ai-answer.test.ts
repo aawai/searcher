@@ -84,8 +84,7 @@ const transitionsOf = (page: Page) =>
 
 const searchBox = (page: Page) => page.locator("#search-query");
 const card = (page: Page) => page.locator("[data-inline-ai-card]");
-const suggestions = (page: Page) =>
-    page.getByRole("listbox", { name: "搜索建议" });
+const suggestions = (page: Page) => page.getByRole("listbox");
 
 async function openHome(page: Page, origin: string) {
     await page.goto(origin);

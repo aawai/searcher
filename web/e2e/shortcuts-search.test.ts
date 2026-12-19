@@ -149,9 +149,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             await blur(search);
             await page.keyboard.press("/");
             assert(await isFocused(search));
-            const palette = page.getByRole("dialog", {
-                name: "全局快速启动器",
-            });
+            const palette = page.locator(".command-palette-panel");
             for (const key of ["Control+k", "Meta+k"]) {
                 await blur(search);
                 await page.keyboard.press(key);
@@ -188,9 +186,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
             await options.first().waitFor();
             await search.press("Tab");
             assert(
-                await isFocused(
-                    page.getByRole("button", { name: "搜索", exact: true }),
-                ),
+                await isFocused(page.locator(".search-submit")),
             );
             await withSuggestionsRoute(
                 page,
@@ -340,9 +336,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                         // fixed component has time to wrongly reopen the listbox.
                         await page.waitForTimeout(240);
                         assertEquals(
-                            await page.getByRole("listbox", {
-                                name: "搜索建议",
-                            }).isVisible(),
+                            await page.getByRole("listbox").isVisible(),
                             false,
                         );
                     },
@@ -488,10 +482,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
                     const frame = await mobile.locator(".search-frame")
                         .boundingBox();
                     assert(frame);
-                    const submitBtn = mobile.getByRole("button", {
-                        name: "搜索",
-                        exact: true,
-                    });
+                    const submitBtn = mobile.locator(".search-submit");
                     for (
                         const target of [
                             mobile.locator(".search-engine"),

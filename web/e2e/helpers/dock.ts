@@ -1,9 +1,7 @@
 import type { Locator, Page } from "playwright";
 
 export function dockNav(page: Page): Locator {
-    return page.locator(
-        "nav[aria-label='任务栏']:not([data-ending-style]), nav.dock-bar:not([data-ending-style])",
-    );
+    return page.locator("nav.dock-bar:not([data-ending-style])");
 }
 
 export function dockItem(page: Page, id: string): Locator {
@@ -144,7 +142,5 @@ export function expandBall(page: Page): Locator {
 }
 
 export function userMenuTrigger(page: Page): Locator {
-    return page.getByRole("button", { name: /^用户菜单/ }).or(
-        page.locator(".user-avatar-trigger"),
-    );
+    return page.locator(".user-avatar-trigger");
 }

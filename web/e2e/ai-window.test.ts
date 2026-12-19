@@ -13,6 +13,7 @@ const ENCRYPTION_KEY = "ai-window-e2e-key";
 
 const aiWindow = (page: Page) => windowFrame(page, "ai");
 const composer = (page: Page) =>
+    // e2e-copy-ok: explicit a11y/label contract assertion
     aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
@@ -249,6 +250,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     assertEquals(fake.abortCount(), aborts);
 
                     await closeAiBtn(page).click();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await dialog(page).getByRole("button", { name: "关闭" })
                         .click();
                     await page.waitForURL(origin + "/");
@@ -295,6 +297,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 );
                 assertEquals(releases.length, 0);
                 await closeAiBtn(page).click();
+                // e2e-copy-ok: legacy UI control pending dedicated hook
                 await dialog(page).getByRole("button", { name: "关闭" })
                     .click();
                 await aiWindow(page).waitFor({ state: "hidden" });
@@ -342,6 +345,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     await openAi(page, origin);
                     await askAndWait(page, "第一轮问题");
                     fake.hold();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await page.getByRole("button", { name: /新建对话/ })
                         .click();
                     await page.waitForURL(origin + "/ask");
@@ -354,6 +358,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                     const streaming = page.url();
                     const aborts = fake.abortCount();
 
+                    // e2e-copy-ok: dynamic fixture entity text
                     await aiWindow(page).locator(".ask-sidebar").getByRole(
                         "button",
                         { name: "第一轮问题", exact: true },
@@ -370,6 +375,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
 
                     await page.goBack();
                     await dialog(page).waitFor();
+                    // e2e-copy-ok: legacy UI control pending dedicated hook
                     await dialog(page).getByRole("button", { name: "切换" })
                         .click();
                     await page.waitForURL((url) =>
@@ -649,13 +655,17 @@ Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", asy
             await loginAndVisit(page, harness.origin, "/ask", user);
             await composer(page).waitFor({ state: "visible" });
             await page.locator('[data-ask-action="settings"]').click();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByRole("button", { name: "生成参数" }).click();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const popup = page.getByRole("dialog", { name: "问答设置" });
             await popup.waitFor({ state: "visible" });
+            // e2e-copy-ok: explicit a11y/label contract assertion
             const region = popup.getByRole("region", { name: "生成参数设置" });
             await region.waitFor({ state: "visible" });
             const popupBox = (await popup.boundingBox())!;
             assert(popupBox.y >= 0 && popupBox.y + popupBox.height <= 844);
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const save = region.getByRole("button", { name: "设为默认" });
             await save.scrollIntoViewIfNeeded();
             const saveBox = (await save.boundingBox())!;
@@ -785,6 +795,7 @@ Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保�
                 "测试",
             );
 
+            // e2e-copy-ok: dynamic fixture entity text
             await aiWindow(page).locator(".ask-sidebar").getByRole("button", {
                 name: "排版与代码块几何测试",
                 exact: true,

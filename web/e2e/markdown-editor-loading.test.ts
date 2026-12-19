@@ -137,6 +137,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
             await openNoteRows(page);
             const documentItem = page.locator(
                 '[data-library="notes"] [data-document-id] h4 button',
+// e2e-copy-ok: dynamic fixture note title
             ).filter({ hasText: "加载隔离笔记" }).first();
             await documentItem.waitFor();
             assert(

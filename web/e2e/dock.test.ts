@@ -194,6 +194,7 @@ async function pinFromAppsLibrary(page: Page, appId: string) {
     const tile = appsView.locator(`[data-app-id="${appId}"]`);
     await tile.waitFor({ state: "visible" });
     await tile.click({ button: "right" });
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     const pinItem = page.getByRole("menuitem", { name: "固定到任务栏" });
     await pinItem.waitFor({ state: "visible" });
     await pinItem.click();
@@ -352,11 +353,8 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.locator('[data-library="apps"]').waitFor({
                         state: "visible",
                     });
-                    const closeBtn = libraryWindow(page, "apps").getByRole(
-                        "button",
-                        {
-                            name: "关闭应用",
-                        },
+                    const closeBtn = libraryWindow(page, "apps").locator(
+                        '[data-window-action="close"]',
                     );
                     await closeBtn.waitFor({ state: "visible" });
                     await closeBtn.click();
@@ -467,10 +465,9 @@ Deno.test("workspace dock contracts", async (t) => {
                     await notesWindow.waitFor({ state: "hidden" });
 
                     await page.setViewportSize({ width: 1280, height: 800 });
-                    await libraryWindow(page, "apps").getByRole("button", {
-                        name: "关闭应用",
-                    })
-                        .click();
+                    await libraryWindow(page, "apps").locator(
+                        '[data-window-action="close"]',
+                    ).click();
                     await page.locator('[data-library="apps"]').waitFor({
                         state: "detached",
                     });
@@ -648,28 +645,31 @@ Deno.test("workspace dock contracts", async (t) => {
                         1,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("radiogroup", {
                             name: "任务栏位置",
                         }).count(),
                         1,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("radiogroup", {
                             name: "任务栏展示模式",
                         }).count(),
                         0,
                     );
                     assertEquals(
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await section.getByRole("heading", {
                             name: /^固定应用/,
                         })
                             .count(),
                         0,
                     );
-                    for (const label of ["AI", "设置", "回收站"]) {
-                        await section.getByRole("switch", {
-                            name: `显示 ${label}`,
-                        }).click();
+                    for (const id of ["ai", "settings", "trash"]) {
+                        await section.locator(
+                            `[data-dock-system-toggle="${id}"]`,
+                        ).click();
                     }
                     await closeDockSettings(page);
                     for (const id of ["settings", "trash"]) {
@@ -681,10 +681,10 @@ Deno.test("workspace dock contracts", async (t) => {
                         );
                     }
                     const restoreSection = await openDockManagement(page);
-                    for (const label of ["设置", "回收站"]) {
-                        await restoreSection.getByRole("switch", {
-                            name: `显示 ${label}`,
-                        }).click();
+                    for (const id of ["settings", "trash"]) {
+                        await restoreSection.locator(
+                            `[data-dock-system-toggle="${id}"]`,
+                        ).click();
                     }
                     await closeDockSettings(page);
                     assertEquals(
@@ -798,11 +798,11 @@ Deno.test("workspace dock contracts", async (t) => {
                 "settings general hosts canonical taskbar controls while appearance does not duplicate them",
                 async () => {
                     await page.goto(`${origin}/settings/appearance`);
-                    await page.getByRole("navigation", { name: "设置分类" })
-                        .waitFor({
-                            state: "visible",
-                        });
+                    await page.locator('[data-nav="settings"]').waitFor({
+                        state: "visible",
+                    });
                     assertEquals(
+                        // e2e-copy-ok: legacy UI control pending dedicated hook
                         await page.getByRole("heading", {
                             name: "任务栏",
                             exact: true,
@@ -831,6 +831,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockNav(page).waitFor({ state: "visible" });
                     const managed = await openDockManagement(page);
                     for (const label of ["笔记", "AI"]) {
+                        // e2e-copy-ok: explicit a11y/label contract assertion
                         await managed.getByRole("switch", {
                             name: `显示 ${label}`,
                         }).click();
@@ -1237,8 +1238,10 @@ Deno.test("workspace dock contracts", async (t) => {
             await aiButton.waitFor({ state: "visible" });
             await aiButton.click();
             await page.waitForURL((url) => url.pathname.startsWith("/ask"));
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.getByText("暂无可用模型", { exact: true }).waitFor();
             assertEquals(
+                // e2e-copy-ok: explicit a11y/label contract assertion
                 await page.getByRole("region", {
                     name: "对话工作区",
                     exact: true,
@@ -1260,9 +1263,7 @@ Deno.test("workspace dock contracts", async (t) => {
             await page.keyboard.press("Control+.");
             await dockNav(page).waitFor({ state: "visible" });
             await page.waitForFunction(() => {
-                const nav = document.querySelector(
-                    "nav[aria-label='任务栏'], nav.dock-bar",
-                );
+                const nav = document.querySelector("nav.dock-bar");
                 return Boolean(nav && nav.contains(document.activeElement));
             });
             assertEquals(

@@ -828,6 +828,7 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
                 .getByRole("radio", { name: option, exact: true }).click();
         await pick("纸张规格", size === "a4" ? "A4" : "US Letter");
         await pick("版面方向", orientation === "portrait" ? "纵向" : "横向");
+        // e2e-copy-ok: legacy UI control pending dedicated hook
         await dialog.getByRole("button", { name: "保存", exact: true }).click();
         await dialog.waitFor({ state: "hidden" });
         await stableLayout(page);
@@ -931,8 +932,10 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     );
     assert(unchanged.body.includes("LAYOUTHISTORY147"));
 
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     await win.getByRole("button", { name: "撤销", exact: true }).click();
     await waitDoc((d) => !d.body.includes("LAYOUTHISTORY147"));
+    // e2e-copy-ok: legacy UI control pending dedicated hook
     await win.getByRole("button", { name: "重做", exact: true }).click();
     await waitDoc((d) => d.body.includes("LAYOUTHISTORY147"));
     await assertSameEditorMounted(

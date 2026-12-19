@@ -378,7 +378,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await page.waitForFunction(
         (name) =>
             document.querySelector<HTMLInputElement>(
-                '[data-window-id="notes"] input[aria-label="笔记标题"]',
+                '[data-window-id="notes"] [data-notes-field="title"]',
             )?.value === name,
         "工作笔记",
     );

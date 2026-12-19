@@ -264,6 +264,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             );
             assertEquals(await search.getAttribute("aria-label"), "搜索笔记");
             await search.fill("unique keyword");
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await panel.getByRole("heading", { name: "搜索结果", level: 3 })
                 .waitFor();
             await waitForRowCount(1);
@@ -348,10 +349,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await waitForRowCount(4);
 
             await btn(panel, "返回笔记本，当前：最近").click();
-            const tree = panel.getByRole("tree", {
-                name: "笔记本",
-                exact: true,
-            });
+            const tree = panel.locator("[data-notes-tree]");
             await tree.getByRole("treeitem", { name: "Delta Document" })
                 .waitFor();
             assertEquals(
@@ -389,6 +387,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await reopenDocuments();
             const target = row(doc.id);
             await target.waitFor();
+            // e2e-copy-ok: explicit a11y/label contract assertion
             const actions = target.getByRole("button", { name: /^笔记操作：/ });
 
             await actions.click();
@@ -409,11 +408,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
             await actions.click();
             await menuItem("重命名").click();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const renameDialog = page.getByRole("dialog", {
                 name: "重命名",
                 exact: true,
             });
             await renameDialog.waitFor();
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await renameDialog.getByLabel("笔记标题").fill(
                 "Renamed Row Document",
             );
@@ -441,12 +442,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
         async () => {
             await reopenDocuments();
             const title = "UI Created Document";
-            const newNoteBtn = btn(
-                panel.getByRole("navigation", {
-                    name: "笔记侧栏",
-                    exact: true,
-                }),
-                "新建笔记",
+            const newNoteBtn = panel.locator(
+                '[data-notes-sidebar] [data-notes-action="create"]',
             );
 
             let creates = 0;
@@ -495,6 +492,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const id = await created.getAttribute("data-document-id");
             assert(id, "created document row must expose its id");
 
+            // e2e-copy-ok: explicit a11y/label contract assertion
             await created.getByRole("button", { name: /^笔记操作：/ }).click();
             await menuItem("移至回收站").click();
             const confirm = page.getByRole("alertdialog");
@@ -509,11 +507,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
             assertEquals(trashed.items.some((item) => item.id === id), true);
 
             await visit("/trash");
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByRole("tab", { name: /^笔记/ }).click();
             await btn(
                 page.locator(".trash-table-view tr", { hasText: title }),
                 "恢复",
             ).click();
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.locator(".trash-status", { hasText: "笔记已恢复" })
                 .waitFor();
             await waitForDocument(page, id, (d) => d.title === title);
@@ -535,17 +535,10 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await visit("/");
             await openNotes(page);
             await ensureSidebarOpen(page);
-            const create = btn(
-                panel.getByRole("navigation", {
-                    name: "笔记侧栏",
-                    exact: true,
-                }),
-                "新建笔记",
+            const create = panel.locator(
+                '[data-notes-sidebar] [data-notes-action="create"]',
             );
-            const tree = panel.getByRole("tree", {
-                name: "笔记本",
-                exact: true,
-            });
+            const tree = panel.locator("[data-notes-tree]");
             const saveNew = async (text: string) => {
                 await create.click();
                 const response = waitForDocCreate();
@@ -553,6 +546,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 return (await (await response).json()).data as DocumentDto;
             };
 
+            // e2e-copy-ok: dynamic fixture entity text
             await tree.getByRole("treeitem", {
                 name: "创建目标笔记本",
                 exact: true,
@@ -561,6 +555,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const inNotebook = await saveNew("笔记本目标");
             assertEquals(inNotebook.notebookId, notebook.id);
             assertEquals(inNotebook.isHomeFixed, false);
+            // e2e-copy-ok: dynamic fixture entity text
             await tree.getByRole("treeitem", { name: "笔记本目标" }).waitFor();
 
             await openNoteRows(page);
@@ -576,12 +571,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
         "New note composition waits for IME commit before creating",
         async () => {
             await reopenDocuments();
-            await btn(
-                panel.getByRole("navigation", {
-                    name: "笔记侧栏",
-                    exact: true,
-                }),
-                "新建笔记",
+            await panel.locator(
+                '[data-notes-sidebar] [data-notes-action="create"]',
             ).click();
             await titleBox.dispatchEvent("compositionstart", { data: "" });
             await titleBox.fill("组合输入");
@@ -608,12 +599,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
         "Failed first creation retains content and guards switching notes",
         async () => {
             await reopenDocuments();
-            await btn(
-                panel.getByRole("navigation", {
-                    name: "笔记侧栏",
-                    exact: true,
-                }),
-                "新建笔记",
+            await panel.locator(
+                '[data-notes-sidebar] [data-notes-action="create"]',
             ).click();
             await page.route(
                 "**/api/documents",
@@ -626,6 +613,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await saveStatus("error").waitFor();
             await panel.locator("[data-document-id] h4 button").first().click();
             const guard = page.getByRole("alertdialog");
+            // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await guard.getByText("放弃未保存的修改？", { exact: true })
                 .waitFor();
             await btn(guard, "继续编辑").click();
@@ -780,6 +768,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 origin: "manual",
             });
             await openEditor(doc.id);
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const history = page.getByRole("dialog", {
                 name: "历史版本",
                 exact: true,

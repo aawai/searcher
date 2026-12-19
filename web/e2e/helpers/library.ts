@@ -1,9 +1,7 @@
 import type { Locator, Page } from "playwright";
 
 export function workspaceDock(page: Page): Locator {
-    return page.locator(
-        "nav.dock-bar:not([data-ending-style]), nav[aria-label='任务栏']:not([data-ending-style])",
-    );
+    return page.locator("nav.dock-bar:not([data-ending-style])");
 }
 
 /** A window entry's name carries its open state, so address it by identity. */

@@ -47,6 +47,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
 
     await page.locator('[data-dock-id="notes"]').click();
     const treeItem = frame.locator("[data-notes-tree]")
+        // e2e-copy-ok: dynamic fixture entity text
         .getByRole("treeitem", { name: "焦点入口笔记" });
     await treeItem.click();
     await assertNotFocused();
@@ -85,6 +86,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
         async (narrow) => {
             await narrow.goto(harness.origin + "/?view=notes");
             const narrowFrame = libraryWindow(narrow, "notes");
+            // e2e-copy-ok: legacy UI control pending dedicated hook
             const toggle = narrowFrame.getByRole("button", {
                 name: "笔记侧栏",
                 exact: true,
@@ -96,6 +98,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             await titleInput(narrowFrame).waitFor();
             await toggle.click();
             await drawerState("open");
+            // e2e-copy-ok: dynamic fixture entity text
             await narrowFrame.getByRole("treeitem", { name: "焦点入口笔记" })
                 .click();
             await drawerState("closed");
@@ -110,6 +113,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             // field; a pointer opening draws no focus ring.
             await toggle.click();
             await drawerState("open");
+            // e2e-copy-ok: dynamic fixture entity text
             const current = narrowFrame.getByRole("treeitem", {
                 name: "焦点入口笔记",
             });
