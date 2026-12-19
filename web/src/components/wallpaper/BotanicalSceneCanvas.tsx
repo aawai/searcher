@@ -4,22 +4,25 @@ import type {
     BackdropPolarity,
     MastheadBands,
 } from "../../design-system/wallpaper-accent.ts";
-import { THEME_SYNC_EVENT } from "../../design-system/theme-transition.ts";
+import {
+    THEME_SYNC_EVENT,
+    THEME_TRANSITION_END_EVENT,
+} from "../../design-system/theme-transition.ts";
 import {
     type BotanicalDockInsets,
     type BotanicalPalette,
     type BotanicalPointerState,
+    type BotanicalRenderCache,
     type BotanicalScene,
     type BotanicalSpeciesModule,
     type BotanicalTexturePack,
     buildBotanicalPalette,
     type ConcreteBotanicalSpecies,
-    createBotanicalRenderCache,
+    createBotanicalCachePool,
     createBotanicalRuntimeState,
     formatLocalDateKey,
     generateBotanicalScene,
     getLoadedBotanicalTextures,
-    invalidateBotanicalCache,
     isBotanicalAmbientEnabled,
     isBotanicalSceneActive,
     isCompactBotanicalViewport,
@@ -131,7 +134,21 @@ function isEditableElement(target: EventTarget | null): boolean {
     return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
 }
 
-function readThemePalette(
+function hourBucket(localHour: number): "dawn" | "dusk" | "base" {
+    const h = ((Math.floor(localHour) % 24) + 24) % 24;
+    if (h >= 5 && h <= 8) return "dawn";
+    if (h >= 17 && h <= 19) return "dusk";
+    return "base";
+}
+
+interface PaletteDescriptor {
+    readonly key: string;
+    readonly hidden: boolean;
+    readonly inkPolarity: BackdropPolarity;
+    readonly build: () => BotanicalPalette;
+}
+
+function readPaletteDescriptor(
     canvas: HTMLCanvasElement,
     overPhoto: boolean,
     sceneSide: "left" | "right",
@@ -143,11 +160,7 @@ function readThemePalette(
         scheme?: "light" | "dark";
         compact?: boolean;
     },
-): {
-    hidden: boolean;
-    inkPolarity: BackdropPolarity;
-    palette: BotanicalPalette;
-} {
+): PaletteDescriptor {
     const root = document.documentElement;
     const forcedColors =
         globalThis.matchMedia("(forced-colors: active)").matches;
@@ -169,29 +182,51 @@ function readThemePalette(
     });
     const inkPolarity: BackdropPolarity = adaptation.isDark ? "dark" : "light";
     if (overPhoto) {
-        canvas.dataset.inkPolarity = inkPolarity;
-    } else {
+        if (canvas.dataset.inkPolarity !== inkPolarity) {
+            canvas.dataset.inkPolarity = inkPolarity;
+        }
+    } else if (canvas.dataset.inkPolarity !== undefined) {
         delete canvas.dataset.inkPolarity;
     }
     const computedRoot = getComputedStyle(root);
-    const accent = getComputedStyle(canvas).color ||
-        computedRoot.getPropertyValue("--accent");
-    return {
-        hidden: forcedColors || highContrast,
+    const accent = overPhoto
+        ? (getComputedStyle(canvas).color ||
+            computedRoot.getPropertyValue("--accent"))
+        : computedRoot.getPropertyValue("--accent");
+    const foreground = computedRoot.getPropertyValue("--foreground");
+    const compact = Boolean(options?.compact);
+    const hidden = forcedColors || highContrast;
+    const key = [
+        adaptation.isDark ? "dark" : "light",
+        overPhoto ? "photo" : "canvas",
+        adaptation.photoStyle,
+        adaptation.photoSpread.toFixed(3),
+        adaptation.solidSurface ? "solid" : "glass",
+        compact ? "compact" : "full",
+        hidden ? "hidden" : "visible",
         inkPolarity,
-        palette: buildBotanicalPalette(
-            adaptation.isDark,
-            accent,
-            computedRoot.getPropertyValue("--foreground"),
-            overPhoto,
-            localHour,
-            species,
-            {
-                photoSpread: adaptation.photoSpread,
-                solidSurface: adaptation.solidSurface,
-                compact: options?.compact,
-            },
-        ),
+        accent.trim(),
+        foreground.trim(),
+        hourBucket(localHour),
+    ].join("|");
+    return {
+        key,
+        hidden,
+        inkPolarity,
+        build: () =>
+            buildBotanicalPalette(
+                adaptation.isDark,
+                accent,
+                foreground,
+                overPhoto,
+                localHour,
+                species,
+                {
+                    photoSpread: adaptation.photoSpread,
+                    solidSurface: adaptation.solidSurface,
+                    compact,
+                },
+            ),
     };
 }
 
@@ -224,13 +259,15 @@ export default function BotanicalSceneCanvas({
         sceneSide,
     };
     const prevDormantRef = useRef(dormant);
-    const refreshThemeRef = useRef<(() => void) | null>(null);
+    const refreshThemeRef = useRef<((checkInsets?: boolean) => void) | null>(
+        null,
+    );
     const onDormantChangeRef = useRef<((isDormant: boolean) => void) | null>(
         null,
     );
 
     useEffect(() => {
-        refreshThemeRef.current?.();
+        refreshThemeRef.current?.(false);
     }, [overPhoto, backdropPolarity, backdropBands, scheme, sceneSide]);
 
     useEffect(() => {
@@ -279,9 +316,9 @@ export default function BotanicalSceneCanvas({
             hour: number,
             w = width || globalThis.innerWidth,
             h = height || globalThis.innerHeight,
-        ) => {
+        ): PaletteDescriptor => {
             const cur = propsRef.current;
-            return readThemePalette(
+            return readPaletteDescriptor(
                 canvas,
                 cur.overPhoto,
                 side,
@@ -304,7 +341,55 @@ export default function BotanicalSceneCanvas({
         let viewport = resolveBotanicalViewport(0, 0, embedded);
         let scene: BotanicalScene | null = null;
         let effectiveSide = syncEffectiveSide();
-        let paletteState = loadPalette(effectiveSide, localHour);
+        let textures: BotanicalTexturePack | null = getLoadedBotanicalTextures();
+        const cachePool = createBotanicalCachePool<BotanicalPalette>();
+        let geometrySeq = 0;
+        let geometryKey = "";
+        let activePaletteKey = "";
+        let renderedPaletteKey = "";
+        let activeCache: BotanicalRenderCache | null = null;
+        let paletteHidden = false;
+        let activePalette: BotanicalPalette | null = null;
+        let themeTransitionActive = false;
+        let pendingThemeRipple = false;
+        let transitionGuardTimerId: ReturnType<typeof setTimeout> | null = null;
+
+        const clearTransitionGuard = () => {
+            if (transitionGuardTimerId !== null) {
+                globalThis.clearTimeout(transitionGuardTimerId);
+                transitionGuardTimerId = null;
+            }
+        };
+
+        const syncPaletteSlot = (
+            side: "left" | "right",
+            hour: number,
+            w = width || globalThis.innerWidth,
+            h = height || globalThis.innerHeight,
+        ): { changed: boolean; hidden: boolean } => {
+            const desc = loadPalette(side, hour, w, h);
+            if (
+                desc.key === activePaletteKey &&
+                activePalette !== null &&
+                activeCache !== null
+            ) {
+                return { changed: false, hidden: desc.hidden };
+            }
+            activePaletteKey = desc.key;
+            paletteHidden = desc.hidden;
+            const slot = cachePool.acquire(desc.key, geometryKey, desc.build);
+            activePalette = slot.palette;
+            activeCache = slot.cache;
+            return { changed: true, hidden: desc.hidden };
+        };
+
+        // Prime initial palette metadata for early calls before scene geometry exists.
+        {
+            const initDesc = loadPalette(effectiveSide, localHour);
+            activePaletteKey = initDesc.key;
+            paletteHidden = initDesc.hidden;
+            activePalette = initDesc.build();
+        }
         let reducedMotion = reducedMotionQuery.matches;
         let pageHidden = document.hidden;
         let searchFocused = !embedded &&
@@ -335,8 +420,6 @@ export default function BotanicalSceneCanvas({
         const drifters: Parameters<typeof renderBotanicalFrame>[0]["drifters"] =
             [];
         const runtime = createBotanicalRuntimeState();
-        const renderCache = createBotanicalRenderCache();
-        let textures: BotanicalTexturePack | null = getLoadedBotanicalTextures();
         const pointer: BotanicalPointerState = {
             x: -9999,
             y: -9999,
@@ -348,7 +431,8 @@ export default function BotanicalSceneCanvas({
 
         const canAnimate = () =>
             !embedded && !reducedMotion && !pageHidden &&
-            !paletteState.hidden && !propsRef.current.dormant;
+            !paletteHidden && !propsRef.current.dormant &&
+            !themeTransitionActive;
 
         const fireResonance = (kind: BotanicalResonanceKind) => {
             triggerBotanicalResonance(
@@ -359,7 +443,7 @@ export default function BotanicalSceneCanvas({
                 drifters,
                 windCalm,
                 frameSeq,
-                { isDark: paletteState.palette.isDark },
+                { isDark: activePalette?.isDark ?? false },
             );
         };
 
@@ -376,9 +460,10 @@ export default function BotanicalSceneCanvas({
 
         const renderFrame = (nowMs: number) => {
             rafId = null;
-            if (!scene || width <= 0 || height <= 0) return;
-            if (paletteState.hidden) {
+            if (!scene || !activePalette || width <= 0 || height <= 0) return;
+            if (paletteHidden) {
                 ctx.clearRect(0, 0, viewport.sceneWidth, viewport.sceneHeight);
+                renderedPaletteKey = activePaletteKey;
                 canvas.dataset.motionState = "static";
                 return;
             }
@@ -416,23 +501,24 @@ export default function BotanicalSceneCanvas({
                 windCalm,
                 searchFocused,
                 embedded,
-                palette: paletteState.palette,
+                palette: activePalette,
                 pointer,
                 drifters,
                 lastDriftSpawn,
                 frameSeq,
                 runtime,
                 sceneSide: effectiveSide,
-                cache: embedded ? undefined : renderCache,
+                cache: embedded ? undefined : (activeCache ?? undefined),
                 textures: embedded ? null : textures,
                 dpr: dpr * viewport.renderScale,
             });
+            renderedPaletteKey = activePaletteKey;
 
             if (staticMode || pageHidden) {
                 canvas.dataset.motionState = "static";
                 return;
             }
-            if (propsRef.current.dormant) {
+            if (propsRef.current.dormant || themeTransitionActive) {
                 canvas.dataset.motionState = "idle";
                 prevFrameSec = 0;
                 return;
@@ -545,8 +631,14 @@ export default function BotanicalSceneCanvas({
             drifters.length = 0;
             runtime.lightMotes.length = 0;
             runtime.nextLightMoteSec = -999;
-            invalidateBotanicalCache(renderCache);
-            paletteState = loadPalette(
+            geometrySeq++;
+            geometryKey = `${geometrySeq}|${width}x${height}|${dpr}|${effectiveSide}|${
+                textures ? "tex" : "raw"
+            }`;
+            activePaletteKey = "";
+            renderedPaletteKey = "";
+            cachePool.clear();
+            syncPaletteSlot(
                 effectiveSide,
                 new Date().getHours(),
                 width,
@@ -555,21 +647,31 @@ export default function BotanicalSceneCanvas({
             scheduleRender();
         };
 
-        const refreshTheme = () => {
+        const refreshTheme = (checkInsets = true) => {
             const nextSide = syncEffectiveSide();
-            const nextInsets = readDockInsets(embedded, canvas.parentElement);
-            if (
-                nextSide !== effectiveSide ||
-                insetsChanged(nextInsets, dockInsets)
-            ) {
+            if (nextSide !== effectiveSide) {
                 measureAndRebuild();
                 return;
             }
-            invalidateBotanicalCache(renderCache);
-            paletteState = loadPalette(effectiveSide, new Date().getHours());
-            if (paletteState.hidden) {
+            if (checkInsets) {
+                const nextInsets = readDockInsets(
+                    embedded,
+                    canvas.parentElement,
+                );
+                if (insetsChanged(nextInsets, dockInsets)) {
+                    measureAndRebuild();
+                    return;
+                }
+            }
+            const { changed, hidden } = syncPaletteSlot(
+                effectiveSide,
+                new Date().getHours(),
+            );
+            if (!changed) return;
+            if (hidden) {
                 cancelLoop();
                 ctx.clearRect(0, 0, viewport.sceneWidth, viewport.sceneHeight);
+                renderedPaletteKey = activePaletteKey;
             } else {
                 scheduleRender();
             }
@@ -592,30 +694,61 @@ export default function BotanicalSceneCanvas({
             }
         };
 
+        const finishThemeTransition = () => {
+            clearTransitionGuard();
+            if (!themeTransitionActive) return;
+            themeTransitionActive = false;
+            if (pendingThemeRipple) {
+                pendingThemeRipple = false;
+                if (canAnimate()) {
+                    fireResonance("theme-ripple");
+                    scheduleRender();
+                }
+            } else if (canAnimate() && rafId === null) {
+                scheduleRender();
+            }
+        };
+
+        let themeObserver: MutationObserver | null = null;
         const onThemeSync = () => {
             effectiveSide = syncEffectiveSide();
-            invalidateBotanicalCache(renderCache);
-            paletteState = loadPalette(effectiveSide, new Date().getHours());
+            // Consume queued attribute mutation records so themeObserver does not
+            // fire a redundant microtask pass after this synchronous snapshot draw.
+            themeObserver?.takeRecords();
+            const { changed, hidden } = syncPaletteSlot(
+                effectiveSide,
+                new Date().getHours(),
+            );
+            if (!changed && renderedPaletteKey === activePaletteKey) return;
+            themeTransitionActive = true;
+            clearTransitionGuard();
+            transitionGuardTimerId = globalThis.setTimeout(
+                finishThemeTransition,
+                600,
+            );
+            if (!embedded && !reducedMotion && !propsRef.current.dormant) {
+                pendingThemeRipple = true;
+            }
             cancelLoop();
-            if (paletteState.hidden) {
+            if (hidden) {
                 ctx.clearRect(0, 0, viewport.sceneWidth, viewport.sceneHeight);
+                renderedPaletteKey = activePaletteKey;
             } else {
-                if (!embedded && !reducedMotion && !propsRef.current.dormant) {
-                    fireResonance("theme-ripple");
-                }
                 renderFrame(performance.now());
             }
         };
 
         const onResonance = (e: Event) => {
             if (
-                embedded || reducedMotion || paletteState.hidden ||
+                embedded || reducedMotion || paletteHidden ||
                 propsRef.current.dormant
             ) return;
             const detail = (e as CustomEvent<BotanicalResonanceDetail>).detail;
             if (!detail?.kind) return;
             fireResonance(detail.kind);
-            if (!pageHidden && rafId === null) scheduleRender();
+            if (!pageHidden && !themeTransitionActive && rafId === null) {
+                scheduleRender();
+            }
         };
 
         const onPointerDown = (e: Event) => {
@@ -723,7 +856,7 @@ export default function BotanicalSceneCanvas({
                 windCalm,
                 frameSeq,
                 width: viewport.sceneWidth,
-                isDark: paletteState.palette.isDark,
+                isDark: activePalette?.isDark ?? false,
                 reducedMotion,
             });
             if (res.kind !== "none") {
@@ -755,7 +888,14 @@ export default function BotanicalSceneCanvas({
             cleanups.push(() => target.removeEventListener(type, handler));
         };
 
-        const themeObserver = new MutationObserver(refreshTheme);
+        themeObserver = new MutationObserver((records) => {
+            const checkInsets = records.some(
+                (r) =>
+                    r.attributeName === "data-masthead-side" ||
+                    r.attributeName === "style",
+            );
+            refreshTheme(checkInsets);
+        });
         themeObserver.observe(document.documentElement, {
             attributes: true,
             attributeFilter: [
@@ -767,7 +907,7 @@ export default function BotanicalSceneCanvas({
                 "style",
             ],
         });
-        cleanups.push(() => themeObserver.disconnect());
+        cleanups.push(() => themeObserver?.disconnect());
 
         if (
             embedded && canvas.parentElement &&
@@ -785,14 +925,15 @@ export default function BotanicalSceneCanvas({
             drifters.length = 0;
             scheduleRender();
         });
-        listen(forcedColorsQuery, "change", refreshTheme);
-        listen(reducedTransparencyQuery, "change", refreshTheme);
+        listen(forcedColorsQuery, "change", () => refreshTheme(false));
+        listen(reducedTransparencyQuery, "change", () => refreshTheme(false));
         listen(document, "visibilitychange", () => {
             pageHidden = document.hidden;
             if (pageHidden) cancelLoop();
             else if (canAnimate()) scheduleRender();
         });
         listen(globalThis, THEME_SYNC_EVENT, onThemeSync);
+        listen(globalThis, THEME_TRANSITION_END_EVENT, finishThemeTransition);
         if (!embedded) {
             listen(globalThis, BOTANICAL_RESONANCE_EVENT, onResonance);
             listen(document, "focusin", (e) => {
@@ -847,8 +988,20 @@ export default function BotanicalSceneCanvas({
             void loadBotanicalTextures().then((pack) => {
                 if (cancelled || !pack) return;
                 textures = pack;
-                invalidateBotanicalCache(renderCache);
-                if (scene) scheduleRender();
+                geometrySeq++;
+                geometryKey = `${geometrySeq}|${width}x${height}|${dpr}|${effectiveSide}|tex`;
+                activePaletteKey = "";
+                renderedPaletteKey = "";
+                cachePool.clear();
+                if (scene) {
+                    syncPaletteSlot(
+                        effectiveSide,
+                        new Date().getHours(),
+                        width,
+                        height,
+                    );
+                    scheduleRender();
+                }
             });
         }
 
@@ -868,8 +1021,10 @@ export default function BotanicalSceneCanvas({
 
         return () => {
             cancelled = true;
+            clearTransitionGuard();
             cancelLoop();
-            invalidateBotanicalCache(renderCache);
+            cachePool.clear();
+            activeCache = null;
             refreshThemeRef.current = null;
             onDormantChangeRef.current = null;
             for (const fn of cleanups) fn();

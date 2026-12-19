@@ -23,6 +23,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { type PageHost, PageHostProvider } from "./page-host.tsx";
+import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { emitBotanicalResonance } from "../components/wallpaper/botanical-resonance.ts";
 import type { Reachability } from "../components/searcher/SearcherSearchInput.tsx";
@@ -1177,7 +1178,10 @@ export function DesktopHost(
     function runSearchCommand(command: SearchQuickCommand) {
         const { target } = command;
         if (target.type === "theme") {
-            void setAppearance({ theme: target.theme });
+            void runThemeIrisTransition(
+                null,
+                () => void setAppearance({ theme: target.theme }),
+            );
         } else if (target.type === "route") {
             navigate(target.to, { viewTransition: true });
         } else if (target.type === "library") {

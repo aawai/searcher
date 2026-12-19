@@ -392,14 +392,14 @@ a {
     z-index: 1;
 }
 
-/* Snapshot-phase freeze during theme switch: prevents background-color / color /
-   border-color transitions from painting mid-interpolation into the new ViewTransition
-   snapshot. Removed immediately after transition.ready so hover states stay responsive. */
+/* Freeze CSS transitions for the full theme switch lifetime so snapshot capture
+   and crossfade/iris playback never interpolate stale colors or wallpaper opacity. */
 :root[data-theme-switching],
 :root[data-theme-switching] *,
 :root[data-theme-switching] *::before,
 :root[data-theme-switching] *::after {
-    transition-property: transform, opacity, clip-path, stroke-dashoffset !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
 }
 
 /* Media adaptations */

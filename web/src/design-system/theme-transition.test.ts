@@ -1,8 +1,10 @@
 import { assert, assertEquals } from "@std/assert";
 import {
+    CROSSFADE_DURATION_MS,
     IRIS_DURATION_MAX_MS,
     IRIS_DURATION_MIN_MS,
     resolveThemeIrisDuration,
+    resolveThemeTransitionKind,
     runThemeIrisTransition,
     THEME_IRIS_CLASS,
     THEME_SWITCHING_ATTR,
@@ -39,20 +41,69 @@ function createRootMock() {
     return { root: root as unknown as HTMLElement, rootClass, attrs };
 }
 
-Deno.test("resolveThemeIrisDuration: clamps dynamic iris duration to 280–380ms by travel radius", () => {
+Deno.test("resolveThemeIrisDuration: clamps dynamic iris duration to 300–400ms by travel radius", () => {
     assertEquals(resolveThemeIrisDuration(0), IRIS_DURATION_MIN_MS);
     assertEquals(resolveThemeIrisDuration(500), IRIS_DURATION_MIN_MS);
-    const mobile = resolveThemeIrisDuration(900);
+    const compact = resolveThemeIrisDuration(900);
     const desktop = resolveThemeIrisDuration(1650);
-    assert(mobile >= IRIS_DURATION_MIN_MS && mobile <= IRIS_DURATION_MAX_MS);
-    assert(desktop > mobile && desktop < IRIS_DURATION_MAX_MS);
+    assert(compact >= IRIS_DURATION_MIN_MS && compact <= IRIS_DURATION_MAX_MS);
+    assert(desktop > compact && desktop < IRIS_DURATION_MAX_MS);
     assertEquals(resolveThemeIrisDuration(2400), IRIS_DURATION_MAX_MS);
     assertEquals(resolveThemeIrisDuration(4200), IRIS_DURATION_MAX_MS);
 });
 
-Deno.test("runThemeIrisTransition: falls back to instant synchronous switch when unsupported or under reduced motion", async () => {
+Deno.test("resolveThemeTransitionKind: uses iris for all origin clicks (desktop & mobile) and crossfade when originless", () => {
+    const origin = {
+        getBoundingClientRect: () => ({
+            left: 100,
+            top: 20,
+            width: 36,
+            height: 36,
+        }),
+    } as unknown as HTMLElement;
+    const vt = (update: () => void) => {
+        update();
+        return { ready: Promise.resolve(), finished: Promise.resolve() };
+    };
+
+    assertEquals(
+        resolveThemeTransitionKind(origin, null),
+        "instant",
+    );
+    assertEquals(
+        resolveThemeTransitionKind(origin, {
+            reducedMotion: true,
+            startViewTransition: vt,
+        }),
+        "instant",
+    );
+    assertEquals(
+        resolveThemeTransitionKind(origin, {
+            reducedMotion: false,
+            startViewTransition: undefined,
+        }),
+        "instant",
+    );
+    assertEquals(
+        resolveThemeTransitionKind(null, {
+            reducedMotion: false,
+            startViewTransition: vt,
+        }),
+        "crossfade",
+    );
+    assertEquals(
+        resolveThemeTransitionKind(origin, {
+            reducedMotion: false,
+            startViewTransition: vt,
+        }),
+        "iris",
+    );
+});
+
+Deno.test("runThemeIrisTransition: unsupported freezes one frame; reduced motion switches directly", async () => {
     const calls: string[] = [];
     const { root, rootClass, attrs } = createRootMock();
+    let releaseFrame: (() => void) | undefined;
     const baseEnv: ThemeTransitionEnv = {
         root,
         reducedMotion: false,
@@ -61,6 +112,10 @@ Deno.test("runThemeIrisTransition: falls back to instant synchronous switch when
         startViewTransition: undefined,
         animateRoot: () => calls.push("animate"),
         dispatchSync: () => calls.push("sync"),
+        dispatchEnd: () => calls.push("end"),
+        afterFrame: (fn) => {
+            releaseFrame = fn;
+        },
         flush: (fn) => fn(),
     };
 
@@ -72,7 +127,11 @@ Deno.test("runThemeIrisTransition: falls back to instant synchronous switch when
     assertEquals(unsupported, "instant");
     assertEquals(calls, ["apply", "sync"]);
     assertEquals(rootClass.contains(THEME_IRIS_CLASS), false);
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assert(releaseFrame !== undefined);
+    (releaseFrame as () => void)();
     assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+    assertEquals(calls, ["apply", "sync", "end"]);
 
     calls.length = 0;
     const reduced = await runThemeIrisTransition(
@@ -91,13 +150,66 @@ Deno.test("runThemeIrisTransition: falls back to instant synchronous switch when
         },
     );
     assertEquals(reduced, "instant");
-    assertEquals(calls, ["apply", "sync"]);
+    assertEquals(calls, ["apply", "sync", "end"]);
     assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
 });
 
-Deno.test("runThemeIrisTransition: sets data-theme-switching for snapshot, removes it immediately after transition.ready, and scales duration", async () => {
+Deno.test("runThemeIrisTransition: originless crossfade animates opacity and keeps data-theme-switching until finished", async () => {
+    const { root, rootClass, attrs } = createRootMock();
+    const animations: Array<{
+        keyframes: Keyframe[];
+        options: KeyframeAnimationOptions;
+    }> = [];
+    let endCount = 0;
+    const ready = Promise.withResolvers<void>();
+    const fin = Promise.withResolvers<void>();
+
+    const env: ThemeTransitionEnv = {
+        root,
+        reducedMotion: false,
+        viewportWidth: 390,
+        viewportHeight: 844,
+        startViewTransition: (update) => {
+            update();
+            return { ready: ready.promise, finished: fin.promise };
+        },
+        animateRoot: (keyframes, options) => {
+            assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+            animations.push({ keyframes, options });
+        },
+        dispatchSync: () => {},
+        dispatchEnd: () => endCount++,
+        flush: (fn) => fn(),
+    };
+
+    const p = runThemeIrisTransition(null, () => {}, env);
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assert(rootClass.contains(THEME_IRIS_CLASS));
+
+    ready.resolve();
+    await Promise.resolve();
+    assertEquals(animations.length, 1);
+    assertEquals(animations[0].keyframes, [{ opacity: 0 }, { opacity: 1 }]);
+    assertEquals(animations[0].options.duration, CROSSFADE_DURATION_MS);
+    assertEquals(
+        animations[0].options.pseudoElement,
+        "::view-transition-new(root)",
+    );
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assertEquals(endCount, 0);
+
+    fin.resolve();
+    const res = await p;
+    assertEquals(res, "crossfade");
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+    assertEquals(rootClass.contains(THEME_IRIS_CLASS), false);
+    assertEquals(endCount, 1);
+});
+
+Deno.test("runThemeIrisTransition: keeps data-theme-switching through iris sweep, handles abort cleanly, and scales duration", async () => {
     const { root, rootClass, attrs } = createRootMock();
     const order: string[] = [];
+    let endCount = 0;
     const animations: Array<{
         keyframes: Keyframe[];
         options: KeyframeAnimationOptions;
@@ -133,11 +245,12 @@ Deno.test("runThemeIrisTransition: sets data-theme-switching for snapshot, remov
                 : { ready: ready2.promise, finished: fin2.promise };
         },
         animateRoot: (keyframes, options) => {
-            // Snapshot freeze must already be cleared before the iris animation starts.
-            assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+            // Keep data-theme-switching active during the iris sweep to avoid frame-0 wildcard recalc.
+            assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
             animations.push({ keyframes, options });
         },
         dispatchSync: () => order.push("sync"),
+        dispatchEnd: () => endCount++,
         flush: (fn) => fn(),
     };
 
@@ -153,6 +266,7 @@ Deno.test("runThemeIrisTransition: sets data-theme-switching for snapshot, remov
     assertEquals(r1, "instant");
     assert(rootClass.contains(THEME_IRIS_CLASS));
     assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assertEquals(endCount, 0);
 
     ready2.resolve();
     await Promise.resolve();
@@ -164,10 +278,9 @@ Deno.test("runThemeIrisTransition: sets data-theme-switching for snapshot, remov
     const duration = animations[0].options.duration as number;
     assert(
         duration >= IRIS_DURATION_MIN_MS && duration <= IRIS_DURATION_MAX_MS,
-        `expected iris duration in 280..380ms, got ${duration}`,
+        `expected iris duration in 300..400ms, got ${duration}`,
     );
-    // Crucial: data-theme-switching is already removed while the iris sweep is still running.
-    assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
     assert(rootClass.contains(THEME_IRIS_CLASS));
 
     fin2.resolve();
@@ -175,6 +288,7 @@ Deno.test("runThemeIrisTransition: sets data-theme-switching for snapshot, remov
     assertEquals(r2, "iris");
     assertEquals(rootClass.contains(THEME_IRIS_CLASS), false);
     assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+    assertEquals(endCount, 1);
     assertEquals(order, [
         "vt-start-1",
         "apply1",

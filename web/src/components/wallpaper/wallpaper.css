@@ -61,6 +61,12 @@
     filter: blur(84px) saturate(1.5) contrast(1.12) brightness(0.34);
 }
 
+@media (max-width: 767px), (pointer: coarse) {
+    .wallpaper-surface[data-wallpaper-mode="ambient"] .wallpaper-surface__image {
+        filter: blur(36px) saturate(1.4) contrast(1.12) brightness(0.34);
+    }
+}
+
 .wallpaper-surface--embedded[data-wallpaper-mode="ambient"] .wallpaper-surface__image {
     inset: calc(-1 * var(--space-6));
     transform: scale(1.16) translateZ(0);

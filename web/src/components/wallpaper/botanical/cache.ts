@@ -342,9 +342,9 @@ export function drawCachedAtmosphere(
         return false;
     }
     if (!cache.atmosphereCanvas) {
-        const ATMOSPHERE_MAX_EDGE_PX = 1920;
+        const maxEdge = Math.min(width, height) < 768 ? 1024 : 1920;
         const maxDim = Math.max(1, width, height);
-        const atmoScale = Math.min(cache.dpr, ATMOSPHERE_MAX_EDGE_PX / maxDim);
+        const atmoScale = Math.min(cache.dpr, 1, maxEdge / maxDim);
         const surf = cache.createSurface(
             Math.max(2, Math.ceil(width * atmoScale)),
             Math.max(2, Math.ceil(height * atmoScale)),
@@ -563,4 +563,117 @@ export function drawCachedOrnament(
     );
     ctx.restore();
     return true;
+}
+
+export interface BotanicalCachePoolEntry<TPalette = BotanicalPalette> {
+    readonly key: string;
+    readonly palette: TPalette;
+    readonly cache: BotanicalRenderCache;
+}
+
+export interface BotanicalCachePool<TPalette = BotanicalPalette> {
+    acquire: (
+        paletteKey: string,
+        geometryKey: string,
+        buildPalette: () => TPalette,
+    ) => BotanicalCachePoolEntry<TPalette>;
+    size: () => number;
+    clear: () => void;
+}
+
+/**
+ * 2-slot LRU cache pool keeping both Light and Dark botanical offscreen sprite
+ * sets warm simultaneously while sharing a single `branchScratch` surface.
+ * Because each entry preserves its exact `palette` object identity alongside
+ * its `cache`, `syncBotanicalCache` sees a reference hit and skips invalidation.
+ */
+export function createBotanicalCachePool<TPalette = BotanicalPalette>(
+    createSurface: SurfaceFactory = defaultCreateSurface,
+    maxSlots = 2,
+): BotanicalCachePool<TPalette> {
+    const safeMaxSlots = Math.max(1, Math.floor(maxSlots));
+    const entries = new Map<string, BotanicalCachePoolEntry<TPalette>>();
+    let currentGeometryKey = "";
+    let activeEntry: BotanicalCachePoolEntry<TPalette> | null = null;
+    let sharedScratch: OffscreenSurfaceBundle | null = null;
+    let sharedScratchW = 0;
+    let sharedScratchH = 0;
+
+    const pullSharedScratch = () => {
+        if (!activeEntry) return;
+        const c = activeEntry.cache;
+        if (
+            c.branchScratch &&
+            (c.branchScratch !== sharedScratch ||
+                c.branchScratchPixelW > sharedScratchW ||
+                c.branchScratchPixelH > sharedScratchH)
+        ) {
+            sharedScratch = c.branchScratch;
+            sharedScratchW = c.branchScratchPixelW;
+            sharedScratchH = c.branchScratchPixelH;
+        }
+    };
+
+    const pushSharedScratch = (target: BotanicalRenderCache) => {
+        target.branchScratch = sharedScratch;
+        target.branchScratchPixelW = sharedScratchW;
+        target.branchScratchPixelH = sharedScratchH;
+    };
+
+    const clear = () => {
+        for (const entry of entries.values()) {
+            invalidateBotanicalCache(entry.cache);
+        }
+        entries.clear();
+        activeEntry = null;
+        currentGeometryKey = "";
+        sharedScratch = null;
+        sharedScratchW = 0;
+        sharedScratchH = 0;
+    };
+
+    return {
+        acquire(paletteKey, geometryKey, buildPalette) {
+            pullSharedScratch();
+            if (currentGeometryKey !== geometryKey) {
+                clear();
+                currentGeometryKey = geometryKey;
+            }
+            const hit = entries.get(paletteKey);
+            if (hit) {
+                // Refresh LRU order
+                entries.delete(paletteKey);
+                entries.set(paletteKey, hit);
+                pushSharedScratch(hit.cache);
+                activeEntry = hit;
+                return hit;
+            }
+            if (entries.size >= safeMaxSlots) {
+                const oldestKey = entries.keys().next().value;
+                if (oldestKey !== undefined) {
+                    const evicted = entries.get(oldestKey);
+                    if (evicted) {
+                        // Detach shared scratch before invalidating evicted slot
+                        evicted.cache.branchScratch = null;
+                        evicted.cache.branchScratchPixelW = 0;
+                        evicted.cache.branchScratchPixelH = 0;
+                        invalidateBotanicalCache(evicted.cache);
+                    }
+                    entries.delete(oldestKey);
+                }
+            }
+            const cache = createBotanicalRenderCache(createSurface);
+            pushSharedScratch(cache);
+            const entry: BotanicalCachePoolEntry<TPalette> = {
+                key: paletteKey,
+                palette: buildPalette(),
+                cache,
+            };
+            entries.set(paletteKey, entry);
+            activeEntry = entry;
+            return entry;
+        },
+        size: () => entries.size,
+        clear,
+    };
 }

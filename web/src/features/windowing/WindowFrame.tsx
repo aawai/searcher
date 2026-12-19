@@ -364,12 +364,12 @@ export function WindowFrame(
         const isChromeNode = (node: Node): boolean =>
             node instanceof Element &&
             (node.matches(CHROME_SELECTOR) ||
-                Boolean(node.closest(CHROME_SELECTOR)) ||
                 Boolean(node.querySelector(CHROME_SELECTOR)));
         const observer = new MutationObserver((records) => {
             const affectsChrome = records.some((record) => {
                 if (record.type === "attributes") {
-                    return isChromeNode(record.target);
+                    return record.target instanceof Element &&
+                        record.target.matches(CHROME_SELECTOR);
                 }
                 return Array.from(record.addedNodes).some(isChromeNode) ||
                     Array.from(record.removedNodes).some(isChromeNode);

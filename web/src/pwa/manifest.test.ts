@@ -1,4 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
+import { Window } from "happy-dom";
+import { syncThemeColor, THEME_BACKGROUND_COLORS } from "./theme-color.ts";
 
 const publicDir = new URL("../../public/", import.meta.url);
 const manifest = JSON.parse(
@@ -75,5 +77,55 @@ Deno.test("manifest: installable with existing icons of the declared sizes", asy
             ),
             size,
         );
+    }
+});
+
+Deno.test("theme-color: lookup table matches tokens.css and updates metas without getComputedStyle", () => {
+    assertEquals(THEME_BACKGROUND_COLORS, {
+        light: background(":root"),
+        dark: background('[data-theme="dark"]'),
+        "high-contrast-light": background('[data-contrast="more"]'),
+        "high-contrast-dark": background(
+            '[data-theme="dark"][data-contrast="more"]',
+        ),
+    });
+
+    const prevDocument = globalThis.document;
+    const prevGetComputedStyle = globalThis.getComputedStyle;
+    const win = new Window();
+    try {
+        const doc = win.document as unknown as Document;
+        doc.head.innerHTML =
+            '<meta name="theme-color" content="#F4F4F6" media="(prefers-color-scheme: light)">' +
+            '<meta name="theme-color" content="#0B0C10" media="(prefers-color-scheme: dark)">';
+        globalThis.document = doc;
+        let computedStyleCalls = 0;
+        globalThis.getComputedStyle = (() => {
+            computedStyleCalls++;
+            throw new Error("syncThemeColor must not call getComputedStyle");
+        }) as unknown as typeof globalThis.getComputedStyle;
+
+        const root = doc.documentElement;
+        syncThemeColor(root, { scheme: "dark", highContrast: false });
+        assertEquals(computedStyleCalls, 0);
+        const metas = [...doc.querySelectorAll<HTMLMetaElement>(
+            'meta[name="theme-color"]',
+        )];
+        assertEquals(metas.map((m) => m.content), ["#0B0C10", "#0B0C10"]);
+
+        syncThemeColor(root, { scheme: "light", highContrast: true });
+        assertEquals(computedStyleCalls, 0);
+        assertEquals(metas.map((m) => m.content), ["#FFFFFF", "#FFFFFF"]);
+
+        // Reads root dataset fallback without getComputedStyle when resolved is omitted
+        root.dataset.theme = "dark";
+        root.dataset.contrast = "more";
+        syncThemeColor(root);
+        assertEquals(computedStyleCalls, 0);
+        assertEquals(metas.map((m) => m.content), ["#000000", "#000000"]);
+    } finally {
+        win.close();
+        globalThis.document = prevDocument;
+        globalThis.getComputedStyle = prevGetComputedStyle;
     }
 });

@@ -32,6 +32,7 @@ import {
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import { routes } from "../../app/routes.ts";
 import { useAppState } from "../../app/state.tsx";
+import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
 import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
 import {
@@ -340,7 +341,10 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         const { target } = command;
         switch (target.type) {
             case "theme":
-                void setAppearance({ theme: target.theme });
+                void runThemeIrisTransition(
+                    null,
+                    () => void setAppearance({ theme: target.theme }),
+                );
                 closePalette(true);
                 return;
             case "route":

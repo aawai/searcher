@@ -263,8 +263,9 @@ export function applyTheme(
     theme: ThemeId,
     prefersDark: boolean,
 ): void {
-    applyResolvedTheme(root, resolveTheme(theme, prefersDark));
-    syncThemeColor(root);
+    const resolved = resolveTheme(theme, prefersDark);
+    applyResolvedTheme(root, resolved);
+    syncThemeColor(root, resolved);
 }
 
 export function applyStyleAttributes(

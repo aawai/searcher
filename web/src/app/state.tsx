@@ -34,6 +34,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -57,6 +58,7 @@ import {
     resolveEffectiveWallpaper,
 } from "../components/wallpaper/wallpaper-choices.ts";
 import { type ColorScheme, resolveTheme } from "../design-system/theme.ts";
+import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import type {
     MastheadBands,
     MastheadBandTone,
@@ -629,6 +631,26 @@ export function AppState({ children }: { children: ReactNode }) {
     const userRef = useRef<UserDto | null>(null);
     const searchContinuation = useRef<SearchContinuation | null>(null);
     const storeRef = useRef<AppearanceOwnerStore<Appearance> | null>(null);
+    const pendingFirstFrameRef = useRef<
+        { userId: string | null; value: Appearance } | null
+    >(null);
+    const firstFrameScheduledRef = useRef(false);
+    const scheduleWriteFirstFrame = useCallback(
+        (userId: string | null, value: Appearance) => {
+            pendingFirstFrameRef.current = { userId, value };
+            if (firstFrameScheduledRef.current) return;
+            firstFrameScheduledRef.current = true;
+            queueMicrotask(() => {
+                firstFrameScheduledRef.current = false;
+                const pending = pendingFirstFrameRef.current;
+                pendingFirstFrameRef.current = null;
+                if (pending) {
+                    writeFirstFrame(firstFrame, pending.userId, pending.value);
+                }
+            });
+        },
+        [firstFrame],
+    );
     const getOrCreateStore = useCallback(
         (userId: string | null, seed?: Partial<Appearance>) => {
             if (
@@ -661,7 +683,7 @@ export function AppState({ children }: { children: ReactNode }) {
                 writeLocal: setLocal,
                 onChange: (value) => {
                     setValue(value);
-                    writeFirstFrame(firstFrame, userId, value);
+                    scheduleWriteFirstFrame(userId, value);
                 },
                 onHydrated: () => {
                     setHydrated(true);
@@ -671,7 +693,7 @@ export function AppState({ children }: { children: ReactNode }) {
             storeRef.current = store;
             return store;
         },
-        [firstFrame],
+        [firstFrame, scheduleWriteFirstFrame],
     );
     const sessionRef = useRef<AuthSession | null>(null);
     sessionRef.current ??= createAuthSession(
@@ -905,20 +927,29 @@ export function AppState({ children }: { children: ReactNode }) {
             ? globalThis.matchMedia("(prefers-color-scheme: dark)").matches
             : false
     );
+    const themeRef = useRef<ThemeId>(appearance.theme);
+    themeRef.current = appearance.theme;
+    // Apply synchronously in commit phase so flushSync ViewTransition snapshots always
+    // capture the exact target data-theme attribute without waiting for passive effects.
+    useLayoutEffect(() => {
+        applyTheme(document.documentElement, appearance.theme, prefersDark);
+    }, [appearance.theme, prefersDark]);
     useEffect(() => {
-        const media = matchMedia("(prefers-color-scheme: dark)");
-        const apply = () => {
-            setPrefersDark(media.matches);
-            applyTheme(
-                document.documentElement,
-                appearance.theme,
-                media.matches,
-            );
+        if (typeof globalThis.matchMedia !== "function") return;
+        const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
+        const onChange = () => {
+            if (themeRef.current === "system") {
+                void runThemeIrisTransition(
+                    null,
+                    () => setPrefersDark(media.matches),
+                );
+            } else {
+                setPrefersDark(media.matches);
+            }
         };
-        apply();
-        media.addEventListener("change", apply);
-        return () => media.removeEventListener("change", apply);
-    }, [appearance.theme]);
+        media.addEventListener("change", onChange);
+        return () => media.removeEventListener("change", onChange);
+    }, []);
 
     const resolvedScheme = resolveTheme(appearance.theme, prefersDark).scheme;
     const accentSampleSource = resolvedScheme === "dark" &&

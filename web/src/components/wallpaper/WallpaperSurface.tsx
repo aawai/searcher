@@ -22,6 +22,12 @@ import type {
     BackdropPolarity,
     MastheadBands,
 } from "../../design-system/wallpaper-accent.ts";
+import { THEME_SWITCHING_ATTR } from "../../design-system/theme-transition.ts";
+
+function isThemeSwitching(): boolean {
+    return typeof document !== "undefined" &&
+        document.documentElement.hasAttribute(THEME_SWITCHING_ATTR);
+}
 
 const BotanicalSceneCanvas = lazy(() => import("./BotanicalSceneCanvas.tsx"));
 
@@ -43,6 +49,35 @@ export interface WallpaperSurfaceProps {
     children?: ReactNode;
 }
 
+const MAX_WALLPAPER_URL_CACHE = 16;
+const dataUrlValidationCache = new Map<string, boolean>();
+const decodedWallpaperUrls = new Set<string>();
+
+function touchBoundedSet(set: Set<string>, value: string): void {
+    set.delete(value);
+    set.add(value);
+    if (set.size > MAX_WALLPAPER_URL_CACHE) {
+        const oldest = set.values().next().value;
+        if (oldest !== undefined) set.delete(oldest);
+    }
+}
+
+function isValidDataWallpaperUrl(trimmed: string): boolean {
+    const cached = dataUrlValidationCache.get(trimmed);
+    if (cached !== undefined) return cached;
+    const valid =
+        /^data:image\/(?:png|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/.test(
+            trimmed,
+        );
+    dataUrlValidationCache.delete(trimmed);
+    dataUrlValidationCache.set(trimmed, valid);
+    if (dataUrlValidationCache.size > MAX_WALLPAPER_URL_CACHE) {
+        const oldest = dataUrlValidationCache.keys().next().value;
+        if (oldest !== undefined) dataUrlValidationCache.delete(oldest);
+    }
+    return valid;
+}
+
 function extractWallpaperUrl(
     source: string | null | undefined,
 ): string | null {
@@ -50,10 +85,7 @@ function extractWallpaperUrl(
     const trimmed = source.trim();
     if (!trimmed) return null;
     if (trimmed.startsWith("data:")) {
-        return /^data:image\/(?:png|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/
-                .test(trimmed)
-            ? trimmed
-            : null;
+        return isValidDataWallpaperUrl(trimmed) ? trimmed : null;
     }
     const parsed = parseWallpaperSource(source);
     return parsed ? parsed.value : null;
@@ -95,12 +127,68 @@ export function WallpaperSurface({
     );
     const [previousCss, setPreviousCss] = useState<string>("none");
 
+    // Fast path: during a theme switch, if the target custom wallpaper was already
+    // decoded in this session, swap synchronously during render so it lands inside
+    // the ViewTransition snapshot instead of flashing after an async Image.decode().
+    // Normal wallpaper picker changes still crossfade over `previousCss`.
+    const effectiveDisplayedCss = isThemeSwitching() && hasImage &&
+            wallpaperUrl && decodedWallpaperUrls.has(wallpaperUrl)
+        ? wallpaperCss
+        : displayedCss;
+
     useEffect(() => {
         if (!hasImage || !wallpaperUrl) {
             setPreviousCss("none");
             return;
         }
-        if (displayedCss === wallpaperCss) return;
+        if (displayedCss === wallpaperCss) {
+            if (
+                decodedWallpaperUrls.has(wallpaperUrl) ||
+                typeof window === "undefined" ||
+                typeof Image === "undefined"
+            ) {
+                return;
+            }
+            let cancelled = false;
+            const markDecoded = () => {
+                if (!cancelled) {
+                    touchBoundedSet(decodedWallpaperUrls, wallpaperUrl);
+                }
+            };
+            const probe = new Image();
+            probe.decoding = "async";
+            probe.src = wallpaperUrl;
+            const decodeProbe = () => {
+                if (typeof probe.decode === "function") {
+                    void probe.decode().then(markDecoded, () => {});
+                } else {
+                    markDecoded();
+                }
+            };
+            if (probe.complete && probe.naturalWidth > 0) {
+                decodeProbe();
+            } else {
+                probe.onload = decodeProbe;
+            }
+            return () => {
+                cancelled = true;
+                probe.onload = null;
+            };
+        }
+        if (decodedWallpaperUrls.has(wallpaperUrl)) {
+            if (isThemeSwitching()) {
+                setDisplayedCss(wallpaperCss);
+                setPreviousCss("none");
+            } else {
+                setDisplayedCss((current) => {
+                    if (current !== "none" && current !== wallpaperCss) {
+                        setPreviousCss(current);
+                    }
+                    return wallpaperCss;
+                });
+            }
+            return;
+        }
         let cancelled = false;
         const commit = () => {
             if (cancelled) return;
@@ -111,6 +199,11 @@ export function WallpaperSurface({
                 return wallpaperCss;
             });
         };
+        const onDecoded = () => {
+            if (cancelled) return;
+            touchBoundedSet(decodedWallpaperUrls, wallpaperUrl);
+            commit();
+        };
         if (typeof window === "undefined" || typeof Image === "undefined") {
             commit();
             return;
@@ -120,9 +213,9 @@ export function WallpaperSurface({
         img.src = wallpaperUrl;
         const decodeAndCommit = () => {
             if (typeof img.decode === "function") {
-                void img.decode().then(commit, commit);
+                void img.decode().then(onDecoded, commit);
             } else {
-                commit();
+                onDecoded();
             }
         };
         if (img.complete && img.naturalWidth > 0) {
@@ -147,7 +240,7 @@ export function WallpaperSurface({
     }, [previousCss, displayedCss]);
 
     const imagePresence = usePresence<HTMLDivElement>(
-        hasImage && displayedCss !== "none",
+        hasImage && effectiveDisplayedCss !== "none",
     );
     useEffect(() => {
         if (!hasImage && !imagePresence.mounted && displayedCss !== "none") {
@@ -186,7 +279,7 @@ export function WallpaperSurface({
             style={{
                 ...style,
                 "--wallpaper-image": imagePresence.mounted
-                    ? displayedCss
+                    ? effectiveDisplayedCss
                     : "none",
                 "--wallpaper-previous-image": previousCss,
                 "--wallpaper-position": `${focal.focalX * 100}% ${
@@ -203,7 +296,7 @@ export function WallpaperSurface({
             )}
             {imagePresence.mounted && (
                 <div
-                    key={displayedCss}
+                    key={effectiveDisplayedCss}
                     ref={imagePresence.ref}
                     className="wallpaper-surface__image"
                     data-ending-style={imagePresence.ending ? "" : undefined}

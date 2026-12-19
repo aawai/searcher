@@ -137,7 +137,39 @@ export function useHomeViewport(): HomeViewport {
             }
             schedule();
         };
-        const mutationObserver = new MutationObserver(observeChrome);
+        const CHROME_SELECTOR = ".topbar, .connection-banner, .dock-container";
+        const isChromeNode = (node: Node): boolean =>
+            node instanceof Element &&
+            (node.matches(CHROME_SELECTOR) ||
+                Boolean(node.querySelector(CHROME_SELECTOR)));
+        const mutationObserver = new MutationObserver((records) => {
+            const relevant = records.some((record) => {
+                if (record.type === "attributes") {
+                    if (
+                        record.target === document.documentElement &&
+                        record.attributeName === "style"
+                    ) {
+                        return true;
+                    }
+                    if (!(record.target instanceof Element)) return false;
+                    if (
+                        record.target.matches(".app-shell") &&
+                        record.attributeName === "data-dock-edge"
+                    ) {
+                        return true;
+                    }
+                    return record.target.matches(CHROME_SELECTOR);
+                }
+                for (const node of record.addedNodes) {
+                    if (isChromeNode(node)) return true;
+                }
+                for (const node of record.removedNodes) {
+                    if (isChromeNode(node)) return true;
+                }
+                return false;
+            });
+            if (relevant) observeChrome();
+        });
         mutationObserver.observe(document.documentElement, {
             childList: true,
             subtree: true,

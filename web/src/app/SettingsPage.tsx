@@ -29,6 +29,7 @@ import {
 import { AccentSwatches } from "../components/searcher/AccentSwatches.tsx";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 import { isHighContrastTheme } from "../design-system/theme.ts";
+import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import {
     type PointerEvent as ReactPointerEvent,
     type ReactNode,
@@ -1249,6 +1250,11 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             <ThemeChoices
                                 value={appearance.theme}
                                 onValueChange={(v) => set("theme", v)}
+                                onSelectWithOrigin={(v, origin) =>
+                                    void runThemeIrisTransition(
+                                        origin,
+                                        () => set("theme", v),
+                                    )}
                             />
                         </SettingsRow>
                         <SettingsRow title="强调色">

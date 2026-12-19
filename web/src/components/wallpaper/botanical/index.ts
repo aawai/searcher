@@ -30,7 +30,10 @@ export {
 } from "./types.ts";
 export { evalLightShaftWeight } from "./light-motes.ts";
 export {
+    type BotanicalCachePool,
+    type BotanicalCachePoolEntry,
     type BotanicalRenderCache,
+    createBotanicalCachePool,
     createBotanicalRenderCache,
     invalidateBotanicalCache,
     type SurfaceFactory,
