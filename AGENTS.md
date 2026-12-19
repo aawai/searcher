@@ -9,6 +9,6 @@
 - **安全与协作**：默认使用简体中文（通用技术术语保留英文），结论与可验证依据优先，严格区分事实、推断与未验证项；未经明确要求不执行破坏性、不可逆或发布操作，不覆盖已有未提交修改。
 
 ## 验证门禁与汇报
-- 自动化门禁：`deno task lint`、`deno task check:arch`、`deno task check:ui`、`deno task check:agents`、`deno task test`、`deno task build`（全部任务见 `deno.jsonc`）。
+- 自动化门禁：`deno task lint`、`deno task check:arch`、`deno task check:ui`、`deno task check:agents`、`deno task check:e2e`、`deno task test`、`deno task build`（全部任务见 `deno.jsonc`；E2E 定位与断言规范见 `docs/design/UI_CHECKLIST.md`）。
 - 业务逻辑、API 与 Bug 修复默认采用 Contract → Red → Green；优先在最低层级运行聚焦测试（`deno test -A <file>`），影响共享行为或定稿收口时升级到 `deno task test`；首次本地 E2E 使用 `--timeout 5000`。
 - 诚实汇报：分批通过不得写成完整命令一次通过，局部通过不得暗示完整验收通过；`CHANGELOG.md` 仅在 `## [Unreleased]` 记录外部可观察最终变化。
