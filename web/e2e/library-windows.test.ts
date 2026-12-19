@@ -27,13 +27,12 @@ async function box(page: Page, selector: string) {
 async function createNote(page: Page, title: string) {
     await ensureSidebarOpen(page);
     const frame = windowFrame(page, "notes");
-    await frame.getByRole("navigation", { name: "笔记侧栏", exact: true })
-        .getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
+    await frame.locator('[data-notes-action="create"]').click();
     const created = page.waitForResponse((response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/documents" && response.ok()
     );
-    await frame.getByRole("textbox", { name: "笔记标题", exact: true }).fill(
+    await frame.locator('[data-notes-field="title"]').fill(
         title,
     );
     await created;
@@ -194,7 +193,7 @@ Deno.test("library windows contracts", async (t) => {
         await icon.click();
         await page.waitForURL(`${origin}/?view=notes`);
         await createNote(page, "窗口内的笔记");
-        const title = frame.getByRole("textbox", { name: "笔记标题" });
+        const title = frame.locator('[data-notes-field="title"]');
         const editor = frame.locator(".ProseMirror");
         await editor.click();
         await page.keyboard.type("最小化后仍在编辑");

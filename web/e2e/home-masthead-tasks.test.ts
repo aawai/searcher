@@ -45,7 +45,7 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
     await waitForNoteCards(page, 1);
 
     const masthead = page.locator(".home-masthead");
-    const tasksList = masthead.getByRole("list", { name: "待办", exact: true });
+    const tasksList = masthead.locator("[data-masthead-tasks]");
     await tasksList.waitFor();
     const taskItems = tasksList.locator(".home-masthead__task");
 
@@ -131,7 +131,7 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     });
 
     const masthead = page.locator(".home-masthead");
-    const tasksList = masthead.getByRole("list", { name: "待办", exact: true });
+    const tasksList = masthead.locator("[data-masthead-tasks]");
     await tasksList.waitFor();
     assertEquals(
         await masthead.locator(".home-masthead__section-count").first()

@@ -44,11 +44,8 @@ async function seed(page: Page) {
 
 function sidebar(page: Page) {
     const frame = libraryWindow(page, "notes");
-    const nav = frame.getByRole("navigation", {
-        name: "笔记侧栏",
-        exact: true,
-    });
-    const tree = frame.getByRole("tree", { name: "笔记本", exact: true });
+    const nav = frame.locator("[data-notes-sidebar]");
+    const tree = frame.locator("[data-notes-tree]");
     const button = (name: string | RegExp) =>
         nav.getByRole(
             "button",
@@ -68,10 +65,10 @@ function sidebar(page: Page) {
                 "treeitem",
                 typeof name === "string" ? { name, exact: true } : { name },
             ),
-        newNote: button("新建笔记"),
-        newNotebook: button("新建笔记本"),
-        search: frame.getByRole("searchbox", { name: "搜索笔记" }),
-        title: frame.getByRole("textbox", { name: "笔记标题", exact: true }),
+        newNote: nav.locator('[data-notes-action="create"]'),
+        newNotebook: nav.locator('[data-notes-action="create-notebook"]'),
+        search: frame.locator("[data-workspace-search]"),
+        title: frame.locator('[data-notes-field="title"]'),
         mode: () =>
             frame.locator("[data-sidebar-mode]").getAttribute(
                 "data-sidebar-mode",
@@ -300,10 +297,10 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
 
     // Menu actions reuse the notebook dialogs: rename through the node menu.
     await ui.item("读书").click({ button: "right" });
-    await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+    await page.locator('[data-notes-action="rename"]').click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox").fill("阅读");
-    await dialog.getByRole("button", { name: /^(保存|确定|重命名)/ }).click();
+    await dialog.locator('button[type="submit"]').click();
     await ui.item("阅读").waitFor();
     await ui.item("读书").waitFor({ state: "detached" });
 
@@ -461,7 +458,7 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
     await ui.button("笔记操作：工作笔记").tap();
     await menu.waitFor();
     assertEquals(
-        await menu.getByRole("menuitem", { name: "移至回收站" }).count(),
+        await menu.locator('[data-notes-action="trash"]').count(),
         1,
     );
     await closeMenu();

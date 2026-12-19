@@ -162,6 +162,7 @@ export function WorkspaceConfirmDialog(p: WorkspaceConfirmDialogProps) {
                     </AlertDialogCancel>
                     <AlertDialogAction
                         variant="destructive"
+                        data-dialog-action="confirm"
                         disabled={p.pending}
                         data-agent-confirm={p.agentConfirm}
                         onClick={(event) => {

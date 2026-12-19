@@ -316,7 +316,11 @@ export function MastheadSections({
                 )}
             </div>
             {tasksModel.total > 0 && (
-                <ul className="home-masthead__tasks" aria-label="待办">
+                <ul
+                    className="home-masthead__tasks"
+                    data-masthead-tasks=""
+                    aria-label="待办"
+                >
                     {tasksModel.items.map((task) => {
                         const isOptimistic = pendingTaskKeys.has(task.key);
                         return (
@@ -561,14 +565,21 @@ function SortableMastheadEntry({
     };
 
     const secondaryMenuActions = [
-        { label: "上移", icon: ArrowUp, action: onMoveUp, disabled: !onMoveUp },
         {
+            id: "move-up",
+            label: "上移",
+            icon: ArrowUp,
+            action: onMoveUp,
+            disabled: !onMoveUp,
+        },
+        {
+            id: "move-down",
             label: "下移",
             icon: ArrowDown,
             action: onMoveDown,
             disabled: !onMoveDown,
         },
-        { label: "取消固定", icon: PinOff, action: onUnpin },
+        { id: "unpin", label: "取消固定", icon: PinOff, action: onUnpin },
     ];
     const summaryContent = summary.kind === "code" && summary.text.length > 0
         ? <code>{summary.text}</code>
@@ -584,6 +595,7 @@ function SortableMastheadEntry({
         <DropdownMenu>
             <DropdownMenuTrigger
                 className="home-masthead__entry-menu-btn"
+                data-masthead-action="menu"
                 aria-label="更多操作"
             >
                 <MoreHorizontal
@@ -613,10 +625,11 @@ function SortableMastheadEntry({
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 {secondaryMenuActions.map((
-                    { label, icon: Icon, action, disabled },
+                    { id, label, icon: Icon, action, disabled },
                 ) => (
                     <DropdownMenuItem
-                        key={label}
+                        key={id}
+                        data-masthead-action={id}
                         disabled={disabled}
                         onClick={(e) => {
                             e?.stopPropagation();
@@ -634,6 +647,7 @@ function SortableMastheadEntry({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                     variant="destructive"
+                    data-masthead-action="trash"
                     onClick={(e) => {
                         e?.stopPropagation();
                         onDelete();

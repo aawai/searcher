@@ -313,7 +313,11 @@ export function DocumentActionMenuItems(
     const { item } = actions;
     return (
         <>
-            <Item disabled={actions.isBusy} onClick={actions.toggleFavorite}>
+            <Item
+                data-notes-action="favorite"
+                disabled={actions.isBusy}
+                onClick={actions.toggleFavorite}
+            >
                 <Star
                     className={item.isFavorite
                         ? "icon-md documents-favorite-icon"
@@ -321,7 +325,11 @@ export function DocumentActionMenuItems(
                 />
                 <span>{item.isFavorite ? "取消收藏" : "收藏"}</span>
             </Item>
-            <Item disabled={actions.isBusy} onClick={actions.toggleHomeFixed}>
+            <Item
+                data-notes-action="pin"
+                disabled={actions.isBusy}
+                onClick={actions.toggleHomeFixed}
+            >
                 <Pin
                     className={item.isHomeFixed
                         ? "icon-md documents-pin-icon"
@@ -330,21 +338,26 @@ export function DocumentActionMenuItems(
                 <span>{item.isHomeFixed ? "取消固定" : "固定到首页"}</span>
             </Item>
             <Separator />
-            <Item onClick={actions.rename}>
+            <Item data-notes-action="rename" onClick={actions.rename}>
                 <Pencil className="icon-md" />
                 <span>重命名</span>
             </Item>
-            <Item onClick={actions.move}>
+            <Item data-notes-action="move" onClick={actions.move}>
                 <FolderInput className="icon-md" />
                 <span>移动到</span>
             </Item>
             {actions.showReorderActions && (
                 <>
-                    <Item disabled={!actions.moveUp} onClick={actions.moveUp}>
+                    <Item
+                        data-notes-action="move-up"
+                        disabled={!actions.moveUp}
+                        onClick={actions.moveUp}
+                    >
                         <ArrowUp className="icon-md" />
                         <span>上移</span>
                     </Item>
                     <Item
+                        data-notes-action="move-down"
                         disabled={!actions.moveDown}
                         onClick={actions.moveDown}
                     >
@@ -354,7 +367,11 @@ export function DocumentActionMenuItems(
                 </>
             )}
             <Separator />
-            <Item variant="destructive" onClick={actions.trash}>
+            <Item
+                variant="destructive"
+                data-notes-action="trash"
+                onClick={actions.trash}
+            >
                 <Trash2 className="icon-md" />
                 <span>移至回收站</span>
             </Item>

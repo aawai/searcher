@@ -40,7 +40,7 @@ async function seed(page: Page) {
 
 function tree(page: Page) {
     const frame = libraryWindow(page, "notes");
-    const container = frame.getByRole("tree", { name: "笔记本", exact: true });
+    const container = frame.locator("[data-notes-tree]");
     return {
         frame,
         container,
@@ -279,10 +279,8 @@ Deno.test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", 
 
     // Notes also offer keyboard-accessible reordering through their menu.
     await ui.item("甲二").click({ button: "right" });
-    await page.getByRole("menu").getByRole("menuitem", {
-        name: "下移",
-        exact: true,
-    }).click();
+    await page.getByRole("menu").locator('[data-notes-action="move-down"]')
+        .click();
     await waitForOrder(page, "甲一", "甲二");
 });
 
@@ -415,10 +413,7 @@ Deno.test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动
 
     // Position changes do not increment the editor version or create a save conflict.
     await ui.item("甲一").click();
-    const title = ui.frame.getByRole("textbox", {
-        name: "笔记标题",
-        exact: true,
-    });
+    const title = ui.frame.locator('[data-notes-field="title"]');
     await title.waitFor();
     await dragAndExpectPost(
         page,
@@ -433,5 +428,8 @@ Deno.test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动
     );
     await title.fill("移动后继续编辑");
     assert((await save).ok());
-    assertEquals(await page.getByRole("dialog", { name: /冲突/ }).count(), 0);
+    assertEquals(
+        await page.locator('[role="dialog"][data-dialog="conflict"]').count(),
+        0,
+    );
 });

@@ -62,13 +62,13 @@ Deno.test("home-masthead-document: entries render excerpts, copy code, unpin, op
     );
 
     await tasksEntry.hover();
-    await tasksEntry.getByRole("button", { name: "更多操作", exact: true })
+    await tasksEntry.locator('[data-masthead-action="menu"]')
         .click();
     const changed = page.waitForResponse((res) =>
         res.request().method() === "PATCH" &&
         res.url().endsWith(`/api/documents/${tasksOnlyNote.id}`) && res.ok()
     );
-    await page.getByRole("menuitem", { name: "取消固定", exact: true }).click();
+    await page.locator('[data-masthead-action="unpin"]').click();
     await changed;
     await waitForNoteCards(page, 2);
     assertEquals(

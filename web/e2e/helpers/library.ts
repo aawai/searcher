@@ -1,7 +1,9 @@
 import type { Locator, Page } from "playwright";
 
 export function workspaceDock(page: Page): Locator {
-    return page.getByRole("navigation", { name: "任务栏", exact: true });
+    return page.locator(
+        "nav.dock-bar:not([data-ending-style]), nav[aria-label='任务栏']:not([data-ending-style])",
+    );
 }
 
 /** A window entry's name carries its open state, so address it by identity. */
@@ -129,7 +131,7 @@ export async function ensureSidebarOpen(page: Page): Promise<void> {
 export async function openNoteRows(page: Page): Promise<Locator> {
     const panel = await openNotes(page);
     await ensureSidebarOpen(page);
-    await panel.getByRole("button", { name: "最近", exact: true }).click();
+    await panel.locator('[data-notes-view="recent"]').click();
     await panel.locator("[data-sidebar-mode='list']").waitFor();
     return panel;
 }
@@ -150,8 +152,6 @@ export async function openNotesByKeyboard(page: Page): Promise<Locator> {
 
 /** Closing destroys the window and its content, like leaving the old panel. */
 export async function closeLibrary(page: Page): Promise<void> {
-    await libraryPanel(page).locator(
-        '[data-window-dismiss][aria-label^="关闭"]',
-    ).click();
+    await libraryPanel(page).locator('[data-window-action="close"]').click();
     await libraryPanel(page).waitFor({ state: "detached" });
 }

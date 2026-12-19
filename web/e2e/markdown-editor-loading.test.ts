@@ -159,10 +159,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
                 );
             const editorLoads = filterEditorLoads();
             await switchDocumentMode(page, "源码");
-            const source = page.getByRole("textbox", {
-                name: "Markdown 源码正文",
-                exact: true,
-            });
+            const source = page.locator('[data-notes-field="source"]');
             await source.waitFor();
             await source.fill(
                 "测试笔记内容，用于验证 Source 编辑与加载隔离。",

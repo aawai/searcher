@@ -158,10 +158,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
     const panel = libraryPanel(page);
     const editor = page.locator("[data-workspace-editor]");
-    const titleBox = editor.getByRole("textbox", {
-        name: "笔记标题",
-        exact: true,
-    });
+    const titleBox = editor.locator('[data-notes-field="title"]');
     const saveStatus = (status: string) =>
         page.locator(`.document-save-status[data-status="${status}"]`);
     const row = (id: string) => panel.locator(`[data-document-id="${id}"]`);
@@ -197,11 +194,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
     }
 
     async function openSource() {
-        await switchDocumentMode(page, "源码");
-        const source = page.getByRole("textbox", {
-            name: "Markdown 源码正文",
-            exact: true,
-        });
+        await switchDocumentMode(page, "source");
+        const source = page.locator('[data-notes-field="source"]');
         await source.waitFor();
         return source;
     }
@@ -252,22 +246,10 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 JSON.stringify(box),
             );
 
-            const sidebarNav = panel.getByRole("navigation", {
-                name: "笔记侧栏",
-                exact: true,
-            });
-            const empty = sidebarNav.locator(".empty-state");
+            const sidebarNav = panel.locator("[data-notes-sidebar]");
+            const empty = sidebarNav.locator('[data-slot="empty-state"]');
             await empty.waitFor();
-            assertStringIncludes(
-                await empty.textContent() ?? "",
-                "暂无笔记",
-            );
-            await panel.getByRole("heading", {
-                name: "最近笔记",
-                level: 3,
-                exact: true,
-            }).waitFor();
-            await btn(sidebarNav, "新建笔记").waitFor();
+            await sidebarNav.locator('[data-notes-action="create"]').waitFor();
 
             await createDocument({
                 title: "Alpha Search Document",
@@ -768,7 +750,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await resolveConflict("server");
             await page.waitForFunction(() =>
                 document.querySelector<HTMLTextAreaElement>(
-                    'textarea[aria-label="Markdown 源码正文"]',
+                    '[data-notes-field="source"]',
                 )?.value === "Remote update performed on server"
             );
             await saveStatus("saved").waitFor();

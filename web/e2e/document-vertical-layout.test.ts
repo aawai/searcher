@@ -426,7 +426,7 @@ function uploadFixtureImage(page: Page, documentId: string) {
 }
 
 async function openMoreMenuItem(win: Locator, page: Page, name: string) {
-    await win.getByRole("button", { name: "更多操作", exact: true }).click();
+    await win.locator('[data-notes-action="more"]').click();
     await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
@@ -1051,14 +1051,11 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         markdown: string,
         expectedPages?: number,
     ) {
-        await switchDocumentMode(win, "源码");
-        const source = win.getByRole("textbox", {
-            name: "Markdown 源码正文",
-            exact: true,
-        });
+        await switchDocumentMode(win, "source");
+        const source = win.locator('[data-notes-field="source"]');
         await source.waitFor();
         await source.fill(markdown);
-        await switchDocumentMode(win, "分页");
+        await switchDocumentMode(win, "page");
         if (expectedPages === undefined) {
             await page.waitForFunction(() =>
                 !!document.querySelector(

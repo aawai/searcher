@@ -58,7 +58,7 @@ async function openShortcutDocument(
     await page.locator("main.home").waitFor({ state: "visible" });
     await openNotesByKeyboard(page);
     await ensureSidebarOpen(page);
-    await page.getByRole("button", { name: "最近", exact: true }).click();
+    await page.locator('[data-notes-view="recent"]').click();
     await page.locator("[data-document-id] h4 button")
         .filter({ hasText: title }).first().click();
     const editor = page.locator(EDITOR_SELECTOR).filter({ hasText: body });

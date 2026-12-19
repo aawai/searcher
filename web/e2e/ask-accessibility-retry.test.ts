@@ -474,8 +474,7 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 url.pathname === "/" &&
                 (url.search === "" || url.search === "?view=notes")
             );
-            await page.getByRole("textbox", { name: "笔记标题", exact: true })
-                .waitFor();
+            await page.locator('[data-notes-field="title"]').waitFor();
             assertEquals(requests[1].tools, requests[0].tools);
 
             await page.route("**/api/ai/capabilities", async (route) => {
