@@ -320,6 +320,7 @@ export function LibraryAppsView({
                             <Button
                                 variant="ghost"
                                 size="icon"
+                                data-apps-action="more"
                                 aria-label="更多应用操作"
                             >
                                 <MoreHorizontal
