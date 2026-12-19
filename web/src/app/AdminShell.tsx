@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
+import { useSlidingIndicator } from "../components/ui/use-sliding-indicator.ts";
 import { Link } from "react-router-dom";
 import {
     ArrowLeft,
@@ -84,6 +85,13 @@ export function AdminShell({
     children: ReactNode;
 }) {
     const { user } = useAppState();
+    const navRef = useRef<HTMLElement>(null);
+    useSlidingIndicator(
+        navRef,
+        '.admin-nav-item[aria-current="page"]',
+        true,
+        [activeTab],
+    );
 
     return (
         <PageShell archetype="management">
@@ -115,6 +123,7 @@ export function AdminShell({
                     </div>
 
                     <nav
+                        ref={navRef}
                         className="admin-nav"
                         data-nav="admin"
                         aria-label="管理后台主导航"

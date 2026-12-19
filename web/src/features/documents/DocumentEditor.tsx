@@ -391,6 +391,7 @@ export interface DocumentEditorProps {
     onAskWithNote?: (payload: {
         note: MentionedNoteItem;
         draft?: string;
+        origin?: HTMLElement | null;
     }) => void;
 }
 
@@ -1975,7 +1976,10 @@ export function DocumentEditor({
         session.edit({ title });
     };
 
-    const handleAiAskWithNote = async (draft?: string) => {
+    const handleAiAskWithNote = async (
+        draft?: string,
+        origin?: HTMLElement | null,
+    ) => {
         if (!onAskWithNote) return;
         let latest = session.getSnapshot();
         if (!latest.document?.id || latest.saveStatus === "dirty") {
@@ -1991,6 +1995,7 @@ export function DocumentEditor({
                 displayTitle: documentDisplayTitle(latest.title, latest.body),
             },
             draft,
+            origin,
         });
     };
 

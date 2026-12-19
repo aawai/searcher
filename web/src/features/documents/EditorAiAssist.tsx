@@ -264,7 +264,10 @@ export interface EditorAiAssistPanelProps {
     onInsertAtCursor?: (text: string) => void;
     onInsertBelow?: (text: string) => void;
     onApplyTitle?: (title: string) => void;
-    onAskWithNote?: (draft?: string) => void | Promise<void>;
+    onAskWithNote?: (
+        draft?: string,
+        origin?: HTMLElement | null,
+    ) => void | Promise<void>;
 }
 
 interface LastRunMeta {
@@ -1056,11 +1059,14 @@ export function EditorAiAssistPanel({
                                             size="icon"
                                             aria-label="转到 AI 问答"
                                             disabled={isStreaming}
-                                            onClick={() => {
+                                            onClick={(event) => {
                                                 const draft =
                                                     customInstruction.trim() ||
                                                     undefined;
-                                                void onAskWithNote(draft);
+                                                void onAskWithNote(
+                                                    draft,
+                                                    event.currentTarget,
+                                                );
                                             }}
                                         />
                                     }

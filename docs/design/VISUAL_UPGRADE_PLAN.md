@@ -1,6 +1,6 @@
 # Searcher 视觉品味 9.5+ 三阶段优化计划（可施工终版）
 
-> 状态：M1 已完成实屏验收，待启动 M2（本文档为唯一设计与实施契约；M1 已落地并通过 2x 实屏截图复评，M2/M3 尚未开始）
+> 状态：M2 已完成实屏验收，待启动 M3（本文档为唯一设计与实施契约；M1 已提交，M2 已落地并通过 2x 实屏截图复评，M3 尚未开始）
 > 基准文档：[VISUAL_LANGUAGE.md](VISUAL_LANGUAGE.md)、[UI_CHECKLIST.md](UI_CHECKLIST.md)
 
 ## 一、文档定位与实屏基线
@@ -30,7 +30,7 @@
 ### 2. 已接受的 4 项核心取舍
 - **收口平铺自由度**：将“9 色 × 4 档玻璃 × 2 种圆角”从平铺自由组合收拢为强主见策展预设，低频细调折叠收纳，并在 M3 收口与精密桌面窗口冲突的边缘形态。
 - **承担更高渲染与状态复杂度**：接受桌面双栏窗口 Vibrancy 微透侧栏的后台画布降频保护策略，以及原点生长/归位动效（Origin Morph / FLIP）的打断竞态处理成本。
-- **引入轻量拉丁/数字专用字体**：接受通过 `npm:@fontsource/inter` 新增约 `22–28 KiB` 自托管 Latin woff2 子集（零 JS 预算占用），配套 `size-adjust` 与 `unicode-range` 防 CLS；中文正文受体积约束继续使用各平台系统黑体栈。
+- **引入轻量拉丁/数字专用字体**：接受通过 `npm:@fontsource/inter` 新增 `400`/`500`/`600` 三个字重的自托管 Latin `.woff2` 子集（实测单字重约 `23.7–24.5 kB`，合计约 `72.4 kB`，零 JS 预算占用），配套 `size-adjust` 与 `unicode-range` 防 CLS；中文正文受体积约束继续使用各平台系统黑体栈。
 - **分期推进与持续实屏回归**：不追求一次性大改，按 M1 → M2 → M3 分阶段闭环，每阶段均过完整自动化门禁并执行 24 帧实屏截图前后对比验收。
 
 ### 3. 非目标边界（Out of Scope）
@@ -190,7 +190,7 @@
 - **涉及文件**：[deno.jsonc](../../deno.jsonc)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)、[tokens.css](../../web/src/design-system/tokens.css)
 - **字体管线契约**：
   1. 在 `deno.jsonc` 引入 `npm:@fontsource/inter`，直接复用 `web/vite.config.ts` 中既有的 `woff2OnlyFontsPlugin()`（自动剔除 legacy `.woff`，仅保留 `.woff2` 产物，并维持 `ui-vendor` 排除 CSS 的分包规则）。
-  2. 在 `main.tsx` 仅按字重引入 Latin 子集（`400`/`500`/`600`，目标总增量约 `22–28 KiB` woff2，零 JS 预算占用），通过 `unicode-range` 仅接管拉丁字符与数字。
+  2. 在 `main.tsx` 仅按字重引入 Latin 子集（`400`/`500`/`600` 三个字重，实测产物分别为 `23.66 kB` / `24.27 kB` / `24.45 kB`，合计约 `72.4 kB` `.woff2`，零 JS 预算占用），通过 `unicode-range` 仅接管拉丁字符与数字。
   3. 校准 `size-adjust` 与 `font-display: swap` 避免中英混排基线抖动与 CLS；微调正文行宽、标题字距、按钮字重与表格 `tabular-nums` 视觉灰度。
 
 #### M2.4 “有回声”的连续微交互与命令面板精修（解决 V7）
@@ -209,23 +209,39 @@
 
 ---
 
-### 里程碑 3（M3）：样式减法与全场景封顶（预期：`9.45 → 9.60`）
+### 里程碑 3（M3）：强主见精简、遗漏补齐、样式瘦身与全场景封顶（预期：`9.45 → 9.60`）
 
-目标：让 9.5+ 的高品味成为轻盈、可持续维护的长期资产。
+目标：落地强主见外观真精简（方案 B），补齐前期讨论中遗漏或缩水的体验项，把 2.56 万行 CSS 结构性瘦身至硬验收线以内，让 9.5+ 的高品味成为轻盈、可持续维护的长期资产。本里程碑严格按 `M3.1 → M3.2 → M3.3 → M3.4` 逐子项小步闭环。
 
-#### M3.1 24,599 行手写 CSS 结构性瘦身
+#### M3.1 强主见外观真精简与形态收口（方案 B）
+- **涉及文件**：[SettingsPage.tsx](../../web/src/app/SettingsPage.tsx)、[settings.css](../../web/src/app/settings.css)、[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx)、[AccentSwatches.tsx](../../web/src/components/searcher/AccentSwatches.tsx)、[appearance-presets.ts](../../web/src/components/searcher/appearance-presets.ts)、[tokens.css](../../web/src/design-system/tokens.css)、[contracts.ts](../../src/shared/contracts.ts)、[navigation.test.ts](../../web/e2e/navigation.test.ts)、[wallpaper.test.ts](../../web/e2e/wallpaper.test.ts)
+- **具体契约**：
+  1. **设置 → 外观页真精简**：顶层仅保留 **① 氛围预设**（宣纸水墨 / 极简冷瓷 / 暗夜流光，并补齐跟随系统或清晰主题模式入口）与 **② 壁纸与插画主入口**（上传/链接/预览与内置插画总开关）；将主题 5 档细分（含高对比）、策展精简后的强调色板、深色壁纸 4 档策略、插画枝型 7 选 1、玻璃效果 4 档、控件形状、标签图标全部统一收纳进默认折叠的「自定义外观」（复用 `data-appearance-advanced-toggle`）。
+  2. **强调色策展精简**：UI 色板收拢为「跟随壁纸 + 5 个契合宣纸/冷瓷调性的精选强调色」（`mono`、`blue`、`teal`、`rose`、`amber`，共 6 枚），底层保留全部 9 个预设 ID 与 CSS Token 以 100% 兼容存量老用户偏好（老用户正使用旧色值时在折叠区内平滑兼容回显）。
+  3. **顶栏快速外观弹层同步收拢**：[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx) 收拢为「氛围预设 + 浅/深/系统速切 + 最近壁纸（如有）+ 前往更多设置」，不再在紧凑弹层平铺 10 色点 / 7 枝型 / 4 档深色壁纸。
+  4. **形态收口**：[tokens.css](../../web/src/design-system/tokens.css) 中 `[data-shape="pill"]` 仅保留签名浮动容器（`--search-radius`、`--shape-dock-radius`、`--shape-dock-inner-radius` 等），移除对窗内 `--shape-button-radius`、`--shape-field-radius`、`--shape-segment-radius`、`--shape-segment-inner-radius` 的胶囊覆写，保持高密度桌面窗口控件利落微圆角，同时 100% 兼容已有 `shape: "pill"` 用户数据。
+  5. **「通用」设置页同步审视**：复查首页显示与任务栏区块是否存在可合并或折叠的低频平铺开关，消除冗余视觉噪点。
+  6. **同步更新受影响单测与 E2E**：[navigation.test.ts](../../web/e2e/navigation.test.ts)、[wallpaper.test.ts](../../web/e2e/wallpaper.test.ts) 等旧 UI 结构测试改为先展开自定义区或经新入口操作；严禁再为了少改旧 E2E 而妥协新设计。
+
+#### M3.2 补齐前期遗漏项与体验修整（全部纳入）
+- **涉及文件**：[SharePage.tsx](../../web/src/features/share/SharePage.tsx)、[document-pagination.css](../../web/src/features/documents/document-pagination.css)、[document-print.css](../../web/src/features/documents/document-print.css)、[OmniboxListbox.tsx](../../web/src/features/omnibox/OmniboxListbox.tsx)、[InlineAnswerCard.tsx](../../web/src/features/inline-ai/InlineAnswerCard.tsx)、[WebAppLauncher.tsx](../../web/src/features/app-library/WebAppLauncher.tsx)、[LibraryAppsView.tsx](../../web/src/features/library/LibraryAppsView.tsx)、[MastheadSections.tsx](../../web/src/features/home-masthead/MastheadSections.tsx)、[WorkspaceDock.tsx](../../web/src/features/dock/WorkspaceDock.tsx)、[NotesTree.tsx](../../web/src/features/workspace/NotesTree.tsx)、[window-motion.ts](../../web/src/features/windowing/window-motion.ts)、[WindowFrame.tsx](../../web/src/features/windowing/WindowFrame.tsx)、[deno.jsonc](../../deno.jsonc)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)
+- **具体契约（5 项全部纳入）**：
+  1. **分享页与文档分页/打印视图拉齐**：实屏走查 `SharePage`、文档分页模式与打印样式，对齐 Inter Latin 排印、衬线标题、表格 `tabular-nums` 与浅/深双主题对比度。
+  2. **搜索建议与内联 AI 面板高度平滑插值**：为 `OmniboxListbox` 列表切换与 `InlineAnswerCard` 流式展开/收起补齐平滑高度过渡，遵守 `prefers-reduced-motion: reduce` 且零布局抖动。
+  3. **卡片拖拽磁吸与阻尼反馈**：统一 `@dnd-kit` 拖拽面（应用图标、首页固定笔记、Dock、笔记树）的柔和抬起、磁吸落位与归位阻尼反馈（`prefers-reduced-motion: reduce` 下关闭位移）。
+  4. **Inter 字体体积压缩**：评估并迁移至单一自托管 `@fontsource-variable/inter` Latin `.woff2`（或精简子集），硬目标将静态字体体积从当前 `72.4 kB` 压至 `<= 40 kB`；若受上游包体积限制无法达标，按 `AGENTS.md` 硬指标门禁暂停上报决策，严禁事后修改预期圆场。
+  5. **窗口关闭归位补齐**：在 `WindowFrame.tsx` / `window-motion.ts` 补齐存在 `originRect` 记录时的关闭物理归位一致性。
+
+#### M3.3 CSS 结构性瘦身（硬验收线）
 - **涉及文件**：[tokens.css](../../web/src/design-system/tokens.css)、[ask-workspace.css](../../web/src/features/ask/ask-workspace.css)、[home-masthead.css](../../web/src/features/home-masthead/home-masthead.css)、[document-editor.css](../../web/src/features/documents/document-editor.css)、[admin.css](../../web/src/app/admin.css)
-- **具体改动**：
-  1. 合并多轮历史重构遗留的冗长共享选择器列表（如顶部数十行拼合的 `display: flex` 块）与失效的防御覆写，目标净缩减 **15%–25%** CSS 体量。
-  2. 沉淀三大可复用语义原语：**窗口 Vibrancy 材质层**、**滑动激活指示块**、**横向滚动渐隐容器**，避免业务模块重复造轮子。
+- **具体契约**：
+  1. 当前实测 `web/src/**/*.css` 总行数为 **`25,686` 行**（相对初始基线 `24,599` 行净增 `+1,087` 行）；本子项硬验收线为净削至 **`<= 20,900` 行**（相对初始基线 `24,599` 行净减 `>= 15%`，目标区间 `18,450–20,900` 行）。
+  2. 合并多轮历史重构遗留的冗长共享选择器列表（如顶部数十行拼合的 `display: flex` 块）与失效的防御覆写，沉淀三大可复用语义原语：**窗口 Vibrancy 材质层**、**滑动激活指示块**、**横向滚动渐隐容器**，避免业务模块重复造轮子。
 
-#### M3.2 低价值碎片组合态收口
-- **涉及文件**：[tokens.css](../../web/src/design-system/tokens.css)、[contracts.ts](../../src/shared/contracts.ts) 及相关外观组件
-- **具体改动**：
-  1. 收口与精密桌面窗口气质冲突的边缘形态（例如将 `pill` 胶囊形态限制在搜索框与 Dock 两个签名浮动容器上，高密窗口内部表单与按钮维持利落微圆角），同时 100% 兼容老用户历史偏好数据读取与迁移。
-
-#### M3.3 全场景像素封顶回归
-- **执行内容**：按第七章 `S01–S24` 固定回归清单完成实屏截图走查，清理最后一批微米级对齐、对比度与阴影衔接瑕疵，回填第八章终期实测评分。
+#### M3.4 封顶全场景回归与收口
+- **执行内容**：
+  1. 在 `S01–S24` 基础上补齐 **S25–S28**（深色多窗叠放透底检、Origin Morph 关闭再开未点击首帧落地检、分享页与账户页、文档分页视图与移动端设置/笔记窗口），同时复核 `S05` 极端条纹壁纸次行来源对比度与粗指针触控热区。
+  2. 收口前使用独立只读子代理对照原计划与 `git diff` 逐条复审，输出逐项核销表，回填第八章 M3 实测分，并在 `CHANGELOG.md` 的 `## [Unreleased]` 记录外部可观察最终变化。
 
 ---
 
@@ -257,9 +273,9 @@
 
 ---
 
-## 七、视觉效果验收清单（固定 24 帧）
+## 七、视觉效果验收清单（固定 28 帧）
 
-每阶段验收统一使用 **隔离内存后端服务 + Playwright** 在 `deviceScaleFactor: 2` 下机械复现以下 **24 帧固定代表帧**（`S01–S24`），确保 M1 / M2 / M3 前后可逐像素对齐比较：
+每阶段验收统一使用 **隔离内存后端服务 + Playwright** 在 `deviceScaleFactor: 2` 下机械复现以下 **28 帧固定代表帧**（`S01–S28`，其中 `S25–S28` 为 M3 补齐的高危与遗漏场景帧），确保各阶段前后可逐像素对齐比较：
 
 | 编号 | 视图 / 状态 | 视口 | 主题与背景 | 核心验收点 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -287,6 +303,10 @@
 | **S22** | 设置页外观（策展预设 + 折叠高级区） | `1440×900` | 浅 / 默认节气水墨 | 3 套预设清晰居中、高级细调默认折叠、滑动指示器流畅 |
 | **S23** | 命令面板 + 回收站 + 管理后台概览/用户 | `1440×900` | 浅 / 默认节气水墨 | 遮罩微虚化压住双搜索框、KPI 数字基线齐平、侧栏激活统一 |
 | **S24** | 高对比 & 减弱动效边界态（首页+笔记窗口） | `1440×900` | 高对比浅 / 高对比深 | 零模糊、装饰画布关闭、降级图标零 `!important` 回退锐利轮廓 |
+| **S25** | 深色多窗叠放透底检（设置叠在 AI 列表上） | `1440×900` | 深 / 默认节气水墨 | 标题栏与侧栏接缝零透底、零漏模糊（`navTop === titlebarBottom`） |
+| **S26** | Origin Morph 关闭重开未点击首帧落地检 | `1440×900` | 深 / 默认节气水墨 | 落地后不做二次点击，滑块宽度与位置精确贴合当前激活项（无缩放残留） |
+| **S27** | 分享页 & 账户页 | `1440×900` | 浅 / 深 | Inter 排印、卡片对齐、对比度与跨页气质连贯（可拆 `S27a`/`S27b`） |
+| **S28** | 文档分页视图 & 移动端设置/笔记窗口 | `1440×900` / `390×844` | 浅 / 深 | 分页与打印排印统一、移动端非 AI 窗口顶栏与横滚无裁切（可拆 `S28a`/`S28b`） |
 
 > 注：`S23` 可在验收脚本中按 `S23a`（命令面板）、`S23b`（回收站）、`S23c`（管理后台概览）、`S23d`（管理后台用户）展开为 4 张独立快照，保证单帧可读。
 
@@ -306,15 +326,25 @@
 
 | 评估维度（满分 10） | 权重 | 现状（实测） | M1 预期 | M1 实测 | M2 预期 | M2 实测 | M3 预期 | M3 实测 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. 构图平衡与留白节奏** | 15% | 7.2 | 9.0 | **9.0** | 9.4 | 待回填 | **9.6** | 待回填 |
-| **2. 前景/背景空间层次** | 15% | 6.8 | 9.1 | **9.0** | 9.6 | 待回填 | **9.7** | 待回填 |
-| **3. 开箱与跨页连贯性** | 15% | 7.5 | 9.0 | **9.0** | 9.5 | 待回填 | **9.6** | 待回填 |
-| **4. 排版与中英混排可读性** | 15% | 8.2 | 9.1 | **9.0** | 9.6 | 待回填 | **9.7** | 待回填 |
-| **5. 组件一致性与长尾完整度** | 10% | 8.1 | 8.9 | **8.7** | 9.5 | 待回填 | **9.6** | 待回填 |
-| **6. 双主题与光学材质工艺** | 15% | 9.2 | 9.4 | **9.4** | 9.7 | 待回填 | **9.8** | 待回填 |
-| **7. 动效手感与无障碍底线** | 10% | 8.8 | 9.0 | **9.0** | 9.5 | 待回填 | **9.6** | 待回填 |
-| **8. 样式轻盈度与可维护性** | 5% | 6.5 | 7.0 | **6.9** | 7.8 | 待回填 | **8.8** | 待回填 |
-| **综合加权总分** | **100%** | **7.9** | **8.95** | **8.93** | **9.45** | 待回填 | **9.60** | 待回填 |
+| **1. 构图平衡与留白节奏** | 15% | 7.2 | 9.0 | **9.0** | 9.4 | **9.4** | **9.6** | 待回填 |
+| **2. 前景/背景空间层次** | 15% | 6.8 | 9.1 | **9.0** | 9.6 | **9.6** | **9.7** | 待回填 |
+| **3. 开箱与跨页连贯性** | 15% | 7.5 | 9.0 | **9.0** | 9.5 | **9.5** | **9.6** | 待回填 |
+| **4. 排版与中英混排可读性** | 15% | 8.2 | 9.1 | **9.0** | 9.6 | **9.6** | **9.7** | 待回填 |
+| **5. 组件一致性与长尾完整度** | 10% | 8.1 | 8.9 | **8.7** | 9.5 | **9.5** | **9.6** | 待回填 |
+| **6. 双主题与光学材质工艺** | 15% | 9.2 | 9.4 | **9.4** | 9.7 | **9.7** | **9.8** | 待回填 |
+| **7. 动效手感与无障碍底线** | 10% | 8.8 | 9.0 | **9.0** | 9.5 | **9.5** | **9.6** | 待回填 |
+| **8. 样式轻盈度与可维护性** | 5% | 6.5 | 7.0 | **6.9** | 7.8 | **7.6** | **8.8** | 待回填 |
+| **综合加权总分** | **100%** | **7.9** | **8.95** | **8.93** | **9.45** | **9.45** | **9.60** | 待回填 |
+
+> M2 实测备注（综合加权 **`9.45`**，较 M1 `8.93` 提升 `+0.52`，达成 M2 预期；全部数据基于最终产物上采集的完整 24+ 帧 `S01–S24` 2x 实屏截图、`S05b/S06b`、`S23a–d`、`S24a–d` 与 DOM 遥测）：
+> - **M2.1 Vibrancy**：`notes` / `ai` / `settings` 三扇桌面双栏窗口均实测 `backdropFilter: blur(20px) saturate(1.6)`、正文区实底、`canvas[data-motion-state="idle"]`（`S05b`/`S06b`/`S13`/`S18`/`S19`）；Notes 外圈接缝对齐（`sidebarRightFromFrame=241`、`titleBeforeW=240px`），`S14` 窗口右移不交叠刊头时刊头保持 `opacity: 1`；`S10` 短屏 `375×667` 实测 `dayBottom=173.3125 <= scrollBottom=470`。
+> - **M2.2 Origin Morph**：除 Dock 外，已补齐刊头继续编辑/继续对话、笔记侧栏回收站、笔记 AI 交接、顶栏用户菜单（设置/账户/回收站）与命令面板全部触发源的 `rectFromElement` origin 记录，并保留飞行期间整棵子树 `pointer-events: none !important`；`test:workspace --timeout 5000` 全量通过（`9 passed (70 steps) | 0 failed`）。
+> - **M2.3 Inter 排版**：`Inter` `400`/`500`/`600` Latin `.woff2` 已自托管加载（单字重 `23.66` / `24.27` / `24.45 kB`，合计 `72.4 kB`，零 JS 预算新增，`cv02–cv05` 生效）；正文阅读列收束至 `680px`、行高 `1.65`，标题启用 `--tracking-display` / `--tracking-heading`，表头降灰至 `#FAFAFB` / `12px` / `500` 且全站表格启用 `tabular-nums`；并在 24 帧高精复审中修复了 `.ask-table-scroll` / `.document-table-scroll` 单元格被 `overflow-wrap: anywhere` 压成单字竖排的问题。
+> - **M2.4 滑动指示器与 CmdK（V7）**：`use-sliding-indicator.ts` 补齐 `aria-pressed` 监听；`Settings`（`.settings-nav` 统一包裹 `48px` 高 `账户` 档案卡与 `34px` 偏好项，实测 `navIndicatorH` 从 `34px` 平滑切换为 `48px`）、`Admin`、`Trash`、`RadioGroup[variant="segmented"]`、`TabsList[variant="line"]`（2px 底部滑条）、笔记快捷视图（`最近`/`收藏`）及 AI SVG 预览切换均已接入且附带高对比/强制色与减弱动效护栏；`S23a` 命令面板遮罩 `blur(4px)` 与柔和选中行左侧细丸效果清晰；`S24a–d` 回归确认高对比浅/深实底与减弱动效 `transitionDuration: 0s`。
+> - **M2.5 管理后台（V9/V10）、移动端 AI（V11）与笔记渐隐**：`S23c/d` 四张 KPI 卡片基线精确齐平（`metricBottom=225` / `footerBottom=258` / `cardBottom=275`）且无侧栏蓝条；`AskNoModelsWorkspace` 已补齐窄屏标题栏合并 portal；`S21` 移动端 `390×844` 合并标题栏实测 `titlebarHeight=38px`、`threadTop=99px`、`titlebarScrollW=titlebarClientW=372`，`↓` 回底浮丸距输入框 `12px`（厚玻璃描边）；共享 `horizontal-overflow-fade.ts` 已同时驱动 AI 与笔记编辑器 `DocumentCodeBlockView` / `DocumentTableView` 28px 左右缘渐隐（`S15` 实测 `codeOverflowRight="true"`、`tableOverflowRight="true"`、`765 > 670`）。
+> - **全量门禁实测结果**：`lint`（694 文件）、`check:arch`（584 文件 0 违例）、`check:ui`（385 文件 0 违例）、`check:agents`、`deno task test`（`1065 passed (50 steps) | 0 failed`）与 `check:bundle`（Initial Raw `994.85 KiB <= 1098.63 KiB` / Gzip `327.73 KiB <= 363.28 KiB`）在最后两处 2 文件设置回归修复（消除 `.settings-nav` 继承 `top: 20px` 透底缝与 `useSlidingIndicator` 缩放首帧误测）后重跑通过；同轮修复后复跑 `settings-shortcuts` + `ai-window`（`5 passed (13 steps)`）与 `test:workspace --timeout 5000`（`9 passed (70 steps)`）均通过；`check:e2e`（29 文件）、`test:home-masthead --timeout 5000`（`5 passed`）、`test:bundle --timeout 5000`（`3 passed (4 steps)`）、`test:wallpaper --timeout 5000`（`2 passed (9 steps)`）及 5 项专项 E2E 批次（`documents-library` / `navigation` / `settings-shortcuts` / `shortcuts-search` / `ui-feedback`，`5 passed (51 steps)`）在最后 2 文件修复前已全部通过。
+> - **设置回归复核证据**：深色叠窗验证 `tbBottom=187, navTop=187`（零 20px 透明缝）；关闭重开首帧未点击验证 `x="12px", y="77px", w="183px", h="34px"`（切至快捷键后 `x="12px", y="221px", w="183px", h="34px"`）。
+> - **留待 M3 收口项**：强主见外观真精简（方案 B）、遗漏项补齐（分享页/分页打印/高度平滑插值/拖拽阻尼/Inter 压体积/关闭归位）、CSS 从 `25,686` 行净压至 `<= 20,900` 行、`S05` 极端条纹壁纸次行来源对比度、`S25–S28` 实屏回归与粗指针触控热区复核。
 
 > M1 实测备注（较预期 `8.95` 低 `0.02`，主要来自故意留待 M2/M3 处理的项目）：
 > - `S01–S04`、`S07`、`S08b`（移动端 zen 态 `dayBottom=150.3` / `heroTop=340`）、`S11–S19`、`S20`、`S22`、`S22b`、`S24a/b` 均已达到预期秩序与材质；
@@ -324,8 +354,35 @@
 
 ---
 
+## 九、前期承诺溯源对照表
+
+按 `AGENTS.md`「计划保真硬门禁」要求，将前期评审、9.5+ 讨论与用户拍板的全部承诺逐条溯源，确保零静默丢项、零静默打折：
+
+| 原承诺 | 计划落位 | 状态 | 说明 |
+| :--- | :--- | :---: | :--- |
+| 窗口打开时底层退让（不破坏边写笔记边勾待办） | M1.1 | `保留` | 几何碰撞驱动退让，已提交于 M1 |
+| 默认开箱 `botanicalScene: "auto"` + 统一强调色 + 登录页水墨（选项 B） | M1.2 | `保留` | 已提交于 M1，保留 `null` 显式关闭语义 |
+| 移动端首页垂直节奏收口（守住短屏零裁切） | M1.3 | `保留` | `clamp(210px, 35dvh, 288px)`，已提交于 M1 |
+| AI 代码块共享高亮、顶栏退让、输入框统一 | M1.4 | `保留` | 已提交于 M1 |
+| 刊头待办去双省略号 + 分组标题色感柔化 | M1.5 | `保留` | 已提交于 M1 |
+| 莫兰迪纸感降级图标 + Dock Tooltip 材质对齐 | M1.6 | `保留` | 已提交于 M1 |
+| 外观策展预设与折叠（不平铺 9 色 × 4 档玻璃 × 2 圆角） | M1.7 → **M3.1** | `调整` | M1.7 仅折了 3 项，未达强主见真精简；已在 **M3.1（方案 B）** 补齐顶层收拢、强调色精简、快速弹层收拢与同步更新 E2E |
+| 双栏窗口 Vibrancy 微透侧栏 + 画布降频 | M2.1 | `保留` | 已在 M2 实现并实测（含修复设置 20px 透明缝） |
+| 原点生长与关闭归位动效（Origin Morph / FLIP） | M2.2 → **M3.2** | `调整` | M2.2 已实现打开与最小化归位，关闭仍为原地淡缩；关闭归位一致性已纳入 **M3.2** |
+| 自托管轻量 Inter Latin 排印（原口头预算 20–30 KiB） | M2.3 → **M3.2** | `调整` | M2 实测 3 静态字重合计 `72.4 kB` 超出原口头口径；**M3.2** 明确迁至单一 Variable 子集压至 `<= 40 kB`（若受限须暂停上报） |
+| 滑动激活指示器 + 命令面板微虚化精修 | M2.4 | `保留` | 已在 M2 实现并修复缩放首帧冻结回归 |
+| 搜索建议 & AI 面板高度平滑插值 | **M3.2** | `保留` | 前期讨论提出但 M2 遗漏，现补入 **M3.2** 全部纳入 |
+| 卡片拖拽磁吸与阻尼反馈 | **M3.2** | `保留` | 前期讨论提出但 M2 遗漏，现补入 **M3.2** 全部纳入 |
+| 长尾视图（管理后台 KPI/侧栏、移动端 AI 顶栏与横滚渐隐） | M2.5 | `保留` | 已在 M2 实现并实测 |
+| 分享页、文档分页/打印视图、账户页、移动端非 AI 窗口回归 | **M3.2 / M3.4** | `保留` | 前期讨论提出但 `S01–S24` 遗漏，现补入 **M3.2** 与 **S27–S28** |
+| `pill` 碎片形态收口（仅限搜索框与 Dock） | **M3.1** | `保留` | 保持对历史 `shape: "pill"` 偏好读取兼容 |
+| CSS 结构性瘦身（较基线 `24,599` 行净减 15%–25%） | **M3.3** | `保留` | 实测 M2 后为 `25,686` 行，硬验收线 `<= 20,900` 行 |
+
+---
+
 ## 执行前检查
 
 - [x] 启动 **M1** 前确认当前工作区无冲突未提交改动，按 Contract → Red → Green 逐项推进 M1.1–M1.7。
 - [x] M1 全仓门禁与 `S01–S24` 2x 实屏截图复核通过并回填实测分后，再进入 **M2**。
-- [ ] M2 完成后评估 CSS 瘦身与形态收口边界，进入 **M3** 封顶验收并按需在 `CHANGELOG.md` 的 `## [Unreleased]` 记录外部可观察最终变化。
+- [x] M2 完成实施、24+ 帧 2x 实屏复核、设置两处回归修复并回填实测分；修订 M3 为方案 B + 全量遗漏补齐终版。
+- [ ] 提交 M2 后，严格按 `M3.1 → M3.2 → M3.3 → M3.4` 逐子项小步闭环，最终使用独立只读子代理复审并按需在 `CHANGELOG.md` 的 `## [Unreleased]` 记录外部可观察最终变化。

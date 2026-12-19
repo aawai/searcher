@@ -171,6 +171,10 @@
     padding: 0;
 }
 
+.ask-page-shell .ask-table-wrap {
+    --overflow-fade-bg: var(--ask-host-bg);
+}
+
 .ask-guest__content {
     align-items: center;
     gap: var(--space-4);
@@ -195,14 +199,13 @@
     min-height: 0;
     width: 100%;
     overflow: hidden;
-    isolation: isolate;
     color: var(--foreground);
 }
 
 /* Sidebar */
 .ask-sidebar {
     flex-shrink: 0;
-    width: 248px;
+    width: var(--layout-ask-sidebar);
     height: 100%;
     background: var(--surface-grouped-canvas);
     border-inline-end: var(--space-hairline) solid var(--border);
@@ -470,7 +473,7 @@
 .ask-thread:has(.ask-thread__viewport)::before {
     content: "";
     top: 0;
-    z-index: var(--elevation-local-20);
+    z-index: var(--elevation-local-10);
     height: var(--space-9);
     background: linear-gradient(
         to bottom,
@@ -488,10 +491,10 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    padding: var(--space-4) var(--space-4) var(--space-7);
+    padding: var(--space-4) var(--space-4) var(--space-9);
     overflow: hidden auto;
     scroll-padding-top: var(--space-4);
-    scroll-padding-bottom: var(--space-7);
+    scroll-padding-bottom: var(--space-9);
 }
 
 .ask-thread__messages-inner {
@@ -532,6 +535,7 @@
     margin-inline: auto;
     min-height: var(--control-compact-height);
     padding: 0 var(--space-3);
+    border: 1px solid var(--border);
     border-radius: var(--radius-pill);
     background: var(--surface-l3);
     box-shadow: var(--shadow-l2);
@@ -539,6 +543,15 @@
     pointer-events: auto;
     transition: opacity 150ms var(--ease-out-expo),
         transform 150ms var(--ease-out-expo);
+}
+
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) [data-slot="button"].ask-jump-latest {
+        background: var(--material-thick);
+        -webkit-backdrop-filter: var(--material-thick-filter);
+        backdrop-filter: var(--material-thick-filter);
+        box-shadow: var(--shadow-l2-framed);
+    }
 }
 
 [data-slot="button"].ask-jump-latest:disabled {
@@ -2649,12 +2662,16 @@
 }
 
 .ask-page-shell[data-host-narrow="true"] .ask-header [data-slot="button"].ask-header__drawer-toggle,
-.ask-page-shell[data-host-narrow="true"] .ask-header [data-slot="button"].ask-header__new-btn--narrow {
+.ask-page-shell[data-host-narrow="true"] .ask-header [data-slot="button"].ask-header__new-btn--narrow,
+.ask-header--in-titlebar [data-slot="button"].ask-header__drawer-toggle,
+.ask-header--in-titlebar [data-slot="button"].ask-header__new-btn--narrow {
     display: inline-flex;
 }
 
 .ask-page-shell[data-host-narrow="true"] .ask-header:not([data-search-open="true"]) .ask-inline-search,
-.ask-page-shell[data-host-narrow="true"] .ask-header [data-slot="button"].ask-header__new-btn--desktop {
+.ask-page-shell[data-host-narrow="true"] .ask-header [data-slot="button"].ask-header__new-btn--desktop,
+.ask-header--in-titlebar:not([data-search-open="true"]) .ask-inline-search,
+.ask-header--in-titlebar [data-slot="button"].ask-header__new-btn--desktop {
     display: none;
 }
 
@@ -2866,12 +2883,25 @@
     }
 
     .ask-page-shell:not([data-host-narrow="true"]) .ask-thread__viewport {
-        padding-top: var(--space-8);
-        scroll-padding-top: var(--space-9);
+        padding-top: calc(var(--space-9) + var(--space-2));
+        scroll-padding-top: calc(var(--space-9) + var(--space-3));
     }
 
     .ask-page-shell:not([data-host-narrow="true"]) .ask-user-msg-container {
         padding-top: var(--space-2);
+    }
+}
+
+/* Desktop dual-pane Vibrancy sidebar: samples wallpaper behind transparent window frame. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])) .ask-page-shell:not([data-host-narrow="true"]) .ask-sidebar {
+        background: var(--material-vibrancy);
+        -webkit-backdrop-filter: var(--material-thick-filter);
+        backdrop-filter: var(--material-thick-filter);
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])) .ask-page-shell:not([data-host-narrow="true"]) .ask-workspace {
+        background: var(--surface-l3);
     }
 }
 
@@ -3038,7 +3068,7 @@
     }
 
     [data-slot="button"].ask-jump-latest {
-        bottom: calc(100% + var(--space-2));
+        bottom: calc(100% + var(--space-3));
         width: 36px;
         min-width: 36px;
         height: 36px;

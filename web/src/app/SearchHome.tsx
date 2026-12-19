@@ -103,6 +103,7 @@ import type {
     LibraryWindows,
 } from "../features/windowing/library-windows.ts";
 import { useWindowManager } from "../features/windowing/window-context.tsx";
+import { rectFromElement } from "../features/windowing/window-motion.ts";
 import { api, ApiError, json } from "../lib/api.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { routes } from "./routes.ts";
@@ -447,7 +448,9 @@ export function DesktopHost(
         setAppForm(null);
     }
     /** Every note opens over the unchanged home. */
-    function openDocument(id: string) {
+    function openDocument(id: string, origin?: HTMLElement | null) {
+        const rect = rectFromElement(origin);
+        if (rect) windowManager?.recordOrigin("notes", rect);
         selectLibrary({ kind: "notes" }, { view: "documents/edit", id });
     }
     openDocumentRef.current = openDocument;
@@ -1307,8 +1310,18 @@ export function DesktopHost(
                         fullScreen: noteFullScreen,
                         restoring: !notesRestoreSettled,
                         narrow: slot.narrow,
-                        onOpenTrash: () => navigate(routes.trash),
-                        onAskWithNote: ({ note, draft }) =>
+                        onOpenTrash: (origin) => {
+                            const rect = rectFromElement(origin);
+                            if (rect) {
+                                windowManager?.recordOrigin("trash", rect);
+                            }
+                            navigate(routes.trash);
+                        },
+                        onAskWithNote: ({ note, draft, origin }) => {
+                            const rect = rectFromElement(origin);
+                            if (rect) {
+                                windowManager?.recordOrigin("ai", rect);
+                            }
                             navigate(routes.ask, {
                                 state: {
                                     noteHandoff: {
@@ -1317,7 +1330,8 @@ export function DesktopHost(
                                         draft,
                                     },
                                 } satisfies AskNoteHandoffState,
-                            }),
+                            });
+                        },
                         onNewDocument: (target) =>
                             navDocuments({ view: "documents/new", target }),
                         onCreated: (createdId) =>
@@ -1559,13 +1573,28 @@ export function DesktopHost(
                         notesLoading={currentNotesLoading}
                         openApp={openApp}
                         openFolder={openAppFolder}
-                        openNote={(paper) => openDocument(paper.id)}
+                        openNote={(paper, origin) =>
+                            openDocument(paper.id, origin)}
                         deleteNote={deleteNote}
                         updateNote={updateNote}
                         reorderNotes={reorderNotes}
                         toggleTask={toggleTask}
-                        openLibrary={requestLibraryEntry}
+                        openLibrary={(request, origin) => {
+                            if (request === "notes") {
+                                const rect = rectFromElement(origin);
+                                if (rect) {
+                                    windowManager?.recordOrigin("notes", rect);
+                                }
+                            }
+                            requestLibraryEntry(request);
+                        }}
                         openDocument={openDocument}
+                        onOpenConversationOrigin={(origin) => {
+                            const rect = rectFromElement(origin);
+                            if (rect) {
+                                windowManager?.recordOrigin("ai", rect);
+                            }
+                        }}
                         aiAvailable={aiAvailable}
                         inlineAnswer={inlineAnswer}
                         onSearchCommand={runSearchCommand}

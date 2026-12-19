@@ -49,7 +49,11 @@ import {
     type SearchQuickCommand,
     SHORTCUTS,
 } from "../shortcuts/shortcut-catalog.ts";
-import { useWindowManager } from "../windowing/window-context.tsx";
+import {
+    useWindowManager,
+    type WindowId,
+} from "../windowing/window-context.tsx";
+import { rectFromElement } from "../windowing/window-motion.ts";
 import {
     buildCommandPaletteGroups,
     type CommandPaletteItem,
@@ -312,7 +316,20 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         });
     }, [open, activeItemId, selectionSource, optionDomId]);
 
+    const recordPaletteOrigin = useCallback((windowId: WindowId) => {
+        if (!windowManager) return;
+        const activeEl = activeItemId
+            ? document.getElementById(optionDomId(activeItemId))
+            : null;
+        const panelEl = document.querySelector<HTMLElement>(
+            ".command-palette-panel",
+        );
+        const rect = rectFromElement(activeEl) ?? rectFromElement(panelEl);
+        if (rect) windowManager.recordOrigin(windowId, rect);
+    }, [activeItemId, optionDomId, windowManager]);
+
     const executeWindowTarget = useCallback((target: PaletteWindowTarget) => {
+        if (target !== "home") recordPaletteOrigin(target);
         closePalette(false);
         if (target === "home") {
             if (windowManager) windowManager.showDesktop();
@@ -335,7 +352,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         };
         const [to, viewTransition] = fallback[target];
         navigate(to, viewTransition ? { viewTransition: true } : undefined);
-    }, [closePalette, navigate, windowManager]);
+    }, [closePalette, navigate, recordPaletteOrigin, windowManager]);
 
     const executeCommand = useCallback((command: SearchQuickCommand) => {
         const { target } = command;
@@ -383,6 +400,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 return;
             }
             case "document":
+                recordPaletteOrigin("notes");
                 closePalette(false);
                 navigate(routes.home, {
                     state: { openDocumentId: item.document.id },
@@ -421,6 +439,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 return;
             }
             case "conversation":
+                recordPaletteOrigin("ai");
                 closePalette(false);
                 navigate(routes.askConversation(item.conversation.id), {
                     viewTransition: true,
@@ -440,6 +459,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         executeCommand,
         executeWindowTarget,
         navigate,
+        recordPaletteOrigin,
     ]);
 
     const handleInputKeyDown = (
@@ -463,6 +483,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
             <DialogContent
                 placement="top"
                 scrollable
+                backdropClassName="command-palette-backdrop"
                 className="command-palette-panel"
                 initialFocus={inputRef}
                 finalFocus={restoreFocusOnClose

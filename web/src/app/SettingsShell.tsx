@@ -12,6 +12,7 @@ import {
     UserRound,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { useSlidingIndicator } from "../components/ui/use-sliding-indicator.ts";
 import { PageHeader } from "../components/searcher/PageHeader.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { UserAvatar } from "../components/searcher/UserAvatar.tsx";
@@ -73,6 +74,13 @@ export function SettingsShell(
     const { location, narrow: mobile, Link } = host;
     const layoutRef = useRef<HTMLDivElement>(null);
     const panelScrollRef = useRef<HTMLDivElement>(null);
+    const navRef = useRef<HTMLElement>(null);
+    useSlidingIndicator(
+        navRef,
+        '.settings-nav-item[aria-current="page"]',
+        !mobile,
+        [current, mobile, Boolean(user)],
+    );
 
     useLayoutEffect(() => {
         if (panelScrollRef.current) {
@@ -102,6 +110,7 @@ export function SettingsShell(
                     : "detail"}
             >
                 <nav
+                    ref={navRef}
                     className="settings-nav"
                     data-nav="settings"
                     aria-label="设置分类"
@@ -196,7 +205,10 @@ export function SettingsShell(
                     )}
                 </nav>
                 <section className="settings-panel">
-                    <div className="settings-panel-header">
+                    <div
+                        className="settings-panel-header"
+                        data-has-actions={actions ? "true" : undefined}
+                    >
                         <Link to={routes.settings()} className="settings-back">
                             <ChevronLeft
                                 size="1em"

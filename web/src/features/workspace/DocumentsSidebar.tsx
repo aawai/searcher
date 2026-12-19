@@ -40,6 +40,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
+import { useSlidingIndicator } from "../../components/ui/use-sliding-indicator.ts";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
@@ -105,7 +106,7 @@ export interface DocumentsSidebarProps {
         target: { notebookId: string | null; isHomeFixed: boolean },
     ) => void;
     onDocumentTrashed: (id: string) => void;
-    onOpenTrash: () => void;
+    onOpenTrash: (origin?: HTMLElement | null) => void;
     /** Notebook of notes the sidebar has not loaded, e.g. a note just created. */
     noteNotebooks: MutableRefObject<Map<string, string | null>>;
     /** Persistent sidebars carry their own collapse button; drawers dismiss through the scrim. */
@@ -328,10 +329,17 @@ export function DocumentsSidebar({
     dragDisabled = false,
 }: DocumentsSidebarProps) {
     const listHeadingId = useId();
+    const fixedEntriesRef = useRef<HTMLDivElement>(null);
     const trimmedQuery = query.trim();
     const isSearching = trimmedQuery.length > 0;
     const treeMode = !isSearching && scope.type === "tree";
     const routeNoteId = state.view === "documents/edit" ? state.id : null;
+    useSlidingIndicator(
+        fixedEntriesRef,
+        '.documents-entry[aria-pressed="true"]',
+        true,
+        [isSearching, scope.type],
+    );
 
     const [retryCount, setRetryCount] = useState(0);
     const refresh = () => setRetryCount((count) => count + 1);
@@ -1162,6 +1170,7 @@ export function DocumentsSidebar({
                 </div>
             )}
             <div
+                ref={fixedEntriesRef}
                 className="documents-fixed-entries"
                 role="group"
                 aria-label="快捷视图"
@@ -1309,7 +1318,7 @@ export function DocumentsSidebar({
                 <Button
                     variant="ghost"
                     className="documents-entry"
-                    onClick={onOpenTrash}
+                    onClick={(event) => onOpenTrash(event.currentTarget)}
                 >
                     <Trash2 className="icon-md" aria-hidden="true" />
                     <span>回收站</span>

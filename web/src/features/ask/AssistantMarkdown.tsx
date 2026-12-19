@@ -1,9 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+    type ReactNode,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { Button } from "../../components/ui/button.tsx";
+import { useSlidingIndicator } from "../../components/ui/use-sliding-indicator.ts";
+import {
+    bindHorizontalOverflowFade,
+    computeHorizontalOverflow,
+} from "../../lib/horizontal-overflow-fade.ts";
 import {
     Dialog,
     DialogContent,
@@ -14,6 +26,63 @@ import { HighlightedCode } from "./HighlightedCode.tsx";
 import { prepareSvgPreview } from "./svg-preview.ts";
 import "../../components/searcher/markdown.css";
 import "./ask-answer.css";
+
+export { computeHorizontalOverflow };
+
+function useHorizontalOverflowFade(wrapRef: React.RefObject<HTMLElement | null>) {
+    const scrollRef = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        const scroller = scrollRef.current;
+        const wrap = wrapRef.current;
+        if (!scroller || !wrap) return;
+        return bindHorizontalOverflowFade(wrap, scroller);
+    }, [wrapRef]);
+    return scrollRef;
+}
+
+function ScrollableCodePre({
+    className,
+    lang,
+    code,
+}: {
+    className?: string;
+    lang: string;
+    code: string;
+}) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const preRef = useHorizontalOverflowFade(wrapRef);
+    return (
+        <div ref={wrapRef} className="ask-codeblock__body">
+            <pre
+                ref={preRef as React.RefObject<HTMLPreElement>}
+                className="ask-codeblock__pre"
+                tabIndex={0}
+                role="region"
+                aria-label="代码块"
+            >
+                <HighlightedCode className={className} lang={lang} code={code} />
+            </pre>
+        </div>
+    );
+}
+
+function ScrollableTable({ children }: { children?: ReactNode }) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useHorizontalOverflowFade(wrapRef);
+    return (
+        <div ref={wrapRef} className="ask-table-wrap">
+            <div
+                ref={scrollRef as React.RefObject<HTMLDivElement>}
+                className="ask-table-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="回复中的表格"
+            >
+                <table>{children}</table>
+            </div>
+        </div>
+    );
+}
 
 function SvgCodeBlock({
     lang,
@@ -69,6 +138,13 @@ function SvgCodeBlock({
     }
 
     const showPreview = mode === "preview" && !renderFailed && Boolean(blobUrl);
+    const svgTabsRef = useRef<HTMLDivElement>(null);
+    useSlidingIndicator(
+        svgTabsRef,
+        '.ask-svg-preview__tab[aria-pressed="true"]',
+        true,
+        [showPreview, renderFailed],
+    );
     const CopyIcon = copied ? Check : Copy;
 
     return (
@@ -79,6 +155,7 @@ function SvgCodeBlock({
                         {lang || "svg"}
                     </span>
                     <div
+                        ref={svgTabsRef}
                         className="ask-svg-preview__tabs"
                         role="group"
                         aria-label="SVG 视图切换"
@@ -196,18 +273,11 @@ function SvgCodeBlock({
                     </div>
                 )
                 : (
-                    <pre
-                        className="ask-codeblock__pre"
-                        tabIndex={0}
-                        role="region"
-                        aria-label="代码块"
-                    >
-                        <HighlightedCode
-                            className={className}
-                            lang={lang || "svg"}
-                            code={rawText}
-                        />
-                    </pre>
+                    <ScrollableCodePre
+                        className={className}
+                        lang={lang || "svg"}
+                        code={rawText}
+                    />
                 )}
 
             <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
@@ -300,18 +370,11 @@ function CodeBlock({
                     复制失败
                 </p>
             )}
-            <pre
-                className="ask-codeblock__pre"
-                tabIndex={0}
-                role="region"
-                aria-label="代码块"
-            >
-                <HighlightedCode
-                    className={className}
-                    lang={lang}
-                    code={rawText}
-                />
-            </pre>
+            <ScrollableCodePre
+                className={className}
+                lang={lang}
+                code={rawText}
+            />
         </div>
     );
 }
@@ -327,14 +390,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
                     pre: ({ children }) => <>{children}</>,
                     code: CodeBlock,
                     table: ({ children }) => (
-                        <div
-                            className="ask-table-scroll"
-                            tabIndex={0}
-                            role="region"
-                            aria-label="回复中的表格"
-                        >
-                            <table>{children}</table>
-                        </div>
+                        <ScrollableTable>{children}</ScrollableTable>
                     ),
                     a: ({ href, children }) => (
                         <a

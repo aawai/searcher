@@ -11,6 +11,7 @@
 .markdown :is(h1, h2, h3) {
     color: var(--foreground);
     font-family: var(--font-serif);
+    letter-spacing: var(--tracking-heading);
 }
 
 .markdown h1 {
@@ -47,6 +48,7 @@
 }
 .markdown li {
     margin: calc(var(--space-1) / 2) 0;
+    line-height: var(--font-prose-line-height);
 }
 
 .markdown ul.contains-task-list {
@@ -176,6 +178,7 @@
 
 .markdown p {
     margin: var(--space-control-gap) 0;
+    line-height: var(--font-prose-line-height);
 }
 
 .markdown blockquote p:first-child {
@@ -275,11 +278,26 @@
     vertical-align: top;
     text-align: left;
     overflow-wrap: break-word;
+    font-variant-numeric: tabular-nums;
 }
 
 .markdown th {
+    background: var(--surface-ink-1);
+    font-size: var(--font-metadata-size);
+    font-weight: var(--font-label-weight);
+    color: color-mix(in srgb, var(--foreground) 84%, var(--muted));
+}
+
+@media (forced-colors: active) {
+    .markdown th {
+        background: Canvas;
+        color: CanvasText;
+    }
+}
+
+[data-contrast="more"] .markdown th {
     background: var(--surface-soft);
-    font-weight: var(--font-title-weight);
+    color: var(--foreground);
 }
 
 .markdown hr {

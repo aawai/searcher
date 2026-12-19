@@ -1,3 +1,10 @@
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .command-palette-backdrop {
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+    }
+}
+
 .command-palette-panel {
     width: min(calc(100vw - var(--space-6)), var(--layout-search-max));
     padding: 0;
@@ -101,6 +108,7 @@
 }
 
 .command-palette-option {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -125,8 +133,28 @@
 }
 
 .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
+    background: color-mix(in oklab, var(--accent) 8%, var(--surface-highlight));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
+}
+
+.command-palette-option[data-highlighted][data-selection-source="keyboard"]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: var(--space-1);
+    inset-block: var(--space-1-5);
+    width: 2.5px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklab, var(--accent) 84%, var(--foreground));
+}
+
+[data-contrast="more"] .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
+    box-shadow: none;
+}
+
+[data-contrast="more"] .command-palette-option[data-highlighted][data-selection-source="keyboard"]::before {
+    display: none;
 }
 
 .command-palette-option-icon {
@@ -229,5 +257,8 @@
     .command-palette-option[data-highlighted] {
         outline: 2px solid Highlight;
         outline-offset: -2px;
+    }
+    .command-palette-option[data-highlighted]::before {
+        display: none;
     }
 }

@@ -7,6 +7,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useRef,
     useState,
 } from "react";
@@ -84,7 +85,7 @@ export interface DocumentsWorkspaceProps {
     fullScreen?: boolean;
     /** True while the notes window is still resolving its initial note (e.g. last-opened). */
     restoring?: boolean;
-    onOpenTrash: () => void;
+    onOpenTrash: (origin?: HTMLElement | null) => void;
     narrow: boolean;
     onDirtyChange?: (dirty: boolean) => void;
     eventSubscriptions?: DocumentEventSubscriptions;
@@ -102,6 +103,7 @@ export interface DocumentsWorkspaceProps {
     onAskWithNote?: (payload: {
         note: MentionedNoteItem;
         draft?: string;
+        origin?: HTMLElement | null;
     }) => void;
 }
 
@@ -287,6 +289,22 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     useEffect(() => {
         setOutlineOpen(false);
     }, [editorKey]);
+
+    useLayoutEffect(() => {
+        const frame = layoutRef.current?.closest<HTMLElement>(".window-frame");
+        if (!frame) return;
+        if (props.sidebarPersistent) {
+            frame.style.setProperty(
+                "--notes-sidebar-width",
+                `${effectiveSidebarWidth}px`,
+            );
+        } else {
+            frame.style.removeProperty("--notes-sidebar-width");
+        }
+        return () => {
+            frame.style.removeProperty("--notes-sidebar-width");
+        };
+    }, [props.sidebarPersistent, effectiveSidebarWidth]);
 
     return (
         <div

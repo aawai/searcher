@@ -249,7 +249,11 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value">{overview.totalUsers}</div>
+                    <div className="admin-kpi-metric">
+                        <div className="admin-kpi-value">
+                            {overview.totalUsers}
+                        </div>
+                    </div>
                     <div className="admin-kpi-footer">
                         <div className="admin-kpi-bar" aria-hidden="true">
                             {activeRatio > 0 && (
@@ -273,22 +277,35 @@ export function AdminOverview() {
                 </KpiCard>
 
                 <KpiCard icon={Layers} iconTone="neutral" label="工作区内容">
-                    <div className="admin-kpi-dual">
-                        <div className="admin-kpi-dual-item">
-                            <span className="admin-kpi-dual-value">
-                                {overview.totalWebApps}
-                            </span>
-                            <span className="admin-kpi-dual-label">应用</span>
+                    <div className="admin-kpi-metric">
+                        <div className="admin-kpi-dual">
+                            <div className="admin-kpi-dual-item">
+                                <span className="admin-kpi-dual-value">
+                                    {overview.totalWebApps}
+                                </span>
+                                <span className="admin-kpi-dual-label">
+                                    应用
+                                </span>
+                            </div>
+                            <span
+                                className="admin-kpi-dual-divider"
+                                aria-hidden="true"
+                            />
+                            <div className="admin-kpi-dual-item">
+                                <span className="admin-kpi-dual-value">
+                                    {overview.totalDocuments}
+                                </span>
+                                <span className="admin-kpi-dual-label">
+                                    笔记
+                                </span>
+                            </div>
                         </div>
-                        <span
-                            className="admin-kpi-dual-divider"
-                            aria-hidden="true"
-                        />
-                        <div className="admin-kpi-dual-item">
-                            <span className="admin-kpi-dual-value">
-                                {overview.totalDocuments}
-                            </span>
-                            <span className="admin-kpi-dual-label">笔记</span>
+                    </div>
+                    <div className="admin-kpi-footer">
+                        <div className="admin-kpi-sub">
+                            共 {overview.totalWebApps + overview.totalDocuments}
+                            {" "}
+                            项内容
                         </div>
                     </div>
                 </KpiCard>
@@ -305,14 +322,18 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value-row">
-                        <span className="admin-kpi-value">
-                            {overview.totalAiProviders}
-                        </span>
-                        <span className="admin-kpi-unit">服务商</span>
+                    <div className="admin-kpi-metric">
+                        <div className="admin-kpi-value-row">
+                            <span className="admin-kpi-value">
+                                {overview.totalAiProviders}
+                            </span>
+                            <span className="admin-kpi-unit">服务商</span>
+                        </div>
                     </div>
-                    <div className="admin-kpi-sub">
-                        已配置 {overview.totalAiModels} 个模型
+                    <div className="admin-kpi-footer">
+                        <div className="admin-kpi-sub">
+                            已配置 {overview.totalAiModels} 个模型
+                        </div>
                     </div>
                 </KpiCard>
 
@@ -329,11 +350,15 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value">
-                        {overview.totalAuditLogs}
+                    <div className="admin-kpi-metric">
+                        <div className="admin-kpi-value">
+                            {overview.totalAuditLogs}
+                        </div>
                     </div>
-                    <div className="admin-kpi-sub">
-                        保留 {settings.auditRetentionDays} 天
+                    <div className="admin-kpi-footer">
+                        <div className="admin-kpi-sub">
+                            保留 {settings.auditRetentionDays} 天
+                        </div>
                     </div>
                 </KpiCard>
             </div>

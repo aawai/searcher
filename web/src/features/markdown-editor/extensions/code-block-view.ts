@@ -4,13 +4,17 @@ import { Plugin, PluginKey } from "@milkdown/prose/state";
 import type { EditorView, NodeView } from "@milkdown/prose/view";
 
 import { SUPPORTED_CODE_LANGUAGES } from "../../../lib/code-highlight/code-languages.ts";
+import { bindHorizontalOverflowFade } from "../../../lib/horizontal-overflow-fade.ts";
 
 class DocumentCodeBlockView implements NodeView {
     readonly dom: HTMLElement;
     readonly contentDOM: HTMLElement;
     private readonly header: HTMLElement;
+    private readonly bodyWrap: HTMLElement;
+    private readonly pre: HTMLElement;
     private readonly langSelect: HTMLSelectElement;
     private readonly copyBtn: HTMLButtonElement;
+    private readonly cleanupOverflow: () => void;
     private node: ProseNode;
     private readonly view: EditorView;
     private readonly getPos: () => number | undefined;
@@ -58,15 +62,23 @@ class DocumentCodeBlockView implements NodeView {
 
         this.header.append(this.langSelect, this.copyBtn);
 
+        this.bodyWrap = doc.createElement("div");
+        this.bodyWrap.className = "document-code-block__body";
         const pre = doc.createElement("pre");
         pre.className = "document-code-block__pre";
         const code = doc.createElement("code");
         pre.appendChild(code);
+        this.pre = pre;
+        this.bodyWrap.appendChild(pre);
 
-        this.dom.append(this.header, pre);
+        this.dom.append(this.header, this.bodyWrap);
         this.contentDOM = code;
 
         this.syncLanguage(node);
+        this.cleanupOverflow = bindHorizontalOverflowFade(
+            this.bodyWrap,
+            this.pre,
+        );
     }
 
     private syncLanguage(node: ProseNode): void {
@@ -130,6 +142,11 @@ class DocumentCodeBlockView implements NodeView {
         if (node.type.name !== "code_block") return false;
         this.node = node;
         this.syncLanguage(node);
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() => {
+                this.pre.dispatchEvent(new Event("scroll"));
+            });
+        }
         return true;
     }
 
@@ -145,13 +162,18 @@ class DocumentCodeBlockView implements NodeView {
         ) {
             return true;
         }
-        if (mutation.target === this.dom && mutation.type === "attributes") {
+        if (
+            (mutation.target === this.dom ||
+                mutation.target === this.bodyWrap) &&
+            mutation.type === "attributes"
+        ) {
             return true;
         }
         return false;
     }
 
     destroy(): void {
+        this.cleanupOverflow();
         if (this.copyTimer) {
             clearTimeout(this.copyTimer);
             this.copyTimer = null;

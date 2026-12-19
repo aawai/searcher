@@ -70,7 +70,7 @@ export type QuickAddTaskResult =
 export interface MastheadSectionsProps {
     notes: readonly HomeNoteItem[];
     now: Date;
-    onOpenNote: (note: HomeNoteItem) => void;
+    onOpenNote: (note: HomeNoteItem, origin?: HTMLElement | null) => void;
     onToggleTask: (note: HomeNoteItem, index: number, checked: boolean) => void;
     onQuickAddTask?: (
         targetNoteId: string,
@@ -431,7 +431,8 @@ export function MastheadSections({
                             variant="link"
                             size="sm"
                             className="home-masthead__quick-todo-open"
-                            onClick={() => onOpenNote(targetTodoNote)}
+                            onClick={(event) =>
+                                onOpenNote(targetTodoNote, event.currentTarget)}
                         >
                             打开笔记
                         </Button>
@@ -472,7 +473,7 @@ export function MastheadSections({
                                 now={now}
                                 summary={summaries.get(note.id) ??
                                     { kind: "text", segments: [] }}
-                                onOpen={() => onOpenNote(note)}
+                                onOpen={(origin) => onOpenNote(note, origin)}
                                 onMoveUp={index > 0
                                     ? () => handleMoveByOffset(index, -1)
                                     : undefined}
@@ -521,7 +522,7 @@ function SortableMastheadEntry({
     index: number;
     now: Date;
     summary: MastheadEntrySummary;
-    onOpen: () => void;
+    onOpen: (origin?: HTMLElement | null) => void;
     onMoveUp?: () => void;
     onMoveDown?: () => void;
     onUnpin: () => void;
@@ -551,14 +552,14 @@ function SortableMastheadEntry({
         ) {
             return;
         }
-        onOpen();
+        onOpen(event.currentTarget);
     };
 
     const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter") {
             event.preventDefault();
-            onOpen();
+            onOpen(event.currentTarget);
             return;
         }
         if (event.key === " ") {
@@ -572,7 +573,7 @@ function SortableMastheadEntry({
         if (event.target !== event.currentTarget) return;
         if (event.key === " ") {
             event.preventDefault();
-            onOpen();
+            onOpen(event.currentTarget);
         }
     };
 

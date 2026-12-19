@@ -69,10 +69,15 @@ function bundleReportPlugin(): Plugin {
 /** A Fontsource `src` fallback entry for the legacy WOFF format. */
 const LEGACY_WOFF_SOURCE = /,\s*url\([^)]+\.woff\)\s*format\(['"]woff['"]\)/g;
 
+const INTER_LATIN_UNICODE_RANGE =
+    "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
+
 /**
  * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
  * the app supports loads WOFF2, so the fallbacks would only add unused files
  * to dist; dropping them before url() resolution keeps them out of the build.
+ * For Inter Latin subsets, also constrain unicode-range and size-adjust so it
+ * pairs seamlessly with system CJK fonts without baseline shift or CLS.
  */
 function woff2OnlyFontsPlugin(): Plugin {
     return {
@@ -80,7 +85,14 @@ function woff2OnlyFontsPlugin(): Plugin {
         enforce: "pre",
         transform(code, id) {
             if (!/@fontsource\/[^/]+\/[^/?]+\.css(?:\?|$)/.test(id)) return;
-            return { code: code.replace(LEGACY_WOFF_SOURCE, ""), map: null };
+            let next = code.replace(LEGACY_WOFF_SOURCE, "");
+            if (/@fontsource\/inter\/latin-(?:400|500|600)\.css(?:\?|$)/.test(id)) {
+                next = next.replace(
+                    /\}/,
+                    `  size-adjust: 97%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
+                );
+            }
+            return { code: next, map: null };
         },
     };
 }

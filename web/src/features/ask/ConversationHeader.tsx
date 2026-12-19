@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
     Bookmark,
     Clock,
@@ -62,6 +63,8 @@ interface ConversationHeaderProps {
     isNewConversationTemporary?: boolean;
     newConversationInstruction?: string | null;
     platform?: ShortcutPlatform;
+    windowToolbar?: HTMLElement | null;
+    mergeIntoTitlebar?: boolean;
 }
 
 export function AskHeaderNavControls({
@@ -137,6 +140,8 @@ export function ConversationHeader({
     isNewConversationTemporary = false,
     newConversationInstruction = null,
     platform,
+    windowToolbar = null,
+    mergeIntoTitlebar = false,
 }: ConversationHeaderProps) {
     const [renameOpen, setRenameOpen] = useState(false);
     const [instructionOpen, setInstructionOpen] = useState(false);
@@ -218,9 +223,14 @@ export function ConversationHeader({
         URL.revokeObjectURL(url);
     }
 
-    return (
+    const mergedIntoTitlebar = Boolean(
+        mergeIntoTitlebar && windowToolbar && !searchOpen,
+    );
+    const headerNode = (
         <header
-            className="ask-header"
+            className={mergedIntoTitlebar
+                ? "ask-header ask-header--in-titlebar"
+                : "ask-header"}
             data-sidebar-collapsed={sidebarCollapsed ? "true" : undefined}
             data-has-left-chrome={sidebarCollapsed || isTemporary
                 ? "true"
@@ -476,4 +486,7 @@ export function ConversationHeader({
             />
         </header>
     );
+    return mergedIntoTitlebar && windowToolbar
+        ? createPortal(headerNode, windowToolbar)
+        : headerNode;
 }

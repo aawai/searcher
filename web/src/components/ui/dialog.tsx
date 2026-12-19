@@ -70,6 +70,7 @@ export type DialogPopupProps =
     >
     & {
         className?: string;
+        backdropClassName?: string;
         surface?: "grouped";
         size?: DialogSize;
         placement?: DialogPlacement;
@@ -132,12 +133,13 @@ function DialogFooter({
 
 function DialogContent({
     className,
+    backdropClassName,
     children,
     ...props
 }: DialogPopupProps) {
     return (
         <>
-            <DialogBackdrop />
+            <DialogBackdrop className={backdropClassName} />
             <DialogPopup className={className} {...props}>
                 {children}
             </DialogPopup>

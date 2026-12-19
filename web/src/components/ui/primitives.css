@@ -54,6 +54,7 @@
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);
     font-weight: var(--font-title-weight);
+    letter-spacing: var(--tracking-heading);
 }
 
 .select-item-text,
@@ -223,6 +224,11 @@
 }
 
 [data-slot="radio-group"][data-variant="segmented"] {
+    position: relative;
+    --indicator-x: 0px;
+    --indicator-y: 0px;
+    --indicator-w: 0px;
+    --indicator-h: 0px;
     display: inline-grid;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
@@ -235,7 +241,35 @@
     box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
+[data-slot="radio-group"][data-variant="segmented"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--indicator-w);
+    height: var(--indicator-h);
+    border-radius: var(--shape-segment-inner-radius);
+    background: var(--surface-control-thumb);
+    box-shadow: var(--shadow-control-thumb);
+    transform: translate3d(var(--indicator-x), var(--indicator-y), 0);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+}
+
+[data-slot="radio-group"][data-variant="segmented"][data-indicator-ready="true"]::before {
+    opacity: 1;
+}
+
+[data-slot="radio-group"][data-variant="segmented"][data-indicator-animated="true"]::before {
+    transition: transform var(--motion-base) var(--ease-out-expo),
+        width var(--motion-base) var(--ease-out-expo),
+        height var(--motion-base) var(--ease-out-expo);
+}
+
 [data-slot="radio-group"][data-variant="segmented"] .radio-item {
+    position: relative;
+    z-index: 1;
     min-width: var(--control-touch-target);
     min-height: calc(var(--control-height) - var(--space-1));
     justify-content: center;
@@ -267,6 +301,13 @@
     background: var(--surface-control-thumb);
     color: var(--foreground);
     box-shadow: var(--shadow-control-thumb);
+}
+
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"][data-indicator-ready="true"] .radio-item[data-checked] {
+        background: transparent;
+        box-shadow: none;
+    }
 }
 
 [data-slot="radio-group"][data-variant="swatch"] {
@@ -381,6 +422,7 @@
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     font-weight: var(--font-title-weight);
+    letter-spacing: var(--tracking-heading);
 }
 
 .card-description {
@@ -455,6 +497,7 @@
 .button--primary {
     background: var(--accent);
     color: var(--accent-foreground);
+    letter-spacing: -0.005em;
     box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
 }
 
@@ -774,14 +817,74 @@
 }
 
 [data-slot="tabs-list"][data-variant="default"] {
+    position: relative;
+    --indicator-x: 0px;
+    --indicator-y: 0px;
+    --indicator-w: 0px;
+    --indicator-h: 0px;
     border-radius: var(--shape-segment-radius);
 }
 
+[data-slot="tabs-list"][data-variant="default"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--indicator-w);
+    height: var(--indicator-h);
+    border-radius: var(--shape-segment-inner-radius);
+    background: var(--surface-control-thumb);
+    box-shadow: var(--shadow-control-thumb);
+    transform: translate3d(var(--indicator-x), var(--indicator-y), 0);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+}
+
+[data-slot="tabs-list"][data-variant="default"][data-indicator-ready="true"]::before {
+    opacity: 1;
+}
+
+[data-slot="tabs-list"][data-variant="default"][data-indicator-animated="true"]::before {
+    transition: transform var(--motion-base) var(--ease-out-expo),
+        width var(--motion-base) var(--ease-out-expo),
+        height var(--motion-base) var(--ease-out-expo);
+}
+
 [data-slot="tabs-list"][data-variant="line"] {
+    position: relative;
+    --indicator-x: 0px;
+    --indicator-y: 0px;
+    --indicator-w: 0px;
+    --indicator-h: 0px;
     padding: 0;
     gap: var(--space-1);
     background: transparent;
     box-shadow: none;
+}
+
+[data-slot="tabs-list"][data-variant="line"]::before {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: var(--indicator-w);
+    height: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    transform: translate3d(var(--indicator-x), 0, 0);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1;
+}
+
+[data-slot="tabs-list"][data-variant="line"][data-indicator-ready="true"]::before {
+    opacity: 1;
+}
+
+[data-slot="tabs-list"][data-variant="line"][data-indicator-animated="true"]::before {
+    transition: transform var(--motion-base) var(--ease-out-expo),
+        width var(--motion-base) var(--ease-out-expo);
 }
 
 [data-slot="tabs-tab"] {
@@ -803,7 +906,16 @@
 }
 
 [data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-tab"] {
+    position: relative;
+    z-index: 1;
     border-radius: var(--shape-segment-inner-radius);
+}
+
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]) [data-slot="tabs-list"][data-variant="default"][data-indicator-ready="true"] [data-slot="tabs-tab"][data-selected] {
+        background: transparent;
+        box-shadow: none;
+    }
 }
 
 [data-slot="tabs-tab"][data-selected] {
@@ -815,6 +927,13 @@
 [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
     background: var(--surface-soft);
     box-shadow: none;
+}
+
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]) [data-slot="tabs-list"][data-variant="line"][data-indicator-ready="true"] [data-slot="tabs-tab"][data-selected] {
+        background: transparent;
+        color: var(--foreground);
+    }
 }
 
 [data-slot="tabs-tab"]:is(:disabled, [data-disabled], [aria-disabled="true"]) {
@@ -1105,6 +1224,7 @@
     width: 100%;
     border-collapse: collapse;
     font-size: var(--font-body-size);
+    font-variant-numeric: tabular-nums;
 }
 
 [data-slot="table-header"] {
@@ -1316,6 +1436,12 @@
         background: Highlight;
     }
 
+    [data-slot="radio-group"][data-variant="segmented"]::before,
+    [data-slot="tabs-list"][data-variant="default"]::before,
+    [data-slot="tabs-list"][data-variant="line"]::before {
+        display: none;
+    }
+
     [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked],
     [data-slot="tabs-tab"][data-selected],
     [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected],
@@ -1406,6 +1532,12 @@
         box-shadow: none;
     }
 
+    [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"]::before,
+    [data-contrast="more"] [data-slot="tabs-list"][data-variant="default"]::before,
+    [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"]::before {
+        display: none;
+    }
+
     [data-contrast="more"] [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked],
     [data-contrast="more"] [data-slot="tabs-tab"][data-selected],
     [data-contrast="more"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-tab"][data-selected] {
@@ -1419,7 +1551,9 @@
         outline-color: var(--foreground);
     }
 
-    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
+    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"][data-indicator-ready="true"]::before,
+    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="tabs-list"][data-variant="default"][data-indicator-ready="true"]::before,
+    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="radio-group"][data-variant="segmented"]:not([data-indicator-ready="true"]) .radio-item[data-checked] {
         box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 14%,
             transparent),
             var(--shadow-control-thumb);
@@ -1470,6 +1604,12 @@
     .dialog-panel,
     [data-slot="alert-dialog-content"] {
         transition-duration: var(--motion-fast);
+    }
+
+    [data-slot="radio-group"][data-variant="segmented"][data-indicator-animated="true"]::before,
+    [data-slot="tabs-list"][data-variant="default"][data-indicator-animated="true"]::before,
+    [data-slot="tabs-list"][data-variant="line"][data-indicator-animated="true"]::before {
+        transition: none;
     }
 
     .sheet:is([data-starting-style], [data-ending-style]) {

@@ -39,7 +39,11 @@ import {
 } from "./background-tab-order.ts";
 import { useWindowPointerActivation } from "./window-pointer-activation.ts";
 import {
+    type OriginSnapshot,
     prefersReducedMotion,
+    queryDockOriginRect,
+    runOriginEnterAnimation,
+    runOriginExitAnimation,
     runPresetFlipAnimation,
 } from "./window-motion.ts";
 import { WindowFrameMenu } from "./WindowFrameMenu.tsx";
@@ -176,6 +180,8 @@ export interface WindowFrameProps {
     onHostWidthChange: (width: number) => void;
     /** Reports the live viewport rectangle while visible and not exiting. */
     onVisibleRectChange?: (rect: Rect | null) => void;
+    /** Returns the triggering element rect when opening from outside the Dock. */
+    peekOriginRect?: () => Rect | null;
     children: ReactNode;
 }
 
@@ -195,6 +201,7 @@ export function WindowFrame(
         toolbarRef,
         onHostWidthChange,
         onVisibleRectChange,
+        peekOriginRect,
         children,
     }: WindowFrameProps,
 ) {
@@ -247,9 +254,14 @@ export function WindowFrame(
     const measureRef = useRef<() => void>(() => {});
     const pendingFlipRef = useRef<Rect | null>(null);
     const flipAnimationRef = useRef<Animation | null>(null);
+    const originAnimationRef = useRef<Animation | null>(null);
+    const lastOriginVisibleRef = useRef(false);
+    const lastVisibleRectRef = useRef<Rect | null>(null);
     useEffect(() => () => {
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
+        originAnimationRef.current?.cancel();
+        originAnimationRef.current = null;
     }, []);
 
     useLayoutEffect(() => {
@@ -677,13 +689,84 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    const prevVisibleRef = useRef(false);
-    if (visible !== prevVisibleRef.current) {
-        prevVisibleRef.current = visible;
+    if (visible && rect) lastVisibleRectRef.current = rect;
+    useLayoutEffect(() => {
+        const wasVisible = lastOriginVisibleRef.current;
+        if (visible === wasVisible) return;
+        lastOriginVisibleRef.current = visible;
         pendingFlipRef.current = null;
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
-    }
+        const node = frame.current;
+        if (!node) return;
+        let interrupted: OriginSnapshot | null = null;
+        const prevAnim = originAnimationRef.current;
+        if (prevAnim) {
+            if (prevAnim.playState === "running") {
+                const liveBox = node.getBoundingClientRect();
+                const liveOpacity = Number.parseFloat(
+                    getComputedStyle(node).opacity,
+                );
+                interrupted = {
+                    rect: {
+                        x: liveBox.left,
+                        y: liveBox.top,
+                        width: liveBox.width,
+                        height: liveBox.height,
+                    },
+                    opacity: Number.isFinite(liveOpacity) ? liveOpacity : 1,
+                };
+            }
+            prevAnim.cancel();
+            originAnimationRef.current = null;
+        }
+        const clearMarker = (anim: Animation) => {
+            if (originAnimationRef.current === anim) {
+                delete node.dataset.originMotion;
+            }
+        };
+        if (visible && rect) {
+            const origin = peekOriginRect?.() ?? queryDockOriginRect(id);
+            const anim = runOriginEnterAnimation(
+                node,
+                rect,
+                origin,
+                interrupted,
+            );
+            if (anim) {
+                node.dataset.originMotion = "true";
+                originAnimationRef.current = anim;
+                anim.addEventListener("finish", () => {
+                    clearMarker(anim);
+                    if (originAnimationRef.current === anim) {
+                        originAnimationRef.current = null;
+                    }
+                }, { once: true });
+                anim.addEventListener("cancel", () => clearMarker(anim), {
+                    once: true,
+                });
+            } else {
+                delete node.dataset.originMotion;
+            }
+        } else if (!visible && lastVisibleRectRef.current) {
+            const targetOrigin = minimized ? queryDockOriginRect(id) : null;
+            const anim = runOriginExitAnimation(
+                node,
+                lastVisibleRectRef.current,
+                targetOrigin,
+                interrupted?.opacity ?? 1,
+            );
+            if (anim) {
+                node.dataset.originMotion = "true";
+                originAnimationRef.current = anim;
+                anim.addEventListener("cancel", () => clearMarker(anim), {
+                    once: true,
+                });
+            } else {
+                delete node.dataset.originMotion;
+            }
+        }
+    }, [visible, id, minimized, rect?.x, rect?.y, rect?.width, rect?.height]);
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
         if (!from || !rect || !visible || drag.current) {
@@ -697,6 +780,13 @@ export function WindowFrame(
         flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
     }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
     const presence = usePresence<HTMLElement>(visible);
+    useEffect(() => {
+        if (!presence.mounted && originAnimationRef.current) {
+            originAnimationRef.current.cancel();
+            originAnimationRef.current = null;
+            if (frame.current) delete frame.current.dataset.originMotion;
+        }
+    }, [presence.mounted]);
     const visibleRect = visible && !presence.ending ? rect : null;
     const reportRectRef = useRef(onVisibleRectChange);
     reportRectRef.current = onVisibleRectChange;
@@ -778,11 +868,14 @@ export function WindowFrame(
                     onBlur={() => setRestoredFocus(false)}
                     onKeyDown={() => setRestoredFocus(false)}
                     onPointerDown={(event) => {
+                        const target = event.target as HTMLElement;
                         if (
                             event.target === event.currentTarget ||
-                            (event.target as HTMLElement).closest(
-                                ".window-frame__title",
-                            )
+                            target.closest(".window-frame__title") ||
+                            (target.closest(".ask-header--in-titlebar") &&
+                                !target.closest(
+                                    "button, a, input, textarea, select, [role='button'], [role='menuitem']",
+                                ))
                         ) {
                             beginPointer(
                                 event,

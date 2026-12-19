@@ -10,6 +10,9 @@
 .window-frame {
     position: fixed;
     --window-stack-index: 0;
+    --window-vibrancy-sidebar-width: 0px;
+    --window-vibrancy-sidebar-bg: var(--material-vibrancy);
+    --window-vibrancy-right-titlebar-bg: var(--surface-titlebar);
     z-index: calc(var(--elevation-workspace) + var(--window-stack-index));
     display: flex;
     flex-direction: column;
@@ -22,26 +25,31 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-l3);
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
     transition: opacity var(--motion-panel) var(--ease-out-expo),
         transform var(--motion-panel) var(--ease-out-expo),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 @starting-style {
-    .window-frame {
+    .window-frame:not([data-origin-motion="true"]) {
         opacity: 0;
         transform: scale(0.98) translateY(6px);
     }
 }
 
-.window-frame[data-ending-style] {
+.window-frame[data-ending-style]:not([data-origin-motion="true"]) {
     opacity: 0;
     transform: scale(0.98) translateY(6px);
     pointer-events: none;
     transition: opacity var(--motion-base) var(--ease-standard),
         transform var(--motion-base) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.window-frame[data-origin-motion="true"],
+.window-frame[data-origin-motion="true"] * {
+    pointer-events: none !important;
 }
 
 .window-frame[data-active="false"] {
@@ -202,6 +210,95 @@
     background: var(--surface-grouped-canvas);
 }
 
+/* Dual-pane Vibrancy window frames: transparent shell lets sidebar sample wallpaper directly. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])) {
+        --window-vibrancy-sidebar-width: var(--notes-sidebar-width);
+        --window-vibrancy-sidebar-bg: var(--material-vibrancy);
+        --window-vibrancy-right-titlebar-bg: var(--surface-titlebar);
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])) {
+        --window-vibrancy-sidebar-width: var(--layout-ask-sidebar);
+        --window-vibrancy-sidebar-bg: var(--material-vibrancy);
+        --window-vibrancy-right-titlebar-bg: var(--surface-titlebar);
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"])) {
+        --window-vibrancy-sidebar-width: var(--layout-settings-sidebar);
+        --window-vibrancy-sidebar-bg: var(--material-thick);
+        --window-vibrancy-right-titlebar-bg: var(--surface-grouped-canvas);
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) {
+        background: transparent;
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) .window-frame__titlebar {
+        position: relative;
+        z-index: 0;
+        overflow: hidden;
+        background: transparent;
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) .window-frame__titlebar > :not(.window-frame__toolbar),
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) .window-frame__titlebar > .window-frame__toolbar > * {
+        position: relative;
+        z-index: 1;
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) .window-frame__titlebar::before {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: var(--window-vibrancy-sidebar-width);
+        box-sizing: border-box;
+        background: var(--material-thick-sheen), var(--window-vibrancy-sidebar-bg);
+        -webkit-backdrop-filter: var(--material-thick-filter);
+        backdrop-filter: var(--material-thick-filter);
+        border-inline-end: var(--space-hairline) solid var(--border);
+        box-shadow: inset 0 1px 0 var(--glass-edge-top);
+        pointer-events: none;
+        z-index: 0;
+    }
+
+    :root:not([data-contrast="more"]):not([data-glass="off"]) :is(
+        .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])):has(.documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden])),
+        .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
+        .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
+    ) .window-frame__titlebar::after {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: var(--window-vibrancy-sidebar-width);
+        inset-inline-end: 0;
+        background: var(--window-vibrancy-right-titlebar-bg);
+        pointer-events: none;
+        z-index: 0;
+    }
+}
+
 .window-frame__resize {
     position: absolute;
     touch-action: none;
@@ -313,6 +410,73 @@
     }
 }
 
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__titlebar {
+    padding-inline: var(--space-1);
+    gap: 0;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: var(--space-visually-hidden-offset);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__toolbar {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__toolbar > :not(:empty)::after {
+    display: none;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__actions {
+    gap: 0;
+    flex-shrink: 0;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .ask-header--in-titlebar {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    gap: var(--space-1);
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .ask-header--in-titlebar .ask-header__left {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    gap: 2px;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .ask-header--in-titlebar .ask-header__right {
+    gap: 0;
+    flex-shrink: 0;
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .ask-header--in-titlebar [data-slot="button"].ask-header__title {
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+}
+
+.window-frame[data-window-id="ai"]:has(.ask-header--in-titlebar) .ask-header--in-titlebar :is(.ask-header__drawer-toggle, .ask-header__new-btn, .ask-header__icon-btn) {
+    width: var(--window-title-button-size);
+    min-width: var(--window-title-button-size);
+    height: var(--window-title-button-size);
+    min-height: var(--window-title-button-size);
+}
+
 @media (max-width: 767px) {
     .window-frame {
         box-shadow: var(--shadow-l2-framed);
@@ -349,13 +513,13 @@
     }
 
     @starting-style {
-        .window-frame {
+        .window-frame:not([data-origin-motion="true"]) {
             opacity: 0;
             transform: none;
         }
     }
 
-    .window-frame[data-ending-style] {
+    .window-frame[data-ending-style]:not([data-origin-motion="true"]) {
         opacity: 0;
         transform: none;
         transition: opacity var(--motion-fast) linear,

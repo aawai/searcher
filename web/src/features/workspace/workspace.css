@@ -21,7 +21,7 @@
 }
 
 .workspace-body:has(> .library-pane--notes) {
-    padding-block-end: 0;
+    padding: 0;
 }
 
 .workspace-body:has(> .library-pane--notes .documents-layout:is([data-drawer], [data-outline-drawer])) {
@@ -52,5 +52,9 @@
 @media (max-height: 480px) {
     .workspace-body {
         padding-block: var(--space-1);
+    }
+
+    .workspace-body:has(> .library-pane--notes) {
+        padding: 0;
     }
 }

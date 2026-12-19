@@ -96,6 +96,7 @@
     font-size: var(--font-page-title-size);
     line-height: var(--font-page-title-line-height);
     font-weight: var(--font-title-weight);
+    letter-spacing: var(--tracking-display);
     color: var(--foreground);
     background: transparent;
     border: var(--space-hairline) solid transparent;
@@ -340,6 +341,7 @@
 
 .document-continuous-editor:not([data-mode="page"]) .ProseMirror {
     font-feature-settings: "palt";
+    line-height: var(--font-prose-line-height);
 }
 
 .document-continuous-editor .ProseMirror p {
@@ -356,6 +358,7 @@
 
 .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
     font-family: var(--font-serif);
+    letter-spacing: var(--tracking-heading);
 }
 
 .document-continuous-editor .ProseMirror h1 {
@@ -439,6 +442,7 @@
     width: 100%;
     margin: var(--space-3) 0;
     font-size: var(--font-body-size);
+    font-variant-numeric: tabular-nums;
 }
 
 .document-continuous-editor .ProseMirror :is(th, td) {
@@ -448,8 +452,22 @@
 }
 
 .document-continuous-editor .ProseMirror th {
+    background-color: var(--surface-ink-1);
+    font-size: var(--font-metadata-size);
+    font-weight: var(--font-label-weight);
+    color: color-mix(in srgb, var(--foreground) 84%, var(--muted));
+}
+
+@media (forced-colors: active) {
+    .document-continuous-editor .ProseMirror th {
+        background-color: Canvas;
+        color: CanvasText;
+    }
+}
+
+[data-contrast="more"] .document-continuous-editor .ProseMirror th {
     background-color: var(--surface-soft);
-    font-weight: var(--font-title-weight);
+    color: var(--foreground);
 }
 
 .document-continuous-editor .ProseMirror a {
@@ -541,6 +559,7 @@
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);
     font-weight: var(--font-title-weight);
+    letter-spacing: var(--tracking-heading);
     color: var(--foreground);
     margin: 0;
 }
@@ -1000,10 +1019,120 @@
     color: var(--accent);
 }
 
+.document-continuous-editor .document-code-block__body {
+    --overflow-fade-bg: var(--surface-soft);
+    position: relative;
+    max-width: 100%;
+}
+
+.document-continuous-editor .document-code-block__body::before,
+.document-continuous-editor .document-code-block__body::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    width: 28px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-standard);
+    z-index: var(--elevation-local-1);
+}
+
+.document-continuous-editor .document-code-block__body::before {
+    inset-inline-start: 0;
+    background: linear-gradient(
+        to right,
+        var(--overflow-fade-bg),
+        transparent
+    );
+}
+
+.document-continuous-editor .document-code-block__body::after {
+    inset-inline-end: 0;
+    background: linear-gradient(
+        to left,
+        var(--overflow-fade-bg),
+        transparent
+    );
+}
+
+.document-continuous-editor .document-code-block__body[data-overflow-left="true"]::before,
+.document-continuous-editor .document-code-block__body[data-overflow-right="true"]::after {
+    opacity: 1;
+}
+
 .document-continuous-editor .document-code-block .document-code-block__pre {
     margin: 0;
     border-radius: 0;
     background: transparent;
+}
+
+.document-continuous-editor .document-table-wrap {
+    --overflow-fade-bg: var(--surface-l3);
+    position: relative;
+    max-width: 100%;
+    margin: var(--space-3) 0;
+}
+
+.document-continuous-editor .document-table-wrap::before,
+.document-continuous-editor .document-table-wrap::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    width: 28px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-standard);
+    z-index: var(--elevation-local-1);
+}
+
+.document-continuous-editor .document-table-wrap::before {
+    inset-inline-start: 0;
+    background: linear-gradient(
+        to right,
+        var(--overflow-fade-bg),
+        transparent
+    );
+}
+
+.document-continuous-editor .document-table-wrap::after {
+    inset-inline-end: 0;
+    background: linear-gradient(
+        to left,
+        var(--overflow-fade-bg),
+        transparent
+    );
+}
+
+.document-continuous-editor .document-table-wrap[data-overflow-left="true"]::before,
+.document-continuous-editor .document-table-wrap[data-overflow-right="true"]::after {
+    opacity: 1;
+}
+
+.document-continuous-editor .document-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.document-continuous-editor .document-table-scroll table {
+    margin: 0;
+}
+
+.document-continuous-editor .document-table-scroll :is(th, td) {
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: nowrap;
+}
+
+[data-contrast="more"] .document-continuous-editor :is(.document-code-block__body, .document-table-wrap)::before,
+[data-contrast="more"] .document-continuous-editor :is(.document-code-block__body, .document-table-wrap)::after {
+    display: none;
+}
+
+@media (forced-colors: active) {
+    .document-continuous-editor :is(.document-code-block__body, .document-table-wrap)::before,
+    .document-continuous-editor :is(.document-code-block__body, .document-table-wrap)::after {
+        display: none;
+    }
 }
 
 /* Resizable Image NodeView */

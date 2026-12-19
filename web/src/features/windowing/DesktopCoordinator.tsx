@@ -49,6 +49,7 @@ import {
     type WindowId,
     type WindowManager,
     WindowManagerContext,
+    type WindowOpenOptions,
 } from "./window-context.tsx";
 import { DEFAULT_WINDOW_WIDTHS, type Rect } from "./window-geometry.ts";
 import {
@@ -117,7 +118,10 @@ interface StageValue {
     setWidth: (id: WindowId, width: number) => void;
     /** Navigation for a window's content; see `WindowSession.navigateWindow`. */
     navigateWindow: (id: WindowId) => NavigateFunction;
+    peekOriginRect: (id: WindowId) => Rect | null;
 }
+
+const ORIGIN_TTL_MS = 800;
 
 const StageContext = createContext<StageValue | null>(null);
 
@@ -192,6 +196,25 @@ function WindowSession(
     const focusDesktop = useRef<DesktopFocus>(null);
     const closeGuards = useRef(new Map<WindowId, CloseGuard>());
     const desktopFocus = useRef<(() => HTMLElement | null) | null>(null);
+    const originRectsRef = useRef<
+        Partial<Record<WindowId, { rect: Rect; at: number }>>
+    >({});
+    const recordOrigin = useCallback((id: WindowId, rect: Rect | null) => {
+        if (!rect || rect.width <= 0 || rect.height <= 0) {
+            delete originRectsRef.current[id];
+            return;
+        }
+        originRectsRef.current[id] = { rect, at: performance.now() };
+    }, []);
+    const peekOriginRect = useCallback((id: WindowId): Rect | null => {
+        const entry = originRectsRef.current[id];
+        if (!entry) return null;
+        if (performance.now() - entry.at > ORIGIN_TTL_MS) {
+            delete originRectsRef.current[id];
+            return null;
+        }
+        return entry.rect;
+    }, []);
     /**
      * A conversation that got its id while its window was in the background
      * has no history entry of its own: remember which entry was current, so
@@ -256,15 +279,21 @@ function WindowSession(
         return record ? locationUrl(record.location) : windowUrl(id);
     }, []);
 
-    const activate = useCallback((id: WindowId) => {
-        if (!authenticated && id !== "settings") return;
-        if (
-            navigationPending ||
-            windowForLocation(locationRef.current, authenticated) === id
-        ) return;
-        pending.current = null;
-        navigate(destination(id));
-    }, [authenticated, destination, navigate, navigationPending]);
+    const activate = useCallback(
+        (id: WindowId, options?: WindowOpenOptions) => {
+            if (!authenticated && id !== "settings") return;
+            if (options?.originRect !== undefined) {
+                recordOrigin(id, options.originRect);
+            }
+            if (
+                navigationPending ||
+                windowForLocation(locationRef.current, authenticated) === id
+            ) return;
+            pending.current = null;
+            navigate(destination(id));
+        },
+        [authenticated, destination, navigate, navigationPending, recordOrigin],
+    );
 
     const showDesktop = useCallback(() => {
         if (navigationPending) return;
@@ -325,7 +354,7 @@ function WindowSession(
         [leaveWindow],
     );
     /** Dock/command entry: the focused window collapses, any other is shown. */
-    const open = useCallback((id: WindowId) => {
+    const open = useCallback((id: WindowId, options?: WindowOpenOptions) => {
         const current = stateRef.current;
         const record = current.windows.find((window) => window.id === id);
         if (record?.status === "visible" && current.activeId === id) {
@@ -333,7 +362,7 @@ function WindowSession(
             else close(id);
             return;
         }
-        activate(id);
+        activate(id, options);
     }, [activate, authenticated, close, minimize]);
     const registerCloseGuard = useCallback(
         (id: WindowId, guard: CloseGuard) => {
@@ -415,6 +444,7 @@ function WindowSession(
             minimize,
             close,
             showDesktop,
+            recordOrigin,
             registerCloseGuard,
             registerDesktopFocus,
         }),
@@ -426,6 +456,7 @@ function WindowSession(
             minimize,
             close,
             showDesktop,
+            recordOrigin,
             registerCloseGuard,
             registerDesktopFocus,
         ],
@@ -441,6 +472,7 @@ function WindowSession(
             widths,
             setWidth,
             navigateWindow,
+            peekOriginRect,
         }),
         [
             authenticated,
@@ -452,6 +484,7 @@ function WindowSession(
             widths,
             setWidth,
             navigateWindow,
+            peekOriginRect,
         ],
     );
     return (
@@ -486,6 +519,7 @@ function ActiveDesktopStage(
         widths,
         setWidth,
         navigateWindow,
+        peekOriginRect,
     }: StageValue,
 ) {
     const { location } = host;
@@ -644,6 +678,7 @@ function ActiveDesktopStage(
             "apps:toolbar": mount("apps:toolbar"),
             "notes:content": mount("notes:content"),
             "notes:toolbar": mount("notes:toolbar"),
+            "ai:toolbar": mount("ai:toolbar"),
         };
     }, []);
     const libraryWindows: LibraryWindows = authenticated
@@ -749,6 +784,9 @@ function ActiveDesktopStage(
                                                 ) ?? undefined}
                                                 aiModels={aiModels}
                                                 aiModelsLoaded={aiModelsLoaded}
+                                                windowToolbar={nodes[
+                                                    "ai:toolbar"
+                                                ] ?? null}
                                             />
                                         )
                                         : (
@@ -778,8 +816,11 @@ function ActiveDesktopStage(
                             onClose={() => manager.close(id)}
                             onHostWidthChange={(width) => setWidth(id, width)}
                             onVisibleRectChange={rectReporters[id]}
+                            peekOriginRect={() => peekOriginRect(id)}
                             libraryView={isLibraryWindow(id) ? id : undefined}
-                            toolbarRef={isLibraryWindow(id)
+                            toolbarRef={id === "ai"
+                                ? mounts["ai:toolbar"]
+                                : isLibraryWindow(id)
                                 ? mounts[`${id}:toolbar`]
                                 : undefined}
                         >

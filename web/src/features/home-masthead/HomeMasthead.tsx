@@ -85,9 +85,10 @@ export interface HomeMastheadProps {
     availableRect: SafeRect;
     /** Measured search box rect in viewport px; null before first measure. */
     searchRect: SafeRect | null;
-    onOpenNote: (note: HomeNoteItem) => void;
-    onOpenDocument: (id: string) => void;
-    onOpenNotes: () => void;
+    onOpenNote: (note: HomeNoteItem, origin?: HTMLElement | null) => void;
+    onOpenDocument: (id: string, origin?: HTMLElement | null) => void;
+    onOpenConversationOrigin?: (origin: HTMLElement | null) => void;
+    onOpenNotes: (origin?: HTMLElement | null) => void;
     onToggleTask: (note: HomeNoteItem, index: number, checked: boolean) => void;
     onUnpin: (note: HomeNoteItem) => void;
     onDelete: (note: HomeNoteItem) => Promise<void>;
@@ -127,6 +128,7 @@ export function HomeMasthead({
     searchRect,
     onOpenNote,
     onOpenDocument,
+    onOpenConversationOrigin,
     onOpenNotes,
     onToggleTask,
     onUnpin,
@@ -628,6 +630,10 @@ export function HomeMasthead({
                                 className="home-masthead__continue-item touch-target"
                                 to={routes.askConversation(entry.id)}
                                 viewTransition
+                                onClick={(event) =>
+                                    onOpenConversationOrigin?.(
+                                        event.currentTarget,
+                                    )}
                             >
                                 {inner}
                             </Link>
@@ -638,7 +644,11 @@ export function HomeMasthead({
                                 type="button"
                                 variant="link"
                                 className="home-masthead__continue-item touch-target"
-                                onClick={() => onOpenDocument(entry.id)}
+                                onClick={(event) =>
+                                    onOpenDocument(
+                                        entry.id,
+                                        event.currentTarget,
+                                    )}
                             >
                                 {inner}
                             </Button>
@@ -706,7 +716,7 @@ export function HomeMasthead({
             type="button"
             variant="link"
             className="home-masthead__all-notes touch-target"
-            onClick={onOpenNotes}
+            onClick={(event) => onOpenNotes(event.currentTarget)}
         >
             全部笔记 →
         </Button>

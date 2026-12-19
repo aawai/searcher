@@ -55,6 +55,7 @@ body {
     background: var(--background);
     color: var(--foreground);
     font: var(--font-body-size)/var(--font-body-line-height) var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv05";
     -webkit-font-smoothing: antialiased;
 }
 

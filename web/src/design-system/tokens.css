@@ -173,7 +173,7 @@
     --elevation-local-25: 25;
 
     /* Typography: crisp precision scale. */
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
         "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
         "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
@@ -198,6 +198,9 @@
     --font-body-weight: 400;
     --font-label-weight: 500;
     --font-title-weight: 600;
+    --tracking-heading: -0.015em;
+    --tracking-display: -0.022em;
+    --font-prose-line-height: 1.65;
     --font-inline-code-size: .9em;
     --font-markdown-title-size: 1.35em;
     --font-markdown-section-size: 1.2em;
@@ -314,6 +317,7 @@
     --layout-management-max: 1160px;
     --layout-settings-max: 960px;
     --layout-settings-sidebar: 208px;
+    --layout-ask-sidebar: 248px;
     --layout-settings-panel-max: 700px;
     --layout-auth-max: 380px;
     --layout-form-max: 540px;
@@ -349,7 +353,7 @@
     --layout-sheet-max: 960px;
     --sheet-width: min(65vw, var(--layout-sheet-max));
     --workspace-width: 400px;
-    --editor-readable-width: 720px;
+    --editor-readable-width: 680px;
     --document-outline-width: 260px;
     --notes-sidebar-width: 240px;
     --document-outline-width-min: 180px;
@@ -1046,6 +1050,7 @@
 [data-glass] {
     --material-regular: color-mix(in srgb, var(--material-solid) var(--glass-fill-regular), transparent);
     --material-thick: color-mix(in srgb, var(--surface-l3) var(--glass-fill-thick), transparent);
+    --material-vibrancy: color-mix(in srgb, var(--surface-grouped-canvas) var(--glass-fill-thick), transparent);
     --material-obsidian-regular: color-mix(in srgb, var(--material-dark-base) var(--glass-obsidian-fill), transparent);
     --material-obsidian-filter: var(--glass-obsidian-filter);
     --material-pearl-regular: color-mix(in srgb, #FFFFFF var(--glass-pearl-fill), transparent);

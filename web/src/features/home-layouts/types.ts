@@ -38,7 +38,7 @@ export interface HomeLayoutProps {
         },
     ) => void;
     openFolder: (groupId: string) => void;
-    openNote: (note: HomeNoteItem) => void;
+    openNote: (note: HomeNoteItem, origin?: HTMLElement | null) => void;
     deleteNote: (note: HomeNoteItem) => Promise<void>;
     updateNote: (
         note: HomeNoteItem,
@@ -46,8 +46,9 @@ export interface HomeLayoutProps {
     ) => Promise<void>;
     reorderNotes: (ids: string[]) => Promise<void>;
     toggleTask: (note: HomeNoteItem, index: number, checked: boolean) => void;
-    openLibrary: (request: LibraryRequest) => void;
-    openDocument: (id: string) => void;
+    openLibrary: (request: LibraryRequest, origin?: HTMLElement | null) => void;
+    openDocument: (id: string, origin?: HTMLElement | null) => void;
+    onOpenConversationOrigin?: (origin: HTMLElement | null) => void;
     aiAvailable: boolean;
     inlineAnswer: InlineAnswer;
     onSearchCommand: (command: SearchQuickCommand) => void;

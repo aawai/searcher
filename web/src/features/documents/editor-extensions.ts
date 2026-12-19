@@ -22,6 +22,7 @@ import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
 import { originMetaKey } from "../markdown-editor/runtime.ts";
 import { taskListControls } from "../markdown-editor/extensions/task-list.ts";
 import { codeBlockViewPlugin } from "../markdown-editor/extensions/code-block-view.ts";
+import { tableViewPlugin } from "../markdown-editor/extensions/table-view.ts";
 import { codeBlockHighlightPlugin } from "../markdown-editor/extensions/code-highlight.ts";
 import { placeholderPlugin } from "../markdown-editor/extensions/placeholder.ts";
 import {
@@ -974,6 +975,7 @@ export function createDocumentExtensions(
         createDocumentImageNodeViewPlugin(() => options.documentId),
         createDocumentImageUploadPlugin(options),
         codeBlockViewPlugin,
+        tableViewPlugin,
         codeBlockHighlightPlugin,
         placeholderPlugin,
         createAiSelectionHighlightPlugin(),
