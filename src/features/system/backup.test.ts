@@ -645,3 +645,74 @@ Deno.test("system overview and backup count only unified documents", async () =>
         assertEquals(validation.warnings, []);
     });
 });
+
+Deno.test("backup restore: serializes with iconService.saveIcon and invalidates icon cache before swap", async () => {
+    await withBackupEnv(
+        "searcher_test_backup_icon_lock_",
+        async (env) => {
+            const iconService = new WebAppIconService(`${env.dir}/icons`);
+            const systemService = new SystemService({
+                store: env.store,
+                settingsStore: new SystemSettingsStore(
+                    `${env.dir}/settings.json`,
+                ),
+                wallpaperService: env.wallpaperService,
+                iconService,
+                now: () => env.now,
+            });
+            const backupZip = await systemService.createFullBackupZip();
+            const validPng = Uint8Array.from(
+                atob(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+                ),
+                (ch) => ch.charCodeAt(0),
+            );
+
+            const events: string[] = [];
+            const origRename = Deno.rename;
+            const restoreStarted = Promise.withResolvers<void>();
+            const releaseRestore = Promise.withResolvers<void>();
+            let sawIconSwap = false;
+            Deno.rename = async (oldPath, newPath) => {
+                if (
+                    !sawIconSwap &&
+                    String(oldPath) === `${env.dir}/icons` &&
+                    String(newPath).includes(".before-restore-")
+                ) {
+                    sawIconSwap = true;
+                    events.push("restore-swap-icons");
+                    restoreStarted.resolve();
+                    await releaseRestore.promise;
+                }
+                return await origRename(oldPath, newPath);
+            };
+            try {
+                const restorePromise = systemService.restoreFromBackupZip(
+                    backupZip,
+                );
+                await restoreStarted.promise;
+
+                const saveIconPromise = iconService
+                    .saveIcon(null, validPng)
+                    .then(() => {
+                        events.push("icon-saved");
+                    });
+
+                // Give saveIcon a chance to sneak in if it isn't blocked by #withAssetLock.
+                await new Promise((resolve) => setTimeout(resolve, 40));
+                events.push("restore-finishing");
+                releaseRestore.resolve();
+
+                await Promise.all([restorePromise, saveIconPromise]);
+                assertEquals(events, [
+                    "restore-swap-icons",
+                    "restore-finishing",
+                    "icon-saved",
+                ]);
+            } finally {
+                Deno.rename = origRename;
+            }
+        },
+        { fileDb: true },
+    );
+});

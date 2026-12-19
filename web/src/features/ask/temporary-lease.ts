@@ -9,6 +9,7 @@ export interface TemporaryLease {
 export class TemporaryLeaseOwner {
     private epoch = 0;
     private forgotten = new Set<number>();
+    private readonly inFlightAcquireEpochs = new Set<number>();
     private current: { conversationId: string; lease: TemporaryLease } | null =
         null;
     private timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,7 +36,9 @@ export class TemporaryLeaseOwner {
     }
 
     forget() {
-        if (this.pending) this.forgotten.add(this.epoch);
+        if (this.inFlightAcquireEpochs.has(this.epoch)) {
+            this.forgotten.add(this.epoch);
+        }
         this.epoch++;
         this.pending = null;
         clearTimeout(this.timer ?? undefined);
@@ -58,12 +61,19 @@ export class TemporaryLeaseOwner {
     }
 
     async acquire(id: string, initial?: TemporaryLease) {
-        if (this.owns(id)) return;
+        if (this.owns(id)) {
+            if (!initial || this.current?.lease.id === initial.id) return;
+            if (this.current?.conversationId === id) {
+                this.releaseLease(id, initial);
+                return;
+            }
+        }
         this.release();
         const epoch = this.epoch;
         this.pending = id;
         // An initial lease is already server-side even if its claim request fails.
         if (initial) this.current = { conversationId: id, lease: initial };
+        this.inFlightAcquireEpochs.add(epoch);
         try {
             const lease = await api<TemporaryLease>(
                 this.path(id) + "/leases" +
@@ -104,6 +114,8 @@ export class TemporaryLeaseOwner {
                 this.current = null;
                 this.warn("临时对话已过期，请及时复制内容。");
             }
+        } finally {
+            this.inFlightAcquireEpochs.delete(epoch);
         }
     }
 

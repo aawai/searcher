@@ -611,7 +611,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
     }, []);
 
     const reset = useCallback(() => {
-        abortRef.current?.abort();
+        const controller = abortRef.current;
+        abortRef.current = null;
+        controller?.abort();
         setIsStreaming(false);
     }, []);
 

@@ -1,7 +1,12 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertInstanceOf, assertRejects } from "@std/assert";
+import { openDatabase } from "./database.ts";
 import { migrateDatabase } from "./migrate.ts";
 import { users } from "./schema.ts";
-import { insertTestUser, withTestStore } from "../testing/helpers.ts";
+import {
+    insertTestUser,
+    withTempDir,
+    withTestStore,
+} from "../testing/helpers.ts";
 
 Deno.test("database: openDatabase with :memory: and migrateDatabase is idempotent", async () => {
     await withTestStore(async (store) => {
@@ -175,5 +180,47 @@ Deno.test("database: nativeTransaction rolls back on throw and keeps FIFO queue 
 
         const rows = await store.run((db) => db.select().from(users).all());
         assertEquals(rows.length, 0);
+    });
+});
+
+Deno.test("database: #replace marks store closed with AggregateError when rollback reopen fails", async () => {
+    await withTempDir("searcher_test_replace_fail_", async (dir) => {
+        const dbPath = `${dir}/searcher.sqlite`;
+        const store = openDatabase(dbPath);
+        await migrateDatabase(store);
+        const origRename = Deno.rename;
+        Deno.rename = async (oldPath, newPath) => {
+            if (
+                String(newPath) === dbPath &&
+                String(oldPath).includes(".restore-")
+            ) {
+                throw new Error("simulated install rename failure");
+            }
+            if (
+                String(newPath) === dbPath &&
+                String(oldPath).includes(".before-restore-")
+            ) {
+                await Deno.mkdir(dbPath);
+                throw new Error("simulated rollback rename failure");
+            }
+            return await origRename(oldPath, newPath);
+        };
+        try {
+            const err = await assertRejects(
+                () =>
+                    store.exclusiveNative((_native, replace) =>
+                        replace(new Uint8Array([1, 2, 3, 4]))
+                    ),
+                AggregateError,
+            );
+            assertInstanceOf(err, AggregateError);
+            await assertRejects(
+                () => store.run((db) => db.select().from(users).all()),
+                Error,
+                "Database is closed",
+            );
+        } finally {
+            Deno.rename = origRename;
+        }
     });
 });

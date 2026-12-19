@@ -1123,3 +1123,102 @@ Deno.test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundIma
         { maxUserWallpapers: 2, now: () => ++tick },
     );
 });
+
+Deno.test("wallpaper: manifest-visible blobs stay readable during save eviction and delete, and rollback preserves concurrent preference updates", async () => {
+    let tick = 1_700_000_000_000;
+    await withWallpaperApp(
+        "wallpaper-saga-order-",
+        async (ctx) => {
+            const user = await ctx.registerUser("saga_user");
+            const w1 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(1, 10, 20),
+                "w1.png",
+            );
+            const w2 = await uploadWallpaper(
+                ctx,
+                user.token,
+                pngBytes(2, 10, 20),
+                "w2.png",
+            );
+            await patchPreferences(ctx, user.token, {
+                backgroundImage: w1.url,
+                darkWallpaperMode: "custom",
+                darkBackgroundImage: w2.url,
+                wallpaperCompositions: {
+                    [w1.url]: { focalX: 0.2, focalY: 0.8 },
+                },
+            });
+
+            // 1. During deleteWallpaper, when w1.bin is renamed to .deleting,
+            // w1 must already be removed from manifest.json (no lockless-read 404 window).
+            let manifestContainedW1DuringStage = false;
+            const origRename = Deno.rename;
+            Deno.rename = async (oldPath, newPath) => {
+                if (
+                    String(oldPath).endsWith(`${w1.id}.bin`) &&
+                    String(newPath).endsWith(`${w1.id}.bin.deleting`)
+                ) {
+                    const manifest = JSON.parse(
+                        await Deno.readTextFile(
+                            join(ctx.tempDir, "manifest.json"),
+                        ),
+                    ) as Array<{ id: string }>;
+                    manifestContainedW1DuringStage = manifest.some(
+                        (r) => r.id === w1.id,
+                    );
+                }
+                return await origRename(oldPath, newPath);
+            };
+            try {
+                // Also simulate a concurrent darkBackgroundImage update before unlink fails.
+                const origRemove = Deno.remove;
+                let injectedConcurrent = false;
+                Deno.remove = async (path, options) => {
+                    if (
+                        !injectedConcurrent &&
+                        String(path).endsWith(`${w1.id}.bin.deleting`)
+                    ) {
+                        injectedConcurrent = true;
+                        await patchPreferences(ctx, user.token, {
+                            darkBackgroundImage: null,
+                            wallpaperCompositions: {
+                                [w2.url]: { focalX: 0.9, focalY: 0.1 },
+                            },
+                        });
+                        throw new Error("Simulated unlink failure");
+                    }
+                    return await origRemove(path, options);
+                };
+                try {
+                    const res = await ctx.request(w1.url, {
+                        method: "DELETE",
+                        token: user.token,
+                    });
+                    assertEquals(res.status, 500);
+                } finally {
+                    Deno.remove = origRemove;
+                }
+            } finally {
+                Deno.rename = origRename;
+            }
+
+            assertEquals(manifestContainedW1DuringStage, false);
+
+            // Delta rollback must restore w1's cleared fields WITHOUT clobbering concurrent w2/dark changes.
+            const prefs = await getPreferences(ctx, user.token);
+            assertEquals(prefs.backgroundImage, w1.url);
+            assertEquals(prefs.darkBackgroundImage, null);
+            assertEquals(prefs.wallpaperPresentations?.[w1.url]?.composition, {
+                focalX: 0.2,
+                focalY: 0.8,
+            });
+            assertEquals(prefs.wallpaperPresentations?.[w2.url]?.composition, {
+                focalX: 0.9,
+                focalY: 0.1,
+            });
+        },
+        { maxUserWallpapers: 2, now: () => ++tick },
+    );
+});

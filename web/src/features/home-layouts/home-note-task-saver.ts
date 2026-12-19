@@ -43,8 +43,10 @@ interface NoteState {
     base: DocumentDto;
     /** Every checkbox change not yet acknowledged, in order. */
     unacked: TaskToggle[];
-    /** How many leading `unacked` toggles the in-flight PATCH carries; 0 when idle. */
-    sent: number;
+    /** True while a PATCH request is actively in flight (cleared before `.finally()`). */
+    sending: boolean;
+    /** How many leading `unacked` toggles the in-flight PATCH carries; 0 if prepended by restorePending. */
+    ackCount: number;
     /** True after one 409 retry on the current conflict cycle. */
     retried: boolean;
     cancelTimer: (() => void) | null;
@@ -81,10 +83,11 @@ export function createHomeNoteTaskSaver(
     }
 
     function flush(note: NoteState) {
-        if (note.sent > 0 || note.unacked.length === 0) return;
+        if (note.sending || note.unacked.length === 0) return;
         const body = replayTaskToggles(note.base.body, note.unacked);
         if (body === null) return rollback(note, note.base);
-        note.sent = note.unacked.length;
+        note.sending = true;
+        note.ackCount = note.unacked.length;
         const request = deps.save(note.base, body).then(
             (paper) => saved(note, paper),
             (error: unknown) => failed(note, error),
@@ -95,9 +98,10 @@ export function createHomeNoteTaskSaver(
     }
 
     function saved(note: NoteState, paper: DocumentDto) {
+        note.sending = false;
         note.base = paper;
-        note.unacked = note.unacked.slice(note.sent);
-        note.sent = 0;
+        note.unacked = note.unacked.slice(note.ackCount);
+        note.ackCount = 0;
         note.retried = false;
         if (note.handedOff) {
             const body = note.unacked.length > 0
@@ -109,14 +113,15 @@ export function createHomeNoteTaskSaver(
         }
         if (note.unacked.length === 0) return rollback(note, paper);
         const body = replayTaskToggles(paper.body, note.unacked);
-        if (body === null) return rollback(note, paper);
+        if (body === null || body === paper.body) return rollback(note, paper);
         deps.render(paper);
         deps.show(note.id, body);
         flush(note);
     }
 
     function failed(note: NoteState, error: unknown) {
-        note.sent = 0;
+        note.sending = false;
+        note.ackCount = 0;
         if (note.handedOff) {
             forget(note);
             return;
@@ -148,7 +153,8 @@ export function createHomeNoteTaskSaver(
             id,
             base,
             unacked: [],
-            sent: 0,
+            sending: false,
+            ackCount: 0,
             retried: false,
             cancelTimer: null,
             inFlight: null,
@@ -190,10 +196,10 @@ export function createHomeNoteTaskSaver(
             if (!note) return [];
             note.cancelTimer?.();
             note.cancelTimer = null;
-            if (note.sent === 0 && !note.inFlight) {
+            if (!note.sending && !note.inFlight) {
                 handedOffBases.set(id, note.base);
                 notes.delete(id);
-                return note.unacked;
+                return note.unacked.splice(0);
             }
             note.handedOff = true;
             while (note.inFlight) {
@@ -201,7 +207,7 @@ export function createHomeNoteTaskSaver(
             }
             handedOffBases.set(id, note.base);
             forget(note);
-            return note.unacked;
+            return note.unacked.splice(0);
         },
         restorePending(id, toggles) {
             if (toggles.length === 0) return;
@@ -212,10 +218,17 @@ export function createHomeNoteTaskSaver(
             const body = replayTaskToggles(base.body, combined);
             if (body === null) return;
             const note = ensureNote(id, base);
-            note.handedOff = false;
+            if (existing?.sending) {
+                note.ackCount = 0;
+            }
+            if (!existing) {
+                note.handedOff = false;
+            }
             note.unacked = combined;
             deps.show(id, body);
-            scheduleFlush(note);
+            if (!note.handedOff && !note.sending) {
+                scheduleFlush(note);
+            }
         },
     };
 }

@@ -229,3 +229,60 @@ Deno.test("in-flight queueing, takePending handoff, and restorePending recovery"
         body: "- [x] a\n- [x] b\n- [x] c\n",
     });
 });
+
+Deno.test("restorePending during an in-flight PATCH preserves both tasks and respects chronological order on the same task", async () => {
+    // Different tasks: t1 (a=true) restored while t2 (b=true) is in flight
+    const diff = createHarness();
+    const pair = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
+    diff.saver.toggle(pair, 0, true);
+    const t1 = await diff.saver.takePending("p1");
+    diff.saver.toggle(pair, 1, true);
+    diff.runTimers();
+    assertEquals(diff.saves, [{ version: 1, body: "- [ ] a\n- [x] b\n" }]);
+
+    diff.saver.restorePending("p1", t1);
+    diff.inFlight[0].resolve(
+        paperFixture({ body: "- [ ] a\n- [x] b\n", version: 2 }),
+    );
+    await Promise.resolve();
+    assertEquals(diff.saves.length, 2);
+    assertEquals(diff.saves[1], { version: 2, body: "- [x] a\n- [x] b\n" });
+    diff.inFlight[1].resolve(
+        paperFixture({ body: "- [x] a\n- [x] b\n", version: 3 }),
+    );
+    await Promise.resolve();
+    assertEquals(diff.rendered.at(-1)?.body, "- [x] a\n- [x] b\n");
+
+    // Same task: older t1 (a=true) restored while newer t2 (a=false) is in flight -> t2 wins, no redundant PATCH
+    const same = createHarness();
+    const single = paperFixture({ body: "- [ ] a\n" });
+    same.saver.toggle(single, 0, true);
+    const oldT1 = await same.saver.takePending("p1");
+    same.saver.toggle(single, 0, false);
+    same.runTimers();
+    assertEquals(same.saves, [{ version: 1, body: "- [ ] a\n" }]);
+
+    same.saver.restorePending("p1", oldT1);
+    same.inFlight[0].resolve(paperFixture({ body: "- [ ] a\n", version: 2 }));
+    await Promise.resolve();
+    assertEquals(same.saves.length, 1);
+    assertEquals(same.rendered.at(-1)?.body, "- [ ] a\n");
+});
+
+Deno.test("concurrent takePending calls awaiting the same in-flight PATCH only hand off toggles once", async () => {
+    const h = createHarness();
+    const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
+    h.saver.toggle(paper, 0, true);
+    h.runTimers();
+    h.saver.toggle(paper, 1, true);
+
+    const p1 = h.saver.takePending("p1");
+    const p2 = h.saver.takePending("p1");
+    h.inFlight[0].reject(new ApiError(500, "boom"));
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assertEquals(r1, [
+        { index: 0, text: "a", checked: true },
+        { index: 1, text: "b", checked: true },
+    ]);
+    assertEquals(r2, []);
+});

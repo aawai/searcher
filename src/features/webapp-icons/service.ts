@@ -5,6 +5,7 @@
  * and Spec 03 §9/§10 (SHA-256 deduplication and local file assets).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname, join } from "@std/path";
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { ManifestCorruptionError } from "../wallpaper/service.ts";
@@ -34,6 +35,7 @@ export class WebAppIconService {
     readonly #storageDir: string;
     readonly #manifestPath: string;
     readonly #now: () => number;
+    readonly #lockDepth = new AsyncLocalStorage<boolean>();
     #lockTail: Promise<void> = Promise.resolve();
     #manifestCache: Map<string, IconRecord> | null = null;
 
@@ -64,13 +66,19 @@ export class WebAppIconService {
         this.#manifestCache = null;
     }
 
-    async #withLock<T>(fn: () => Promise<T>): Promise<T> {
+    /**
+     * Reentrant mutex serializing icon manifest and file mutations on this instance.
+     */
+    async withLock<T>(fn: () => Promise<T>): Promise<T> {
+        if (this.#lockDepth.getStore()) {
+            return await fn();
+        }
         const prev = this.#lockTail;
         const { promise, resolve } = Promise.withResolvers<void>();
         this.#lockTail = promise;
         await prev;
         try {
-            return await fn();
+            return await this.#lockDepth.run(true, fn);
         } finally {
             resolve();
         }
@@ -162,7 +170,7 @@ export class WebAppIconService {
         );
         const sha256 = await this.#computeSha256(finalBytes);
 
-        return await this.#withLock(async () => {
+        return await this.withLock(async () => {
             const manifest = await this.#readManifest();
 
             // Check if existing asset with same sha256 exists
@@ -227,7 +235,7 @@ export class WebAppIconService {
             }
         }
 
-        return await this.#withLock(async () => {
+        return await this.withLock(async () => {
             const manifest = await this.#readManifest();
             const record = manifest.get(id);
             if (!record) return null;

@@ -112,7 +112,7 @@ export function registerSystemRoutes(
                 if (Object.values(data).every((val) => val === undefined)) {
                     return failResponse(c, 400, "至少修改一项系统设置");
                 }
-                const updated = await service.settingsStore.update(
+                const updated = await service.updateSettings(
                     data as Partial<SystemSettingsDto>,
                 );
                 if (typeof data.auditRetentionDays === "number") {

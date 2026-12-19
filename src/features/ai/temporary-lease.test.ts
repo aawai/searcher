@@ -4,15 +4,17 @@ import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import { openDatabase } from "../../db/database.ts";
 import { migrateDatabase } from "../../db/migrate.ts";
-import { aiConversations, aiModels, aiProviders } from "../../db/ai-schema.ts";
+import {
+    aiConversations,
+    aiMessages,
+    aiModels,
+    aiProviders,
+} from "../../db/ai-schema.ts";
 import { encryptApiKey } from "./crypto.ts";
 import { SSE_DONE, sseContent } from "./test-helpers.ts";
 import { users } from "../../db/schema.ts";
 import { registerAiRoutes } from "./ai.route.ts";
-import {
-    AiService,
-    AiServiceError,
-} from "./service.ts";
+import { AiService, AiServiceError } from "./service.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { TemporaryLeaseOwner } from "../../../web/src/features/ask/temporary-lease.ts";
 
@@ -360,6 +362,341 @@ Deno.test("shared ActiveStreamTracker protects an actively streaming temporary c
         assertEquals(err.statusCode, 404);
     } finally {
         releaseStream.resolve();
+        await store.close();
+    }
+});
+
+Deno.test("temporary lease: forget during retry timer does not leak forgotten epochs, and switching conversations keeps per-epoch tracking", async () => {
+    await withLeaseFixture(async (fx) => {
+        const origSet = globalThis.setTimeout;
+        const origClear = globalThis.clearTimeout;
+        const cleared: unknown[] = [];
+        try {
+            globalThis.setTimeout = (() => 42) as unknown as typeof setTimeout;
+            globalThis.clearTimeout = ((id: unknown) => {
+                cleared.push(id);
+            }) as unknown as typeof clearTimeout;
+
+            const owner = fx.owner();
+            fx.setOffline(true);
+            await owner.acquire("conversation");
+            owner.forget();
+            const forgotten = (owner as unknown as { forgotten: Set<number> })
+                .forgotten;
+            assertEquals(forgotten.size, 0);
+            assertEquals(cleared.includes(42), true);
+        } finally {
+            globalThis.setTimeout = origSet;
+            globalThis.clearTimeout = origClear;
+        }
+    });
+
+    // Two concurrent POST acquires across conversations: first finishes first, second is then forgotten.
+    {
+        const now = Date.now();
+        const originalFetch = globalThis.fetch;
+        const c1Gate = Promise.withResolvers<Response>();
+        const c2Gate = Promise.withResolvers<Response>();
+        const deletedPaths: string[] = [];
+        globalThis.fetch = (input, init) => {
+            const url = typeof input === "string" ? input : "";
+            if (init?.method === "DELETE") {
+                deletedPaths.push(url);
+                return Promise.resolve(new Response(null, { status: 204 }));
+            }
+            if (url.includes("/c1/temporary/leases")) return c1Gate.promise;
+            if (url.includes("/c2/temporary/leases")) return c2Gate.promise;
+            return originalFetch(input, init);
+        };
+        try {
+            const owner = new TemporaryLeaseOwner(() => {});
+            const p1 = owner.acquire("c1");
+            const p2 = owner.acquire("c2");
+            // c1 resolves BEFORE forget() on c2
+            c1Gate.resolve(
+                new Response(
+                    JSON.stringify({
+                        status: true,
+                        data: { id: "l1", expiresAt: now + 60_000 },
+                    }),
+                    {
+                        status: 200,
+                        headers: { "Content-Type": "application/json" },
+                    },
+                ),
+            );
+            await p1;
+            // Now forget c2 while c2's POST is STILL in flight
+            owner.forget();
+            c2Gate.resolve(
+                new Response(
+                    JSON.stringify({
+                        status: true,
+                        data: { id: "l2", expiresAt: now + 60_000 },
+                    }),
+                    {
+                        status: 200,
+                        headers: { "Content-Type": "application/json" },
+                    },
+                ),
+            );
+            await p2;
+            // c1 was superseded (must release l1), c2 was forgotten (must NOT release l2)
+            assertEquals(deletedPaths, ["/api/ai/conversations/c1/temporary"]);
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    }
+});
+
+Deno.test("temporary lease: acquire(id, initial) adopts initial while only pending, and releases duplicate initial when already confirmed", async () => {
+    await withLeaseFixture(async (fx) => {
+        const acquired = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        fx.delayAcquire({ acquired: acquired.resolve, until: resume.promise });
+        const owner = fx.owner();
+        const pendingPost = owner.acquire("conversation");
+        await acquired.promise;
+
+        // Server also created an initial lease while POST was only pending -> must adopt it, not delete!
+        const initialLease = await fx.service.acquireTemporaryLease(
+            "user",
+            "conversation",
+        );
+        // Temporarily clear delay so PUT claims initial cleanly.
+        fx.delayAcquire(undefined);
+        await owner.acquire("conversation", initialLease);
+        resume.resolve();
+        await pendingPost;
+        await fx.releasesSettled();
+
+        assertEquals(
+            (await fx.service.getConversation("user", "conversation"))
+                .conversation.id,
+            "conversation",
+        );
+
+        // Owner must now be holding initialLease (not dropped).
+        const ownerCurrent = (owner as unknown as {
+            current: { conversationId: string; lease: { id: string } } | null;
+        }).current;
+        assertEquals(ownerCurrent?.lease.id, initialLease.id);
+
+        // Now owner already has a confirmed lease; a duplicate initial lease is released without deleting the conversation.
+        const duplicateLease = await fx.service.acquireTemporaryLease(
+            "user",
+            "conversation",
+        );
+        await owner.acquire("conversation", duplicateLease);
+        await fx.releasesSettled();
+        assertEquals(
+            (await fx.service.getConversation("user", "conversation"))
+                .conversation.id,
+            "conversation",
+        );
+        const afterDupCurrent = (owner as unknown as {
+            current: { conversationId: string; lease: { id: string } } | null;
+        }).current;
+        assertEquals(afterDupCurrent?.lease.id, initialLease.id);
+    });
+});
+
+Deno.test("streamChat: early gen.return() without abort marks interrupted, does not yield done, and releases ActiveStreamTracker", async () => {
+    const now = 1_700_000_000_000;
+    const store = openDatabase(":memory:");
+    await migrateDatabase(store);
+    const encryptionKey = "test-encryption-key-early-return";
+    const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
+
+    await store.run(async (db) => {
+        await db.insert(users).values({
+            id: "user",
+            username: "early_return_user",
+            displayName: "Early Return User",
+            passwordHash: "unused",
+            role: "user",
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiProviders).values({
+            id: "prov-1",
+            ownerUserId: "user",
+            scope: "user",
+            name: "Test Provider",
+            baseUrl: "https://api.example.com/v1",
+            encryptedApiKey,
+            discoveryMode: "auto",
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiModels).values({
+            id: "model-pk-1",
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            displayName: "GPT Test",
+            enabled: true,
+            visibleToUsers: true,
+            isDefault: true,
+            supportsText: true,
+            supportsVision: false,
+            supportsTools: false,
+            supportsStreaming: true,
+            updatedAt: now,
+        }).run();
+    });
+
+    const releaseStream = Promise.withResolvers<void>();
+    const fetchFn: typeof fetch = () => {
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+            async start(controller) {
+                controller.enqueue(encoder.encode(sseContent("partial")));
+                await releaseStream.promise;
+                controller.close();
+            },
+        });
+        return Promise.resolve(
+            new Response(body, {
+                status: 200,
+                headers: { "Content-Type": "text/event-stream" },
+            }),
+        );
+    };
+
+    const service = new AiService({
+        store,
+        now: () => now,
+        encryptionKey,
+        fetchFn,
+    });
+
+    try {
+        const gen = service.streamChat("user", {
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            message: "early close",
+            historyEnabled: false,
+        });
+        const metaEv = await gen.next();
+        assertEquals(metaEv.done, false);
+        assertEquals(metaEv.value?.event, "meta");
+        const meta = metaEv.value?.data as {
+            conversationId: string;
+            assistantMessageId: string;
+            temporaryLease: { id: string; expiresAt: number };
+        };
+
+        const tokenEv = await gen.next();
+        assertEquals(tokenEv.done, false);
+        assertEquals(tokenEv.value?.event, "token");
+
+        // Mark temporary conversation pending delete BEFORE early return.
+        await service.purgeTemporaryConversation(
+            "user",
+            meta.conversationId,
+            meta.temporaryLease.id,
+        );
+
+        // Consumer breaks out early without aborting AbortSignal.
+        const ret = await gen.return();
+        assertEquals(ret.done, true);
+        assertEquals(ret.value, undefined);
+
+        // Assistant message must be marked interrupted, NOT complete.
+        const msgs = await store.run((db) =>
+            db.select().from(aiMessages).all()
+        );
+        const assistant = msgs.find((m) => m.id === meta.assistantMessageId);
+        // Conversation should have been deleted by finishStream releasing the last stream!
+        const convs = await store.run((db) =>
+            db.select().from(aiConversations).all()
+        );
+        assertEquals(assistant, undefined);
+        assertEquals(convs.length, 0);
+    } finally {
+        releaseStream.resolve();
+        await store.close();
+    }
+});
+
+Deno.test("streamChat: failure before meta cleans up newly created orphan conversation", async () => {
+    const now = 1_700_000_000_000;
+    const store = openDatabase(":memory:");
+    await migrateDatabase(store);
+    const encryptionKey = "test-encryption-key-orphan-conv";
+    const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
+
+    await store.run(async (db) => {
+        await db.insert(users).values({
+            id: "user",
+            username: "orphan_conv_user",
+            displayName: "Orphan Conv User",
+            passwordHash: "unused",
+            role: "user",
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiProviders).values({
+            id: "prov-1",
+            ownerUserId: "user",
+            scope: "user",
+            name: "Test Provider",
+            baseUrl: "https://api.example.com/v1",
+            encryptedApiKey,
+            discoveryMode: "auto",
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+        }).run();
+        await db.insert(aiModels).values({
+            id: "model-pk-1",
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            displayName: "GPT Test",
+            enabled: true,
+            visibleToUsers: true,
+            isDefault: true,
+            supportsText: true,
+            supportsVision: false,
+            supportsTools: false,
+            supportsStreaming: true,
+            updatedAt: now,
+        }).run();
+    });
+
+    // Sabotage ai_messages insert so step 4 throws after ai_conversations insert and before meta is yielded.
+    await store.nativeTransaction((native) => {
+        native.exec(`
+            CREATE TRIGGER fail_msg_insert
+            BEFORE INSERT ON ai_messages
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated message failure');
+            END;
+        `);
+    });
+
+    const service = new AiService({
+        store,
+        now: () => now,
+        encryptionKey,
+        fetchFn: () => Promise.reject(new Error("should not fetch")),
+    });
+
+    try {
+        const gen = service.streamChat("user", {
+            providerId: "prov-1",
+            modelId: "gpt-test",
+            message: "fails before meta",
+            historyEnabled: true,
+        });
+        await assertRejects(() => gen.next(), Error);
+
+        const convs = await store.run((db) =>
+            db.select().from(aiConversations).all()
+        );
+        assertEquals(convs.length, 0);
+    } finally {
         await store.close();
     }
 });

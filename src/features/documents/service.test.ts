@@ -1267,3 +1267,33 @@ Deno.test("DocumentsService: softDelete moves to trash, bumps version, and prese
     assertEquals(restored.isHomeFixed, true);
     assertEquals(restored.version, 3);
 });
+
+Deno.test("DocumentsService: restore on an already-live document is a no-op (keeps version, sortOrder, and emits no event)", async () => {
+    await using env = await openDocsService();
+    const { service, listIds } = env;
+
+    const first = await service.create("user-1", {
+        title: "First Live",
+        body: "Body 1",
+    });
+    const second = await service.create("user-1", {
+        title: "Second Live",
+        body: "Body 2",
+    });
+    const orderBefore = await listIds({ type: "uncategorized" });
+    const events: Array<{ documentId: string; version: number }> = [];
+    const unsubscribe = service.events.on("user-1", (ev) => events.push(ev));
+
+    try {
+        const result = await service.restore("user-1", first.id);
+        assertEquals(result.version, first.version);
+        assertEquals(await listIds({ type: "uncategorized" }), orderBefore);
+        assertEquals(events, []);
+        assertEquals(
+            (await service.get("user-1", second.id)).version,
+            second.version,
+        );
+    } finally {
+        unsubscribe();
+    }
+});

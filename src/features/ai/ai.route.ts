@@ -695,25 +695,41 @@ export function registerAiRoutes(
                                     },
                                 } satisfies AiStreamDonePayload)
                                 : chunk.data;
-                            controller.enqueue(
-                                textEncoder.encode(
-                                    `event: ${chunk.event}\ndata: ${
-                                        JSON.stringify(payload)
-                                    }\n\n`,
-                                ),
-                            );
+                            try {
+                                controller.enqueue(
+                                    textEncoder.encode(
+                                        `event: ${chunk.event}\ndata: ${
+                                            JSON.stringify(payload)
+                                        }\n\n`,
+                                    ),
+                                );
+                            } catch {
+                                // Downstream closed: abort generation and keep draining to persist cleanly.
+                                abortController.abort();
+                                continue;
+                            }
                         }
                     } catch {
                         if (abortController.signal.aborted) return;
-                        controller.enqueue(
-                            textEncoder.encode(
-                                `event: error\ndata: ${
-                                    JSON.stringify("回答生成失败，请重试。")
-                                }\n\n`,
-                            ),
-                        );
+                        try {
+                            controller.enqueue(
+                                textEncoder.encode(
+                                    `event: error\ndata: ${
+                                        JSON.stringify("回答生成失败，请重试。")
+                                    }\n\n`,
+                                ),
+                            );
+                        } catch {
+                            // Stream already closed by consumer.
+                        }
                     } finally {
-                        if (!abortController.signal.aborted) controller.close();
+                        if (!abortController.signal.aborted) {
+                            try {
+                                controller.close();
+                            } catch {
+                                // Stream already closed by consumer.
+                            }
+                        }
                     }
                 },
                 cancel() {

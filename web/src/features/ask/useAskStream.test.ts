@@ -1,4 +1,6 @@
 import { assertEquals, assertNotEquals } from "@std/assert";
+import { createElement } from "react";
+import { withMounted } from "../../testing/react.ts";
 import {
     applySseEvent,
     createOptimisticStreamSnapshot,
@@ -7,6 +9,7 @@ import {
     parseSseBlock,
     shouldApplyCanonicalConversation,
     type StreamAccumulator,
+    useAskStream,
 } from "./useAskStream.ts";
 import type { ConversationFullData, StreamMeta } from "./types.ts";
 import type { AiMessageDto } from "@shared/ai/types.ts";
@@ -776,4 +779,115 @@ Deno.test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancel
     noRafBatcher.commitReadBatch();
     assertEquals(noRafFlushes, 1);
     assertEquals(noRafBatcher.hasPending(), false);
+});
+
+Deno.test("useAskStream: reset() immediately releases abortRef without mutating external generationEpochRef", async () => {
+    const originalFetch = globalThis.fetch;
+    const firstFetchGate = Promise.withResolvers<Response>();
+    let fetchCalls = 0;
+    globalThis.fetch = (input) => {
+        if (typeof input === "string" && input === "/api/ai/chat/stream") {
+            fetchCalls += 1;
+            if (fetchCalls === 1) return firstFetchGate.promise;
+            const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    const enc = new TextEncoder();
+                    controller.enqueue(
+                        enc.encode(
+                            'event: meta\ndata: {"conversationId":"c-2","userMessageId":"u2","assistantMessageId":"a2"}\n\n',
+                        ),
+                    );
+                    controller.enqueue(enc.encode("event: done\ndata: {}\n\n"));
+                    controller.close();
+                },
+            });
+            return Promise.resolve(
+                new Response(body, {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                }),
+            );
+        }
+        return Promise.resolve(
+            new Response(JSON.stringify([]), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+            }),
+        );
+    };
+
+    try {
+        await withMounted(async (ctx) => {
+            const epochRef = { current: 5 };
+            let hook!: ReturnType<typeof useAskStream>;
+            function Harness() {
+                hook = useAskStream({
+                    user: { id: "u1" },
+                    models: [{
+                        id: "m1",
+                        providerId: "p1",
+                        modelId: "gpt-test",
+                        displayName: "Test",
+                        enabled: true,
+                        visibleToUsers: true,
+                        isDefault: true,
+                        supportsText: true,
+                        supportsVision: false,
+                        supportsTools: false,
+                        supportsStreaming: true,
+                        supportsReasoning: false,
+                        reasoningEfforts: [],
+                        defaultReasoningEffort: null,
+                        reasoningCapabilitySource: "manual",
+                        updatedAt: 0,
+                    }],
+                    selectedModelId: "m1",
+                    conversation: null,
+                    setConversation: () => {},
+                    setHistory: () => {},
+                    setError: () => {},
+                    newConvHistoryEnabled: true,
+                    newConvSystemInstruction: null,
+                    toolsConfig: {
+                        documents: false,
+                        apps: false,
+                        webSearch: false,
+                    },
+                    generationConfig: {},
+                    generationEpochRef: epochRef,
+                });
+                return null;
+            }
+
+            await ctx.render(createElement(Harness));
+            let firstSend!: Promise<boolean>;
+            await ctx.actFlush(() => {
+                firstSend = hook.sendChatRequest("first");
+            });
+            assertEquals(fetchCalls, 1);
+
+            // Simulate AskPage advancing epoch and calling reset() before old fetch settles.
+            epochRef.current += 1;
+            const epochBeforeReset = epochRef.current;
+            await ctx.actFlush(() => {
+                hook.reset();
+            });
+            assertEquals(epochRef.current, epochBeforeReset);
+            assertEquals(hook.isStreaming, false);
+
+            // Second send must start immediately even while first fetch is still pending.
+            let secondResult = false;
+            await ctx.actFlush(async () => {
+                secondResult = await hook.sendChatRequest("second");
+            });
+            assertEquals(secondResult, true);
+            assertEquals(fetchCalls, 2);
+
+            // Settle first fetch afterwards — must not clobber anything or throw.
+            firstFetchGate.reject(new DOMException("aborted", "AbortError"));
+            await firstSend;
+        });
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
 });

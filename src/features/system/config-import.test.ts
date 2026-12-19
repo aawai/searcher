@@ -439,3 +439,60 @@ Deno.test("Config Import: fails closed when ENCRYPTION_KEY missing without parti
         }
     }
 });
+
+Deno.test("Config Import: mid-loop DB failure rolls back earlier provider inserts atomically", async () => {
+    await withConfigEnv(async ({ service, settingsStore, store }) => {
+        const initialSettings = await settingsStore.get();
+        // Force a NOT NULL / CHECK or trigger failure on the second provider insert.
+        await store.nativeTransaction((native) => {
+            native.exec(`
+                CREATE TRIGGER fail_second_provider
+                BEFORE INSERT ON ai_providers
+                WHEN NEW.name = 'Fail Provider'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated provider insert failure');
+                END;
+            `);
+        });
+
+        await assertRejects(
+            () =>
+                service.importConfig({
+                    version: "1.0.0" as const,
+                    settings: {
+                        auditRetentionDays: 365,
+                        allowRegistration: false,
+                        defaultEngine: "google" as const,
+                        defaultTheme: "dark" as const,
+                        defaultSearchTarget: "new" as const,
+                    },
+                    systemAiProviders: [
+                        {
+                            name: "First Provider",
+                            baseUrl: "https://first.example.com/v1",
+                            enabled: true,
+                            models: [],
+                        },
+                        {
+                            name: "Fail Provider",
+                            baseUrl: "https://fail.example.com/v1",
+                            enabled: true,
+                            models: [],
+                        },
+                    ],
+                }),
+            Error,
+        );
+
+        await store.run(async (db) => {
+            assertEquals(
+                (await db.select().from(aiProviders).all()).length,
+                0,
+            );
+        });
+        assertObjectMatch(await settingsStore.get(), {
+            auditRetentionDays: initialSettings.auditRetentionDays,
+            defaultEngine: initialSettings.defaultEngine,
+        });
+    });
+});

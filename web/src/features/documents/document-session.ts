@@ -184,18 +184,42 @@ export function createDocumentSession(
     };
 
     const awaitInFlightSave = async () => {
-        if (inFlightSavePromise === null) return;
+        while (inFlightSavePromise !== null) {
+            const current = inFlightSavePromise;
+            try {
+                await current;
+            } catch {
+                // Prior save handled its own error.
+            }
+        }
+    };
+
+    const runExclusiveMutation = async <T>(
+        fn: () => Promise<T>,
+    ): Promise<T> => {
+        while (inFlightSavePromise !== null) {
+            await awaitInFlightSave();
+        }
+        const mutation = fn();
+        const tracked: Promise<boolean> = mutation.then(
+            () => true,
+            () => false,
+        );
+        inFlightSavePromise = tracked;
         try {
-            await inFlightSavePromise;
-        } catch {
-            // Prior save handled its own error.
+            return await mutation;
+        } finally {
+            if (inFlightSavePromise === tracked) inFlightSavePromise = null;
         }
     };
 
     async function refreshRemote(): Promise<void> {
         if (isDestroyed || !snapshot.document) return;
-        if (inFlightSavePromise) await inFlightSavePromise;
-        if (isDestroyed || pendingRemoteVersion <= snapshot.document.version) {
+        if (inFlightSavePromise) await awaitInFlightSave();
+        if (
+            isDestroyed || !snapshot.document ||
+            pendingRemoteVersion <= snapshot.document.version
+        ) {
             return;
         }
         if (remoteRefresh) return await remoteRefresh;
@@ -205,9 +229,17 @@ export function createDocumentSession(
                     !isDestroyed && snapshot.document &&
                     pendingRemoteVersion > snapshot.document.version
                 ) {
+                    if (inFlightSavePromise !== null) {
+                        await awaitInFlightSave();
+                        continue;
+                    }
                     const requestedVersion = pendingRemoteVersion;
                     const current = await request<DocumentDto>(docUrl());
                     if (isDestroyed) return;
+                    if (inFlightSavePromise !== null) {
+                        await awaitInFlightSave();
+                        continue;
+                    }
                     if (current.version <= (snapshot.document?.version ?? 0)) {
                         break;
                     }
@@ -295,6 +327,8 @@ export function createDocumentSession(
         persistDraft(snapshot.title, snapshot.body, version);
 
     async function applyCleanDocument(doc: DocumentDto): Promise<void> {
+        clearAutosaveTimer();
+        hasPendingAutosave = false;
         snapshot = {
             ...snapshot,
             document: doc,
@@ -417,6 +451,7 @@ export function createDocumentSession(
                     },
                 };
                 await persistCurrentDraft(savingVersion);
+                notify();
                 return false;
             }
             snapshot = {
@@ -706,25 +741,48 @@ export function createDocumentSession(
         save,
 
         async updatePresentation(change): Promise<boolean> {
-            if (!await save("autosave") || !snapshot.document) return false;
-            try {
-                const updated = await jsonRequest<DocumentDto>(
-                    docUrl(),
-                    "PATCH",
-                    { version: snapshot.document.version, ...change },
-                );
-                update({ document: updated });
-                options.onDocumentUpdated?.(updated);
-                return true;
-            } catch (error) {
-                const conflict = extractConflictDocument(error);
-                update({
-                    conflict,
-                    saveStatus: conflict ? "conflict" : snapshot.saveStatus,
-                    error: errText(error, "更新笔记失败"),
-                });
-                return false;
-            }
+            if (!await save("autosave")) return false;
+            return await runExclusiveMutation(async () => {
+                if (
+                    isDestroyed || !snapshot.document ||
+                    snapshot.conflict !== null ||
+                    snapshot.saveStatus === "conflict"
+                ) return false;
+                const version = snapshot.document.version;
+                try {
+                    const updated = await jsonRequest<DocumentDto>(
+                        docUrl(),
+                        "PATCH",
+                        { version, ...change },
+                    );
+                    update({ document: updated });
+                    options.onDocumentUpdated?.(updated);
+                    return true;
+                } catch (error) {
+                    const conflict = extractConflictDocument(error);
+                    if (conflict !== null) {
+                        snapshot = {
+                            ...snapshot,
+                            conflict,
+                            saveStatus: "conflict",
+                            error: errText(error, "更新笔记失败"),
+                            draft: {
+                                userId,
+                                documentId,
+                                title: snapshot.title,
+                                body: snapshot.body,
+                                version,
+                                updatedAt: Date.now(),
+                            },
+                        };
+                        await persistCurrentDraft(version);
+                        notify();
+                    } else {
+                        update({ error: errText(error, "更新笔记失败") });
+                    }
+                    return false;
+                }
+            });
         },
 
         applyDraft(): void {
@@ -784,103 +842,138 @@ export function createDocumentSession(
             }
 
             if (choice === "local") {
-                const conflictDoc = snapshot.conflict ?? snapshot.document;
-                if (!conflictDoc) return null;
-                const resolvingTitle = snapshot.title;
-                const resolvingBody = snapshot.body;
-                update({ saveStatus: "saving", error: null });
+                const waited = inFlightSavePromise !== null;
+                return await runExclusiveMutation(async () => {
+                    if (waited && snapshot.conflict === null) return null;
+                    const conflictDoc = snapshot.conflict ?? snapshot.document;
+                    if (!conflictDoc) return null;
+                    const resolvingTitle = snapshot.title;
+                    const resolvingBody = snapshot.body;
+                    update({ saveStatus: "saving", error: null });
 
-                try {
-                    const updated = await jsonRequest<DocumentDto>(
-                        docUrl(),
-                        "PATCH",
-                        {
-                            version: conflictDoc.version,
-                            title: nullableTitle(resolvingTitle),
-                            body: resolvingBody,
-                            origin: "conflict_resolution",
-                        },
-                    );
-                    const cleanup = finishSaveWrite(
-                        updated,
-                        resolvingTitle,
-                        resolvingBody,
-                        { clearConflict: true },
-                    );
-                    if (cleanup) {
-                        await cleanup;
+                    try {
+                        const updated = await jsonRequest<DocumentDto>(
+                            docUrl(),
+                            "PATCH",
+                            {
+                                version: conflictDoc.version,
+                                title: nullableTitle(resolvingTitle),
+                                body: resolvingBody,
+                                origin: "conflict_resolution",
+                            },
+                        );
+                        const cleanup = finishSaveWrite(
+                            updated,
+                            resolvingTitle,
+                            resolvingBody,
+                            { clearConflict: true },
+                        );
+                        if (cleanup) {
+                            await cleanup;
+                            notify();
+                        }
+                        options.onDocumentUpdated?.(updated);
+                        return updated.id;
+                    } catch (err) {
+                        const nextConflict = extractConflictDocument(err);
+                        snapshot = {
+                            ...snapshot,
+                            ...(nextConflict ? { conflict: nextConflict } : {}),
+                            saveStatus: nextConflict ||
+                                    snapshot.conflict !== null
+                                ? "conflict"
+                                : "error",
+                            error: errText(err, "解决冲突失败"),
+                        };
+                        await persistCurrentDraft(
+                            snapshot.document?.version ?? conflictDoc.version,
+                        );
                         notify();
+                        return null;
                     }
-                    options.onDocumentUpdated?.(updated);
-                    return updated.id;
-                } catch (err) {
-                    const nextConflict = extractConflictDocument(err);
-                    snapshot = {
-                        ...snapshot,
-                        ...(nextConflict ? { conflict: nextConflict } : {}),
-                        saveStatus: nextConflict || snapshot.conflict !== null
-                            ? "conflict"
-                            : "error",
-                        error: errText(err, "解决冲突失败"),
-                    };
-                    await persistCurrentDraft(
-                        snapshot.document?.version ?? conflictDoc.version,
-                    );
-                    notify();
-                    return null;
-                }
+                });
             }
 
             if (choice === "new") {
-                const resolvingTitle = snapshot.title;
-                const resolvingBody = snapshot.body;
-                update({ saveStatus: "saving", error: null });
+                const waited = inFlightSavePromise !== null;
+                return await runExclusiveMutation(async () => {
+                    if (waited && snapshot.conflict === null) return null;
+                    const resolvingTitle = snapshot.title;
+                    const resolvingBody = snapshot.body;
+                    update({ saveStatus: "saving", error: null });
 
-                try {
-                    const created = await jsonRequest<DocumentDto>(
-                        "/api/documents",
-                        "POST",
-                        {
-                            title: nullableTitle(resolvingTitle),
-                            body: resolvingBody,
-                            notebookId: snapshot.document?.notebookId ?? null,
-                        },
-                    );
-                    const hasNewEdits = snapshot.title !== resolvingTitle ||
-                        snapshot.body !== resolvingBody;
-                    if (hasNewEdits) {
-                        update({ saveStatus: "dirty", error: null });
-                    } else {
-                        await clearDraft();
-                        const currentDoc = snapshot.conflict ??
-                            snapshot.document;
-                        update({
-                            document: currentDoc,
-                            title: currentDoc?.title ?? snapshot.title,
-                            body: currentDoc?.body ?? snapshot.body,
-                            conflict: null,
-                            saveStatus: "saved",
-                            error: null,
-                            draft: null,
-                        });
-                        if (currentDoc) options.onDocumentUpdated?.(currentDoc);
+                    try {
+                        const created = await jsonRequest<DocumentDto>(
+                            "/api/documents",
+                            "POST",
+                            {
+                                title: nullableTitle(resolvingTitle),
+                                body: resolvingBody,
+                                notebookId: snapshot.document?.notebookId ??
+                                    null,
+                            },
+                        );
+                        const hasNewEdits = snapshot.title !== resolvingTitle ||
+                            snapshot.body !== resolvingBody;
+                        if (hasNewEdits) {
+                            const draftVersion = snapshot.draft?.version ??
+                                snapshot.document?.version ??
+                                snapshot.conflict?.version ?? 1;
+                            if (snapshot.conflict !== null) {
+                                snapshot = {
+                                    ...snapshot,
+                                    saveStatus: "conflict",
+                                    error: null,
+                                    draft: {
+                                        userId,
+                                        documentId,
+                                        title: snapshot.title,
+                                        body: snapshot.body,
+                                        version: draftVersion,
+                                        updatedAt: Date.now(),
+                                    },
+                                };
+                                await persistCurrentDraft(draftVersion);
+                                notify();
+                            } else {
+                                update({ saveStatus: "dirty", error: null });
+                                await persistCurrentDraft(draftVersion);
+                                scheduleAutosave();
+                            }
+                        } else {
+                            await clearDraft();
+                            const currentDoc = snapshot.conflict ??
+                                snapshot.document;
+                            update({
+                                document: currentDoc,
+                                title: currentDoc?.title ?? snapshot.title,
+                                body: currentDoc?.body ?? snapshot.body,
+                                conflict: null,
+                                saveStatus: "saved",
+                                error: null,
+                                draft: null,
+                            });
+                            if (currentDoc) {
+                                options.onDocumentUpdated?.(currentDoc);
+                            }
+                        }
+                        return created.id;
+                    } catch (err) {
+                        snapshot = {
+                            ...snapshot,
+                            saveStatus: snapshot.conflict !== null
+                                ? "conflict"
+                                : "error",
+                            error: errText(err, "创建新笔记失败"),
+                        };
+                        await persistCurrentDraft(
+                            snapshot.document?.version ??
+                                snapshot.conflict?.version ?? 1,
+                        );
+                        notify();
+                        return null;
                     }
-                    return created.id;
-                } catch (err) {
-                    snapshot = {
-                        ...snapshot,
-                        saveStatus: snapshot.conflict !== null
-                            ? "conflict"
-                            : "error",
-                        error: errText(err, "创建新笔记失败"),
-                    };
-                    await persistCurrentDraft(
-                        snapshot.document?.version ??
-                            snapshot.conflict?.version ?? 1,
-                    );
-                    notify();
-                    return null;
-                }
+                });
             }
 
             return null;
@@ -911,35 +1004,46 @@ export function createDocumentSession(
                 snapshot.title !== (currentDoc.title ?? "");
             if (isContentDirty && !await save("manual")) return false;
 
-            const currentVersion = currentDoc.version;
-            update({ saveStatus: "saving" });
+            return await runExclusiveMutation(async () => {
+                clearAutosaveTimer();
+                hasPendingAutosave = false;
+                const latestDoc = snapshot.document;
+                if (
+                    isDestroyed || !latestDoc ||
+                    snapshot.conflict !== null ||
+                    snapshot.saveStatus === "conflict"
+                ) return false;
 
-            try {
-                const restored = await jsonRequest<DocumentDto>(
-                    docUrl(`/versions/${targetVersion}/restore`),
-                    "POST",
-                    { version: currentVersion },
-                );
-                await applyCleanDocument(restored);
-                return true;
-            } catch (err) {
-                if (err instanceof ApiError && err.code === 409) {
-                    snapshot = {
-                        ...snapshot,
-                        conflict: extractConflictDocument(err),
-                        saveStatus: "conflict",
-                        error: err.message || "存在版本冲突，无法恢复",
-                    };
-                    await persistCurrentDraft(currentVersion);
-                    notify();
+                const currentVersion = latestDoc.version;
+                update({ saveStatus: "saving" });
+
+                try {
+                    const restored = await jsonRequest<DocumentDto>(
+                        docUrl(`/versions/${targetVersion}/restore`),
+                        "POST",
+                        { version: currentVersion },
+                    );
+                    await applyCleanDocument(restored);
+                    return true;
+                } catch (err) {
+                    if (err instanceof ApiError && err.code === 409) {
+                        snapshot = {
+                            ...snapshot,
+                            conflict: extractConflictDocument(err),
+                            saveStatus: "conflict",
+                            error: err.message || "存在版本冲突，无法恢复",
+                        };
+                        await persistCurrentDraft(currentVersion);
+                        notify();
+                        return false;
+                    }
+                    update({
+                        saveStatus: "error",
+                        error: errText(err, "恢复失败"),
+                    });
                     return false;
                 }
-                update({
-                    saveStatus: "error",
-                    error: errText(err, "恢复失败"),
-                });
-                return false;
-            }
+            });
         },
 
         async destroy(): Promise<void> {
