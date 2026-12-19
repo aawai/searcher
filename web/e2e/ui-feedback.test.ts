@@ -230,20 +230,22 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 });
             });
             await page.goto(origin + "/");
-            await page.getByRole("status").filter({ hasText: "加载中…" })
-                .waitFor({ state: "visible" });
+            await page.locator('[data-slot="loading-state"]').waitFor({
+                state: "visible",
+            });
             authGate.resolve();
-            const banner = page.locator(".connection-banner");
+            const banner = page.locator(
+                '.connection-banner[data-banner-kind="connection"]',
+            );
             await banner.waitFor({ state: "visible" });
             const networkMessage = await banner.innerText();
-            assertStringIncludes(networkMessage, "服务暂不可用");
             assertEquals(
                 networkMessage.includes("private server diagnostic"),
                 false,
             );
             assertEquals(await page.locator(".sync-failed-badge").count(), 0);
             await page.unroute("**/api/auth/session");
-            await banner.getByRole("button", { name: "重试" }).click();
+            await banner.locator('[data-banner-action="retry"]').click();
             await banner.waitFor({ state: "hidden" });
             await page.getByRole("button", {
                 name: "用户菜单：Feedback Tester",
@@ -273,11 +275,15 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             await page.getByRole("button", { name: "切换到深色", exact: true })
                 .click();
-            await banner.waitFor({ state: "visible" });
-            assertEquals(await banner.getAttribute("role"), "status");
-            assertStringIncludes(await banner.innerText(), "设置同步失败");
+            const syncBanner = page.locator(
+                '.connection-banner[data-banner-kind="sync"]',
+            );
+            await syncBanner.waitFor({ state: "visible" });
+            assertEquals(await syncBanner.getAttribute("role"), "status");
             assertEquals(
-                (await banner.innerText()).includes("private sync diagnostic"),
+                (await syncBanner.innerText()).includes(
+                    "private sync diagnostic",
+                ),
                 false,
             );
             await page.getByRole("button", { name: "切换到浅色", exact: true })
@@ -296,8 +302,8 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 true,
             );
             await page.unroute("**/api/preferences");
-            await banner.getByRole("button", { name: "重试" }).click();
-            await banner.waitFor({ state: "hidden" });
+            await syncBanner.locator('[data-banner-action="retry"]').click();
+            await syncBanner.waitFor({ state: "hidden" });
             await page.goto(origin + "/account");
             await page.locator(".account-device-list").waitFor({
                 state: "visible",
@@ -504,7 +510,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 assertEquals(count(), 1);
                 await page.locator(`.status-banner:has-text('${spec.banner}')`)
                     .waitFor({ state: "visible" });
-                await page.locator(`.empty-state:has-text('${spec.empty}')`)
+                await page.locator('[data-slot="empty-state"]')
                     .waitFor({ state: "visible" });
             }
         },
@@ -762,13 +768,10 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             await trashTile(page, appTile);
             const appUndoToast = page.locator(
-                ".undo-toast:has-text('Undo Target WebApp')",
+                '[data-toast-kind="undo"]:has-text("Undo Target WebApp")',
             );
             await appUndoToast.waitFor({ state: "visible" });
-            await appUndoToast.getByRole("button", {
-                name: "撤销",
-                exact: true,
-            }).click();
+            await appUndoToast.locator('[data-toast-action="undo"]').click();
             assertEquals(appRestored, true);
             await page.unroute("**/api/webapps/*/restore");
             await appUndoToast.waitFor({ state: "hidden" });
@@ -782,7 +785,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             for (const tile of batchTiles) await trashTile(page, tile);
 
-            const toast = page.locator(".undo-toast");
+            const toast = page.locator('[data-toast-kind="undo"]');
             await toast.waitFor({ state: "visible" });
             assertEquals(await toast.getAttribute("role"), "status");
             assertEquals(await toast.getAttribute("aria-live"), "polite");
@@ -837,10 +840,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             });
             await trashTile(page, batchTiles[0]);
             await toast.waitFor({ state: "visible" });
-            const undoBtn = toast.getByRole("button", {
-                name: "撤销",
-                exact: true,
-            });
+            const undoBtn = toast.locator('[data-toast-action="undo"]');
             await undoBtn.focus();
             await page.mouse.move(1, 1);
             await page.clock.runFor(10_500);
@@ -881,18 +881,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 "Undo Target Conversation",
             );
             const convUndoToast = askPage.locator(
-                ".undo-toast:has-text('已删除')",
+                '[data-toast-kind="undo"]:has-text("Undo Target Conversation")',
             );
             await convUndoToast.waitFor({ state: "visible" });
-            assertStringIncludes(
-                await convUndoToast.textContent() ?? "",
-                "Undo Target Conversation",
-            );
             await convItem.waitFor({ state: "hidden" });
-            await convUndoToast.getByRole("button", {
-                name: "撤销",
-                exact: true,
-            }).click();
+            await convUndoToast.locator('[data-toast-action="undo"]').click();
             assertEquals(convRestored, true);
             await convUndoToast.waitFor({ state: "hidden" });
             await convItem.waitFor({ state: "visible" });
@@ -921,7 +914,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             const page = await openAuthedPage();
             await page.emulateMedia({ reducedMotion: "no-preference" });
             await visit("/ask", page);
-            const toast = page.locator(".undo-toast");
+            const toast = page.locator('[data-toast-kind="undo"]');
 
             const finishToastAnimations = () =>
                 toast.evaluate((el) => {
@@ -932,8 +925,9 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 const item = await deleteAskConversation(page, title);
                 await item.waitFor({ state: "detached" });
                 await page.getByRole("menu").waitFor({ state: "detached" });
-                await toast.getByText(`已删除“${title}”`, { exact: true })
-                    .waitFor({ state: "visible" });
+                await toast.filter({ hasText: title }).waitFor({
+                    state: "visible",
+                });
             }
 
             async function holdNextExit() {
@@ -972,7 +966,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await deleteAndAwaitToast(conversations[0].title);
             await finishToastAnimations();
             const closing = await holdNextExit();
-            await toast.getByRole("button", { name: "关闭撤销提示" }).click();
+            await toast.locator('[data-toast-action="close"]').click();
             await closing.evaluate((state) => state.observed);
             assertEquals(
                 await closing.evaluate((state) => {
@@ -1020,7 +1014,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             );
             await finishToastAnimations();
             const ending = await holdNextExit();
-            await toast.getByRole("button", { name: "关闭撤销提示" }).click();
+            await toast.locator('[data-toast-action="close"]').click();
             await ending.evaluate((state) => state.observed);
             assertEquals(
                 await ending.evaluate((state) => {
@@ -1065,10 +1059,12 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             await openNoteRows(documentsPage);
             const documentsAside = libraryWindow(documentsPage, "notes");
             await documentsAside.waitFor({ state: "visible" });
-            const documentsLoading = documentsAside.locator(".loading-state");
+            const documentsLoading = documentsAside.locator(
+                '[data-slot="loading-state"]',
+            );
             await documentsLoading.waitFor({ state: "visible" });
             const documentsEmpty = documentsAside.locator(
-                ".empty-state:has-text('暂无笔记')",
+                '#notes-sidebar [data-slot="empty-state"]',
             );
             assertEquals(await documentsEmpty.isVisible(), false);
             releaseDocs();

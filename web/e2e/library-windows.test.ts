@@ -178,7 +178,7 @@ Deno.test("library windows contracts", async (t) => {
             await frame.waitFor({ state: "visible" });
             assertEquals(await box(page, APPS), moved);
 
-            await frame.getByRole("button", { name: "关闭应用" }).click();
+            await frame.locator('[data-window-action="close"]').click();
             await frame.waitFor({ state: "hidden" });
             await icon.click();
             await frame.waitFor({ state: "visible" });
@@ -199,7 +199,7 @@ Deno.test("library windows contracts", async (t) => {
         await editor.click();
         await page.keyboard.type("最小化后仍在编辑");
 
-        await frame.getByRole("button", { name: "最小化笔记" }).click();
+        await frame.locator('[data-window-action="minimize"]').click();
         await frame.waitFor({ state: "hidden" });
         await page.waitForURL(`${origin}/`);
         assertEquals(
@@ -236,7 +236,7 @@ Deno.test("library windows contracts", async (t) => {
         await page.waitForURL(`${origin}/`);
 
         await icon.click();
-        await frame.getByRole("button", { name: "关闭笔记" }).click();
+        await frame.locator('[data-window-action="close"]').click();
         await frame.waitFor({ state: "hidden" });
         assertEquals(await icon.getAttribute("data-window-status"), null);
     });
@@ -305,12 +305,9 @@ Deno.test("library windows contracts", async (t) => {
         await overlay.waitFor({ state: "visible" });
 
         const resizeLeftEdge = async (key: "ArrowLeft" | "ArrowRight") => {
-            await frame.getByRole("button", { name: "笔记窗口菜单" }).click();
-            await page.getByRole("menuitem", {
-                name: "移动与缩放",
-                exact: true,
-            }).click();
-            await page.getByRole("menuitem", { name: "左边" }).click();
+            await frame.locator("[data-window-menu]").click();
+            await page.locator('[data-window-submenu="move-resize"]').click();
+            await page.locator('[data-window-op="resize-w"]').click();
             for (let i = 0; i < 18; i++) await page.keyboard.press(key);
             await page.keyboard.press("Enter");
         };

@@ -26,9 +26,7 @@ export function dockAppButton(page: Page, name: string): Locator {
 }
 
 export function dockOptionsMenu(page: Page): Locator {
-    return dockNav(page).locator(
-        'button[data-dock-action="menu"], button[aria-label="任务栏选项"]',
-    );
+    return dockNav(page).locator('button[data-dock-action="menu"]');
 }
 
 export function dockManagementModal(page: Page): Locator {
@@ -79,13 +77,13 @@ export async function openDockOptions(page: Page): Promise<Locator> {
             } finally {
                 await session.detach();
             }
-            await page.getByRole("menuitem", { name: "任务栏…" }).tap();
+            await page.locator('[data-dock-action="open-options"]').tap();
         } else {
             await target.click({ button: "right" });
             await page.locator("[data-dock-item-menu]").waitFor({
                 state: "visible",
             });
-            await page.getByRole("menuitem", { name: "任务栏…" }).click();
+            await page.locator('[data-dock-action="open-options"]').click();
         }
     }
     const popover = page.locator(".dock-options-menu");
@@ -95,13 +93,13 @@ export async function openDockOptions(page: Page): Promise<Locator> {
 
 export async function closeDockSettings(page: Page): Promise<void> {
     const settings = windowFrame(page, "settings");
-    await settings.locator('button[aria-label="关闭设置"]').click();
+    await settings.locator('button[data-window-action="close"]').click();
     await settings.waitFor({ state: "hidden" });
 }
 
 export async function openDockManagement(page: Page): Promise<Locator> {
     await openDockOptions(page);
-    await page.getByRole("menuitem", { name: "管理" }).click();
+    await page.locator('[data-dock-action="manage"]').click();
     const section = dockSettingsSection(page);
     await section.waitFor({ state: "visible" });
     await section.locator("[data-dock-system-toggle]").first().waitFor({
@@ -110,26 +108,38 @@ export async function openDockManagement(page: Page): Promise<Locator> {
     return section;
 }
 
+const DOCK_EDGE_LABEL_TO_ID: Record<string, string> = {
+    "底部": "bottom",
+    "顶部": "top",
+    "左侧": "left",
+    "右侧": "right",
+    bottom: "bottom",
+    top: "top",
+    left: "left",
+    right: "right",
+};
+
 export async function setDockEdgeViaManagement(
     page: Page,
-    label: string,
+    edgeOrLabel: string,
 ): Promise<void> {
+    const edge = DOCK_EDGE_LABEL_TO_ID[edgeOrLabel] ?? edgeOrLabel;
     const wasOpen = await windowFrame(page, "settings").isVisible();
     const section = await openDockManagement(page);
-    await section.getByRole("radio", { name: label, exact: true }).click();
+    await section.locator(`[data-dock-edge="${edge}"]`).click();
     if (!wasOpen) await closeDockSettings(page);
 }
 
 export async function collapseDockViaMenu(page: Page): Promise<void> {
     await openDockOptions(page);
-    const collapseItem = page.getByRole("menuitem", { name: "收起" });
+    const collapseItem = page.locator('[data-dock-action="collapse"]');
     await collapseItem.waitFor({ state: "visible" });
     await collapseItem.click();
 }
 
 export function expandBall(page: Page): Locator {
     return page.locator(
-        'button[data-dock-action="expand"]:not([data-ending-style]), button[aria-label="展开任务栏"]:not([data-ending-style]), .dock-ball:not([data-ending-style])',
+        'button[data-dock-action="expand"]:not([data-ending-style]), .dock-ball:not([data-ending-style])',
     );
 }
 

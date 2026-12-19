@@ -824,7 +824,11 @@ export function SearcherSearchInput(
                         }}
                     />
                     {visible.onlineUnavailable && (
-                        <p className="search-suggestions-status" role="status">
+                        <p
+                            className="search-suggestions-status"
+                            data-omnibox-status="online-unavailable"
+                            role="status"
+                        >
                             联想暂不可用
                         </p>
                     )}
@@ -841,6 +845,7 @@ export function SearcherSearchInput(
                                 type="button"
                                 tabIndex={-1}
                                 className="suggestion-capture-btn"
+                                data-omnibox-action="capture"
                                 disabled={disabled}
                                 onPointerDown={(event) =>
                                     event.preventDefault()}

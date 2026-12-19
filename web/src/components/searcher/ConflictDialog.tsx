@@ -154,7 +154,12 @@ export function ConflictDialog({
                 onDismiss();
             }}
         >
-            <DialogContent className="conflict-dialog" size="wide" scrollable>
+            <DialogContent
+                className="conflict-dialog"
+                data-dialog="conflict"
+                size="wide"
+                scrollable
+            >
                 <DialogHeader>
                     <DialogTitle>版本冲突</DialogTitle>
                 </DialogHeader>
@@ -235,6 +240,7 @@ export function ConflictDialog({
                                             <Button
                                                 type="button"
                                                 variant="outline"
+                                                data-conflict-action="merge"
                                                 disabled={busy}
                                                 onClick={() =>
                                                     setConfirming("merge")}
@@ -259,6 +265,7 @@ export function ConflictDialog({
                     <Button
                         type="button"
                         variant="ghost"
+                        data-conflict-action="dismiss"
                         disabled={busy}
                         onClick={() => {
                             if (!busy) onDismiss();
@@ -269,6 +276,7 @@ export function ConflictDialog({
                     <Button
                         type="button"
                         variant="outline"
+                        data-conflict-action="server"
                         disabled={busy}
                         onClick={() => setConfirming("server")}
                     >
@@ -277,6 +285,7 @@ export function ConflictDialog({
                     <Button
                         type="button"
                         variant="outline"
+                        data-conflict-action="local"
                         disabled={busy}
                         onClick={() => setConfirming("local")}
                     >
@@ -286,6 +295,7 @@ export function ConflictDialog({
                         type="button"
                         variant="default"
                         className="conflict-action-primary"
+                        data-conflict-action="new"
                         disabled={busy}
                         onClick={() => void handleChoice("new")}
                     >
@@ -316,6 +326,7 @@ export function ConflictDialog({
                                 <AlertDialogCancel>返回</AlertDialogCancel>
                                 <AlertDialogAction
                                     type="button"
+                                    data-conflict-action="confirm"
                                     disabled={busy}
                                     data-agent-confirm={isServerConfirm
                                         ? "使用云端版本并覆盖当前本地修改"

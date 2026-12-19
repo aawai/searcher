@@ -570,6 +570,11 @@ function Layout() {
                 {(!online || connectionError || syncFailed) && (
                     <aside
                         className="connection-banner"
+                        data-banner-kind={!online
+                            ? "offline"
+                            : connectionError
+                            ? "connection"
+                            : "sync"}
                         role="status"
                         aria-live="polite"
                     >
@@ -585,6 +590,7 @@ function Layout() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                data-banner-action="retry"
                                 onClick={() => void retryConnection()}
                             >
                                 重试
@@ -595,6 +601,7 @@ function Layout() {
                 {serviceWorker.updateReady && (
                     <aside
                         className="connection-banner"
+                        data-banner-kind="update"
                         role="status"
                         aria-live="polite"
                     >
@@ -603,6 +610,7 @@ function Layout() {
                             type="button"
                             variant="outline"
                             size="sm"
+                            data-banner-action="refresh"
                             onClick={serviceWorker.reload}
                         >
                             刷新

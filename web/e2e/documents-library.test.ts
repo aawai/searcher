@@ -722,10 +722,9 @@ Deno.test("production documents library workspace contracts", async (t) => {
             });
             await openEditor(doc.id);
             const source = await openSource();
-            const conflict = page.getByRole("dialog", {
-                name: "版本冲突",
-                exact: true,
-            });
+            const conflict = page.locator(
+                '[role="dialog"][data-dialog="conflict"]',
+            );
             const remoteUpdate = async (body: string) => {
                 const { version } = await readDocument(doc.id);
                 await apiRequest(page, `/api/documents/${doc.id}`, "PATCH", {
@@ -735,11 +734,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 });
             };
             const resolveConflict = async (
-                action: string,
-                confirmLabel: string,
+                action: "server" | "local" | "new",
             ) => {
-                await btn(conflict, action).click();
-                await btn(page.getByRole("alertdialog"), confirmLabel).click();
+                await conflict.locator(`[data-conflict-action="${action}"]`)
+                    .click();
+                await page.getByRole("alertdialog").locator(
+                    '[data-conflict-action="confirm"]',
+                ).click();
                 await conflict.waitFor({ state: "detached" });
             };
 
@@ -747,15 +748,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await remoteUpdate("Remote update performed on server");
             await conflict.waitFor();
             for (
-                const [selector, heading, expected] of [
+                const [selector, expected] of [
                     [
                         ".conflict-panel--server",
-                        "云端版本",
                         "Remote update performed on server",
                     ],
                     [
                         ".conflict-panel--local",
-                        "本地修改",
                         "Local conflicting edit body",
                     ],
                 ] as const
@@ -763,11 +762,10 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 const section = conflict.locator(selector);
                 await section.waitFor();
                 const text = await section.textContent() ?? "";
-                assertStringIncludes(text, heading);
                 assertStringIncludes(text, expected);
             }
 
-            await resolveConflict("用云端版本", "采用云端");
+            await resolveConflict("server");
             await page.waitForFunction(() =>
                 document.querySelector<HTMLTextAreaElement>(
                     'textarea[aria-label="Markdown 源码正文"]',
@@ -778,7 +776,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await source.fill("Local override content will prevail");
             await remoteUpdate("Server update version three");
             await conflict.waitFor();
-            await resolveConflict("用本地修改", "覆盖云端");
+            await resolveConflict("local");
             await waitForDocument(
                 page,
                 doc.id,

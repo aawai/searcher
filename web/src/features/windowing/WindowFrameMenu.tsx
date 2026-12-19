@@ -84,6 +84,7 @@ export function WindowFrameMenu({
                                     variant="ghost"
                                     size="icon"
                                     className="window-frame__button touch-target"
+                                    data-window-menu=""
                                     aria-label={`${title}窗口菜单`}
                                 />
                             }
@@ -99,6 +100,7 @@ export function WindowFrameMenu({
                     {PRESETS.map(([preset, label, msg]) => (
                         <DropdownMenuItem
                             key={preset}
+                            data-window-preset={preset}
                             onClick={() => onApplyPreset(preset, msg)}
                         >
                             <LayoutTemplate
@@ -112,7 +114,10 @@ export function WindowFrameMenu({
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuSub>
-                    <DropdownMenuSubTrigger disabled={resizeDisabled}>
+                    <DropdownMenuSubTrigger
+                        data-window-submenu="move-resize"
+                        disabled={resizeDisabled}
+                    >
                         <Move
                             size="1em"
                             className="icon-sm"
@@ -120,8 +125,12 @@ export function WindowFrameMenu({
                         />
                         <span>移动与缩放</span>
                     </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent aria-label="移动与缩放">
+                    <DropdownMenuSubContent
+                        aria-label="移动与缩放"
+                        data-window-submenu-content="move-resize"
+                    >
                         <DropdownMenuItem
+                            data-window-op="move"
                             disabled={resizeDisabled}
                             onClick={() => onBeginOperation("move")}
                         >
@@ -142,6 +151,7 @@ export function WindowFrameMenu({
                                             ([direction, label, DirIcon]) => (
                                                 <DropdownMenuItem
                                                     key={direction}
+                                                    data-window-op={`resize-${direction}`}
                                                     disabled={resizeDisabled}
                                                     onClick={() =>
                                                         onBeginOperation(

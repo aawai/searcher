@@ -122,12 +122,14 @@ function FrameActionButton({
     label,
     tooltip,
     icon: Icon,
+    action,
     dismiss,
     onClick,
 }: {
     label: string;
     tooltip: string;
     icon: typeof X;
+    action?: "minimize" | "maximize" | "restore" | "close";
     dismiss?: boolean;
     onClick: () => void;
 }) {
@@ -140,6 +142,7 @@ function FrameActionButton({
                         variant="ghost"
                         size="icon"
                         className="window-frame__button touch-target"
+                        data-window-action={action}
                         data-window-dismiss={dismiss ? "" : undefined}
                         aria-label={label}
                         onClick={onClick}
@@ -793,6 +796,7 @@ export function WindowFrame(
                                 label={`最小化${title}`}
                                 tooltip="最小化"
                                 icon={Minus}
+                                action="minimize"
                                 dismiss
                                 onClick={onMinimize}
                             />
@@ -804,6 +808,7 @@ export function WindowFrame(
                                 }${title}`}
                                 tooltip={maximized ? "还原" : "最大化"}
                                 icon={maximized ? Minimize2 : Maximize2}
+                                action={maximized ? "restore" : "maximize"}
                                 onClick={toggleMaximize}
                             />
                         )}
@@ -811,13 +816,17 @@ export function WindowFrame(
                             label={`关闭${title}`}
                             tooltip="关闭"
                             icon={X}
+                            action="close"
                             dismiss
                             onClick={onClose}
                         />
                     </div>
                 </header>
                 {operation && (
-                    <div className="window-frame__operation">
+                    <div
+                        className="window-frame__operation"
+                        data-window-operation-bar=""
+                    >
                         <span>
                             {operation.kind === "resize"
                                 ? "拖动或按方向键调整大小"
@@ -825,12 +834,14 @@ export function WindowFrame(
                         </span>
                         <Button
                             variant="ghost"
+                            data-window-op-action="cancel"
                             onClick={() => finishOperation(true)}
                         >
                             取消
                         </Button>
                         <Button
                             variant="default"
+                            data-window-op-action="confirm"
                             onClick={() => finishOperation(false)}
                         >
                             完成

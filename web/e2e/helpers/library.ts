@@ -13,24 +13,33 @@ export function workspaceAppsTrigger(page: Page): Locator {
     return workspaceDock(page).locator('[data-dock-id="apps"]');
 }
 
-export type DocumentModeLabel = "连续" | "分页" | "源码";
+export type DocumentMode = "continuous" | "page" | "source";
+export type DocumentModeLabel = "连续" | "分页" | "源码" | DocumentMode;
+
+const DOC_MODE_MAP: Record<DocumentModeLabel, DocumentMode> = {
+    "连续": "continuous",
+    "分页": "page",
+    "源码": "source",
+    continuous: "continuous",
+    page: "page",
+    source: "source",
+};
 
 export async function switchDocumentMode(
     scope: Page | Locator,
     mode: DocumentModeLabel,
 ): Promise<void> {
-    const trigger = scope.getByRole("button", { name: /^视图模式，当前：/ });
-    const label = await trigger.getAttribute("aria-label");
-    if (label?.endsWith(`当前：${mode}`)) return;
+    const targetMode = DOC_MODE_MAP[mode];
+    const trigger = scope.locator("[data-doc-mode-trigger]");
+    const current = await trigger.getAttribute("data-doc-mode-current");
+    if (current === targetMode) return;
     const page = "page" in scope ? scope.page() : scope;
-    const menu = page.locator(
-        '[role="menu"][aria-label="视图模式"]:not([data-ending-style])',
-    );
+    const menu = page.locator("[data-doc-mode-menu]:not([data-ending-style])");
     if ((await trigger.getAttribute("aria-expanded")) !== "true") {
         await trigger.click();
         await menu.waitFor({ state: "visible" });
     }
-    await menu.getByRole("menuitemradio", { name: mode, exact: true }).click();
+    await menu.locator(`[data-doc-mode="${targetMode}"]`).click();
 }
 
 async function waitForEditorFocusBarrier(target: Locator): Promise<void> {

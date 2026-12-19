@@ -208,6 +208,7 @@ export function OmniboxListbox(
                     render={(props) => (
                         <div
                             {...props}
+                            data-omnibox-group={group.id}
                             aria-labelledby={`${id}-group-${group.id}`}
                         />
                     )}
@@ -233,6 +234,7 @@ export function OmniboxListbox(
                                 key={key}
                                 id={`${id}-${optionIndex}`}
                                 value={key}
+                                data-omnibox-kind={item.kind}
                                 data-highlight-source={selected
                                     ? view.selection?.source
                                     : undefined}

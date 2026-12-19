@@ -117,6 +117,8 @@ export function DocumentModeSwitch({
                             type="button"
                             variant="ghost"
                             size="sm"
+                            data-doc-mode-trigger=""
+                            data-doc-mode-current={mode}
                             aria-label={`视图模式，当前：${active.current}`}
                             title={`视图：${active.current}`}
                             className="document-mode-trigger"
@@ -131,6 +133,7 @@ export function DocumentModeSwitch({
                     sideOffset={6}
                     aria-label="视图模式"
                     className="document-view-switch"
+                    data-doc-mode-menu=""
                     data-document-editor-owner={editorOwner}
                     onPointerEnter={(e) => {
                         if (e.pointerType === "mouse") clearHoverTimer();
@@ -158,6 +161,7 @@ export function DocumentModeSwitch({
                             <DropdownMenuRadioItem
                                 key={option}
                                 value={option}
+                                data-doc-mode={option}
                                 disabled={option === "page" && pageDisabled}
                                 closeOnSelect
                             >

@@ -619,7 +619,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         0,
                         "non-overflowing dock does not list apps in the options menu",
                     );
-                    await page.getByRole("menuitem", { name: "管理" })
+                    await page.locator('[data-dock-action="manage"]')
                         .click();
                     const section = dockSettingsSection(page);
                     await section.waitFor({ state: "visible" });
@@ -703,12 +703,12 @@ Deno.test("workspace dock contracts", async (t) => {
                         button: "right",
                     });
                     assertEquals(
-                        await page.getByRole("menuitem", { name: "任务栏…" })
+                        await page.locator('[data-dock-action="open-options"]')
                             .count(),
                         1,
-                        "item context menu exposes unified 任务栏… entry at bottom",
+                        "item context menu exposes unified options entry at bottom",
                     );
-                    await page.getByRole("menuitem", { name: "右移" })
+                    await page.locator('[data-dock-action="move-next"]')
                         .click();
                     await waitForDockOrder(page, "data-dock-app-id", [
                         appB.id,
@@ -718,7 +718,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await dockAppButton(page, appB.name).click({
                         button: "right",
                     });
-                    await page.getByRole("menuitem", { name: "取消固定" })
+                    await page.locator('[data-dock-action="unpin"]')
                         .click();
                     await dockAppButton(page, appB.name).waitFor({
                         state: "detached",
@@ -754,7 +754,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.keyboard.press("Shift+F10");
                     const menu = page.locator("[data-dock-item-menu]");
                     await menu.waitFor();
-                    await menu.getByRole("menuitem", { name: "左移" })
+                    await menu.locator('[data-dock-action="move-prev"]')
                         .focus();
                     await page.keyboard.press("Enter");
                     await waitForDockOrder(page, "data-dock-id", [
@@ -784,7 +784,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 await dockSystemButton(page, "回收站").click({
                     button: "right",
                 });
-                await page.getByRole("menuitem", { name: "左移" }).click();
+                await page.locator('[data-dock-action="move-prev"]').click();
                 await waitForDockOrder(page, "data-dock-id", [
                     "home",
                     "notes",
@@ -1374,38 +1374,40 @@ Deno.test("workspace dock contracts", async (t) => {
             await collapseDockViaMenu(page);
             const ball = expandBall(page);
             await ball.waitFor({ state: "visible" });
-            const menu = page.getByRole("menu", { name: "悬浮球位置" });
+            const menu = page.locator('[role="menu"]:has([data-ball-side])');
             const openMenu = async () => {
                 await ball.click({ button: "right" });
                 await menu.waitFor({ state: "visible" });
             };
-            const radio = (name: string) =>
-                menu.getByRole("menuitemradio", { name, exact: true });
+            const sideRadio = (side: "left" | "right") =>
+                menu.locator(`[data-ball-side="${side}"]`);
+            const yRadio = (value: "0" | "0.5" | "1") =>
+                menu.locator(`[data-ball-y="${value}"]`);
             const ballTop = () =>
                 ball.evaluate((el) => el.getBoundingClientRect().top);
 
             await openMenu();
             assertEquals(
-                await radio("左侧").getAttribute("aria-checked"),
+                await sideRadio("left").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("右侧").click();
+            await sideRadio("right").click();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
 
             await openMenu();
             assertEquals(
-                await radio("右侧").getAttribute("aria-checked"),
+                await sideRadio("right").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("上").click();
+            await yRadio("0").click();
             const upper = await ballTop();
 
             await openMenu();
             assertEquals(
-                await radio("上").getAttribute("aria-checked"),
+                await yRadio("0").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("下").click();
+            await yRadio("1").click();
             const lower = await ballTop();
             assert(lower > upper, JSON.stringify({ upper, lower }));
 
@@ -1417,10 +1419,10 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await openMenu();
             assertEquals(
-                await radio("下").getAttribute("aria-checked"),
+                await yRadio("1").getAttribute("aria-checked"),
                 "true",
             );
-            await radio("中").click();
+            await yRadio("0.5").click();
             const middle = await ballTop();
             assert(
                 middle > upper && middle < lower,
@@ -1445,9 +1447,9 @@ Deno.test("workspace dock contracts", async (t) => {
             await dispatchTouch(session, "touchStart", await centerOf(ball));
             await page.waitForTimeout(320);
             await dispatchTouch(session, "touchEnd");
-            const menu = page.getByRole("menu", { name: "悬浮球位置" });
+            const menu = page.locator('[role="menu"]:has([data-ball-side])');
             await menu.waitFor({ state: "visible" });
-            await menu.getByRole("menuitemradio", { name: "右侧" }).tap();
+            await menu.locator('[data-ball-side="right"]').tap();
             assertEquals(await ball.getAttribute("data-ball-side"), "right");
             assert(await ball.isVisible());
         },
@@ -1545,14 +1547,14 @@ Deno.test("workspace dock contracts", async (t) => {
             };
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "右移" }).tap();
+            await page.locator('[data-dock-action="move-next"]').tap();
             await waitForDockOrder(page, "data-dock-app-id", [
                 app1.id,
                 app2.id,
             ]);
 
             await longPress(btn2);
-            await page.getByRole("menuitem", { name: "取消固定" }).tap();
+            await page.locator('[data-dock-action="unpin"]').tap();
             await btn2.waitFor({ state: "detached" });
             await waitForAppUnpinned(page, app2.id);
 
@@ -1571,10 +1573,10 @@ Deno.test("workspace dock contracts", async (t) => {
 
             await longPress(dockSystemButton(page, "笔记"));
             assertEquals(
-                await page.getByRole("menuitem", { name: "取消固定" }).count(),
+                await page.locator('[data-dock-action="unpin"]').count(),
                 0,
             );
-            await page.getByRole("menuitem", { name: "左移" }).tap();
+            await page.locator('[data-dock-action="move-prev"]').tap();
             await waitForDockOrder(page, "data-dock-id", [
                 "home",
                 "notes",
@@ -1610,9 +1612,10 @@ Deno.test("workspace dock contracts", async (t) => {
                 )
             );
             await longPress(dockSystemButton(page, "首页"));
-            await page.getByRole("menuitem", { name: "任务栏…" }).tap();
-            await page.getByRole("menuitem", { name: "Overflow 2" }).tap();
-            await page.getByRole("menuitem", { name: "取消固定" }).tap();
+            await page.locator('[data-dock-action="open-options"]').tap();
+            await page.locator(`[data-dock-overflow-app="${extraApps[2].id}"]`)
+                .tap();
+            await page.locator('[data-dock-action="unpin"]').tap();
             await waitForAppUnpinned(page, extraApps[2].id);
 
             // 390x844 mobile overflow: 5 visible system items + 6 pinned apps must guarantee

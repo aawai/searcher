@@ -16,9 +16,9 @@ const composer = (page: Page) =>
     aiWindow(page).getByRole("textbox", { name: "向 AI 提问" });
 const dialog = (page: Page) => page.getByRole("alertdialog");
 const closeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "关闭AI" });
+    aiWindow(page).locator('[data-window-action="close"]');
 const minimizeAiBtn = (page: Page) =>
-    page.getByRole("button", { name: "最小化AI" });
+    aiWindow(page).locator('[data-window-action="minimize"]');
 const conversationId = (page: Page) =>
     new URL(page.url()).pathname.split("/")[2];
 const asked = (page: Page) => page.waitForURL(/\/ask\/[^/]+$/);
@@ -430,31 +430,28 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 await openAi(page, origin);
                 const before = await aiWindow(page).boundingBox();
                 assert(before);
-                await page.getByRole("button", { name: "AI窗口菜单" })
+                await page.locator('[data-window-id="ai"] [data-window-menu]')
                     .focus();
                 await page.keyboard.press("Enter");
                 await highlightMenuItem(page, "移动与缩放");
                 await page.keyboard.press("ArrowRight");
-                const subMenu = page.getByRole("menu", {
-                    name: "移动与缩放",
-                });
-                const moveItem = subMenu.getByRole("menuitem", {
-                    name: "移动",
-                    exact: true,
-                });
+                const subMenu = page.locator(
+                    '[data-window-submenu-content="move-resize"]',
+                );
+                const moveItem = subMenu.locator('[data-window-op="move"]');
                 await moveItem.waitFor({ state: "visible" });
                 for (let step = 0; step < 12; step++) {
                     const current = await subMenu.evaluate((el) =>
                         el.querySelector('[role="menuitem"][data-highlighted]')
-                            ?.textContent?.trim() ?? null
+                            ?.getAttribute("data-window-op") ?? null
                     );
-                    if (current === "移动") break;
+                    if (current === "move") break;
                     await page.keyboard.press("ArrowDown");
                 }
                 await page.keyboard.press("Enter");
                 await page.waitForFunction(() =>
                     !document.querySelector(
-                        '[aria-label="AI窗口菜单"][aria-expanded="true"]',
+                        '[data-window-id="ai"] [data-window-menu][aria-expanded="true"]',
                     )
                 );
                 await page.keyboard.press("ArrowRight");

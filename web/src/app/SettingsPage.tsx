@@ -1138,6 +1138,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 <RadioGroupItem
                                                     key={edge}
                                                     value={edge}
+                                                    data-dock-edge={edge}
                                                 >
                                                     {label}
                                                 </RadioGroupItem>
