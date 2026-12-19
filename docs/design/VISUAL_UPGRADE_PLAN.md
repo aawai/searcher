@@ -209,19 +209,17 @@
 
 ---
 
-### 里程碑 3（M3）：强主见精简、遗漏补齐、样式瘦身与全场景封顶（预期：`9.45 → 9.60`）
+### 里程碑 3（M3）：外观折叠收口、遗漏补齐、样式瘦身与全场景封顶（预期：`9.45 → 9.60`）
 
-目标：落地强主见外观真精简（方案 B），补齐前期讨论中遗漏或缩水的体验项，把 2.56 万行 CSS 结构性瘦身至硬验收线以内，让 9.5+ 的高品味成为轻盈、可持续维护的长期资产。本里程碑严格按 `M3.1 → M3.2 → M3.3 → M3.4` 逐子项小步闭环。
+目标：落地外观折叠收口（方案 A：保留全部能力），补齐前期讨论中遗漏或缩水的体验项，把 2.56 万行 CSS 结构性瘦身至硬验收线以内，让 9.5+ 的高品味成为轻盈、可持续维护的长期资产。本里程碑严格按 `M3.1 → M3.2 → M3.3 → M3.4` 逐子项小步闭环。
 
-#### M3.1 强主见外观真精简与形态收口（方案 B）
-- **涉及文件**：[SettingsPage.tsx](../../web/src/app/SettingsPage.tsx)、[settings.css](../../web/src/app/settings.css)、[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx)、[AccentSwatches.tsx](../../web/src/components/searcher/AccentSwatches.tsx)、[appearance-presets.ts](../../web/src/components/searcher/appearance-presets.ts)、[tokens.css](../../web/src/design-system/tokens.css)、[contracts.ts](../../src/shared/contracts.ts)、[navigation.test.ts](../../web/e2e/navigation.test.ts)、[wallpaper.test.ts](../../web/e2e/wallpaper.test.ts)
+#### M3.1 外观折叠收口（方案 A：保留全部能力）
+- **涉及文件**：[SettingsPage.tsx](../../web/src/app/SettingsPage.tsx)、[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx)、[App.tsx](../../web/src/App.tsx)、[semantic.css](../../web/src/components/searcher/semantic.css)、[navigation.test.ts](../../web/e2e/navigation.test.ts)、[desktop-windows.test.ts](../../web/e2e/desktop-windows.test.ts)
 - **具体契约**：
-  1. **设置 → 外观页真精简**：顶层仅保留 **① 氛围预设**（宣纸水墨 / 极简冷瓷 / 暗夜流光，并补齐跟随系统或清晰主题模式入口）与 **② 壁纸与插画主入口**（上传/链接/预览与内置插画总开关）；将主题 5 档细分（含高对比）、策展精简后的强调色板、深色壁纸 4 档策略、插画枝型 7 选 1、玻璃效果 4 档、控件形状、标签图标全部统一收纳进默认折叠的「自定义外观」（复用 `data-appearance-advanced-toggle`）。
-  2. **强调色策展精简**：UI 色板收拢为「跟随壁纸 + 5 个契合宣纸/冷瓷调性的精选强调色」（`mono`、`blue`、`teal`、`rose`、`amber`，共 6 枚），底层保留全部 9 个预设 ID 与 CSS Token 以 100% 兼容存量老用户偏好（老用户正使用旧色值时在折叠区内平滑兼容回显）。
-  3. **顶栏快速外观弹层同步收拢**：[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx) 收拢为「氛围预设 + 浅/深/系统速切 + 最近壁纸（如有）+ 前往更多设置」，不再在紧凑弹层平铺 10 色点 / 7 枝型 / 4 档深色壁纸。
-  4. **形态收口**：[tokens.css](../../web/src/design-system/tokens.css) 中 `[data-shape="pill"]` 仅保留签名浮动容器（`--search-radius`、`--shape-dock-radius`、`--shape-dock-inner-radius` 等），移除对窗内 `--shape-button-radius`、`--shape-field-radius`、`--shape-segment-radius`、`--shape-segment-inner-radius` 的胶囊覆写，保持高密度桌面窗口控件利落微圆角，同时 100% 兼容已有 `shape: "pill"` 用户数据。
-  5. **「通用」设置页同步审视**：复查首页显示与任务栏区块是否存在可合并或折叠的低频平铺开关，消除冗余视觉噪点。
-  6. **同步更新受影响单测与 E2E**：[navigation.test.ts](../../web/e2e/navigation.test.ts)、[wallpaper.test.ts](../../web/e2e/wallpaper.test.ts) 等旧 UI 结构测试改为先展开自定义区或经新入口操作；严禁再为了少改旧 E2E 而妥协新设计。
+  1. **设置 → 外观页折叠收口**：顶层仅保留 **① 氛围预设**（宣纸水墨 / 极简冷瓷 / 暗夜流光，绝不清自定义壁纸）与 **② 壁纸与插画主入口**（上传/链接/预览与内置插画总开关；`custom` 模式下保留 `正在编辑`）；全部 7 项细调（5 档主题细分含高对比、全部 10 枚强调色、深色壁纸 4 档策略、插画枝型、玻璃效果 4 档、控件形状、标签图标）统一收纳进默认折叠的「自定义外观」（复用 `data-appearance-advanced-toggle`），完整保留全部既有能力。
+  2. **顶栏快速外观弹层同步精简**：[AppearancePickerBody.tsx](../../web/src/components/searcher/AppearancePickerBody.tsx) 收拢为「氛围预设 + 浅/深/系统速切（高对比提示并支持切出）+ 最近壁纸（如有）+ 更多外观设置」，不再在紧凑弹层平铺 10 色点 / 6 枝型 / 4 档深色壁纸。
+  3. **同步更新受影响单测与 E2E**：[navigation.test.ts](../../web/e2e/navigation.test.ts)、[desktop-windows.test.ts](../../web/e2e/desktop-windows.test.ts) 改为先展开 `data-appearance-advanced-toggle` 再操作主题与强调色，并保留全部 10 枚色点 `[5, 5]` 断言。
+  4. **范围说明（方案 B → A 调整）**：用户明确改选方案 A，保留全部 9 色强调色、完整 `pill` 形态及「通用」页原状，不在 M3.1 中删减底层能力。
 
 #### M3.2 补齐前期遗漏项与体验修整（全部纳入）
 - **涉及文件**：[SharePage.tsx](../../web/src/features/share/SharePage.tsx)、[document-pagination.css](../../web/src/features/documents/document-pagination.css)、[document-print.css](../../web/src/features/documents/document-print.css)、[OmniboxListbox.tsx](../../web/src/features/omnibox/OmniboxListbox.tsx)、[InlineAnswerCard.tsx](../../web/src/features/inline-ai/InlineAnswerCard.tsx)、[WebAppLauncher.tsx](../../web/src/features/app-library/WebAppLauncher.tsx)、[LibraryAppsView.tsx](../../web/src/features/library/LibraryAppsView.tsx)、[MastheadSections.tsx](../../web/src/features/home-masthead/MastheadSections.tsx)、[WorkspaceDock.tsx](../../web/src/features/dock/WorkspaceDock.tsx)、[NotesTree.tsx](../../web/src/features/workspace/NotesTree.tsx)、[window-motion.ts](../../web/src/features/windowing/window-motion.ts)、[WindowFrame.tsx](../../web/src/features/windowing/WindowFrame.tsx)、[deno.jsonc](../../deno.jsonc)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)
@@ -366,7 +364,7 @@
 | AI 代码块共享高亮、顶栏退让、输入框统一 | M1.4 | `保留` | 已提交于 M1 |
 | 刊头待办去双省略号 + 分组标题色感柔化 | M1.5 | `保留` | 已提交于 M1 |
 | 莫兰迪纸感降级图标 + Dock Tooltip 材质对齐 | M1.6 | `保留` | 已提交于 M1 |
-| 外观策展预设与折叠（不平铺 9 色 × 4 档玻璃 × 2 圆角） | M1.7 → **M3.1** | `调整` | M1.7 仅折了 3 项，未达强主见真精简；已在 **M3.1（方案 B）** 补齐顶层收拢、强调色精简、快速弹层收拢与同步更新 E2E |
+| 外观策展预设与折叠（不平铺 9 色 × 4 档玻璃 × 2 圆角） | M1.7 → **M3.1** | `调整` | 用户最终拍板 **M3.1 采用方案 A（折叠收口、保留全部能力）**：外观页顶层只留预设 + 壁纸，9 色 / 5 主题细分 / 深色壁纸 / 枝型 / 玻璃 / 形状 / 标签图标全部进折叠区，快速弹层同步精简，同步更新 E2E |
 | 双栏窗口 Vibrancy 微透侧栏 + 画布降频 | M2.1 | `保留` | 已在 M2 实现并实测（含修复设置 20px 透明缝） |
 | 原点生长与关闭归位动效（Origin Morph / FLIP） | M2.2 → **M3.2** | `调整` | M2.2 已实现打开与最小化归位，关闭仍为原地淡缩；关闭归位一致性已纳入 **M3.2** |
 | 自托管轻量 Inter Latin 排印（原口头预算 20–30 KiB） | M2.3 → **M3.2** | `调整` | M2 实测 3 静态字重合计 `72.4 kB` 超出原口头口径；**M3.2** 明确迁至单一 Variable 子集压至 `<= 40 kB`（若受限须暂停上报） |
@@ -375,7 +373,7 @@
 | 卡片拖拽磁吸与阻尼反馈 | **M3.2** | `保留` | 前期讨论提出但 M2 遗漏，现补入 **M3.2** 全部纳入 |
 | 长尾视图（管理后台 KPI/侧栏、移动端 AI 顶栏与横滚渐隐） | M2.5 | `保留` | 已在 M2 实现并实测 |
 | 分享页、文档分页/打印视图、账户页、移动端非 AI 窗口回归 | **M3.2 / M3.4** | `保留` | 前期讨论提出但 `S01–S24` 遗漏，现补入 **M3.2** 与 **S27–S28** |
-| `pill` 碎片形态收口（仅限搜索框与 Dock） | **M3.1** | `保留` | 保持对历史 `shape: "pill"` 偏好读取兼容 |
+| `pill` 碎片形态收口与精简 9 色（方案 B） | M3.1 | `移出` | 用户随后改选方案 A（折叠收口、保留全部能力），保留全部 9 色、完整 `pill` 形态及通用页原状 |
 | CSS 结构性瘦身（较基线 `24,599` 行净减 15%–25%） | **M3.3** | `保留` | 实测 M2 后为 `25,686` 行，硬验收线 `<= 20,900` 行 |
 
 ---

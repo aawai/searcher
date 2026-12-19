@@ -1356,27 +1356,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 </div>
                             )}
                         </SettingsRow>
-                        <SettingsRow
-                            title="主题"
-                            className="settings-row--vertical"
-                        >
-                            <ThemeChoices
-                                value={appearance.theme}
-                                onValueChange={(v) => set("theme", v)}
-                                onSelectWithOrigin={(v, origin) =>
-                                    void runThemeIrisTransition(
-                                        origin,
-                                        () => set("theme", v),
-                                    )}
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="强调色">
-                            <AccentSwatches
-                                value={appearance.accent}
-                                onValueChange={(v) => set("accent", v)}
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="高级外观">
+                        <SettingsRow title="自定义外观">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -1404,6 +1384,102 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 id="settings-appearance-advanced-options"
                                 className="settings-disclosure-rows"
                             >
+                                <SettingsRow
+                                    title="主题"
+                                    className="settings-row--vertical"
+                                >
+                                    <ThemeChoices
+                                        value={appearance.theme}
+                                        onValueChange={(v) => set("theme", v)}
+                                        onSelectWithOrigin={(v, origin) =>
+                                            void runThemeIrisTransition(
+                                                origin,
+                                                () => set("theme", v),
+                                            )}
+                                    />
+                                </SettingsRow>
+                                <SettingsRow title="强调色">
+                                    <AccentSwatches
+                                        value={appearance.accent}
+                                        onValueChange={(v) => set("accent", v)}
+                                    />
+                                </SettingsRow>
+                                <SettingsRow
+                                    title="深色壁纸"
+                                    description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
+                                        appearance.darkWallpaperMode
+                                    ]}
+                                >
+                                    <RadioGroup
+                                        variant="segmented"
+                                        className="settings-dark-mode-group"
+                                        value={appearance.darkWallpaperMode}
+                                        onValueChange={(next) => {
+                                            const mode =
+                                                next as DarkWallpaperMode;
+                                            if (mode === "custom") {
+                                                setEditingSlot(resolvedScheme);
+                                            }
+                                            set("darkWallpaperMode", mode);
+                                        }}
+                                        aria-label="深色模式壁纸"
+                                        data-testid="wallpaper-dark-mode-group"
+                                    >
+                                        {DARK_WALLPAPER_MODE_CHOICES.map((
+                                            [id, fullLabel, shortLabel],
+                                        ) => (
+                                            <RadioGroupItem
+                                                key={id}
+                                                value={id}
+                                                aria-label={fullLabel}
+                                                data-testid={`wallpaper-dark-mode-${id}`}
+                                            >
+                                                {shortLabel}
+                                            </RadioGroupItem>
+                                        ))}
+                                    </RadioGroup>
+                                </SettingsRow>
+                                {hasBotanicalScene && (
+                                    <SettingsRow
+                                        title="插画枝型"
+                                        className="settings-row--vertical"
+                                    >
+                                        <BotanicalSceneChoices
+                                            className="settings-botanical-group"
+                                            value={appearance.botanicalScene}
+                                            onValueChange={(next) =>
+                                                void handleSelectBotanicalScene(
+                                                    next,
+                                                )}
+                                            testId="wallpaper-scene-group"
+                                            itemTestIdPrefix="wallpaper-scene"
+                                        />
+                                    </SettingsRow>
+                                )}
+                                <Choices
+                                    title="玻璃效果"
+                                    description={reducedTransparency
+                                        ? "已随系统减弱透明，暂显示实色"
+                                        : highContrast
+                                        ? "高对比主题下以实色显示"
+                                        : appearance.glassIntensity === "clear"
+                                        ? "透出壁纸，文字可读性受壁纸影响"
+                                        : undefined}
+                                    control="segmented"
+                                    value={appearance.glassIntensity}
+                                    values={GLASS_CHOICES}
+                                    select={(v) => set("glassIntensity", v)}
+                                />
+                                <Choices
+                                    title="控件形状"
+                                    control="segmented"
+                                    value={appearance.shape}
+                                    values={[
+                                        ["rounded", "利落"],
+                                        ["pill", "胶囊"],
+                                    ] as const}
+                                    select={(v) => set("shape", v)}
+                                />
                                 <SettingsRow title="标签图标">
                                     <RadioGroup
                                         className="settings-tab-icon-cards"
@@ -1440,30 +1516,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         </RadioGroupItem>
                                     </RadioGroup>
                                 </SettingsRow>
-                                <Choices
-                                    title="控件形状"
-                                    control="segmented"
-                                    value={appearance.shape}
-                                    values={[
-                                        ["rounded", "利落"],
-                                        ["pill", "胶囊"],
-                                    ] as const}
-                                    select={(v) => set("shape", v)}
-                                />
-                                <Choices
-                                    title="玻璃效果"
-                                    description={reducedTransparency
-                                        ? "已随系统减弱透明，暂显示实色"
-                                        : highContrast
-                                        ? "高对比主题下以实色显示"
-                                        : appearance.glassIntensity === "clear"
-                                        ? "透出壁纸，文字可读性受壁纸影响"
-                                        : undefined}
-                                    control="segmented"
-                                    value={appearance.glassIntensity}
-                                    values={GLASS_CHOICES}
-                                    select={(v) => set("glassIntensity", v)}
-                                />
                             </div>
                         )}
                     </SettingsGroup>
@@ -1478,40 +1530,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 </span>
                             )}
                     >
-                        <SettingsRow
-                            title="深色壁纸"
-                            description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
-                                appearance.darkWallpaperMode
-                            ]}
-                        >
-                            <RadioGroup
-                                variant="segmented"
-                                className="settings-dark-mode-group"
-                                value={appearance.darkWallpaperMode}
-                                onValueChange={(next) => {
-                                    const mode = next as DarkWallpaperMode;
-                                    if (mode === "custom") {
-                                        setEditingSlot(resolvedScheme);
-                                    }
-                                    set("darkWallpaperMode", mode);
-                                }}
-                                aria-label="深色模式壁纸"
-                                data-testid="wallpaper-dark-mode-group"
-                            >
-                                {DARK_WALLPAPER_MODE_CHOICES.map((
-                                    [id, fullLabel, shortLabel],
-                                ) => (
-                                    <RadioGroupItem
-                                        key={id}
-                                        value={id}
-                                        aria-label={fullLabel}
-                                        data-testid={`wallpaper-dark-mode-${id}`}
-                                    >
-                                        {shortLabel}
-                                    </RadioGroupItem>
-                                ))}
-                            </RadioGroup>
-                        </SettingsRow>
                         {isCustomDarkMode && (
                             <SettingsRow title="正在编辑">
                                 <RadioGroup
@@ -1631,21 +1649,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             ariaLabel="启用内置插画"
                             testId="wallpaper-scene-switch"
                         />
-                        {hasBotanicalScene && (
-                            <SettingsRow
-                                title="插画枝型"
-                                className="settings-row--vertical"
-                            >
-                                <BotanicalSceneChoices
-                                    className="settings-botanical-group"
-                                    value={appearance.botanicalScene}
-                                    onValueChange={(next) =>
-                                        void handleSelectBotanicalScene(next)}
-                                    testId="wallpaper-scene-group"
-                                    itemTestIdPrefix="wallpaper-scene"
-                                />
-                            </SettingsRow>
-                        )}
                         {showCurrentBackdrop && (
                             <SettingsRow
                                 title="当前背景"

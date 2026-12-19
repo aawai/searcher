@@ -233,6 +233,7 @@ Deno.test("production navigation contracts", async (t) => {
         "anonymous device appearance survives reload without an account",
         async () => {
             await visit("/settings/appearance");
+            await page.locator("[data-appearance-advanced-toggle]").click();
             await page.locator('[data-theme-option="light"]').click();
             await waitForTheme(page, "light");
 
@@ -301,6 +302,7 @@ Deno.test("production navigation contracts", async (t) => {
         async () => {
             await visit("/settings/appearance");
             await page.locator(".user-avatar-badge").waitFor();
+            await page.locator("[data-appearance-advanced-toggle]").click();
 
             await Promise.all([
                 page.waitForResponse((r) =>

@@ -1,39 +1,37 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, ImageOff } from "lucide-react";
-import {
-    type AccentPreference,
-    type DarkWallpaperMode,
-    normalizeDarkWallpaperMode,
-    type ThemeId,
+import type {
+    AccentPreference,
+    DarkWallpaperMode,
+    GlassIntensity,
+    SearchShape,
+    ThemeId,
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
 import { wallpaperPresentation } from "@shared/wallpaper-presentation.ts";
 import { routes } from "../../app/routes.ts";
-import type { ColorScheme } from "../../design-system/theme.ts";
+import {
+    type ColorScheme,
+    isHighContrastTheme,
+} from "../../design-system/theme.ts";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { api } from "../../lib/api.ts";
-import { accentLabel, AccentSwatches } from "./AccentSwatches.tsx";
-import { BotanicalSceneChoices } from "./BotanicalSceneChoices.tsx";
-import { ThemeChoices } from "./ThemeChoices.tsx";
 import {
-    BOTANICAL_SPECIES_LABELS,
-    BOTANICAL_SPECIES_SHORT_NOTES,
+    APPEARANCE_PRESETS,
+    applyAppearancePresetPatch,
+    type AppearancePresetMatchable,
+    matchAppearancePreset,
+} from "./appearance-presets.ts";
+import {
     buildDarkWallpaperSelectionPatch,
     buildWallpaperHistoryItems,
     buildWallpaperSelectionPatch,
-    DARK_WALLPAPER_MODE_CHOICES,
     type WallpaperHistoryRecord,
     type WallpaperPresentationMap,
 } from "../wallpaper/wallpaper-choices.ts";
-import {
-    formatLocalDateKey,
-    resolveBotanicalSpecies,
-    resolveSolarTerm,
-} from "../wallpaper/solar-terms.ts";
 import { PopoverTitle } from "../ui/popover.tsx";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
-import { Switch } from "../ui/switch.tsx";
 
 export interface AppearancePickerBodyProps {
     open: boolean;
@@ -41,6 +39,8 @@ export interface AppearancePickerBodyProps {
     resolvedScheme: ColorScheme;
     accent: AccentPreference;
     botanicalScene: BotanicalSpecies | null;
+    glassIntensity: GlassIntensity;
+    shape: SearchShape;
     wallpaper: string;
     darkWallpaperMode: DarkWallpaperMode;
     darkWallpaper: string;
@@ -48,13 +48,11 @@ export interface AppearancePickerBodyProps {
     canLoadWallpaperHistory: boolean;
     historyOwnerKey: string | null;
     onThemeChange: (next: ThemeId) => void;
-    onAccentChange: (next: AccentPreference) => void;
-    onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
+    onPatchAppearance: (patch: Partial<AppearancePresetMatchable>) => void;
     onWallpaperChange: (next: {
         wallpaper: string;
         wallpaperPresentations?: WallpaperPresentationMap;
     }) => void;
-    onDarkWallpaperModeChange: (next: DarkWallpaperMode) => void;
     onDarkWallpaperChange: (next: {
         darkWallpaper: string;
         wallpaperPresentations?: WallpaperPresentationMap;
@@ -62,12 +60,20 @@ export interface AppearancePickerBodyProps {
     onClose: () => void;
 }
 
+const MODE_CHOICES = [
+    ["system", "系统"],
+    ["light", "浅色"],
+    ["dark", "深色"],
+] as const;
+
 export default function AppearancePickerBody({
     open,
     theme,
     resolvedScheme,
     accent,
     botanicalScene,
+    glassIntensity,
+    shape,
     wallpaper,
     darkWallpaperMode,
     darkWallpaper,
@@ -75,28 +81,12 @@ export default function AppearancePickerBody({
     canLoadWallpaperHistory,
     historyOwnerKey,
     onThemeChange,
-    onAccentChange,
-    onBotanicalSceneChange,
+    onPatchAppearance,
     onWallpaperChange,
-    onDarkWallpaperModeChange,
     onDarkWallpaperChange,
     onClose,
 }: AppearancePickerBodyProps) {
-    const [hoveredSpecies, setHoveredSpecies] = useState<
-        BotanicalSpecies | null
-    >(null);
-    const [lastBotanicalSpecies, setLastBotanicalSpecies] = useState<
-        BotanicalSpecies
-    >(botanicalScene ?? "auto");
-    useEffect(() => {
-        if (botanicalScene) {
-            setLastBotanicalSpecies(botanicalScene);
-        }
-    }, [botanicalScene]);
-    useEffect(() => {
-        if (!open) setHoveredSpecies(null);
-    }, [open]);
-
+    const modeOriginRef = useRef<HTMLElement | null>(null);
     const [recentWallpapers, setRecentWallpapers] = useState<
         WallpaperHistoryRecord[]
     >([]);
@@ -119,6 +109,7 @@ export default function AppearancePickerBody({
         };
     }, [open, canLoadWallpaperHistory, historyOwnerKey]);
 
+    const highContrast = isHighContrastTheme(theme);
     const isDark = resolvedScheme === "dark";
     const isCustomDarkSlot = isDark && darkWallpaperMode === "custom";
     const activeSlotWallpaper = isCustomDarkSlot ? darkWallpaper : wallpaper;
@@ -126,90 +117,113 @@ export default function AppearancePickerBody({
         activeSlotWallpaper,
         recentWallpapers,
     );
-    const showWallpaperSection = quickWallpapers.length > 0 ||
-        (isDark && darkWallpaperMode !== "follow");
-    const todayDateKey = formatLocalDateKey(new Date());
-    const solarTerm = resolveSolarTerm(todayDateKey).term;
-    const todayAutoSpecies = resolveBotanicalSpecies("auto", todayDateKey);
-    const botanicalStatusLabel = hoveredSpecies
-        ? (hoveredSpecies === "auto"
-            ? `今日${BOTANICAL_SPECIES_LABELS[todayAutoSpecies]} · ${solarTerm}`
-            : `${BOTANICAL_SPECIES_LABELS[hoveredSpecies]} · ${
-                BOTANICAL_SPECIES_SHORT_NOTES[hoveredSpecies]
-            }`)
-        : botanicalScene === null
-        ? null
-        : botanicalScene === "auto"
-        ? `今日${BOTANICAL_SPECIES_LABELS[todayAutoSpecies]} · ${solarTerm}`
-        : `${BOTANICAL_SPECIES_LABELS[botanicalScene]} · ${solarTerm}`;
+    const showWallpaperSection = quickWallpapers.length > 0 &&
+        (!isDark || darkWallpaperMode !== "canvas");
+    const activePresetId = matchAppearancePreset({
+        theme,
+        accent,
+        botanicalScene,
+        glassIntensity,
+        shape,
+        darkWallpaperMode,
+    });
 
     return (
         <>
             <PopoverTitle className="sr-only">外观</PopoverTitle>
             <section className="appearance-picker-section">
                 <p className="appearance-picker-heading" aria-hidden="true">
-                    主题
+                    氛围预设
                 </p>
-                <ThemeChoices
-                    value={theme}
-                    onValueChange={onThemeChange}
-                    onSelectWithOrigin={(next, origin) => {
-                        void runThemeIrisTransition(
-                            origin,
-                            () => onThemeChange(next),
+                <div
+                    className="appearance-picker-presets"
+                    role="group"
+                    aria-label="氛围预设"
+                >
+                    {APPEARANCE_PRESETS.map((preset) => {
+                        const active = activePresetId === preset.id;
+                        return (
+                            <button
+                                key={preset.id}
+                                type="button"
+                                className="appearance-picker-preset"
+                                data-picker-preset={preset.id}
+                                aria-pressed={active}
+                                onClick={(event) => {
+                                    const patch = applyAppearancePresetPatch(
+                                        preset,
+                                    );
+                                    const commit = () =>
+                                        onPatchAppearance(patch);
+                                    if (
+                                        patch.theme !== undefined &&
+                                        patch.theme !== theme
+                                    ) {
+                                        void runThemeIrisTransition(
+                                            event.currentTarget,
+                                            commit,
+                                        );
+                                    } else {
+                                        commit();
+                                    }
+                                }}
+                            >
+                                <span
+                                    className="appearance-picker-preset__swatch"
+                                    aria-hidden="true"
+                                    style={{
+                                        "--preset-canvas": preset.swatchCanvas,
+                                        "--preset-accent": preset.swatchAccent,
+                                        "--preset-secondary":
+                                            preset.swatchSecondary,
+                                    } as CSSProperties}
+                                >
+                                    <span className="appearance-picker-preset__dot" />
+                                </span>
+                                <span className="appearance-picker-preset__label">
+                                    {preset.label}
+                                </span>
+                            </button>
                         );
-                    }}
-                />
+                    })}
+                </div>
             </section>
             <section className="appearance-picker-section">
                 <p className="appearance-picker-heading" aria-hidden="true">
-                    强调色
-                    <span>{accentLabel(accent)}</span>
+                    外观模式
+                    {highContrast && <span>高对比</span>}
                 </p>
-                <AccentSwatches
-                    value={accent}
-                    onValueChange={onAccentChange}
-                />
-            </section>
-            <section className="appearance-picker-section">
-                <div className="appearance-picker-heading appearance-picker-heading--control">
-                    <span aria-hidden="true">内置插画</span>
-                    <span className="appearance-picker-heading-actions">
-                        {botanicalStatusLabel && (
-                            <span
-                                className="appearance-picker-heading-meta"
-                                aria-hidden="true"
-                            >
-                                {botanicalStatusLabel}
-                            </span>
-                        )}
-                        <Switch
-                            size="sm"
-                            checked={botanicalScene !== null}
-                            onCheckedChange={(checked) => {
-                                onBotanicalSceneChange(
-                                    checked ? lastBotanicalSpecies : null,
-                                );
+                <RadioGroup
+                    variant="segmented"
+                    className="appearance-picker-mode"
+                    value={highContrast ? "" : theme}
+                    onValueChange={(next) => {
+                        const id = next as ThemeId;
+                        const origin = modeOriginRef.current ??
+                            (document.activeElement instanceof HTMLElement
+                                ? document.activeElement
+                                : null);
+                        modeOriginRef.current = null;
+                        void runThemeIrisTransition(
+                            origin,
+                            () => onThemeChange(id),
+                        );
+                    }}
+                    aria-label="外观模式"
+                >
+                    {MODE_CHOICES.map(([id, label]) => (
+                        <RadioGroupItem
+                            key={id}
+                            value={id}
+                            data-picker-theme={id}
+                            onClick={(event) => {
+                                modeOriginRef.current = event.currentTarget;
                             }}
-                            aria-label="启用内置插画"
-                            data-testid="appearance-picker-scene-switch"
-                        />
-                    </span>
-                </div>
-                {botanicalScene !== null && (
-                    <BotanicalSceneChoices
-                        value={botanicalScene}
-                        onValueChange={(species) => {
-                            setLastBotanicalSpecies(species);
-                            if (species !== botanicalScene) {
-                                onBotanicalSceneChange(species);
-                            }
-                        }}
-                        onPreviewSpecies={setHoveredSpecies}
-                        className="appearance-picker-botanical"
-                        itemTestIdPrefix="appearance-picker-scene"
-                    />
-                )}
+                        >
+                            {label}
+                        </RadioGroupItem>
+                    ))}
+                </RadioGroup>
             </section>
             {showWallpaperSection && (
                 <section className="appearance-picker-section">
@@ -217,129 +231,96 @@ export default function AppearancePickerBody({
                         className="appearance-picker-heading"
                         aria-hidden="true"
                     >
-                        壁纸
+                        最近壁纸
                     </p>
-                    {isDark && (
-                        <RadioGroup
-                            variant="segmented"
-                            className="appearance-picker-dark-mode"
-                            value={darkWallpaperMode}
-                            onValueChange={(next) => {
-                                onDarkWallpaperModeChange(
-                                    normalizeDarkWallpaperMode(next),
-                                );
-                            }}
-                            aria-label="深色模式壁纸"
-                        >
-                            {DARK_WALLPAPER_MODE_CHOICES.map((
-                                [id, fullLabel, shortLabel],
-                            ) => (
-                                <RadioGroupItem
-                                    key={id}
-                                    value={id}
-                                    aria-label={fullLabel}
-                                    data-testid={`appearance-picker-dark-mode-${id}`}
-                                >
-                                    {shortLabel}
-                                </RadioGroupItem>
-                            ))}
-                        </RadioGroup>
-                    )}
-                    {quickWallpapers.length > 0 &&
-                        (!isDark || darkWallpaperMode !== "canvas") && (
-                        <RadioGroup
-                            className="appearance-picker-wallpapers"
-                            value={activeSlotWallpaper}
-                            onValueChange={(next) => {
-                                if (next === activeSlotWallpaper) return;
-                                if (next === "") {
-                                    if (isCustomDarkSlot) {
-                                        onDarkWallpaperChange({
-                                            darkWallpaper: "",
-                                        });
-                                    } else {
-                                        onWallpaperChange({ wallpaper: "" });
-                                    }
-                                    return;
-                                }
-                                const record = quickWallpapers.find(
-                                    (item) => item.url === next,
-                                );
-                                if (!record) return;
+                    <RadioGroup
+                        className="appearance-picker-wallpapers"
+                        value={activeSlotWallpaper}
+                        onValueChange={(next) => {
+                            if (next === activeSlotWallpaper) return;
+                            if (next === "") {
                                 if (isCustomDarkSlot) {
-                                    onDarkWallpaperChange(
-                                        buildDarkWallpaperSelectionPatch(
-                                            record,
-                                            wallpaperPresentations,
-                                            [wallpaper],
-                                        ),
-                                    );
+                                    onDarkWallpaperChange({
+                                        darkWallpaper: "",
+                                    });
                                 } else {
-                                    onWallpaperChange(
-                                        buildWallpaperSelectionPatch(
-                                            record,
-                                            wallpaperPresentations,
-                                            [darkWallpaper],
-                                        ),
-                                    );
+                                    onWallpaperChange({ wallpaper: "" });
                                 }
-                            }}
-                            aria-label="快捷壁纸"
+                                return;
+                            }
+                            const record = quickWallpapers.find(
+                                (item) => item.url === next,
+                            );
+                            if (!record) return;
+                            if (isCustomDarkSlot) {
+                                onDarkWallpaperChange(
+                                    buildDarkWallpaperSelectionPatch(
+                                        record,
+                                        wallpaperPresentations,
+                                        [wallpaper],
+                                    ),
+                                );
+                            } else {
+                                onWallpaperChange(
+                                    buildWallpaperSelectionPatch(
+                                        record,
+                                        wallpaperPresentations,
+                                        [darkWallpaper],
+                                    ),
+                                );
+                            }
+                        }}
+                        aria-label="快捷壁纸"
+                    >
+                        <RadioGroupItem
+                            value=""
+                            className="appearance-picker-wallpaper-item appearance-picker-wallpaper-item--none"
+                            aria-label="不使用壁纸"
+                            title="不使用壁纸"
+                            data-testid="appearance-picker-wallpaper-none"
                         >
-                            <RadioGroupItem
-                                value=""
-                                className="appearance-picker-wallpaper-item appearance-picker-wallpaper-item--none"
-                                aria-label="不使用壁纸"
-                                title="不使用壁纸"
-                                data-testid="appearance-picker-wallpaper-none"
-                            >
-                                <ImageOff
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            </RadioGroupItem>
-                            {quickWallpapers.map((record, index) => {
-                                const pres = wallpaperPresentation(
-                                    record.url,
-                                    wallpaperPresentations,
-                                );
-                                const focalX = record.focalX ??
-                                    pres.composition.focalX ?? 0.5;
-                                const focalY = record.focalY ??
-                                    pres.composition.focalY ?? 0.5;
-                                const itemLabel = `壁纸 ${index + 1}`;
-                                return (
-                                    <RadioGroupItem
-                                        key={record.id}
-                                        value={record.url}
-                                        className="appearance-picker-wallpaper-item"
-                                        aria-label={itemLabel}
-                                        title={itemLabel}
-                                        data-testid={`appearance-picker-wallpaper-${record.id}`}
-                                    >
-                                        <img
-                                            className="appearance-picker-wallpaper-thumb"
-                                            src={record.url}
-                                            alt=""
-                                            loading="lazy"
-                                            style={{
-                                                objectPosition: `${
-                                                    (focalX * 100).toFixed(
-                                                        1,
-                                                    )
-                                                }% ${
-                                                    (focalY * 100).toFixed(
-                                                        1,
-                                                    )
-                                                }%`,
-                                            }}
-                                        />
-                                    </RadioGroupItem>
-                                );
-                            })}
-                        </RadioGroup>
-                    )}
+                            <ImageOff
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        </RadioGroupItem>
+                        {quickWallpapers.map((record, index) => {
+                            const pres = wallpaperPresentation(
+                                record.url,
+                                wallpaperPresentations,
+                            );
+                            const focalX = record.focalX ??
+                                pres.composition.focalX ?? 0.5;
+                            const focalY = record.focalY ??
+                                pres.composition.focalY ?? 0.5;
+                            const itemLabel = `壁纸 ${index + 1}`;
+                            return (
+                                <RadioGroupItem
+                                    key={record.id}
+                                    value={record.url}
+                                    className="appearance-picker-wallpaper-item"
+                                    aria-label={itemLabel}
+                                    title={itemLabel}
+                                    data-testid={`appearance-picker-wallpaper-${record.id}`}
+                                >
+                                    <img
+                                        className="appearance-picker-wallpaper-thumb"
+                                        src={record.url}
+                                        alt=""
+                                        loading="lazy"
+                                        style={{
+                                            objectPosition: `${
+                                                (focalX * 100).toFixed(1)
+                                            }% ${
+                                                (focalY * 100).toFixed(1)
+                                            }%`,
+                                        }}
+                                    />
+                                </RadioGroupItem>
+                            );
+                        })}
+                    </RadioGroup>
                 </section>
             )}
             <section className="appearance-picker-section">
@@ -349,7 +330,7 @@ export default function AppearancePickerBody({
                     viewTransition
                     onClick={onClose}
                 >
-                    更多设置
+                    更多外观设置
                     <ChevronRight
                         size="1em"
                         className="icon-sm"

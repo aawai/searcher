@@ -519,11 +519,9 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         await waitCurrent(uploadedSource);
         await page.getByTestId("wallpaper-clear-btn").click();
         await waitCurrent(null);
-        assertEquals(
-            await page.getByTestId("wallpaper-current-preview-image").count(),
-            0,
-            "Current wallpaper image must be detached when wallpaper is cleared",
-        );
+        await page.getByTestId("wallpaper-current-preview-image").waitFor({
+            state: "detached",
+        });
         const preview = page.getByTestId("wallpaper-current-preview");
         if (await preview.count() > 0) {
             assertEquals(

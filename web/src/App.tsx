@@ -589,6 +589,8 @@ function Layout() {
                             resolvedScheme={resolvedScheme}
                             accent={appearance.accent}
                             botanicalScene={appearance.botanicalScene}
+                            glassIntensity={appearance.glassIntensity}
+                            shape={appearance.shape}
                             wallpaper={appearance.wallpaper}
                             darkWallpaperMode={appearance.darkWallpaperMode}
                             darkWallpaper={appearance.darkWallpaper}
@@ -598,14 +600,10 @@ function Layout() {
                             historyOwnerKey={user?.id ?? null}
                             onThemeChange={(theme) =>
                                 void setAppearance({ theme })}
-                            onAccentChange={(accent) =>
-                                void setAppearance({ accent })}
-                            onBotanicalSceneChange={(botanicalScene) =>
-                                void setAppearance({ botanicalScene })}
+                            onPatchAppearance={(patch) =>
+                                void setAppearance(patch)}
                             onWallpaperChange={(patch) =>
                                 void setAppearance(patch)}
-                            onDarkWallpaperModeChange={(darkWallpaperMode) =>
-                                void setAppearance({ darkWallpaperMode })}
                             onDarkWallpaperChange={(patch) =>
                                 void setAppearance(patch)}
                         />

@@ -458,6 +458,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         completed.width < before.width,
                 );
 
+                await frame.locator("[data-appearance-advanced-toggle]").click();
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 const swatches = frame.getByRole("radiogroup", {
                     name: "强调色",
