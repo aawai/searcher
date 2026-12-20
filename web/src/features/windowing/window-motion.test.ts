@@ -6,6 +6,7 @@ import {
     ORIGIN_EXIT_DURATION_MS,
     PRESET_FLIP_DURATION_MS,
     rectFromElement,
+    resolveExitOriginRect,
     runOriginEnterAnimation,
     runOriginExitAnimation,
     runPresetFlipAnimation,
@@ -136,4 +137,70 @@ Deno.test("rectFromElement handles null, zero-sized, and valid viewport rects", 
         getBoundingClientRect: () => ({ left: 12, top: 24, width: 120, height: 36 }),
     } as unknown as Element;
     assertEquals(rectFromElement(valid), { x: 12, y: 24, width: 120, height: 36 });
+});
+
+Deno.test("resolveExitOriginRect: resolves minimize, close, and background-switch exit targets", () => {
+    const dockOrigin = { x: 680, y: 840, width: 40, height: 40 };
+    const customOrigin = { x: 80, y: 320, width: 240, height: 64 };
+
+    // Minimize prefers dockOrigin over customOrigin
+    assertEquals(
+        resolveExitOriginRect({
+            open: true,
+            minimized: true,
+            customOrigin,
+            dockOrigin,
+        }),
+        dockOrigin,
+    );
+    // Minimize falls back to customOrigin when dockOrigin is null
+    assertEquals(
+        resolveExitOriginRect({
+            open: true,
+            minimized: true,
+            customOrigin,
+            dockOrigin: null,
+        }),
+        customOrigin,
+    );
+    // Close prefers customOrigin over dockOrigin
+    assertEquals(
+        resolveExitOriginRect({
+            open: false,
+            minimized: false,
+            customOrigin,
+            dockOrigin,
+        }),
+        customOrigin,
+    );
+    // Close falls back to dockOrigin when no customOrigin was recorded
+    assertEquals(
+        resolveExitOriginRect({
+            open: false,
+            minimized: false,
+            customOrigin: null,
+            dockOrigin,
+        }),
+        dockOrigin,
+    );
+    // Close with neither returns null (in-place fade-shrink)
+    assertEquals(
+        resolveExitOriginRect({
+            open: false,
+            minimized: false,
+            customOrigin: null,
+            dockOrigin: null,
+        }),
+        null,
+    );
+    // Narrow-screen background switch returns null
+    assertEquals(
+        resolveExitOriginRect({
+            open: true,
+            minimized: false,
+            customOrigin,
+            dockOrigin,
+        }),
+        null,
+    );
 });

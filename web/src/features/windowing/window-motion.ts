@@ -140,8 +140,32 @@ export function runOriginEnterAnimation(
 }
 
 /**
- * Plays a GPU-only Origin Morph exit animation back to the Dock icon when
- * minimizing, or a subtle in-place fade-shrink when closing.
+ * Resolves the target rectangle for an exiting window's Origin Morph animation.
+ * - Minimizing prefers the Dock icon, falling back to the last recorded custom origin.
+ * - Closing prefers the recorded custom origin (e.g. masthead note / topbar menu),
+ *   falling back to the Dock icon when no custom origin was recorded.
+ * - Narrow-screen background switches (`open && !minimized`) return null so the
+ *   window fades/switches in place without flying off-screen.
+ */
+export function resolveExitOriginRect(params: {
+    open: boolean;
+    minimized: boolean;
+    customOrigin: Rect | null;
+    dockOrigin: Rect | null;
+}): Rect | null {
+    if (params.minimized) {
+        return params.dockOrigin ?? params.customOrigin;
+    }
+    if (!params.open) {
+        return params.customOrigin ?? params.dockOrigin;
+    }
+    return null;
+}
+
+/**
+ * Plays a GPU-only Origin Morph exit animation back to the resolved origin
+ * when minimizing or closing, or a subtle in-place fade-shrink when no origin
+ * rectangle is available.
  */
 export function runOriginExitAnimation(
     element: HTMLElement,

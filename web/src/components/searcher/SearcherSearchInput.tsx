@@ -20,6 +20,7 @@ import { type EngineId } from "@shared/engines.ts";
 import { Button } from "../ui/button.tsx";
 import { defaultPortalContainer } from "../ui/portal-container.ts";
 import { usePresence } from "../ui/presence.ts";
+import { useSmoothPanelHeight } from "../ui/use-smooth-height.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import { emitQuickCaptureFeedback } from "./quick-capture-feedback.ts";
@@ -162,6 +163,8 @@ export function SearcherSearchInput(
     const ownField = useRef<HTMLInputElement>(null);
     const field = inputRef ?? ownField;
     const frameRef = useRef<HTMLDivElement>(null);
+    const suggestionsOuterRef = useRef<HTMLDivElement>(null);
+    const suggestionsInnerRef = useRef<HTMLDivElement>(null);
     const [suggestionsMaxHeight, setSuggestionsMaxHeight] = useState<
         number | null
     >(null);
@@ -299,6 +302,9 @@ export function SearcherSearchInput(
     const isOpen = focused && !dismissed &&
         (items.length > 0 || onlineUnavailable || captureAction !== null);
     const suggestionPresence = usePresence<HTMLDivElement>(isOpen);
+    useSmoothPanelHeight(suggestionsOuterRef, suggestionsInnerRef, {
+        enabled: isOpen,
+    });
 
     useLayoutEffect(() => {
         if (!suggestionPresence.mounted) {
@@ -810,65 +816,83 @@ export function SearcherSearchInput(
                         ? undefined
                         : { maxHeight: suggestionsMaxHeight }}
                 >
-                    <OmniboxListbox
-                        id={listboxId}
-                        view={visible}
-                        onSelect={(item) =>
-                            run(itemAction(item, resolved, false))}
-                        onHover={(item) => {
-                            lastHighlightSourceRef.current = "pointer";
-                            setSelection({
-                                key: omniboxItemKey(item),
-                                source: "pointer",
-                            });
-                        }}
-                    />
-                    {visible.onlineUnavailable && (
-                        <p
-                            className="search-suggestions-status"
-                            data-omnibox-status="online-unavailable"
-                            role="status"
-                        >
-                            联想暂不可用
-                        </p>
-                    )}
-                    {visible.captureAction && (
+                    <div
+                        ref={suggestionsOuterRef}
+                        className="search-suggestions-viewport"
+                        style={suggestionsMaxHeight === null
+                            ? undefined
+                            : {
+                                maxHeight: Math.max(
+                                    0,
+                                    suggestionsMaxHeight - 8,
+                                ),
+                            }}
+                    >
                         <div
-                            className={`search-suggestions-capture${
-                                visible.groups.length > 0 ||
-                                    visible.onlineUnavailable
-                                    ? " has-divider"
-                                    : ""
-                            }`}
+                            ref={suggestionsInnerRef}
+                            className="search-suggestions-stage"
                         >
-                            <button
-                                type="button"
-                                tabIndex={-1}
-                                className="suggestion-capture-btn"
-                                disabled={disabled}
-                                onPointerDown={(event) =>
-                                    event.preventDefault()}
-                                onClick={() => void capture()}
-                            >
-                                <span className="suggestion-capture-main">
-                                    <NotebookPen
-                                        size="1em"
-                                        className="icon-sm suggestion-icon"
-                                        aria-hidden="true"
-                                    />
-                                    <span className="suggestion-capture-text">
-                                        {`记为笔记：${visible.captureAction.query}`}
-                                    </span>
-                                </span>
-                                <kbd
-                                    className="suggestion-capture-kbd"
-                                    aria-hidden="true"
+                            <OmniboxListbox
+                                id={listboxId}
+                                view={visible}
+                                onSelect={(item) =>
+                                    run(itemAction(item, resolved, false))}
+                                onHover={(item) => {
+                                    lastHighlightSourceRef.current = "pointer";
+                                    setSelection({
+                                        key: omniboxItemKey(item),
+                                        source: "pointer",
+                                    });
+                                }}
+                            />
+                            {visible.onlineUnavailable && (
+                                <p
+                                    className="search-suggestions-status"
+                                    data-omnibox-status="online-unavailable"
+                                    role="status"
                                 >
-                                    ⇧↵
-                                </kbd>
-                            </button>
+                                    联想暂不可用
+                                </p>
+                            )}
+                            {visible.captureAction && (
+                                <div
+                                    className={`search-suggestions-capture${
+                                        visible.groups.length > 0 ||
+                                            visible.onlineUnavailable
+                                            ? " has-divider"
+                                            : ""
+                                    }`}
+                                >
+                                    <button
+                                        type="button"
+                                        tabIndex={-1}
+                                        className="suggestion-capture-btn"
+                                        disabled={disabled}
+                                        onPointerDown={(event) =>
+                                            event.preventDefault()}
+                                        onClick={() => void capture()}
+                                    >
+                                        <span className="suggestion-capture-main">
+                                            <NotebookPen
+                                                size="1em"
+                                                className="icon-sm suggestion-icon"
+                                                aria-hidden="true"
+                                            />
+                                            <span className="suggestion-capture-text">
+                                                {`记为笔记：${visible.captureAction.query}`}
+                                            </span>
+                                        </span>
+                                        <kbd
+                                            className="suggestion-capture-kbd"
+                                            aria-hidden="true"
+                                        >
+                                            ⇧↵
+                                        </kbd>
+                                    </button>
+                                </div>
+                            )}
                         </div>
-                    )}
+                    </div>
                 </AutocompleteContent>
             </Autocomplete>
         </div>

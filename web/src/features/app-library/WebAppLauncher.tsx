@@ -27,6 +27,10 @@ import type {
 import { WebAppIcon } from "../../components/searcher/WebAppIcon.tsx";
 import { keyboardDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
 import {
+    getDndDropAnimation,
+    getSortableTransition,
+} from "../../components/searcher/drag-motion.ts";
+import {
     ActionCell,
     AppTile,
     FolderTile,
@@ -65,7 +69,11 @@ function SortableTile({
         transition,
         isDragging,
         isOver,
-    } = useSortable({ id: tile.id, disabled: !managing });
+    } = useSortable({
+        id: tile.id,
+        disabled: !managing,
+        transition: getSortableTransition(),
+    });
     const isFolderDropTarget = Boolean(
         tile.type === "folder" && isOver && activeDragId &&
             !activeDragId.startsWith("folder:"),
@@ -235,6 +243,7 @@ function LauncherDndShell({
             </SortableContext>
             {createPortal(
                 <DragOverlay
+                    dropAnimation={getDndDropAnimation()}
                     className={`launcher-drag-overlay launcher-drag-overlay--${overlayVariant}`}
                 >
                     {active && managing

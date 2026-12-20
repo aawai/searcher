@@ -1054,7 +1054,14 @@
 
 .home-masthead__entry-item[data-dragging="true"] {
     z-index: var(--elevation-local-4);
-    opacity: 0.72;
+    opacity: 0.96;
+}
+
+.home-masthead__entry-item[data-dragging="true"] .home-masthead__entry {
+    background-color: var(--surface-solid);
+    box-shadow: var(--shadow-l2);
+    scale: 1.015;
+    cursor: grabbing;
 }
 
 .home-masthead__entry {
@@ -1840,5 +1847,10 @@
     .home-masthead__stamp:is(:hover, :focus-visible) .home-masthead__stamp-chevron,
     .home-masthead__stamp-header:is(:hover, :focus-visible) .home-masthead__stamp-toggle svg {
         transform: none;
+    }
+
+    .home-masthead__entry-item[data-dragging="true"] .home-masthead__entry {
+        scale: none;
+        transition: none;
     }
 }

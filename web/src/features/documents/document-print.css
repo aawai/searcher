@@ -25,9 +25,10 @@
     .document-print-root[data-print-active] {
         display: block;
         position: static;
+        font-family: var(--font-sans);
         font-size: var(--font-body-size);
-        line-height: var(--font-body-line-height);
-        font-feature-settings: "palt";
+        line-height: var(--font-prose-line-height);
+        font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
     }
     .document-print-header {
         margin-bottom: var(--space-6);
@@ -38,6 +39,7 @@
         font-size: var(--font-page-title-size);
         line-height: var(--font-page-title-line-height);
         font-weight: var(--font-title-weight);
+        letter-spacing: var(--tracking-display);
         margin: 0;
     }
     .document-print-body :is(h1, h2, h3, h4, h5, h6) {
@@ -46,6 +48,7 @@
     }
     .document-print-body :is(h1, h2, h3) {
         font-family: var(--font-serif);
+        letter-spacing: var(--tracking-heading);
     }
     .document-print-body h1 {
         font-size: var(--font-markdown-title-size);
@@ -64,6 +67,7 @@
         display: table;
         border-collapse: collapse;
         break-inside: auto;
+        font-variant-numeric: tabular-nums;
         border-top: 1.5px solid var(--foreground-document-print);
         border-bottom: 1.5px solid var(--foreground-document-print);
     }
@@ -71,9 +75,13 @@
         border: 0;
         padding: var(--space-2) var(--space-3);
         text-align: left;
+        overflow-wrap: break-word;
+        vertical-align: top;
     }
     .document-print-body th {
         border-bottom: 1px solid var(--border-document-print);
+        font-size: var(--font-metadata-size);
+        font-weight: var(--font-label-weight);
     }
     .document-print-body :is(tr, img) {
         break-inside: avoid;
@@ -97,11 +105,14 @@
         overflow-wrap: anywhere;
         overflow: visible;
         break-inside: auto;
+        font-family: var(--font-mono);
         padding: var(--space-2) var(--space-3);
         background: var(--surface-document-print-soft);
         border: 1px solid var(--border-document-print);
+        border-radius: var(--radius-sm);
     }
     .document-print-body code {
+        font-family: var(--font-mono);
         font-size: var(--font-inline-code-size);
     }
     .document-print-body :is(ul, ol, blockquote) {

@@ -480,8 +480,12 @@
 }
 
 .dock-item.is-dragging {
-    opacity: 0.35;
-    transform: scale(0.92);
+    z-index: var(--elevation-local-4);
+    opacity: 0.92;
+    scale: 1.08;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-l2);
+    cursor: grabbing;
 }
 
 .dock-item--action {
@@ -984,5 +988,9 @@
         transition: none;
         animation: none;
         transform: none;
+    }
+
+    .dock-item.is-dragging {
+        scale: none;
     }
 }

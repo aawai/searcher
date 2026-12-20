@@ -143,14 +143,19 @@
     max-height: none;
     margin: 0;
     font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-feature-settings: "palt";
+    line-height: var(--font-prose-line-height);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
     padding: var(--page-margin-top) var(--page-margin-right)
         var(--page-margin-bottom) var(--page-margin-left);
 }
 
 .pagination-viewport[data-mode="page"] .ProseMirror > * {
     box-sizing: border-box;
+}
+
+.pagination-viewport[data-mode="page"] .ProseMirror :is(h1, h2, h3) {
+    font-family: var(--font-serif);
+    letter-spacing: var(--tracking-heading);
 }
 
 .pagination-viewport[data-mode="page"] :is(h1, h2, h3, h4, h5, h6) {
@@ -175,13 +180,24 @@
     border-collapse: collapse;
     display: table;
     overflow: visible;
+    font-variant-numeric: tabular-nums;
     border-top: 1.5px solid var(--foreground);
     border-bottom: 1.5px solid var(--foreground);
     border-inline: 0;
 }
 
+.pagination-viewport[data-mode="page"] .document-table-wrap::before,
+.pagination-viewport[data-mode="page"] .document-table-wrap::after {
+    display: none;
+}
+
+.pagination-viewport[data-mode="page"] .document-table-scroll {
+    overflow: visible;
+}
+
 .pagination-viewport[data-mode="page"] .ProseMirror :is(th, td) {
-    overflow-wrap: anywhere;
+    white-space: normal;
+    overflow-wrap: break-word;
     vertical-align: top;
     border: 0;
 }
@@ -189,6 +205,9 @@
 .pagination-viewport[data-mode="page"] .ProseMirror th {
     background-color: transparent;
     border-bottom: 1px solid var(--border);
+    font-size: var(--font-metadata-size);
+    font-weight: var(--font-label-weight);
+    color: var(--muted);
 }
 
 .pagination-viewport[data-mode="page"] img {

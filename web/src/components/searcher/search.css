@@ -460,6 +460,10 @@
     margin-top: -6px;
 }
 
+.search-suggestions-viewport[data-height-animating="true"] {
+    overflow: hidden;
+}
+
 .suggestion-item {
     width: 100%;
     min-height: var(--control-height);

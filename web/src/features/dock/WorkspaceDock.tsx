@@ -40,6 +40,7 @@ import {
     useSensors,
 } from "@dnd-kit/core";
 import { keyboardDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
+import { getSortableTransition } from "../../components/searcher/drag-motion.ts";
 import {
     arrayMove,
     horizontalListSortingStrategy,
@@ -318,7 +319,7 @@ function SortableDockItem({
         transform,
         transition,
         isDragging,
-    } = useSortable({ id: sortableId });
+    } = useSortable({ id: sortableId, transition: getSortableTransition() });
 
     return (
         <Tooltip>

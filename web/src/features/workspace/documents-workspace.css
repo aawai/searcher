@@ -454,9 +454,8 @@
 }
 
 .documents-tree-row[data-drop-zone="inside"]:not([data-drop-invalid]) {
-    background: var(--surface-soft);
-    outline: var(--space-half) solid var(--ring);
-    outline-offset: calc(var(--space-half) * -1);
+    background: var(--surface-highlight);
+    box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .documents-tree-row[data-drop-zone="before"]:not([data-drop-invalid])::before,
@@ -488,8 +487,20 @@
 .documents-tree-drag-overlay {
     translate: var(--space-4) var(--control-compact-height);
     background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
     box-shadow: var(--shadow-l2);
     padding-inline: var(--space-2);
+    scale: 1.02;
+    transition: opacity var(--motion-fast) var(--ease-out-expo),
+        scale var(--motion-fast) var(--ease-out-expo);
+}
+
+@starting-style {
+    .documents-tree-drag-overlay {
+        opacity: 0;
+        scale: 0.98;
+    }
 }
 
 .documents-tree-drag-overlay[data-drop-invalid] {
@@ -791,5 +802,29 @@
 @media (pointer: coarse) {
     :is(.documents-fixed-entries, .documents-notebook-area) :is([data-slot="button"].documents-summary-open, [data-slot="button"].documents-entry, .documents-tree-row) {
         min-height: var(--control-touch-target);
+    }
+}
+
+@media (forced-colors: active) {
+    .documents-tree-row[data-drop-zone="inside"]:not([data-drop-invalid]) {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .documents-tree-row {
+        transition: none;
+    }
+
+    .documents-tree-drag-overlay {
+        transition: none;
+        scale: none;
+    }
+
+    @starting-style {
+        .documents-tree-drag-overlay {
+            scale: none;
+        }
     }
 }

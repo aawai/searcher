@@ -42,6 +42,7 @@ import {
     type OriginSnapshot,
     prefersReducedMotion,
     queryDockOriginRect,
+    resolveExitOriginRect,
     runOriginEnterAnimation,
     runOriginExitAnimation,
     runPresetFlipAnimation,
@@ -257,6 +258,9 @@ export function WindowFrame(
     const originAnimationRef = useRef<Animation | null>(null);
     const lastOriginVisibleRef = useRef(false);
     const lastVisibleRectRef = useRef<Rect | null>(null);
+    const lastCustomOriginRef = useRef<Rect | null>(null);
+    const geometryReadyRef = useRef(false);
+    const initialOpenRef = useRef(open && !minimized);
     useEffect(() => () => {
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
@@ -691,6 +695,13 @@ export function WindowFrame(
     };
     if (visible && rect) lastVisibleRectRef.current = rect;
     useLayoutEffect(() => {
+        if (rect && !geometryReadyRef.current) {
+            geometryReadyRef.current = true;
+            if (initialOpenRef.current && visible) {
+                lastOriginVisibleRef.current = true;
+                return;
+            }
+        }
         const wasVisible = lastOriginVisibleRef.current;
         if (visible === wasVisible) return;
         lastOriginVisibleRef.current = visible;
@@ -726,7 +737,13 @@ export function WindowFrame(
             }
         };
         if (visible && rect) {
-            const origin = peekOriginRect?.() ?? queryDockOriginRect(id);
+            const customOrigin = peekOriginRect?.() ?? null;
+            if (customOrigin) {
+                lastCustomOriginRef.current = customOrigin;
+            } else {
+                lastCustomOriginRef.current = null;
+            }
+            const origin = customOrigin ?? queryDockOriginRect(id);
             const anim = runOriginEnterAnimation(
                 node,
                 rect,
@@ -749,7 +766,15 @@ export function WindowFrame(
                 delete node.dataset.originMotion;
             }
         } else if (!visible && lastVisibleRectRef.current) {
-            const targetOrigin = minimized ? queryDockOriginRect(id) : null;
+            const targetOrigin = resolveExitOriginRect({
+                open,
+                minimized,
+                customOrigin: lastCustomOriginRef.current,
+                dockOrigin: queryDockOriginRect(id),
+            });
+            if (!open) {
+                lastCustomOriginRef.current = null;
+            }
             const anim = runOriginExitAnimation(
                 node,
                 lastVisibleRectRef.current,
@@ -766,7 +791,7 @@ export function WindowFrame(
                 delete node.dataset.originMotion;
             }
         }
-    }, [visible, id, minimized, rect?.x, rect?.y, rect?.width, rect?.height]);
+    }, [visible, open, id, minimized, rect?.x, rect?.y, rect?.width, rect?.height]);
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
         if (!from || !rect || !visible || drag.current) {

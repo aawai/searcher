@@ -340,7 +340,7 @@
 }
 
 .document-continuous-editor:not([data-mode="page"]) .ProseMirror {
-    font-feature-settings: "palt";
+    font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
     line-height: var(--font-prose-line-height);
 }
 
@@ -1117,7 +1117,7 @@
     margin: 0;
 }
 
-.document-continuous-editor .document-table-scroll :is(th, td) {
+.document-continuous-editor:not([data-mode="page"]) .document-table-scroll :is(th, td) {
     overflow-wrap: normal;
     word-break: normal;
     white-space: nowrap;

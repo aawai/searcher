@@ -173,7 +173,7 @@
     --elevation-local-25: 25;
 
     /* Typography: crisp precision scale. */
-    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
         "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
         "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;

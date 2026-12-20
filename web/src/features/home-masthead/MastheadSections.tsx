@@ -35,6 +35,7 @@ import {
 import type { DocumentDto } from "@shared/documents.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { pointerDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
+import { getSortableTransition } from "../../components/searcher/drag-motion.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import {
@@ -536,7 +537,7 @@ function SortableMastheadEntry({
         transform,
         transition,
         isDragging,
-    } = useSortable({ id: note.id });
+    } = useSortable({ id: note.id, transition: getSortableTransition() });
 
     const isUntitled = !note.title?.trim();
     const orderNumber = String(index + 1).padStart(2, "0");
