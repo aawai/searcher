@@ -70,7 +70,9 @@ export function AppMenuItems(
     return (
         <>
             {actions.showAppLabels === false && (
-                <Label className="launcher-menu-title">{app.name}</Label>
+                <Label className="max-w-[var(--workspace-width)] [overflow-wrap:anywhere] whitespace-normal">
+                    {app.name}
+                </Label>
             )}
             <Item onClick={() => actions.onOpen(app)}>
                 <ExternalLink

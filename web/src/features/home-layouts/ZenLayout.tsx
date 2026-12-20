@@ -116,7 +116,7 @@ export function ZenLayout(props: HomeLayoutProps) {
     return (
         <>
             <section
-                className="hero"
+                className="hero w-full flex flex-col items-center"
                 aria-label="搜索"
                 ref={heroRef}
                 data-masthead-sheet={dockShift === null ? undefined : "open"}
@@ -177,7 +177,8 @@ export function ZenLayout(props: HomeLayoutProps) {
                 searchRect={searchRect}
                 onOpenNote={props.openNote}
                 onOpenDocument={openDocument}
-                onOpenNotes={() => openLibrary("notes")}
+                onOpenConversationOrigin={props.onOpenConversationOrigin}
+                onOpenNotes={(origin) => openLibrary("notes", origin)}
                 onToggleTask={props.toggleTask}
                 onUnpin={(note) =>
                     void props.updateNote(note, { isHomeFixed: false })}

@@ -1,7 +1,8 @@
 @layer ui-sdk;
 @import "tailwindcss";
 /* Searcher Visual Language tokens. Contract: docs/design/VISUAL_LANGUAGE.md */
-:root {
+:root,
+[data-theme="light"] {
     color-scheme: light;
     /* Shared website glyphs use the same squircle in grids and app previews. */
     --radius-launcher-ratio: .23;
@@ -13,63 +14,46 @@
     --surface-solid: #FFFFFF;
     --surface-titlebar: #FAFAFB;
     --surface-soft: #ECECEF;
-    /* Menu and suggestion highlight: translucent, so it reads on solid and every glass level. */
     --surface-highlight: rgb(0 0 0 / 0.065);
-    --surface-hover: color-mix(in srgb, var(--foreground) 5.5%, transparent);
-    /* Thumb of segmented selection, tabs and sliders: elevated above its track in both themes. */
     --surface-control-thumb: #FFFFFF;
     /* Switch thumb is always pure white for crisp macOS-grade readability. */
     --switch-thumb: #FFFFFF;
     --muted: #63636A;
-    /* Faint ink for pagination numbers, dividers, and low-priority chrome (never replaces --muted for AA body copy). */
+    /* Faint ink for pagination numbers, dividers, and low-priority chrome. */
     --ink-faint: #8A8D96;
-    /* 4-tier neutral-cool surface ink scale (canvas -> recessed -> elevated -> soft control). */
-    --surface-ink-0: #F4F4F6;
     --surface-ink-1: #FAFAFB;
-    --surface-ink-2: #FFFFFF;
-    --surface-ink-3: #ECECEF;
-    /* Transitional muted ink for `textured` wallpapers; high-contrast muted ink for `contrast` wallpapers & glass. */
+    /* Muted ink ramps for textured/contrast wallpapers and clear glass. */
     --masthead-textured-muted: #4D4D54;
     --masthead-muted: #2F2F34;
-    /* Reinforced muted ink for `clear` glass over `contrast` dark wallpaper detail. */
     --masthead-clear-muted: #222226;
     --border: rgb(0 0 0 / 0.085);
     --border-subtle: rgb(0 0 0 / 0.05);
-    /* Graphic control boundary (checkbox, radio, switch): >=3:1 against surface and background. */
+    /* Graphic control boundary (checkbox, radio, switch): >=3:1. */
     --border-control: #86868B;
-    /* Text field, secondary button and select border. */
     --field-border: rgb(0 0 0 / 0.14);
     --field-border-hover: rgb(0 0 0 / 0.24);
-    /* Scroll thumbs hold clear non-text contrast against surface and background. */
     --scrollbar-size: 8px;
     --scrollbar-thumb: rgb(0 0 0 / 0.34);
     --scrollbar-thumb-hover: rgb(0 0 0 / 0.52);
-    /* Status text holds 4.5:1 on its own tint (StatusBanner), --surface-soft,
-       and floating --material-thick over dark backdrops. */
+    /* Status text holds 4.5:1 on its own tint, --surface-soft, and floating --material-thick. */
     --danger: #a83942;
     --success: #1c6e4e;
     --warning: #855800;
     --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
-    --ring: var(--accent);
     --accent-soft-mix: 9%;
     --accent-subtle-mix: 15%;
     --accent-border-mix: 30%;
     --accent-mono-soft-mix: 7%;
     --accent-mono-subtle-mix: 12%;
     --accent-mono-border-mix: 26%;
-    --accent-soft: color-mix(in srgb, var(--accent) var(--accent-soft-mix), var(--surface));
-    --accent-subtle: color-mix(in srgb, var(--accent) var(--accent-subtle-mix), var(--surface-soft));
-    --accent-border: color-mix(in srgb, var(--accent) var(--accent-border-mix), var(--border));
 
     /* Layers: canvas, content, floating, overlay. */
     --surface-l0: var(--background);
     --surface-l3: var(--surface-solid);
-    /* Single-pixel crisp optical contour (0.5px only on >=2dppx) for borderless surfaces, and dark top highlight blade. */
     --surface-edge-width: 1px;
     --surface-edge-top: transparent;
-    --shadow-surface-top-edge: inset 0 1px 0 var(--surface-edge-top);
-    /* Canvas behind grouped lists inside an Overlay: groups (`--surface`) read crisply against it. */
-    --surface-grouped-canvas: var(--background);
+    --surface-grouped-canvas: #F4F4F6;
+    --surface-code-well: #ECECEF;
     --surface-scrim: rgb(0 0 0 / 0.34);
     --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.065), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
     --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
@@ -78,15 +62,12 @@
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
     --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
     --shadow-button-subtle: 0 1px 1px rgb(0 0 0 / 0.03);
-    /* Text field focus: soft 2px accent ring with crisp border. */
-    --shadow-field-focus: 0 0 0 2px color-mix(in srgb, var(--ring) 20%, transparent);
-    --shadow-field-invalid-focus: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
-    --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 3.5px var(--accent);
-    /* Hairline edge of the identity badge on the home top bar. */
     --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
 
     /* Material: clean macOS translucent surfaces. */
     --material-solid: var(--surface-solid);
+    --material-vibrancy-filter: blur(20px) saturate(1.6);
+    --vibrancy-sidebar-bg: var(--surface-grouped-canvas);
     --glass-edge-top: rgb(255 255 255 / 0.78);
     --glass-edge-ring: rgb(255 255 255 / 0.42);
     --glass-edge-bottom: rgb(0 0 0 / 0.06);
@@ -100,11 +81,8 @@
     --surface-document-paper: var(--surface-solid);
     --space-document-page-gap: var(--space-7);
     --shadow-document-desk-top: inset 0 6px 10px -8px rgb(15 23 42 / 0.14);
-    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.08),
-        0 1px 2px rgb(15 23 42 / 0.06),
-        0 10px 28px -8px rgb(15 23 42 / 0.12);
-    --shadow-kbd: inset 0 -1px 0 rgb(15 23 42 / 0.14),
-        0 1px 1px rgb(15 23 42 / 0.06);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.06), 0 10px 28px -8px rgb(15 23 42 / 0.12);
+    --shadow-kbd: inset 0 -1px 0 rgb(15 23 42 / 0.14), 0 1px 1px rgb(15 23 42 / 0.06);
     --surface-document-print: #ffffff;
     --foreground-document-print: #111111;
     --border-document-print: #cccccc;
@@ -122,7 +100,7 @@
     --syntax-addition: #0f7646;
     --syntax-deletion: #b42336;
 
-    /* Editor text color & highlight preset tokens (light defaults; dark overrides below). */
+    /* Editor text color & highlight presets. */
     --editor-text-gray: #6b7280;
     --editor-text-red: #dc2626;
     --editor-text-orange: #d97706;
@@ -162,7 +140,6 @@
     --elevation-suggestions: 90;
     --elevation-tooltip: 100;
     --elevation-toast: 110;
-    /* Local child layers are meaningful only inside their owning stack. */
     --elevation-local-0: 0;
     --elevation-local-1: 1;
     --elevation-local-2: 2;
@@ -173,7 +150,7 @@
     --elevation-local-25: 25;
 
     /* Typography: crisp precision scale. */
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
         "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
         "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
@@ -198,6 +175,9 @@
     --font-body-weight: 400;
     --font-label-weight: 500;
     --font-title-weight: 600;
+    --tracking-heading: -0.015em;
+    --tracking-display: -0.022em;
+    --font-prose-line-height: 1.65;
     --font-inline-code-size: .9em;
     --font-markdown-title-size: 1.35em;
     --font-markdown-section-size: 1.2em;
@@ -209,7 +189,7 @@
     --font-masthead-entry-size: 1.25rem;
     --font-masthead-entry-line-height: 1.65rem;
 
-    /* Spacing: 4px grid (with 2px / 6px / 10px micro-steps for compact controls). */
+    /* Spacing: 4px grid with 2px / 6px / 10px micro-steps. */
     --space-hairline: 1px;
     --space-half: 2px;
     --space-1: 4px;
@@ -231,7 +211,6 @@
     --space-card-gap: var(--space-3);
     --space-card-padding: var(--space-4);
     --space-row-gap: var(--space-3);
-    --space-row-block: var(--space-2);
     --space-control-gap: var(--space-2);
     --space-inline-gap: var(--space-2);
     --space-home-hero-inset: var(--home-hero-inset);
@@ -259,7 +238,7 @@
     --radius-inline-code: var(--radius-sm);
     --radius-dock-glyph: calc(var(--dock-glyph-size) * var(--radius-launcher-ratio));
 
-    /* Sizes: desktop precision density (touch expands only on pointer: coarse). */
+    /* Sizes: desktop precision density (touch expands on pointer: coarse). */
     --topbar-height: 52px;
     --search-height: 50px;
     --control-height: 32px;
@@ -281,7 +260,7 @@
     --dock-inset-bottom: 0px;
     --dock-inset-left: 0px;
     --dock-inset-right: 0px;
-    /* Ordinary desktop window dimensions and minimum usable frame. */
+    /* Ordinary desktop window dimensions (mirrored in window-geometry.ts). */
     --window-apps-width: 640px;
     --window-apps-height: 620px;
     --window-notes-width: 960px;
@@ -300,7 +279,6 @@
     --motion-fast: 110ms;
     --motion-base: 180ms;
     --motion-panel: 220ms;
-    --motion-iris: 340ms;
     --ease-standard: cubic-bezier(.2, 0, 0, 1);
     --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
 
@@ -314,6 +292,7 @@
     --layout-management-max: 1160px;
     --layout-settings-max: 960px;
     --layout-settings-sidebar: 208px;
+    --layout-ask-sidebar: 248px;
     --layout-settings-panel-max: 700px;
     --layout-auth-max: 380px;
     --layout-form-max: 540px;
@@ -349,7 +328,7 @@
     --layout-sheet-max: 960px;
     --sheet-width: min(65vw, var(--layout-sheet-max));
     --workspace-width: 400px;
-    --editor-readable-width: 720px;
+    --editor-readable-width: 680px;
     --document-outline-width: 260px;
     --notes-sidebar-width: 240px;
     --document-outline-width-min: 180px;
@@ -364,8 +343,7 @@
     --appearance-chip-surface: var(--surface-solid);
     --wallpaper-glyph-shadow: drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-solid) 65%, transparent));
     --masthead-direct-stroke: 2px color-mix(in srgb, var(--background) 80%, transparent);
-    --masthead-direct-shadow: 0 0 8px color-mix(in srgb, var(--background) 85%, transparent),
-        0 1px 3px color-mix(in srgb, var(--background) 92%, transparent);
+    --masthead-direct-shadow: 0 0 8px color-mix(in srgb, var(--background) 85%, transparent), 0 1px 3px color-mix(in srgb, var(--background) 92%, transparent);
     --topbar-adaptive-hover-bg: var(--material-regular);
     --topbar-adaptive-hover-filter: blur(12px) saturate(1.4);
     --topbar-adaptive-hover-shadow: var(--shadow-material-edge);
@@ -391,75 +369,76 @@
     --wallpaper-grain-opacity: 0.045;
     --wallpaper-scene-light-grain-opacity: 0.055;
     --wallpaper-scene-dark-grain-opacity: 0;
-    --surface-code-well: var(--surface-soft);
-}
+    --wallpaper-text-core: 2.5px;
+    --canvas-derived-light: 94%;
+    --canvas-derived-dark: 86%;
+    --canvas-derived-filter: blur(32px) saturate(1.2);
+    --masthead-cushion-base: #F8F8FA;
+    --masthead-cushion-textured-compact-scale: 0.70;
+    --masthead-cushion-contrast-compact-scale: 0.84;
+    --masthead-textured-text-shadow: none;
+    --masthead-textured-day-text-shadow: none;
+    --masthead-contrast-text-shadow: 0 0 8px rgb(255 255 255 / 0.56), 0 1px 16px rgb(255 255 255 / 0.44);
+    --masthead-contrast-day-text-shadow: 0 0 14px rgb(255 255 255 / 0.52), 0 2px 22px rgb(255 255 255 / 0.36);
+    --masthead-icon-shadow: drop-shadow(0 0 6px rgb(255 255 255 / 0.65));
+    --masthead-entry-hover: rgb(255 255 255 / 0.30);
+    --masthead-collapse-hover: rgb(255 255 255 / 0.38);
+    --masthead-border-clean: rgb(0 0 0 / 0.06);
+    --masthead-border-textured: rgb(15 23 42 / 0.11);
+    --masthead-border-contrast: rgb(15 23 42 / 0.15);
 
-[data-theme="light"] {
-    color-scheme: light;
-    --background: #F4F4F6;
-    --foreground: #18181B;
-    --surface: #FFFFFF;
-    --surface-solid: #FFFFFF;
-    --surface-titlebar: #FAFAFB;
-    --surface-soft: #ECECEF;
-    --surface-highlight: rgb(0 0 0 / 0.065);
-    --surface-control-thumb: #FFFFFF;
-    --switch-thumb: #FFFFFF;
-    --surface-l3: var(--surface-solid);
-    --surface-grouped-canvas: var(--background);
-    --surface-code-well: var(--surface-soft);
-    --muted: #63636A;
-    --ink-faint: #8A8D96;
-    --surface-ink-0: #F4F4F6;
-    --surface-ink-1: #FAFAFB;
-    --surface-ink-2: #FFFFFF;
-    --surface-ink-3: #ECECEF;
-    --surface-edge-top: transparent;
-    --masthead-textured-muted: #4D4D54;
-    --masthead-muted: #2F2F34;
-    --masthead-clear-muted: #222226;
-    --masthead-display-ink: #18181B;
-    --search-placeholder: var(--muted);
-    --appearance-chip-surface: var(--surface-solid);
-    --border: rgb(0 0 0 / 0.085);
-    --border-subtle: rgb(0 0 0 / 0.05);
-    --border-control: #86868B;
-    --field-border: rgb(0 0 0 / 0.14);
-    --field-border-hover: rgb(0 0 0 / 0.24);
-    --danger: #a83942;
-    --success: #1c6e4e;
-    --warning: #855800;
-    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
-    --material-solid: var(--surface-solid);
-    --shadow-avatar-edge: inset 0 0 0 var(--space-hairline) var(--border);
+    /* Theme preview tiles (ThemeChoices). */
+    --theme-preview-light-canvas: #F4F4F6;
+    --theme-preview-light-surface: #FFFFFF;
+    --theme-preview-light-line: #86868B;
+    --theme-preview-light-edge: rgb(0 0 0 / 0.09);
+    --theme-preview-dark-canvas: #0B0C10;
+    --theme-preview-dark-surface: #16171D;
+    --theme-preview-dark-line: #74747D;
+    --theme-preview-dark-edge: rgb(255 255 255 / 0.10);
+    --theme-preview-high-contrast-light-canvas: #FFFFFF;
+    --theme-preview-high-contrast-light-surface: #FFFFFF;
+    --theme-preview-high-contrast-light-line: #000000;
+    --theme-preview-high-contrast-light-edge: #000000;
+    --theme-preview-high-contrast-dark-canvas: #000000;
+    --theme-preview-high-contrast-dark-surface: #000000;
+    --theme-preview-high-contrast-dark-line: #FFFFFF;
+    --theme-preview-high-contrast-dark-edge: #FFFFFF;
+
+    /* Wallpaper-derived palette defaults (ink-blue fallback). */
+    --wallpaper-accent: light-dark(#294C7A, #7DA8DC);
+    --wallpaper-accent-hover: light-dark(#1F3C63, #9DC0E8);
+    --wallpaper-accent-active: light-dark(#162C4A, #BED7F3);
+    --wallpaper-accent-foreground: light-dark(#FFFFFF, #090D16);
+    --wallpaper-accent-masthead: light-dark(#1B3557, #9AC0EC);
+    --wallpaper-accent-light: #294C7A;
+    --wallpaper-accent-dark: #7DA8DC;
+    --wallpaper-accent-hover-light: #1F3C63;
+    --wallpaper-accent-hover-dark: #9DC0E8;
+    --wallpaper-accent-active-light: #162C4A;
+    --wallpaper-accent-active-dark: #BED7F3;
+    --wallpaper-accent-foreground-light: #FFFFFF;
+    --wallpaper-accent-foreground-dark: #090D16;
+    --wallpaper-accent-masthead-light: #1B3557;
+    --wallpaper-accent-masthead-dark: #9AC0EC;
+    --wallpaper-accent-hc: light-dark(#163864, #A3C8F5);
+    --wallpaper-accent-hc-hover: light-dark(#0F294D, #C2DCFA);
+    --wallpaper-accent-hc-active: light-dark(#081C38, #E0EEFD);
 }
 
 [data-theme="dark"] {
-    color-scheme: dark;
-    --background: #0B0C10;
     --foreground: #F4F4F6;
     --surface: #16171D;
     --surface-solid: #16171D;
+    --surface-l3: var(--surface-solid);
     --surface-titlebar: #121318;
     --surface-soft: #22232B;
     --surface-highlight: rgb(255 255 255 / 0.09);
     --surface-control-thumb: #30323D;
-    --switch-thumb: #FFFFFF;
-    --surface-l3: var(--surface-solid);
-    --surface-grouped-canvas: #101116;
-    --surface-code-well: #0E0F14;
-    --surface-ink-0: #0B0C10;
-    --surface-ink-1: #121318;
-    --surface-ink-2: #16171D;
-    --surface-ink-3: #22232B;
-    --surface-edge-top: rgb(255 255 255 / 0.09);
     --muted: #9D9DA8;
     --ink-faint: #6E717D;
-    --masthead-textured-muted: #BEBEC6;
-    --masthead-muted: #D4D4D8;
+    --surface-ink-1: #121318;
     --masthead-clear-muted: #E4E4E9;
-    --masthead-display-ink: #F4F4F6;
-    --search-placeholder: #A1A1AC;
     --border: rgb(255 255 255 / 0.09);
     --border-subtle: rgb(255 255 255 / 0.055);
     --border-control: #74747D;
@@ -470,44 +449,16 @@
     --danger: #f2929c;
     --success: #87d9b2;
     --warning: #f6cc75;
-    --accent-soft-mix: 13%;
-    --accent-subtle-mix: 19%;
-    --accent-mono-soft-mix: 10%;
-    --accent-mono-subtle-mix: 16%;
-    --accent-mono-border-mix: 28%;
+    --surface-edge-top: rgb(255 255 255 / 0.09);
+    --surface-grouped-canvas: #101116;
+    --surface-code-well: #0E0F14;
     --surface-scrim: rgb(0 0 0 / 0.56);
-    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.085), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
-    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
-    --shadow-l3: var(--shadow-surface-top-edge), 0 24px 60px -12px rgb(0 0 0 / 0.74), 0 6px 16px -4px rgb(0 0 0 / 0.44);
-    --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
-    --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
-    --shadow-button-subtle: none;
-    --surface-document-desk: #0A0B0F;
-    --shadow-document-desk-top: inset 0 8px 14px -8px rgb(0 0 0 / 0.55);
-    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.07),
-        inset 0 1px 0 rgb(255 255 255 / 0.06),
-        0 14px 36px -10px rgb(0 0 0 / 0.68);
-    --shadow-kbd: inset 0 -1px 0 rgb(0 0 0 / 0.45),
-        inset 0 1px 0 rgb(255 255 255 / 0.08),
-        0 1px 1px rgb(0 0 0 / 0.3);
-    --material-solid: var(--material-dark-base);
-    --material-obsidian-muted: #C6C6D0;
     --glass-edge-top: rgb(255 255 255 / 0.12);
     --glass-edge-ring: rgb(255 255 255 / 0.07);
     --glass-edge-bottom: rgb(0 0 0 / 0.50);
     --glyph-edge: rgb(255 255 255 / 0.12);
-    --glass-sheen-peak: 8%;
-    --glass-sheen-bottom-tint: rgb(0 0 0);
-    --glass-sheen-bottom-peak: 24%;
-    --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
-    --masthead-direct-stroke: 0px transparent;
-    --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86),
-        0 2px 12px rgb(6 7 10 / 0.56);
-    --wallpaper-grain-opacity: 0.02;
-    --wallpaper-scene-dark-grain-opacity: 0.11;
-    --dock-peek-bg: rgb(255 255 255 / 0.26);
-    --dock-peek-bg-hover: rgb(255 255 255 / 0.52);
-    --dock-peek-edge: rgb(0 0 0 / 0.45);
+    --surface-document-desk: #08090C;
+    --surface-document-paper: #1B1C24;
     --syntax-keyword: #e08cd6;
     --syntax-string: #6ee7b7;
     --syntax-number: #7dd3fc;
@@ -534,133 +485,144 @@
     --editor-bg-blue: rgb(96 165 250 / 0.24);
     --editor-bg-purple: rgb(192 132 252 / 0.24);
     --editor-bg-pink: rgb(244 114 182 / 0.24);
+    --search-placeholder: #A1A1AC;
+    --dock-peek-bg: rgb(255 255 255 / 0.26);
+    --dock-peek-bg-hover: rgb(255 255 255 / 0.52);
+    --dock-peek-edge: rgb(0 0 0 / 0.45);
+    color-scheme: dark;
+    --background: #0B0C10;
+    --masthead-textured-muted: #BEBEC6;
+    --masthead-muted: #D4D4D8;
+    --masthead-display-ink: #F4F4F6;
+    --accent-soft-mix: 13%;
+    --accent-subtle-mix: 19%;
+    --accent-mono-soft-mix: 10%;
+    --accent-mono-subtle-mix: 16%;
+    --accent-mono-border-mix: 28%;
+    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.085), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 12px 32px -8px rgb(0 0 0 / 0.62), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 24px 60px -12px rgb(0 0 0 / 0.74), 0 6px 16px -4px rgb(0 0 0 / 0.44);
+    --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 0 0 0.5px rgb(255 255 255 / 0.09);
+    --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
+    --shadow-button-subtle: none;
+    --shadow-document-desk-top: inset 0 8px 14px -8px rgb(0 0 0 / 0.55);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.09), 0 16px 40px -10px rgb(0 0 0 / 0.78);
+    --shadow-kbd: inset 0 -1px 0 rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1px rgb(0 0 0 / 0.3);
+    --material-solid: var(--material-dark-base);
+    --glass-sheen-peak: 8%;
+    --glass-sheen-bottom-tint: rgb(0 0 0);
+    --glass-sheen-bottom-peak: 24%;
+    --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
+    --masthead-direct-stroke: 0px transparent;
+    --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86), 0 2px 12px rgb(6 7 10 / 0.56);
+    --wallpaper-grain-opacity: 0.02;
+    --wallpaper-scene-dark-grain-opacity: 0.11;
+    --wallpaper-text-core: 0px;
+    --wallpaper-ambient-glaze: radial-gradient(ellipse 64% 54% at 80% 18%, color-mix(in oklab, var(--wallpaper-ambient-primary) 42%, transparent) 0%, transparent 70%), radial-gradient(ellipse 68% 58% at 16% 84%, color-mix(in oklab, var(--wallpaper-ambient-secondary) 46%, transparent) 0%, transparent 72%), radial-gradient(ellipse 92% 88% at 50% 48%, rgb(11 12 16 / 0.28) 0%, rgb(11 12 16 / 0.68) 100%);
+    --wallpaper-canvas-ambient: radial-gradient(ellipse 70% 56% at 84% 12%, rgb(220 225 240 / 0.028) 0%, transparent 76%), radial-gradient(ellipse 42% 38% at 82% 72%, color-mix(in oklab, var(--accent) 4.5%, transparent) 0%, transparent 72%);
+    --masthead-cushion-base: var(--wallpaper-shade-base);
+    --masthead-cushion-textured-compact-scale: 0.56;
+    --masthead-cushion-contrast-compact-scale: 0.60;
+    --masthead-textured-text-shadow: 0 1px 2px rgb(6 7 10 / 0.44);
+    --masthead-textured-day-text-shadow: 0 2px 10px rgb(6 7 10 / 0.30);
+    --masthead-contrast-text-shadow: 0 1px 2px rgb(6 7 10 / 0.62), 0 2px 12px rgb(6 7 10 / 0.36);
+    --masthead-contrast-day-text-shadow: 0 1px 2px rgb(6 7 10 / 0.56), 0 2px 16px rgb(6 7 10 / 0.38);
+    --masthead-icon-shadow: drop-shadow(0 1px 3px rgb(6 7 10 / 0.55));
+    --masthead-entry-hover: rgb(255 255 255 / 0.08);
+    --masthead-collapse-hover: rgb(255 255 255 / 0.10);
+    --masthead-border-clean: rgb(255 255 255 / 0.08);
+    --masthead-border-textured: rgb(245 245 247 / 0.12);
+    --masthead-border-contrast: rgb(245 245 247 / 0.15);
 }
 
-/* Accent palettes: pair tokens per preset; light-dark() derived once below. */
+/* Accent palettes: direct light-dark() tokens per preset. */
 :root,
 [data-accent="blue"] {
-    --accent-pair-light: #1d4ed8;
-    --accent-pair-dark: #60a5fa;
-    --accent-hover-pair-light: #1e40af;
-    --accent-hover-pair-dark: #93c5fd;
-    --accent-active-pair-light: #172554;
-    --accent-active-pair-dark: #bfdbfe;
-    --accent-foreground-pair-light: #ffffff;
-    --accent-foreground-pair-dark: #090d16;
-    --masthead-accent-pair-light: #112f82;
-    --masthead-accent-pair-dark: #90c0fc;
+    --accent: light-dark(#1d4ed8, #60a5fa);
+    --accent-hover: light-dark(#1e40af, #93c5fd);
+    --accent-active: light-dark(#172554, #bfdbfe);
+    --accent-foreground: light-dark(#ffffff, #090d16);
+    --masthead-accent-text: light-dark(#112f82, #90c0fc);
     --accent-hc: light-dark(#0d36b2, #99c6ff);
     --accent-hc-hover: light-dark(#021b9b, #c0dcff);
     --accent-hc-active: light-dark(#01007c, #e7f1ff);
 }
 [data-accent="cyan"] {
-    --accent-pair-light: #0e7490;
-    --accent-pair-dark: #22d3ee;
-    --accent-hover-pair-light: #155e75;
-    --accent-hover-pair-dark: #67e8f9;
-    --accent-active-pair-light: #164e63;
-    --accent-active-pair-dark: #a5f3fc;
-    --accent-foreground-pair-dark: #042f2e;
-    --masthead-accent-pair-light: #084656;
-    --masthead-accent-pair-dark: #64e0f3;
+    --accent: light-dark(#0e7490, #22d3ee);
+    --accent-hover: light-dark(#155e75, #67e8f9);
+    --accent-active: light-dark(#164e63, #a5f3fc);
+    --accent-foreground: light-dark(#ffffff, #042f2e);
+    --masthead-accent-text: light-dark(#084656, #64e0f3);
     --accent-hc: light-dark(#004d61, #28d6f1);
     --accent-hc-hover: light-dark(#003949, #76e9ff);
     --accent-hc-active: light-dark(#002632, #caf6ff);
 }
 [data-accent="teal"] {
-    --accent-pair-light: #0f766e;
-    --accent-pair-dark: #2dd4bf;
-    --accent-hover-pair-light: #115e59;
-    --accent-hover-pair-dark: #5eead4;
-    --accent-active-pair-light: #134e4a;
-    --accent-active-pair-dark: #99f6e4;
-    --accent-foreground-pair-dark: #042f2e;
-    --masthead-accent-pair-light: #094742;
-    --masthead-accent-pair-dark: #6ce1d2;
+    --accent: light-dark(#0f766e, #2dd4bf);
+    --accent-hover: light-dark(#115e59, #5eead4);
+    --accent-active: light-dark(#134e4a, #99f6e4);
+    --accent-foreground: light-dark(#ffffff, #042f2e);
+    --masthead-accent-text: light-dark(#094742, #6ce1d2);
     --accent-hc: light-dark(#004f49, #36d9c4);
     --accent-hc-hover: light-dark(#003a36, #56f0db);
     --accent-hc-active: light-dark(#002724, #a7ffef);
 }
 [data-accent="violet"] {
-    --accent-pair-light: #6d28d9;
-    --accent-pair-dark: #a78bfa;
-    --accent-hover-pair-light: #5b21b6;
-    --accent-hover-pair-dark: #c4b5fd;
-    --accent-active-pair-light: #4c1d95;
-    --accent-active-pair-dark: #ddd6fe;
-    --accent-foreground-pair-dark: #1e1035;
-    --masthead-accent-pair-light: #411882;
-    --masthead-accent-pair-dark: #c1aefc;
+    --accent: light-dark(#6d28d9, #a78bfa);
+    --accent-hover: light-dark(#5b21b6, #c4b5fd);
+    --accent-active: light-dark(#4c1d95, #ddd6fe);
+    --accent-foreground: light-dark(#ffffff, #1e1035);
+    --masthead-accent-text: light-dark(#411882, #c1aefc);
     --accent-hc: light-dark(#5722ad, #c8baff);
     --accent-hc-hover: light-dark(#450094, #ddd6ff);
     --accent-hc-active: light-dark(#31006d, #f4f1ff);
 }
 [data-accent="orange"] {
-    --accent-pair-light: #c2410c;
-    --accent-pair-dark: #fb923c;
-    --accent-hover-pair-light: #9a3412;
-    --accent-hover-pair-dark: #fdba74;
-    --accent-active-pair-light: #7c2d12;
-    --accent-active-pair-dark: #fed7aa;
-    --accent-foreground-pair-dark: #2a1205;
-    --masthead-accent-pair-light: #742707;
-    --masthead-accent-pair-dark: #fcb377;
+    --accent: light-dark(#c2410c, #fb923c);
+    --accent-hover: light-dark(#9a3412, #fdba74);
+    --accent-active: light-dark(#7c2d12, #fed7aa);
+    --accent-foreground: light-dark(#ffffff, #2a1205);
+    --masthead-accent-text: light-dark(#742707, #fcb377);
     --accent-hc: light-dark(#802500, #ffb27b);
     --accent-hc-hover: light-dark(#621a00, #ffd2b3);
     --accent-hc-active: light-dark(#461000, #fff0e7);
 }
 [data-accent="rose"] {
-    --accent-pair-light: #be123c;
-    --accent-pair-dark: #fb7185;
-    --accent-hover-pair-light: #9f1239;
-    --accent-hover-pair-dark: #fda4af;
-    --accent-active-pair-light: #881337;
-    --accent-active-pair-dark: #fecdd3;
-    --accent-foreground-pair-dark: #2f0510;
-    --masthead-accent-pair-light: #720b24;
-    --masthead-accent-pair-dark: #fc9caa;
+    --accent: light-dark(#be123c, #fb7185);
+    --accent-hover: light-dark(#9f1239, #fda4af);
+    --accent-active: light-dark(#881337, #fecdd3);
+    --accent-foreground: light-dark(#ffffff, #2f0510);
+    --masthead-accent-text: light-dark(#720b24, #fc9caa);
     --accent-hc: light-dark(#900029, #ffaeb5);
     --accent-hc-hover: light-dark(#70001e, #ffd0d4);
     --accent-hc-active: light-dark(#510013, #fff1f2);
 }
 [data-accent="emerald"] {
-    --accent-pair-light: #157e3d;
-    --accent-pair-dark: #4ade80;
-    --accent-hover-pair-light: #166534;
-    --accent-hover-pair-dark: #86efac;
-    --accent-active-pair-light: #14532d;
-    --accent-active-pair-dark: #bbf7d0;
-    --accent-foreground-pair-dark: #052e16;
-    --masthead-accent-pair-light: #0d4c25;
-    --masthead-accent-pair-dark: #80e8a6;
+    --accent: light-dark(#157e3d, #4ade80);
+    --accent-hover: light-dark(#166534, #86efac);
+    --accent-active: light-dark(#14532d, #bbf7d0);
+    --accent-foreground: light-dark(#ffffff, #052e16);
+    --masthead-accent-text: light-dark(#0d4c25, #80e8a6);
     --accent-hc: light-dark(#005223, #48dc7e);
     --accent-hc-hover: light-dark(#003d18, #64f494);
     --accent-hc-active: light-dark(#00290e, #b2ffc5);
 }
 [data-accent="amber"] {
-    --accent-pair-light: #b25209;
-    --accent-pair-dark: #fbbf24;
-    --accent-hover-pair-light: #92400e;
-    --accent-hover-pair-dark: #fcd34d;
-    --accent-active-pair-light: #78350f;
-    --accent-active-pair-dark: #fde68a;
-    --accent-foreground-pair-dark: #2e1905;
-    --masthead-accent-pair-light: #6b3105;
-    --masthead-accent-pair-dark: #fcd266;
+    --accent: light-dark(#b25209, #fbbf24);
+    --accent-hover: light-dark(#92400e, #fcd34d);
+    --accent-active: light-dark(#78350f, #fde68a);
+    --accent-foreground: light-dark(#ffffff, #2e1905);
+    --masthead-accent-text: light-dark(#6b3105, #fcd266);
     --accent-hc: light-dark(#763200, #f5ba17);
     --accent-hc-hover: light-dark(#5a2500, #ffd57c);
     --accent-hc-active: light-dark(#401800, #fff0d3);
 }
 [data-accent="mono"] {
-    --accent-pair-light: #27272a;
-    --accent-pair-dark: #e4e4e7;
-    --accent-hover-pair-light: #18181b;
-    --accent-hover-pair-dark: #f4f4f5;
-    --accent-active-pair-light: #09090b;
-    --accent-active-pair-dark: #ffffff;
-    --accent-foreground-pair-dark: #18181b;
-    --masthead-accent-pair-light: #171719;
-    --masthead-accent-pair-dark: #ececee;
+    --accent: light-dark(#27272a, #e4e4e7);
+    --accent-hover: light-dark(#18181b, #f4f4f5);
+    --accent-active: light-dark(#09090b, #ffffff);
+    --accent-foreground: light-dark(#ffffff, #18181b);
+    --masthead-accent-text: light-dark(#171719, #ececee);
     --accent-hc: light-dark(#464646, #c4c4c4);
     --accent-hc-hover: light-dark(#343434, #dbdbdb);
     --accent-hc-active: light-dark(#232323, #f2f2f2);
@@ -668,52 +630,12 @@
     --accent-subtle-mix: var(--accent-mono-subtle-mix);
     --accent-border-mix: var(--accent-mono-border-mix);
 }
-:root,
-[data-accent] {
-    --accent: light-dark(var(--accent-pair-light), var(--accent-pair-dark));
-    --accent-hover: light-dark(var(--accent-hover-pair-light), var(--accent-hover-pair-dark));
-    --accent-active: light-dark(var(--accent-active-pair-light), var(--accent-active-pair-dark));
-    --accent-foreground: light-dark(var(--accent-foreground-pair-light), var(--accent-foreground-pair-dark));
-    --masthead-accent-text: light-dark(var(--masthead-accent-pair-light), var(--masthead-accent-pair-dark));
-}
-
-/* Wallpaper-derived palette defaults (blue fallback without a readable wallpaper). */
-:root {
-    --wallpaper-accent: light-dark(#1d4ed8, #60a5fa);
-    --wallpaper-accent-hover: light-dark(#1e40af, #93c5fd);
-    --wallpaper-accent-active: light-dark(#172554, #bfdbfe);
-    --wallpaper-accent-foreground: light-dark(#ffffff, #090d16);
-    --wallpaper-accent-masthead: light-dark(#112f82, #90c0fc);
-    --wallpaper-accent-light: #1d4ed8;
-    --wallpaper-accent-dark: #60a5fa;
-    --wallpaper-accent-hover-light: #1e40af;
-    --wallpaper-accent-hover-dark: #93c5fd;
-    --wallpaper-accent-active-light: #172554;
-    --wallpaper-accent-active-dark: #bfdbfe;
-    --wallpaper-accent-foreground-light: #ffffff;
-    --wallpaper-accent-foreground-dark: #090d16;
-    --wallpaper-accent-masthead-light: #112f82;
-    --wallpaper-accent-masthead-dark: #90c0fc;
-    --wallpaper-accent-hc: light-dark(#0d36b2, #99c6ff);
-    --wallpaper-accent-hc-hover: light-dark(#021b9b, #c0dcff);
-    --wallpaper-accent-hc-active: light-dark(#01007c, #e7f1ff);
-}
 [data-accent="wallpaper"] {
     --accent: var(--wallpaper-accent);
     --accent-hover: var(--wallpaper-accent-hover);
     --accent-active: var(--wallpaper-accent-active);
     --accent-foreground: var(--wallpaper-accent-foreground);
     --masthead-accent-text: var(--wallpaper-accent-masthead);
-    --accent-pair-light: var(--wallpaper-accent-light);
-    --accent-pair-dark: var(--wallpaper-accent-dark);
-    --accent-hover-pair-light: var(--wallpaper-accent-hover-light);
-    --accent-hover-pair-dark: var(--wallpaper-accent-hover-dark);
-    --accent-active-pair-light: var(--wallpaper-accent-active-light);
-    --accent-active-pair-dark: var(--wallpaper-accent-active-dark);
-    --accent-foreground-pair-light: var(--wallpaper-accent-foreground-light);
-    --accent-foreground-pair-dark: var(--wallpaper-accent-foreground-dark);
-    --masthead-accent-pair-light: var(--wallpaper-accent-masthead-light);
-    --masthead-accent-pair-dark: var(--wallpaper-accent-masthead-dark);
     --accent-hc: var(--wallpaper-accent-hc);
     --accent-hc-hover: var(--wallpaper-accent-hc-hover);
     --accent-hc-active: var(--wallpaper-accent-hc-active);
@@ -735,10 +657,7 @@
     --surface-code-well: var(--surface-soft);
     --muted: #3D3D40;
     --ink-faint: var(--muted);
-    --surface-ink-0: #FFFFFF;
     --surface-ink-1: #FFFFFF;
-    --surface-ink-2: #FFFFFF;
-    --surface-ink-3: #EDEDED;
     --surface-edge-width: 1px;
     --surface-edge-top: transparent;
     --material-obsidian-muted: var(--muted);
@@ -794,8 +713,8 @@
     --dock-popover-light-shadow: var(--shadow-elevation-floating);
     --dock-popover-dark-shadow: var(--shadow-elevation-floating);
 }
+
 [data-theme="dark"][data-contrast="more"] {
-    --background: #000000;
     --foreground: #FFFFFF;
     --surface: #000000;
     --surface-solid: #000000;
@@ -806,22 +725,8 @@
     --switch-thumb: #FFFFFF;
     --surface-l3: #000000;
     --surface-grouped-canvas: #141414;
-    --surface-code-well: var(--surface-soft);
     --muted: #C7C7CC;
-    --ink-faint: var(--muted);
-    --surface-ink-0: #000000;
     --surface-ink-1: #000000;
-    --surface-ink-2: #000000;
-    --surface-ink-3: #1F1F1F;
-    --surface-edge-width: 1px;
-    --surface-edge-top: transparent;
-    --material-obsidian-muted: var(--muted);
-    --masthead-textured-muted: var(--muted);
-    --masthead-muted: var(--muted);
-    --masthead-clear-muted: var(--muted);
-    --search-placeholder: var(--muted);
-    --appearance-chip-surface: var(--surface-solid);
-    --material-solid: var(--surface-solid);
     --border: #8E8E93;
     --border-subtle: #48484A;
     --border-control: #FFFFFF;
@@ -832,6 +737,7 @@
     --danger: #FF8F8F;
     --success: #6EEB9E;
     --warning: #FFD45C;
+    --background: #000000;
     --accent-soft-mix: 18%;
     --accent-subtle-mix: 24%;
     --surface-scrim: rgb(0 0 0 / 0.7);
@@ -868,6 +774,8 @@
     --shadow-field-invalid-focus: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
     --shadow-swatch-selected: 0 0 0 2px var(--surface-solid), 0 0 0 3.5px var(--accent);
     --shadow-surface-top-edge: inset 0 1px 0 var(--surface-edge-top);
+    --masthead-text-stroke: var(--masthead-direct-stroke);
+    --masthead-text-halo: var(--masthead-direct-shadow);
 }
 [data-contrast="more"],
 [data-contrast="more"] [data-theme],
@@ -875,27 +783,7 @@
     --wallpaper-shade-base: var(--background);
 }
 
-/* Theme preview tiles (ThemeChoices): colour samples of each theme. */
-:root {
-    --theme-preview-light-canvas: #F4F4F6;
-    --theme-preview-light-surface: #FFFFFF;
-    --theme-preview-light-line: #86868B;
-    --theme-preview-light-edge: rgb(0 0 0 / 0.09);
-    --theme-preview-dark-canvas: #0B0C10;
-    --theme-preview-dark-surface: #16171D;
-    --theme-preview-dark-line: #74747D;
-    --theme-preview-dark-edge: rgb(255 255 255 / 0.10);
-    --theme-preview-high-contrast-light-canvas: #FFFFFF;
-    --theme-preview-high-contrast-light-surface: #FFFFFF;
-    --theme-preview-high-contrast-light-line: #000000;
-    --theme-preview-high-contrast-light-edge: #000000;
-    --theme-preview-high-contrast-dark-canvas: #000000;
-    --theme-preview-high-contrast-dark-surface: #000000;
-    --theme-preview-high-contrast-dark-line: #FFFFFF;
-    --theme-preview-high-contrast-dark-edge: #FFFFFF;
-}
-
-/* Shape preferences affect standalone controls, home top-bar chrome, dock and search suggestions. */
+/* Shape preferences. */
 :root,
 [data-shape="rounded"] {
     --search-radius: 16px;
@@ -909,15 +797,6 @@
     --shape-dock-inner-radius: calc(var(--shape-dock-radius) - var(--space-1));
     --shape-plate-radius: var(--radius-lg);
 }
-@media (pointer: coarse) {
-    :root,
-    [data-shape="rounded"] {
-        --dock-size: 56px;
-        --dock-item-size: 44px;
-        --dock-glyph-size: 28px;
-        --shape-dock-radius: 14px;
-    }
-}
 [data-shape="pill"] {
     --search-radius: var(--radius-pill);
     --shape-button-radius: var(--radius-pill);
@@ -929,11 +808,10 @@
     --shape-dock-radius: var(--radius-pill);
     --shape-dock-inner-radius: var(--radius-pill);
     --radius-dock-glyph: calc(var(--dock-glyph-size) * 0.32);
-    --shape-plate-radius: var(--radius-lg);
     --space-search-inset-inline: 8px;
 }
 
-/* Glass intensity: clean, monotonic frosted tiers. */
+/* Glass intensity: monotonic frosted tiers. */
 :root,
 [data-glass="regular"] {
     --glass-regular-light: 54%;
@@ -944,7 +822,6 @@
     --glass-regular-filter-dark: blur(18px) saturate(1.35);
     --material-regular-sheen-scale: 0.30;
     --material-thick-sheen-scale: 0.25;
-    --material-regular-filter: blur(18px) saturate(1.6);
     --material-thick-filter: blur(20px) saturate(1.6);
     --glass-obsidian-fill: 76%;
     --glass-obsidian-filter: blur(20px) saturate(1.3) brightness(0.62);
@@ -965,8 +842,8 @@
     --glass-regular-filter-dark: none;
     --material-regular-sheen-scale: 0;
     --material-thick-sheen-scale: 0;
-    --material-regular-filter: none;
     --material-thick-filter: none;
+    --material-vibrancy-filter: none;
     --glass-obsidian-fill: 100%;
     --glass-obsidian-filter: none;
     --material-obsidian-thick-filter: none;
@@ -988,7 +865,6 @@
     --glass-regular-filter-dark: blur(26px) saturate(1.2);
     --material-regular-sheen-scale: 0.25;
     --material-thick-sheen-scale: 0.20;
-    --material-regular-filter: blur(26px) saturate(1.35);
     --material-thick-filter: blur(20px) saturate(1.45);
     --glass-obsidian-fill: 86%;
     --glass-obsidian-filter: blur(26px) saturate(1.2) brightness(0.58);
@@ -1009,7 +885,6 @@
     --glass-regular-filter-dark: blur(8px) saturate(1.55);
     --material-regular-sheen-scale: 0.15;
     --material-thick-sheen-scale: 0.20;
-    --material-regular-filter: blur(8px) saturate(1.75);
     --material-thick-filter: blur(14px) saturate(1.65);
     --glass-obsidian-fill: 62%;
     --glass-obsidian-filter: blur(12px) saturate(1.35) brightness(0.58);
@@ -1022,7 +897,7 @@
     --masthead-cushion-contrast-dark: 24%;
 }
 
-/* Pick the active theme's fills. */
+/* Pick active theme's fills and derive frosted material surfaces per scope. */
 :root,
 [data-glass] {
     --glass-fill-regular: var(--glass-regular-light);
@@ -1039,13 +914,12 @@
     --masthead-cushion-textured-peak: var(--masthead-cushion-textured-dark);
     --masthead-cushion-contrast-peak: var(--masthead-cushion-contrast-dark);
 }
-
-/* Derived once per scope: unified, restrained glass edges and shadows. */
 :root,
 [data-theme],
 [data-glass] {
     --material-regular: color-mix(in srgb, var(--material-solid) var(--glass-fill-regular), transparent);
     --material-thick: color-mix(in srgb, var(--surface-l3) var(--glass-fill-thick), transparent);
+    --material-vibrancy: color-mix(in srgb, var(--surface-grouped-canvas) var(--glass-fill-thick), transparent);
     --material-obsidian-regular: color-mix(in srgb, var(--material-dark-base) var(--glass-obsidian-fill), transparent);
     --material-obsidian-filter: var(--glass-obsidian-filter);
     --material-pearl-regular: color-mix(in srgb, #FFFFFF var(--glass-pearl-fill), transparent);
@@ -1056,124 +930,19 @@
     --shadow-elevation-glyph: var(--shadow-material-glyph);
     --shadow-elevation-material: var(--shadow-material-edge), var(--shadow-l2);
     --shadow-elevation-floating: var(--shadow-material-edge), var(--shadow-l2);
-    --material-regular-sheen: linear-gradient(
-        180deg,
-        color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent) 0%,
-        transparent 44%,
-        transparent 64%,
-        color-mix(in srgb, var(--glass-sheen-bottom-tint) calc(var(--glass-sheen-bottom-peak) * var(--material-regular-sheen-scale)), transparent) 100%
-    );
+    --material-regular-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-regular-sheen-scale)), transparent) 0%, transparent 44%, transparent 64%, color-mix(in srgb, var(--glass-sheen-bottom-tint) calc(var(--glass-sheen-bottom-peak) * var(--material-regular-sheen-scale)), transparent) 100%);
     --material-thick-sheen: linear-gradient(180deg, color-mix(in srgb, white calc(var(--glass-sheen-peak) * var(--material-thick-sheen-scale)), transparent), transparent 48%);
-}
-
-/* Sub-pixel outer hairline only on >=2dppx displays; 1x displays retain 1px to avoid blur. */
-@media (min-resolution: 2dppx) {
-    :root {
-        --surface-edge-width: 0.5px;
-    }
-
-    [data-contrast="more"] {
-        --surface-edge-width: 1px;
-    }
-}
-
-/* Clear glass outer refractive rim over photography without altering base tier numbers. */
-@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    [data-glass="clear"]:not([data-contrast="more"]) {
-        --glass-edge-top: rgb(255 255 255 / 0.86);
-        --glass-edge-ring: rgb(255 255 255 / 0.52);
-        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.12), var(--shadow-l2);
-    }
-
-    [data-theme="dark"][data-glass="clear"]:not([data-contrast="more"]),
-    [data-theme="dark"] [data-glass="clear"]:not([data-contrast="more"]) {
-        --glass-edge-top: rgb(255 255 255 / 0.20);
-        --glass-edge-ring: rgb(255 255 255 / 0.13);
-        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.15), var(--shadow-l2);
-    }
-}
-
-/* Text, wallpaper canvas & masthead adaptive ambient tokens. */
-:root {
-    --wallpaper-text-core: 2.5px;
-    --canvas-derived-light: 94%;
-    --canvas-derived-dark: 86%;
-    --canvas-derived-filter: blur(32px) saturate(1.2);
-    --masthead-cushion-base: #F8F8FA;
-    --masthead-cushion-textured-compact-scale: 0.70;
-    --masthead-cushion-contrast-compact-scale: 0.84;
-    --masthead-textured-text-shadow: none;
-    --masthead-textured-day-text-shadow: none;
-    --masthead-contrast-text-shadow: 0 0 8px rgb(255 255 255 / 0.56),
-        0 1px 16px rgb(255 255 255 / 0.44);
-    --masthead-contrast-day-text-shadow: 0 0 14px rgb(255 255 255 / 0.52),
-        0 2px 22px rgb(255 255 255 / 0.36);
-    --masthead-icon-shadow: drop-shadow(0 0 6px rgb(255 255 255 / 0.65));
-    --masthead-entry-hover: rgb(255 255 255 / 0.30);
-    --masthead-collapse-hover: rgb(255 255 255 / 0.38);
-    --masthead-border-clean: rgb(0 0 0 / 0.06);
-    --masthead-border-textured: rgb(15 23 42 / 0.11);
-    --masthead-border-contrast: rgb(15 23 42 / 0.15);
-}
-:root,
-[data-theme] {
     --wallpaper-text-stroke: var(--wallpaper-text-core) var(--surface-solid);
-    --wallpaper-text-halo: 0 0 var(--space-2) color-mix(in srgb, var(--surface-solid) 90%, transparent),
-        0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
-    --wallpaper-icon-halo: drop-shadow(1px 0 0 var(--surface-solid)) drop-shadow(-1px 0 0 var(--surface-solid))
-        drop-shadow(0 1px 0 var(--surface-solid)) drop-shadow(0 -1px 0 var(--surface-solid))
-        drop-shadow(0 0 var(--space-1) color-mix(in srgb, var(--surface-solid) 85%, transparent));
+    --wallpaper-text-halo: 0 0 var(--space-2) color-mix(in srgb, var(--surface-solid) 90%, transparent), 0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
     --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
     --canvas-derived-mix: var(--canvas-derived-light);
     --canvas-derived: color-mix(in srgb, var(--background) var(--canvas-derived-mix), transparent);
-    --wallpaper-ambient-glaze: none;
 }
 [data-theme="dark"] {
-    --wallpaper-text-core: 0px;
     --wallpaper-text-stroke: 0px transparent;
-    --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65),
-        0 2px 10px rgb(0 0 0 / 0.45);
+    --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65), 0 2px 10px rgb(0 0 0 / 0.45);
     --canvas-derived-mix: var(--canvas-derived-dark);
-    --wallpaper-ambient-glaze: radial-gradient(
-            ellipse 64% 54% at 80% 18%,
-            color-mix(in oklab, var(--wallpaper-ambient-primary) 42%, transparent) 0%,
-            transparent 70%
-        ),
-        radial-gradient(
-            ellipse 68% 58% at 16% 84%,
-            color-mix(in oklab, var(--wallpaper-ambient-secondary) 46%, transparent) 0%,
-            transparent 72%
-        ),
-        radial-gradient(
-            ellipse 92% 88% at 50% 48%,
-            rgb(11 12 16 / 0.28) 0%,
-            rgb(11 12 16 / 0.68) 100%
-        );
-    --wallpaper-canvas-ambient: radial-gradient(
-            ellipse 70% 56% at 84% 12%,
-            rgb(220 225 240 / 0.028) 0%,
-            transparent 76%
-        ),
-        radial-gradient(
-            ellipse 42% 38% at 82% 72%,
-            color-mix(in oklab, var(--accent) 4.5%, transparent) 0%,
-            transparent 72%
-        );
-    --masthead-cushion-base: var(--wallpaper-shade-base);
-    --masthead-cushion-textured-compact-scale: 0.56;
-    --masthead-cushion-contrast-compact-scale: 0.60;
-    --masthead-textured-text-shadow: 0 1px 2px rgb(6 7 10 / 0.44);
-    --masthead-textured-day-text-shadow: 0 2px 10px rgb(6 7 10 / 0.30);
-    --masthead-contrast-text-shadow: 0 1px 2px rgb(6 7 10 / 0.62),
-        0 2px 12px rgb(6 7 10 / 0.36);
-    --masthead-contrast-day-text-shadow: 0 1px 2px rgb(6 7 10 / 0.56),
-        0 2px 16px rgb(6 7 10 / 0.38);
-    --masthead-icon-shadow: drop-shadow(0 1px 3px rgb(6 7 10 / 0.55));
-    --masthead-entry-hover: rgb(255 255 255 / 0.08);
-    --masthead-collapse-hover: rgb(255 255 255 / 0.10);
-    --masthead-border-clean: rgb(255 255 255 / 0.08);
-    --masthead-border-textured: rgb(245 245 247 / 0.12);
-    --masthead-border-contrast: rgb(245 245 247 / 0.15);
+    --canvas-derived: color-mix(in srgb, var(--background) var(--canvas-derived-mix), transparent);
 }
 
 :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
@@ -1183,7 +952,6 @@
             transparent 72%
         );
 }
-
 [data-theme="dark"]:not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
     --wallpaper-canvas-ambient: radial-gradient(
             ellipse 70% 56% at 16% 12%,
@@ -1197,88 +965,76 @@
         );
 }
 
-:root,
-[data-theme],
-[data-glass],
-[data-accent],
-[data-contrast],
-[data-ink-polarity] {
-    --masthead-text-stroke: var(--masthead-direct-stroke);
-    --masthead-text-halo: var(--masthead-direct-shadow);
-}
-@media (forced-colors: active) {
-    :root,
-    [data-theme],
-    [data-glass] {
+/* Sub-pixel outer hairline on >=2dppx displays; 1x retains 1px. */
+@media (min-resolution: 2dppx) {
+    :root {
+        --surface-edge-width: 0.5px;
+    }
+    [data-contrast="more"] {
         --surface-edge-width: 1px;
-        --wallpaper-text-core: 0px;
-        --wallpaper-text-stroke: 0px transparent;
-        --wallpaper-text-halo: none;
-        --wallpaper-icon-halo: none;
-        --wallpaper-glyph-shadow: none;
-        --masthead-direct-stroke: 0px transparent;
-        --masthead-direct-shadow: none;
-        --masthead-text-halo: none;
-        --masthead-textured-text-shadow: none;
-        --masthead-textured-day-text-shadow: none;
-        --masthead-contrast-text-shadow: none;
-        --masthead-contrast-day-text-shadow: none;
-        --masthead-icon-shadow: none;
     }
 }
 
-/* Reduced transparency / no backdrop-filter / forced colors / high contrast opaque path. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter:
-    blur(1px))) {
+/* Clear glass outer refractive rim over photography. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    [data-glass="clear"]:not([data-contrast="more"]) {
+        --glass-edge-top: rgb(255 255 255 / 0.86);
+        --glass-edge-ring: rgb(255 255 255 / 0.52);
+        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.12), var(--shadow-l2);
+    }
+    [data-theme="dark"][data-glass="clear"]:not([data-contrast="more"]),
+    [data-theme="dark"] [data-glass="clear"]:not([data-contrast="more"]) {
+        --glass-edge-top: rgb(255 255 255 / 0.20);
+        --glass-edge-ring: rgb(255 255 255 / 0.13);
+        --shadow-elevation-material: var(--shadow-material-edge), 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.15), var(--shadow-l2);
+    }
+}
+
+/* Opaque fallbacks for missing backdrop-filter, reduced transparency, forced colors, and high contrast. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     :root,
-    [data-glass] {
-        --glass-regular-light: 100%;
-        --glass-regular-dark: 100%;
-        --glass-thick-light: 100%;
-        --glass-thick-dark: 100%;
-        --glass-regular-filter-light: none;
-        --glass-regular-filter-dark: none;
+    [data-theme],
+    [data-glass],
+    [data-theme="dark"] [data-glass] {
+        --glass-fill-regular: 100%;
+        --glass-fill-thick: 100%;
         --material-regular-sheen-scale: 0;
         --material-thick-sheen-scale: 0;
         --material-regular-filter: none;
         --material-thick-filter: none;
+        --material-vibrancy-filter: none;
         --glass-obsidian-fill: 100%;
         --glass-obsidian-filter: none;
         --material-obsidian-thick-filter: none;
         --glass-pearl-fill: 100%;
         --glass-pearl-filter: none;
         --topbar-adaptive-hover-filter: none;
-        --canvas-derived-light: 100%;
-        --canvas-derived-dark: 100%;
+        --canvas-derived-mix: 100%;
         --canvas-derived-filter: none;
     }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
     :root,
-    [data-glass] {
-        --glass-regular-light: 100%;
-        --glass-regular-dark: 100%;
-        --glass-thick-light: 100%;
-        --glass-thick-dark: 100%;
-        --glass-regular-filter-light: none;
-        --glass-regular-filter-dark: none;
+    [data-theme],
+    [data-glass],
+    [data-theme="dark"] [data-glass] {
+        --glass-fill-regular: 100%;
+        --glass-fill-thick: 100%;
         --material-regular-sheen-scale: 0;
         --material-thick-sheen-scale: 0;
         --material-regular-filter: none;
         --material-thick-filter: none;
+        --material-vibrancy-filter: none;
         --glass-obsidian-fill: 100%;
         --glass-obsidian-filter: none;
         --material-obsidian-thick-filter: none;
         --glass-pearl-fill: 100%;
         --glass-pearl-filter: none;
         --topbar-adaptive-hover-filter: none;
-        --canvas-derived-light: 100%;
-        --canvas-derived-dark: 100%;
+        --canvas-derived-mix: 100%;
         --canvas-derived-filter: none;
-        --masthead-cushion-textured-light: 0%;
-        --masthead-cushion-textured-dark: 0%;
-        --masthead-cushion-contrast-light: 0%;
-        --masthead-cushion-contrast-dark: 0%;
+        --masthead-cushion-textured-peak: 0%;
+        --masthead-cushion-contrast-peak: 0%;
         --masthead-textured-text-shadow: none;
         --masthead-textured-day-text-shadow: none;
         --masthead-contrast-text-shadow: none;
@@ -1288,29 +1044,23 @@
 }
 [data-contrast="more"],
 [data-contrast="more"] [data-glass] {
-    --glass-regular-light: 100%;
-    --glass-regular-dark: 100%;
-    --glass-thick-light: 100%;
-    --glass-thick-dark: 100%;
-    --glass-regular-filter-light: none;
-    --glass-regular-filter-dark: none;
+    --glass-fill-regular: 100%;
+    --glass-fill-thick: 100%;
     --material-regular-sheen-scale: 0;
     --material-thick-sheen-scale: 0;
     --material-regular-filter: none;
     --material-thick-filter: none;
+    --material-vibrancy-filter: none;
     --glass-obsidian-fill: 100%;
     --glass-obsidian-filter: none;
     --material-obsidian-thick-filter: none;
     --glass-pearl-fill: 100%;
     --glass-pearl-filter: none;
     --topbar-adaptive-hover-filter: none;
-    --canvas-derived-light: 100%;
-    --canvas-derived-dark: 100%;
+    --canvas-derived-mix: 100%;
     --canvas-derived-filter: none;
-    --masthead-cushion-textured-light: 0%;
-    --masthead-cushion-textured-dark: 0%;
-    --masthead-cushion-contrast-light: 0%;
-    --masthead-cushion-contrast-dark: 0%;
+    --masthead-cushion-textured-peak: 0%;
+    --masthead-cushion-contrast-peak: 0%;
     --masthead-textured-text-shadow: none;
     --masthead-textured-day-text-shadow: none;
     --masthead-contrast-text-shadow: none;
@@ -1318,73 +1068,55 @@
     --masthead-icon-shadow: none;
 }
 
-/* Bidirectional adaptive foreground ink polarity for frameless elements over wallpaper images. */
+@media (forced-colors: active) {
+    :root,
+    [data-theme],
+    [data-glass] {
+        --surface-edge-width: 1px;
+        --wallpaper-text-core: 0px;
+        --wallpaper-text-stroke: 0px transparent;
+        --wallpaper-text-halo: none;
+        --wallpaper-glyph-shadow: none;
+        --masthead-direct-stroke: 0px transparent;
+        --masthead-direct-shadow: none;
+        --masthead-text-halo: none;
+    }
+}
+
+/* Adaptive foreground ink polarity for frameless elements over wallpapers. */
 @media (forced-colors: none) {
-    :root:not([data-contrast="more"]) :not(:root)[data-theme="light"] {
-        --accent: var(--accent-pair-light);
-        --accent-hover: var(--accent-hover-pair-light);
-        --accent-active: var(--accent-active-pair-light);
-        --accent-foreground: var(--accent-foreground-pair-light);
-        --masthead-accent-text: var(--masthead-accent-pair-light);
-    }
-
-    :root:not([data-contrast="more"]) :not(:root)[data-theme="dark"] {
-        --accent: var(--accent-pair-dark);
-        --accent-hover: var(--accent-hover-pair-dark);
-        --accent-active: var(--accent-active-pair-dark);
-        --accent-foreground: var(--accent-foreground-pair-dark);
-        --masthead-accent-text: var(--masthead-accent-pair-dark);
-    }
-
     :root:not([data-contrast="more"]) :is(.topbar, .wallpaper-surface__scene)[data-ink-polarity="light"] {
         color-scheme: light;
         --foreground: #18181B;
         --surface-solid: #FFFFFF;
         --muted: #63636A;
         --ink-faint: #8A8D96;
-        --accent: var(--accent-pair-light);
-        --accent-hover: var(--accent-hover-pair-light);
-        --accent-active: var(--accent-active-pair-light);
-        --accent-foreground: var(--accent-foreground-pair-light);
-        --masthead-accent-text: var(--masthead-accent-pair-light);
         --wallpaper-text-core: 2.5px;
         --wallpaper-text-stroke: var(--wallpaper-text-core) var(--surface-solid);
-        --wallpaper-text-halo: 0 0 var(--space-2) color-mix(in srgb, var(--surface-solid) 90%, transparent),
-            0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
+        --wallpaper-text-halo: 0 0 var(--space-2) color-mix(in srgb, var(--surface-solid) 90%, transparent), 0 1px 1px color-mix(in srgb, var(--surface-solid) 70%, transparent);
         --wallpaper-glyph-shadow: drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-solid) 65%, transparent));
         --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
         --topbar-adaptive-hover-bg: rgb(255 255 255 / 0.56);
-        --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55),
-            0 4px 14px -4px rgb(15 23 42 / 0.14);
+        --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55), 0 4px 14px -4px rgb(15 23 42 / 0.14);
     }
-
     :root:not([data-contrast="more"]) :is(.topbar, .wallpaper-surface__scene)[data-ink-polarity="dark"] {
         color-scheme: dark;
         --foreground: #F4F4F6;
         --surface-solid: #16171D;
         --muted: #9D9DA8;
         --ink-faint: #6E717D;
-        --accent: var(--accent-pair-dark);
-        --accent-hover: var(--accent-hover-pair-dark);
-        --accent-active: var(--accent-active-pair-dark);
-        --accent-foreground: var(--accent-foreground-pair-dark);
-        --masthead-accent-text: var(--masthead-accent-pair-dark);
         --wallpaper-text-core: 0px;
         --wallpaper-text-stroke: 0px transparent;
-        --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65),
-            0 2px 10px rgb(0 0 0 / 0.45);
+        --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65), 0 2px 10px rgb(0 0 0 / 0.45);
         --wallpaper-glyph-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.50)) drop-shadow(0 0 6px rgb(0 0 0 / 0.30));
         --border-on-wallpaper: color-mix(in srgb, var(--foreground) 26%, transparent);
         --topbar-adaptive-hover-bg: rgb(22 23 29 / 0.64);
-        --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14),
-            0 4px 16px -4px rgb(0 0 0 / 0.36);
+        --topbar-adaptive-hover-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 4px 16px -4px rgb(0 0 0 / 0.36);
     }
-
     :root[data-glass="off"]:not([data-contrast="more"]) .topbar[data-ink-polarity="light"] {
         --topbar-adaptive-hover-bg: #FFFFFF;
         --topbar-adaptive-hover-shadow: 0 0 0 1px rgb(0 0 0 / 0.09), 0 4px 12px -4px rgb(0 0 0 / 0.12);
     }
-
     :root[data-glass="off"]:not([data-contrast="more"]) .topbar[data-ink-polarity="dark"] {
         --topbar-adaptive-hover-bg: #16171D;
         --topbar-adaptive-hover-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 4px 12px -4px rgb(0 0 0 / 0.45);
@@ -1400,14 +1132,10 @@
         --surface-soft: #ECECEF;
         --muted: #63636A;
         --ink-faint: #8A8D96;
-        --accent: var(--accent-pair-light);
-        --accent-hover: var(--accent-hover-pair-light);
-        --accent-active: var(--accent-active-pair-light);
-        --accent-foreground: var(--accent-foreground-pair-light);
-        --masthead-accent-text: var(--masthead-accent-pair-light);
+        --masthead-clear-muted: #222226;
+        --border-control: #86868B;
         --masthead-textured-muted: #4D4D54;
         --masthead-muted: #2F2F34;
-        --masthead-clear-muted: #222226;
         --masthead-display-ink: #18181B;
         --masthead-cushion-base: #F8F8FA;
         --masthead-cushion-textured-peak: var(--masthead-cushion-textured-light);
@@ -1416,10 +1144,8 @@
         --masthead-cushion-contrast-compact-scale: 0.84;
         --masthead-textured-text-shadow: none;
         --masthead-textured-day-text-shadow: none;
-        --masthead-contrast-text-shadow: 0 0 8px rgb(255 255 255 / 0.56),
-            0 1px 16px rgb(255 255 255 / 0.44);
-        --masthead-contrast-day-text-shadow: 0 0 14px rgb(255 255 255 / 0.52),
-            0 2px 22px rgb(255 255 255 / 0.36);
+        --masthead-contrast-text-shadow: 0 0 8px rgb(255 255 255 / 0.56), 0 1px 16px rgb(255 255 255 / 0.44);
+        --masthead-contrast-day-text-shadow: 0 0 14px rgb(255 255 255 / 0.52), 0 2px 22px rgb(255 255 255 / 0.36);
         --masthead-icon-shadow: drop-shadow(0 0 6px rgb(255 255 255 / 0.65));
         --masthead-entry-hover: rgb(255 255 255 / 0.38);
         --masthead-collapse-hover: rgb(255 255 255 / 0.44);
@@ -1427,11 +1153,8 @@
         --masthead-border-textured: rgb(15 23 42 / 0.11);
         --masthead-border-contrast: rgb(15 23 42 / 0.15);
         --masthead-direct-stroke: 2px color-mix(in srgb, #F4F4F6 80%, transparent);
-        --masthead-direct-shadow: 0 0 8px color-mix(in srgb, #F4F4F6 85%, transparent),
-            0 1px 3px color-mix(in srgb, #F4F4F6 92%, transparent);
-        --border-control: #86868B;
+        --masthead-direct-shadow: 0 0 8px color-mix(in srgb, #F4F4F6 85%, transparent), 0 1px 3px color-mix(in srgb, #F4F4F6 92%, transparent);
     }
-
     :root:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__sheet, .home-masthead__stamp)[data-ink-polarity="dark"] {
         color-scheme: dark;
         color: var(--foreground);
@@ -1440,14 +1163,10 @@
         --surface-soft: #22232B;
         --muted: #9D9DA8;
         --ink-faint: #6E717D;
-        --accent: var(--accent-pair-dark);
-        --accent-hover: var(--accent-hover-pair-dark);
-        --accent-active: var(--accent-active-pair-dark);
-        --accent-foreground: var(--accent-foreground-pair-dark);
-        --masthead-accent-text: var(--masthead-accent-pair-dark);
+        --masthead-clear-muted: #E4E4E9;
+        --border-control: #74747D;
         --masthead-textured-muted: #BEBEC6;
         --masthead-muted: #D4D4D8;
-        --masthead-clear-muted: #E4E4E9;
         --masthead-display-ink: #F4F4F6;
         --masthead-cushion-base: #0B0C10;
         --masthead-cushion-textured-peak: var(--masthead-cushion-textured-dark);
@@ -1456,10 +1175,8 @@
         --masthead-cushion-contrast-compact-scale: 0.60;
         --masthead-textured-text-shadow: 0 1px 2px rgb(6 7 10 / 0.44);
         --masthead-textured-day-text-shadow: 0 2px 10px rgb(6 7 10 / 0.30);
-        --masthead-contrast-text-shadow: 0 1px 2px rgb(6 7 10 / 0.62),
-            0 2px 12px rgb(6 7 10 / 0.36);
-        --masthead-contrast-day-text-shadow: 0 1px 2px rgb(6 7 10 / 0.56),
-            0 2px 16px rgb(6 7 10 / 0.38);
+        --masthead-contrast-text-shadow: 0 1px 2px rgb(6 7 10 / 0.62), 0 2px 12px rgb(6 7 10 / 0.36);
+        --masthead-contrast-day-text-shadow: 0 1px 2px rgb(6 7 10 / 0.56), 0 2px 16px rgb(6 7 10 / 0.38);
         --masthead-icon-shadow: drop-shadow(0 1px 3px rgb(6 7 10 / 0.55));
         --masthead-entry-hover: rgb(255 255 255 / 0.08);
         --masthead-collapse-hover: rgb(255 255 255 / 0.10);
@@ -1467,27 +1184,38 @@
         --masthead-border-textured: rgb(245 245 247 / 0.12);
         --masthead-border-contrast: rgb(245 245 247 / 0.15);
         --masthead-direct-stroke: 0px transparent;
-        --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86),
-            0 2px 12px rgb(6 7 10 / 0.56);
-        --border-control: #74747D;
+        --masthead-direct-shadow: 0 1px 2px rgb(6 7 10 / 0.86), 0 2px 12px rgb(6 7 10 / 0.56);
     }
 }
 
 /* Responsive layout adjustments. */
+@media (pointer: coarse) {
+    :root:not([data-shape="pill"]),
+    [data-shape="rounded"] {
+        --dock-size: 56px;
+        --dock-item-size: 44px;
+        --dock-glyph-size: 28px;
+        --shape-dock-radius: 14px;
+    }
+}
+@media (pointer: coarse) and (min-width: 768px) {
+    :root {
+        --home-grid-cell: var(--home-grid-wide-coarse-cell);
+        --home-grid-gap: var(--home-grid-wide-coarse-gap);
+    }
+}
 @media (min-width: 1024px) {
     :root {
         --layout-home-search-max: clamp(580px, 32vw, 620px);
         --layout-home-content-max: clamp(640px, 40vw, 860px);
     }
 }
-
 @media (min-width: 1600px) {
     :root {
         --font-masthead-day-size: 8rem;
         --font-masthead-day-line-height: 6.5rem;
     }
 }
-
 @media (max-width: 767px) {
     :root {
         --space-page-inline: var(--space-4);
@@ -1496,7 +1224,7 @@
         --space-page-block: var(--space-4);
         --search-height: 46px;
         --home-hero-inset: max(60px, calc(46dvh - var(--topbar-height) - var(--search-height) / 2));
-        --home-hero-inset-zen: max(68px, calc(54dvh - var(--topbar-height) - var(--search-height) / 2));
+        --home-hero-inset-zen: clamp(210px, 35dvh, 288px);
         --home-hero-inset-engaged: clamp(56px, 15dvh, 132px);
         --space-search-inset-block: var(--space-1);
         --space-search-inset-inline: 6px;
@@ -1510,12 +1238,16 @@
         --space-search-inset-inline: var(--space-2);
     }
 }
-
+@media (pointer: coarse) and (max-width: 767px) {
+    :root {
+        --home-grid-cell: var(--home-grid-narrow-coarse-cell);
+        --home-grid-gap: var(--home-grid-narrow-coarse-gap);
+    }
+}
 .page-shell:has(> .settings-layout[data-host-narrow="true"]) {
     --space-page-inline: var(--space-4);
     --space-page-block: var(--space-4);
 }
-
 @media (max-height: 480px) and (min-width: 768px) {
     :root {
         --window-margin: var(--space-1);
@@ -1523,127 +1255,38 @@
 }
 
 @theme inline {
-    --color-background: var(--background);
-    --color-foreground: var(--foreground);
-    --color-surface: var(--surface);
-    --color-surface-solid: var(--surface-solid);
     --color-accent: var(--accent);
-    --color-accent-soft: var(--accent-soft);
-    --color-accent-subtle: var(--accent-subtle);
-    --color-accent-border: var(--accent-border);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-primary: var(--accent);
-    --color-primary-foreground: var(--accent-foreground);
-    --color-secondary: var(--surface-soft);
-    --color-secondary-foreground: var(--foreground);
-    --color-muted-foreground: var(--muted);
-    --color-destructive: var(--danger);
-    --color-ring: var(--ring);
-    --color-muted: var(--muted);
-    --color-border: var(--border);
-    --radius-control: var(--control-radius);
     --breakpoint-sm: 640px;
     --breakpoint-md: 768px;
-    --breakpoint-lg: 1024px;
-}
-
-@utility font-normal {
-    font-weight: var(--font-body-weight);
 }
 
 @utility font-medium {
     font-weight: var(--font-label-weight);
 }
-
 @utility font-semibold {
     font-weight: var(--font-title-weight);
 }
-
 @utility m-0 {
     margin: 0;
 }
-
-@utility p-0 {
-    padding: 0;
-}
-
 @utility gap-1 {
     gap: var(--space-1);
 }
-
 @utility gap-2 {
     gap: var(--space-2);
 }
-
-@utility gap-3 {
-    gap: var(--space-3);
-}
-
-@utility gap-4 {
-    gap: var(--space-4);
-}
-
-@utility p-4 {
-    padding: var(--space-4);
-}
-
-@utility rounded-none {
-    border-radius: 0;
-}
-
-@utility rounded-sm {
-    border-radius: var(--radius-sm);
-}
-
-@utility rounded-control {
-    border-radius: var(--control-radius);
-}
-
-@utility rounded-input {
-    border-radius: var(--input-radius);
-}
-
 @utility rounded {
     border-radius: var(--radius);
 }
-
-@utility rounded-lg {
-    border-radius: var(--radius-lg);
-}
-
-@utility rounded-full {
-    border-radius: var(--radius-pill);
-}
-
-@utility shadow-none {
-    box-shadow: none;
-}
-
 @utility icon-sm {
     width: var(--icon-sm);
     height: var(--icon-sm);
 }
-
 @utility icon-md {
     width: var(--icon-md);
     height: var(--icon-md);
 }
-
 @utility icon-lg {
     width: var(--icon-lg);
     height: var(--icon-lg);
-}
-
-@media (pointer: coarse) and (min-width: 768px) {
-    :root {
-        --home-grid-cell: var(--home-grid-wide-coarse-cell);
-        --home-grid-gap: var(--home-grid-wide-coarse-gap);
-    }
-}
-
-@media (pointer: coarse) and (max-width: 767px) {
-    :root {
-        --home-grid-cell: var(--home-grid-narrow-coarse-cell);
-        --home-grid-gap: var(--home-grid-narrow-coarse-gap);
-    }
 }

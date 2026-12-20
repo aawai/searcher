@@ -2,6 +2,7 @@ import {
     type AccentPreference,
     type DarkWallpaperMode,
     DEFAULT_ACCENT,
+    DEFAULT_BOTANICAL_SCENE,
     DEFAULT_DARK_WALLPAPER_MODE,
     DEFAULT_GLASS_INTENSITY,
     DEFAULT_GUEST_ACCENT,
@@ -126,7 +127,7 @@ const initial: Appearance = {
     wallpaper: "",
     darkWallpaperMode: DEFAULT_DARK_WALLPAPER_MODE,
     darkWallpaper: "",
-    botanicalScene: null,
+    botanicalScene: DEFAULT_BOTANICAL_SCENE,
     wallpaperPresentations: {},
     showAppLabels: true,
     showHomeDate: true,
@@ -158,7 +159,8 @@ function normalizeImageDataOrUrl(raw: unknown): string {
     return parseWallpaperSource(source)?.value ?? "";
 }
 
-export const DEFAULT_GUEST_BOTANICAL_SCENE: BotanicalSpecies = "plum";
+export const DEFAULT_GUEST_BOTANICAL_SCENE: BotanicalSpecies =
+    DEFAULT_BOTANICAL_SCENE;
 
 function defaultAppearanceFor(userId: string | null): Appearance {
     if (userId === null) {
@@ -219,7 +221,9 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
         wallpaper: prefs.backgroundImage ?? "",
         darkWallpaperMode: normalizeDarkWallpaperMode(prefs.darkWallpaperMode),
         darkWallpaper: prefs.darkBackgroundImage ?? "",
-        botanicalScene: prefs.botanicalScene ?? null,
+        botanicalScene: prefs.botanicalScene === undefined
+            ? DEFAULT_BOTANICAL_SCENE
+            : prefs.botanicalScene,
         wallpaperPresentations: prefs.wallpaperPresentations,
     };
     for (const key of BOOLEAN_APPEARANCE_KEYS) patch[key] = prefs[key];

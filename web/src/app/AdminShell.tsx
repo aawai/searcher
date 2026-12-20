@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
+import { useSlidingIndicator } from "../components/ui/use-sliding-indicator.ts";
 import { Link } from "react-router-dom";
 import {
     ArrowLeft,
@@ -42,14 +43,14 @@ export function AdminPanelHeader({
     actions,
 }: AdminPanelHeaderProps) {
     return (
-        <header className="admin-panel-header">
-            <div className="admin-panel-heading-block">
-                <div className="admin-panel-heading">
-                    <h2 className="admin-panel-title">{title}</h2>
-                    {meta && <span className="admin-panel-meta">{meta}</span>}
+        <header className="admin-panel-header flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-5 min-w-0">
+            <div className="admin-panel-heading-block flex flex-col gap-1 min-w-0 flex-[1_1_240px]">
+                <div className="admin-panel-heading flex items-center flex-wrap gap-2 min-w-0">
+                    <h2 className="admin-panel-title m-0 font-semibold text-[var(--foreground)]">{title}</h2>
+                    {meta && <span className="admin-panel-meta inline-flex items-center text-[var(--muted)] tabular-nums">{meta}</span>}
                 </div>
                 {description && (
-                    <p className="admin-panel-description">{description}</p>
+                    <p className="admin-panel-description m-0">{description}</p>
                 )}
             </div>
             {actions && <ActionGroup>{actions}</ActionGroup>}
@@ -84,38 +85,46 @@ export function AdminShell({
     children: ReactNode;
 }) {
     const { user } = useAppState();
+    const navRef = useRef<HTMLElement>(null);
+    useSlidingIndicator(
+        navRef,
+        '.admin-nav-item[aria-current="page"]',
+        true,
+        [activeTab],
+    );
 
     return (
         <PageShell archetype="management">
             <div className="admin-layout admin-shell">
-                <aside className="admin-sidebar">
-                    <div className="admin-brand-row">
-                        <div className="admin-brand">
+                <aside className="admin-sidebar sticky flex flex-col gap-4 min-w-0">
+                    <div className="admin-brand-row flex items-center justify-between gap-3 min-w-0">
+                        <div className="admin-brand flex items-center gap-3 min-w-0">
                             <span
-                                className="admin-brand-emblem"
+                                className="admin-brand-emblem inline-flex items-center justify-center shrink-0 w-[var(--control-compact-height)] h-[var(--control-compact-height)] rounded-[var(--control-radius)]"
                                 aria-hidden="true"
                             >
                                 <Shield size="1em" className="icon-md" />
                             </span>
-                            <div className="admin-brand-text">
-                                <h1 className="page-title admin-sidebar-title">
+                            <div className="admin-brand-text flex flex-col gap-[var(--space-half)] min-w-0">
+                                <h1 className="page-title admin-sidebar-title m-0 font-semibold text-[var(--foreground)]">
                                     管理后台
                                 </h1>
                                 {user && (
-                                    <span className="admin-brand-caption">
+                                    <span className="admin-brand-caption text-[var(--muted)] truncate">
                                         @{user.username}
                                     </span>
                                 )}
                             </div>
                         </div>
                         <BackHomeLink
-                            className="admin-back-link admin-back-link--mobile"
+                            className="admin-back-link admin-back-link--mobile items-center gap-2 no-underline"
                             iconClassName="icon-sm"
                         />
                     </div>
 
                     <nav
-                        className="admin-nav"
+                        ref={navRef}
+                        className="admin-nav sliding-indicator flex flex-col gap-1 min-w-0"
                         data-nav="admin"
                         aria-label="管理后台主导航"
                     >
@@ -124,31 +133,31 @@ export function AdminShell({
                                 key={id}
                                 to={routes.admin(id)}
                                 replace
-                                className="admin-nav-item"
+                                className="admin-nav-item ui-nav-item"
                                 aria-current={activeTab === id
                                     ? "page"
                                     : undefined}
                             >
                                 <Icon
                                     size="1em"
-                                    className="icon-md admin-nav-icon"
+                                    className="icon-md admin-nav-icon shrink-0"
                                     aria-hidden="true"
                                 />
-                                <span className="admin-nav-label">
+                                <span className="admin-nav-label flex-1 min-w-0">
                                     {label}
                                 </span>
                             </Link>
                         ))}
                     </nav>
 
-                    <div className="admin-sidebar-footer">
+                    <div className="admin-sidebar-footer border-t border-[var(--border-subtle)] pt-3 mt-2">
                         <BackHomeLink
-                            className="admin-back-link"
+                            className="admin-back-link inline-flex items-center gap-2 no-underline"
                             iconClassName="icon-md"
                         />
                     </div>
                 </aside>
-                <section className="admin-panel">{children}</section>
+                <section className="admin-panel min-w-0 w-full">{children}</section>
             </div>
         </PageShell>
     );

@@ -1,53 +1,27 @@
-.motion-lab-page {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-}
-
 .motion-lab-cards {
-    display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-    gap: var(--space-4);
 }
-
 .motion-lab-object {
-    padding: var(--space-5);
     border: 1px solid var(--border);
     border-radius: var(--radius-sheet);
     background: var(--surface-solid);
-    color: var(--foreground);
+    :is(h2, h3) {
+        font-size: var(--font-title-size);
+        line-height: var(--font-title-line-height);
+        font-weight: var(--font-title-weight);
+    }
+    p {
+        margin-block: var(--space-4);
+    }
+    &[data-expanded="true"] {
+        grid-column: 1 / -1;
+        min-height: 60dvh;
+    }
 }
-
-.motion-lab-object h2,
-.motion-lab-object h3 {
-    font-size: var(--font-title-size);
-    line-height: var(--font-title-line-height);
-    font-weight: var(--font-title-weight);
-}
-
-.motion-lab-object p {
-    margin-block: var(--space-4);
-}
-
-.motion-lab-object[data-expanded="true"] {
-    grid-column: 1 / -1;
-    min-height: 60dvh;
-}
-
 .motion-lab-detail {
-    margin-top: var(--space-6);
     max-width: 65ch;
 }
-
-.motion-lab-notes-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
-
 .motion-lab-window {
-    margin-top: var(--space-4);
-    padding: var(--space-4);
     background: var(--surface-solid);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);

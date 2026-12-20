@@ -205,15 +205,15 @@ export function OmniboxLab() {
     }
     const undoNote = notes.find((note) => note.id === undoId);
     return (
-        <PageShell archetype="workbench" className="omnibox-lab-page">
+        <PageShell archetype="workbench" className="omnibox-lab-page gap-4">
             <PageHeader title="统一输入框" />
             <Link to="/design-lab">返回设计实验室</Link>
-            <p className="omnibox-lab-caption">
+            <p className="omnibox-lab-caption text-[var(--muted)]">
                 交互原型 · 仅使用模拟数据，不发起搜索或保存到账号。
             </p>
             <SettingsGroup>
                 <SettingsRow title="模拟登录">
-                    <label className="omnibox-lab-toggle">
+                    <label className="omnibox-lab-toggle inline-flex items-center justify-center cursor-pointer">
                         <Switch
                             aria-label="模拟登录"
                             checked={loggedIn}
@@ -223,7 +223,7 @@ export function OmniboxLab() {
                     </label>
                 </SettingsRow>
                 <SettingsRow title="可用模型">
-                    <label className="omnibox-lab-toggle">
+                    <label className="omnibox-lab-toggle inline-flex items-center justify-center cursor-pointer">
                         <Switch
                             aria-label="可用模型"
                             checked={models}
@@ -233,8 +233,8 @@ export function OmniboxLab() {
                     </label>
                 </SettingsRow>
             </SettingsGroup>
-            <section className="omnibox-lab-search" aria-label="统一搜索原型">
-                <div className="omnibox-lab-input-row">
+            <section className="omnibox-lab-search w-full self-center overflow-hidden" aria-label="统一搜索原型">
+                <div className="omnibox-lab-input-row flex items-center gap-2 p-3 [&_svg]:shrink-0 [&_svg]:text-[var(--muted)] [&_input]:min-w-0 [&_input]:w-full">
                     <Search size="1em" aria-hidden="true" />
                     <Input
                         id="omnibox-input"
@@ -271,7 +271,7 @@ export function OmniboxLab() {
                     role="listbox"
                     aria-label="搜索建议"
                     hidden={!open}
-                    className="omnibox-lab-results"
+                    className="omnibox-lab-results overflow-y-auto overscroll-contain p-2"
                 >
                     {GROUPS.map((group) => {
                         const items = entries.filter((entry) =>
@@ -287,7 +287,7 @@ export function OmniboxLab() {
                             >
                                 <h2
                                     id={`omnibox-group-${group}`}
-                                    className="omnibox-lab-group"
+                                    className="omnibox-lab-group m-0 px-3 py-2"
                                 >
                                     {group}
                                 </h2>
@@ -297,15 +297,15 @@ export function OmniboxLab() {
                                         id={`omnibox-option-${entry.id}`}
                                         role="option"
                                         aria-selected={active?.id === entry.id}
-                                        className="omnibox-lab-option"
+                                        className="omnibox-lab-option flex items-center gap-3 px-3 py-2 cursor-pointer"
                                         onMouseDown={(event) =>
                                             event.preventDefault()}
                                         onClick={() => execute(entry.action)}
                                     >
                                         <Icon size="1em" aria-hidden="true" />
-                                        <span className="omnibox-lab-entry">
+                                        <span className="omnibox-lab-entry flex flex-1 min-w-0 flex-col [overflow-wrap:anywhere]">
                                             <span>{entry.title}</span>
-                                            <span className="omnibox-lab-detail">
+                                            <span className="omnibox-lab-detail text-[var(--muted)]">
                                                 {entry.detail}
                                             </span>
                                         </span>
@@ -318,7 +318,7 @@ export function OmniboxLab() {
                         );
                     })}
                     {!entries.length && (
-                        <p className="omnibox-lab-caption">没有匹配的命令</p>
+                        <p className="omnibox-lab-caption text-[var(--muted)]">没有匹配的命令</p>
                     )}
                 </div>
             </section>
@@ -326,7 +326,7 @@ export function OmniboxLab() {
                 id="omnibox-count"
                 role="status"
                 aria-live="polite"
-                className="omnibox-lab-caption"
+                className="omnibox-lab-caption text-[var(--muted)]"
             >
                 {open
                     ? `${entries.length} 条建议，${

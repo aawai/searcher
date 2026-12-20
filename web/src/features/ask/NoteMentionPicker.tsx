@@ -237,19 +237,19 @@ export function NoteMentionPicker({
                 side="top"
                 align="start"
                 sideOffset={8}
-                className="note-mention-popover"
+                className="note-mention-popover flex flex-col gap-2 p-2"
                 aria-label="选择要引用的笔记"
             >
-                <div className="note-mention-popover__header">
-                    <span className="note-mention-popover__count">
+                <div className="note-mention-popover__header flex items-center justify-between gap-2 px-1">
+                    <span className="note-mention-popover__count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                         {selectedNotes.length}/{maxNotes}
                     </span>
                 </div>
 
-                <div className="note-mention-popover__search">
+                <div className="note-mention-popover__search relative flex items-center">
                     <Search
                         size="1em"
-                        className="icon-sm note-mention-popover__search-icon"
+                        className="icon-sm note-mention-popover__search-icon pointer-events-none absolute left-2 text-[var(--muted)]"
                         aria-hidden="true"
                     />
                     <label className="sr-only" htmlFor={searchInputId}>
@@ -262,14 +262,14 @@ export function NoteMentionPicker({
                         value={query}
                         onValueChange={setQuery}
                         placeholder="搜索笔记…"
-                        className="note-mention-popover__search-input"
+                        className="note-mention-popover__search-input w-full"
                         autoFocus
                     />
                 </div>
 
                 {loading && (
                     <div
-                        className="note-mention-popover__status"
+                        className="note-mention-popover__status px-2 py-4 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                         role="status"
                     >
                         加载中…
@@ -278,7 +278,7 @@ export function NoteMentionPicker({
 
                 {!loading && error && (
                     <div
-                        className="note-mention-popover__status is-error"
+                        className="note-mention-popover__status is-error px-2 py-4 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
                         role="alert"
                     >
                         {error}
@@ -286,7 +286,7 @@ export function NoteMentionPicker({
                 )}
 
                 {!loading && !error && items.length === 0 && (
-                    <div className="note-mention-popover__status">
+                    <div className="note-mention-popover__status px-2 py-4 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                         {query.trim() ? "无匹配笔记" : "暂无笔记"}
                     </div>
                 )}
@@ -294,7 +294,7 @@ export function NoteMentionPicker({
                 {!loading && !error && items.length > 0 && (
                     <Listbox
                         multiple
-                        className="note-mention-popover__list"
+                        className="note-mention-popover__list flex max-h-[240px] flex-col gap-0.5 overflow-y-auto"
                         aria-label="笔记列表"
                         value={items
                             .filter((doc) => selectedIds.has(doc.id))
@@ -342,26 +342,26 @@ export function NoteMentionPicker({
                                     key={doc.id}
                                     value={doc.id}
                                     disabled={itemDisabled}
-                                    className={`note-mention-popover__item ${
+                                    className={`note-mention-popover__item flex w-full cursor-pointer items-start gap-2 border-0 bg-transparent p-2 text-left ${
                                         isSelected ? "is-selected" : ""
                                     }`}
                                 >
                                     <FileText
                                         size="1em"
-                                        className="icon-sm note-mention-popover__item-icon"
+                                        className="icon-sm note-mention-popover__item-icon mt-0.5 shrink-0 text-[var(--muted)]"
                                         aria-hidden="true"
                                     />
-                                    <span className="note-mention-popover__item-body">
-                                        <span className="note-mention-popover__item-title">
+                                    <span className="note-mention-popover__item-body flex min-w-0 flex-1 flex-col gap-0.5">
+                                        <span className="note-mention-popover__item-title truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
                                             {doc.displayTitle || "无标题笔记"}
                                         </span>
                                         {doc.snippet && (
-                                            <span className="note-mention-popover__item-snippet">
+                                            <span className="note-mention-popover__item-snippet truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                 {doc.snippet}
                                             </span>
                                         )}
                                     </span>
-                                    <ListboxItemIndicator className="note-mention-popover__item-check">
+                                    <ListboxItemIndicator className="note-mention-popover__item-check mt-0.5 shrink-0 text-[var(--accent)]">
                                         <Check
                                             size="1em"
                                             className="icon-sm"

@@ -391,7 +391,7 @@ function BotanicalCanvasWorkbench({
                     </RadioGroup>
                 </SettingsRow>
                 <SettingsRow title="画布底色与晨昏">
-                    <div className="design-lab-row">
+                    <div className="design-lab-row flex flex-wrap items-center gap-3">
                         <RadioGroup
                             variant="segmented"
                             value={surfaceMode}
@@ -540,7 +540,7 @@ function BotanicalCanvasWorkbench({
                 </div>
             </div>
 
-            <div className="design-lab-row">
+            <div className="design-lab-row flex flex-wrap items-center gap-3">
                 <Button
                     size="sm"
                     variant="outline"
@@ -613,7 +613,7 @@ export default function IllustrationLab() {
     );
 
     return (
-        <PageShell archetype="workbench" className="design-lab-page">
+        <PageShell archetype="workbench" className="design-lab-page flex flex-col gap-6 min-w-0">
             <PageHeader
                 title="系统插画实验室"
                 description="预览「博物套色版画」系统插画在当前主题、强调色与三档尺寸下的实际 SVG 渲染与指尖微交互。"
@@ -647,7 +647,7 @@ export default function IllustrationLab() {
                         </RadioGroup>
                     </SettingsRow>
                     <SettingsRow title="强调色局部预览">
-                        <div className="design-lab-row">
+                        <div className="design-lab-row flex flex-wrap items-center gap-3">
                             <Button
                                 size="sm"
                                 variant={previewAccent === "inherit"

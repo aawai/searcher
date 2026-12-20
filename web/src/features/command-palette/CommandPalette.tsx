@@ -49,7 +49,11 @@ import {
     type SearchQuickCommand,
     SHORTCUTS,
 } from "../shortcuts/shortcut-catalog.ts";
-import { useWindowManager } from "../windowing/window-context.tsx";
+import {
+    useWindowManager,
+    type WindowId,
+} from "../windowing/window-context.tsx";
+import { rectFromElement } from "../windowing/window-motion.ts";
 import {
     buildCommandPaletteGroups,
     type CommandPaletteItem,
@@ -105,7 +109,11 @@ const SIMPLE_PALETTE_ICONS = {
 function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
     if (item.kind === "app") {
         return (
-            <WebAppGlyph app={item.app} className="command-palette-app-icon" />
+            <WebAppGlyph
+                app={item.app}
+                variant="command"
+                className="command-palette-app-icon"
+            />
         );
     }
     if (item.kind === "command") {
@@ -312,7 +320,20 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         });
     }, [open, activeItemId, selectionSource, optionDomId]);
 
+    const recordPaletteOrigin = useCallback((windowId: WindowId) => {
+        if (!windowManager) return;
+        const activeEl = activeItemId
+            ? document.getElementById(optionDomId(activeItemId))
+            : null;
+        const panelEl = document.querySelector<HTMLElement>(
+            ".command-palette-panel",
+        );
+        const rect = rectFromElement(activeEl) ?? rectFromElement(panelEl);
+        if (rect) windowManager.recordOrigin(windowId, rect);
+    }, [activeItemId, optionDomId, windowManager]);
+
     const executeWindowTarget = useCallback((target: PaletteWindowTarget) => {
+        if (target !== "home") recordPaletteOrigin(target);
         closePalette(false);
         if (target === "home") {
             if (windowManager) windowManager.showDesktop();
@@ -335,7 +356,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         };
         const [to, viewTransition] = fallback[target];
         navigate(to, viewTransition ? { viewTransition: true } : undefined);
-    }, [closePalette, navigate, windowManager]);
+    }, [closePalette, navigate, recordPaletteOrigin, windowManager]);
 
     const executeCommand = useCallback((command: SearchQuickCommand) => {
         const { target } = command;
@@ -383,6 +404,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 return;
             }
             case "document":
+                recordPaletteOrigin("notes");
                 closePalette(false);
                 navigate(routes.home, {
                     state: { openDocumentId: item.document.id },
@@ -421,6 +443,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 return;
             }
             case "conversation":
+                recordPaletteOrigin("ai");
                 closePalette(false);
                 navigate(routes.askConversation(item.conversation.id), {
                     viewTransition: true,
@@ -440,6 +463,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         executeCommand,
         executeWindowTarget,
         navigate,
+        recordPaletteOrigin,
     ]);
 
     const handleInputKeyDown = (
@@ -463,7 +487,8 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
             <DialogContent
                 placement="top"
                 scrollable
-                className="command-palette-panel"
+                backdropClassName="command-palette-backdrop"
+                className="command-palette-panel flex flex-col"
                 initialFocus={inputRef}
                 finalFocus={restoreFocusOnClose
                     ? () => resolveUsableFocusTarget(previousFocusRef.current)
@@ -477,7 +502,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                 </DialogDescription>
 
                 <Command
-                    className="command-palette-command"
+                    className="command-palette-command flex flex-col flex-1 min-h-0"
                     filter={false}
                     query={query}
                     onQueryChange={(nextQuery, details) => {
@@ -504,16 +529,16 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                         if (target) executeItem(target);
                     }}
                 >
-                    <div className="command-palette-header">
+                    <div className="command-palette-header flex items-center gap-3 px-4 py-3 shrink-0 border-b border-[var(--border-subtle)]">
                         <Search
                             size="1em"
-                            className="icon-md command-palette-search-icon"
+                            className="icon-md shrink-0 text-[var(--muted)]"
                             aria-hidden="true"
                         />
                         <CommandInput
                             ref={inputRef}
                             aria-label="搜索笔记、应用、对话、命令或输入算式"
-                            className="command-palette-input"
+                            className="command-palette-input flex-1 min-w-0 border-0 bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted)]"
                             placeholder={signedIn
                                 ? "搜索笔记、应用、命令或算式…"
                                 : "搜索窗口、命令或算式…"}
@@ -522,7 +547,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                     </div>
 
                     {groups.length === 0 && (
-                        <CommandEmpty className="command-palette-empty">
+                        <CommandEmpty className="px-4 py-8 text-center text-[var(--muted)] text-[length:var(--font-body-size)]/[var(--font-body-line-height)]">
                             {loadingPersonal ? "搜索中…" : "无匹配项"}
                         </CommandEmpty>
                     )}
@@ -530,14 +555,14 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                     <CommandList
                         id={listboxId}
                         aria-label="快速启动结果"
-                        className="command-palette-body"
+                        className="command-palette-body flex-1 min-h-0 overflow-y-auto p-2"
                     >
                         {groups.map((group) => (
                             <CommandGroup
                                 key={group.id}
                                 className="command-palette-group"
                             >
-                                <CommandGroupLabel className="command-palette-group-label">
+                                <CommandGroupLabel className="command-palette-group-label px-3 py-1 font-medium">
                                     {group.label}
                                 </CommandGroupLabel>
                                 {group.items.map((item) => {
@@ -552,9 +577,9 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                                             data-selection-source={selected
                                                 ? selectionSource
                                                 : undefined}
-                                            className="command-palette-option"
+                                            className="command-palette-option relative flex items-center gap-3 w-full px-3 py-2 cursor-pointer select-none"
                                         >
-                                            <span className="command-palette-option-icon">
+                                            <span className="inline-flex items-center justify-center icon-lg shrink-0 text-[var(--muted)]">
                                                 <PaletteItemIcon item={item} />
                                             </span>
                                             <PaletteItemContent
@@ -590,18 +615,18 @@ function PaletteItemContent({
         const copied = copiedValue === item.result.formatted;
         return (
             <>
-                <span className="command-palette-option-main">
-                    <span className="command-palette-calc-value">
+                <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                    <span className="command-palette-calc-value font-[family-name:var(--font-mono)] text-[length:var(--font-search-input-size)] font-semibold tabular-nums text-[var(--accent)]">
                         = {item.result.formatted}
                     </span>
-                    <span className="command-palette-option-subtitle">
+                    <span className="command-palette-option-subtitle truncate">
                         {item.result.expression}
                     </span>
                 </span>
                 <span
                     className={copied
-                        ? "command-palette-badge command-palette-badge--copied"
-                        : "command-palette-badge"}
+                        ? "command-palette-badge command-palette-badge--copied px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
+                        : "command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"}
                 >
                     {copied
                         ? (
@@ -640,22 +665,24 @@ function PaletteItemContent({
         : null;
     return (
         <>
-            <span className="command-palette-option-main">
-                <span className="command-palette-option-title">{title}</span>
+            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                <span className="truncate font-medium">{title}</span>
                 {subtitle && (
-                    <span className="command-palette-option-subtitle">
+                    <span className="command-palette-option-subtitle truncate">
                         {subtitle}
                     </span>
                 )}
             </span>
             {item.kind === "command"
                 ? (
-                    <kbd className="command-palette-kbd">
+                    <kbd className="command-palette-kbd inline-flex items-center justify-center min-w-[1.375rem] px-1.5 py-0.5 whitespace-nowrap shrink-0 tabular-nums">
                         {item.command.prefix}
                     </kbd>
                 )
                 : badge && (
-                    <span className="command-palette-badge">{badge}</span>
+                    <span className="command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">
+                        {badge}
+                    </span>
                 )}
         </>
     );

@@ -239,23 +239,23 @@ export function ProfileSection({
 
     return (
         <>
-            <form className="account-profile" onSubmit={handleSaveProfile}>
+            <form className="account-profile flex flex-col gap-3 min-w-0 mb-5" onSubmit={handleSaveProfile}>
                 <SettingsGroup title="个人资料">
-                    <div className="account-identity-row">
-                        <div className="account-identity-main">
-                            <span className="account-avatar" aria-hidden="true">
+                    <div className="account-identity-row flex items-center justify-between gap-4 px-[var(--space-card-padding)] py-4 min-w-0">
+                        <div className="account-identity-main flex items-center gap-3 min-w-0">
+                            <span className="account-avatar inline-flex flex-none items-center justify-center overflow-hidden rounded-[var(--radius-pill)] text-[var(--foreground)] font-semibold" aria-hidden="true">
                                 <UserAvatar user={user} />
                             </span>
-                            <div className="account-identity-text">
-                                <p className="account-identity-name">
+                            <div className="account-identity-text flex flex-col gap-[var(--space-half)] min-w-0">
+                                <p className="account-identity-name m-0 font-semibold [overflow-wrap:anywhere]">
                                     {user.displayName}
                                 </p>
-                                <p className="account-identity-meta">
+                                <p className="account-identity-meta m-0 text-[var(--muted)] [overflow-wrap:anywhere]">
                                     @{user.username}
                                 </p>
                             </div>
                         </div>
-                        <div className="account-identity-actions">
+                        <div className="account-identity-actions flex flex-none items-center">
                             <input
                                 ref={avatarInputRef}
                                 type="file"
@@ -367,7 +367,7 @@ export function ProfileSection({
                             required
                             maxLength={40}
                             data-field="standalone"
-                            className="account-field-input"
+                            className="account-field-input w-full"
                             value={displayName}
                             onChange={(e) => {
                                 setDisplayName(e.target.value);
@@ -389,7 +389,7 @@ export function ProfileSection({
                             spellCheck={false}
                             placeholder="name@example.com"
                             data-field="standalone"
-                            className="account-field-input"
+                            className="account-field-input w-full"
                             value={email}
                             onChange={(e) => {
                                 setEmail(e.target.value);
@@ -399,10 +399,10 @@ export function ProfileSection({
                         />
                     </SettingsRow>
                     <div
-                        className="account-card-footer"
+                        className="account-card-footer flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5 bg-[var(--surface-ink-1)]"
                         data-dirty={!profileUnchanged || undefined}
                     >
-                        <div className="account-profile-actions">
+                        <div className="account-profile-actions flex items-center justify-end gap-2 shrink-0">
                             {!profileUnchanged && (
                                 <Button
                                     type="button"

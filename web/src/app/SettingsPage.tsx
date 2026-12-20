@@ -27,6 +27,12 @@ import {
     Upload,
 } from "lucide-react";
 import { AccentSwatches } from "../components/searcher/AccentSwatches.tsx";
+import {
+    APPEARANCE_PRESETS,
+    applyAppearancePresetPatch,
+    matchAppearancePreset,
+    resolveActiveCustomWallpaperSlot,
+} from "../components/searcher/appearance-presets.ts";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 import { isHighContrastTheme } from "../design-system/theme.ts";
 import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
@@ -182,7 +188,7 @@ function Choices<T extends string>({
 }) {
     const input = control === "select"
         ? (
-            <div className="settings-choice-select">
+            <div className="settings-choice-select flex justify-end max-w-full">
                 <Select
                     items={values.map(([id, label]) => ({ value: id, label }))}
                     value={value as T}
@@ -268,7 +274,7 @@ function NavSettingsRow({
         <SettingsRow
             title={badge
                 ? (
-                    <span className="settings-row-title-inline">
+                    <span className="settings-row-title-inline inline-flex items-center gap-1.5">
                         <span>{title}</span>
                         <Badge variant="secondary">{badge}</Badge>
                     </span>
@@ -563,6 +569,12 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     });
     const currentWallpaperSource = parseWallpaperSource(slotWallpaper);
     const hasImageWallpaper = Boolean(slotWallpaper);
+    const activePresetWallpaperSlot = resolveActiveCustomWallpaperSlot({
+        scheme: resolvedScheme,
+        wallpaper: appearance.wallpaper,
+        darkWallpaper: appearance.darkWallpaper,
+        darkWallpaperMode: appearance.darkWallpaperMode,
+    });
     const hasBotanicalScene = appearance.botanicalScene !== null;
     const [lastBotanicalSpecies, setLastBotanicalSpecies] = useState<
         BotanicalSpecies
@@ -587,6 +599,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
     >(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const [mastheadDetailsOpen, setMastheadDetailsOpen] = useState(false);
+    const [advancedAppearanceOpen, setAdvancedAppearanceOpen] = useState(false);
     const cardHover = useDismissibleCardHover();
     const [toast, setToast] = useState<
         { message: string; tone: "success" | "error" } | null
@@ -1206,7 +1219,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 <SettingsRow
                                                     key={id}
                                                     title={
-                                                        <span className="settings-dock-system-label">
+                                                        <span className="settings-dock-system-label inline-flex items-center gap-3 [&_svg]:text-[var(--muted)]">
                                                             <Icon
                                                                 size="1em"
                                                                 className="icon-md"
@@ -1245,85 +1258,266 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 <>
                     <SettingsGroup title="界面风格">
                         <SettingsRow
-                            title="主题"
+                            title="氛围预设"
                             className="settings-row--vertical"
                         >
-                            <ThemeChoices
-                                value={appearance.theme}
-                                onValueChange={(v) => set("theme", v)}
-                                onSelectWithOrigin={(v, origin) =>
-                                    void runThemeIrisTransition(
-                                        origin,
-                                        () => set("theme", v),
-                                    )}
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="强调色">
-                            <AccentSwatches
-                                value={appearance.accent}
-                                onValueChange={(v) => set("accent", v)}
-                            />
-                        </SettingsRow>
-                        <SettingsRow title="标签图标">
-                            <RadioGroup
-                                className="settings-tab-icon-cards"
-                                value={appearance.tabIcon}
-                                onValueChange={(next) =>
-                                    set("tabIcon", next as TabIcon)}
-                                aria-label="标签图标"
+                            <div
+                                className="settings-preset-grid grid gap-2.5 w-full"
+                                role="group"
+                                aria-label="氛围预设"
                             >
-                                <RadioGroupItem
-                                    value="editorial"
-                                    className="settings-tab-icon-card"
-                                >
-                                    <img
-                                        src="/icons/favicon-editorial.svg"
-                                        alt=""
-                                        width={16}
-                                        height={16}
-                                        className="settings-tab-icon-card__img"
-                                    />
-                                    <span>刊头 s.</span>
-                                </RadioGroupItem>
-                                <RadioGroupItem
-                                    value="keycap"
-                                    className="settings-tab-icon-card"
-                                >
-                                    <img
-                                        src="/icons/favicon-keycap.svg"
-                                        alt=""
-                                        width={16}
-                                        height={16}
-                                        className="settings-tab-icon-card__img"
-                                    />
-                                    <span>键帽 /</span>
-                                </RadioGroupItem>
-                            </RadioGroup>
+                                {APPEARANCE_PRESETS.map((preset) => {
+                                    const active =
+                                        matchAppearancePreset(appearance) ===
+                                            preset.id;
+                                    return (
+                                        <button
+                                            key={preset.id}
+                                            type="button"
+                                            className="settings-preset-card flex items-center gap-2.5 min-w-0 px-3 py-2.5 rounded-[var(--radius)] text-left"
+                                            data-appearance-preset={preset.id}
+                                            aria-pressed={active}
+                                            onClick={(event) => {
+                                                const patch =
+                                                    applyAppearancePresetPatch(
+                                                        preset,
+                                                    );
+                                                const commit = () =>
+                                                    void setAppearance(patch)
+                                                        .catch((
+                                                            error: unknown,
+                                                        ) => showToast(
+                                                            toastErrorMessage(
+                                                                error,
+                                                                "预设应用失败",
+                                                            ),
+                                                            "error",
+                                                        ));
+                                                if (
+                                                    patch.theme !== undefined &&
+                                                    patch.theme !==
+                                                        appearance.theme
+                                                ) {
+                                                    void runThemeIrisTransition(
+                                                        event.currentTarget,
+                                                        commit,
+                                                    );
+                                                } else {
+                                                    commit();
+                                                }
+                                            }}
+                                        >
+                                            <span
+                                                className="settings-preset-swatch relative shrink-0 w-7 h-7 rounded-[var(--control-radius)]"
+                                                aria-hidden="true"
+                                                style={{
+                                                    "--preset-canvas": preset
+                                                        .swatchCanvas,
+                                                    "--preset-accent": preset
+                                                        .swatchAccent,
+                                                    "--preset-secondary": preset
+                                                        .swatchSecondary,
+                                                } as React.CSSProperties}
+                                            >
+                                                <span className="settings-preset-swatch__dot absolute end-[5px] bottom-[5px] w-2 h-2 rounded-full" />
+                                            </span>
+                                            <span className="settings-preset-meta flex flex-col gap-px min-w-0">
+                                                <span className="settings-preset-label font-semibold truncate">
+                                                    {preset.label}
+                                                </span>
+                                                <span className="settings-preset-subtitle text-[var(--muted)] truncate">
+                                                    {preset.subtitle}
+                                                </span>
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {activePresetWallpaperSlot && (
+                                <div className="settings-preset-wallpaper-note flex items-center gap-2 mt-2 text-[var(--muted)]">
+                                    <span>当前保留自定义壁纸</span>
+                                    <Button
+                                        type="button"
+                                        variant="link"
+                                        size="sm"
+                                        data-appearance-action="clear-wallpaper"
+                                        onClick={() =>
+                                            void runAppearanceAction(
+                                                {
+                                                    [activePresetWallpaperSlot]:
+                                                        "",
+                                                },
+                                                "已切换为纯画布",
+                                                "切换失败",
+                                            )}
+                                    >
+                                        切回纯画布
+                                    </Button>
+                                </div>
+                            )}
                         </SettingsRow>
-                        <Choices
-                            title="控件形状"
-                            control="segmented"
-                            value={appearance.shape}
-                            values={[
-                                ["rounded", "利落"],
-                                ["pill", "胶囊"],
-                            ] as const}
-                            select={(v) => set("shape", v)}
-                        />
-                        <Choices
-                            title="玻璃效果"
-                            description={reducedTransparency
-                                ? "已随系统减弱透明，暂显示实色"
-                                : highContrast
-                                ? "高对比主题下以实色显示"
-                                : appearance.glassIntensity === "clear"
-                                ? "透出壁纸，文字可读性受壁纸影响"
-                                : undefined}
-                            control="segmented"
-                            value={appearance.glassIntensity}
-                            values={GLASS_CHOICES}
-                            select={(v) => set("glassIntensity", v)}
-                        />
+                        <SettingsRow title="自定义外观">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                aria-expanded={advancedAppearanceOpen}
+                                aria-controls="settings-appearance-advanced-options"
+                                onClick={() =>
+                                    setAdvancedAppearanceOpen((open) => !open)}
+                                data-appearance-advanced-toggle=""
+                            >
+                                <span>
+                                    {advancedAppearanceOpen ? "收起" : "展开"}
+                                </span>
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm settings-disclosure-chevron"
+                                    data-expanded={advancedAppearanceOpen ||
+                                        undefined}
+                                    aria-hidden="true"
+                                />
+                            </Button>
+                        </SettingsRow>
+                        {advancedAppearanceOpen && (
+                            <div
+                                id="settings-appearance-advanced-options"
+                                className="settings-disclosure-rows"
+                            >
+                                <SettingsRow
+                                    title="主题"
+                                    className="settings-row--vertical"
+                                >
+                                    <ThemeChoices
+                                        value={appearance.theme}
+                                        onValueChange={(v) => set("theme", v)}
+                                        onSelectWithOrigin={(v, origin) =>
+                                            void runThemeIrisTransition(
+                                                origin,
+                                                () => set("theme", v),
+                                            )}
+                                    />
+                                </SettingsRow>
+                                <SettingsRow title="强调色">
+                                    <AccentSwatches
+                                        value={appearance.accent}
+                                        onValueChange={(v) => set("accent", v)}
+                                    />
+                                </SettingsRow>
+                                <SettingsRow
+                                    title="深色壁纸"
+                                    description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
+                                        appearance.darkWallpaperMode
+                                    ]}
+                                >
+                                    <RadioGroup
+                                        variant="segmented"
+                                        className="settings-dark-mode-group"
+                                        value={appearance.darkWallpaperMode}
+                                        onValueChange={(next) => {
+                                            const mode =
+                                                next as DarkWallpaperMode;
+                                            if (mode === "custom") {
+                                                setEditingSlot(resolvedScheme);
+                                            }
+                                            set("darkWallpaperMode", mode);
+                                        }}
+                                        aria-label="深色模式壁纸"
+                                        data-testid="wallpaper-dark-mode-group"
+                                    >
+                                        {DARK_WALLPAPER_MODE_CHOICES.map((
+                                            [id, fullLabel, shortLabel],
+                                        ) => (
+                                            <RadioGroupItem
+                                                key={id}
+                                                value={id}
+                                                aria-label={fullLabel}
+                                                data-testid={`wallpaper-dark-mode-${id}`}
+                                            >
+                                                {shortLabel}
+                                            </RadioGroupItem>
+                                        ))}
+                                    </RadioGroup>
+                                </SettingsRow>
+                                {hasBotanicalScene && (
+                                    <SettingsRow
+                                        title="插画枝型"
+                                        className="settings-row--vertical"
+                                    >
+                                        <BotanicalSceneChoices
+                                            className="settings-botanical-group"
+                                            value={appearance.botanicalScene}
+                                            onValueChange={(next) =>
+                                                void handleSelectBotanicalScene(
+                                                    next,
+                                                )}
+                                            testId="wallpaper-scene-group"
+                                            itemTestIdPrefix="wallpaper-scene"
+                                        />
+                                    </SettingsRow>
+                                )}
+                                <Choices
+                                    title="玻璃效果"
+                                    description={reducedTransparency
+                                        ? "已随系统减弱透明，暂显示实色"
+                                        : highContrast
+                                        ? "高对比主题下以实色显示"
+                                        : appearance.glassIntensity === "clear"
+                                        ? "透出壁纸，文字可读性受壁纸影响"
+                                        : undefined}
+                                    control="segmented"
+                                    value={appearance.glassIntensity}
+                                    values={GLASS_CHOICES}
+                                    select={(v) => set("glassIntensity", v)}
+                                />
+                                <Choices
+                                    title="控件形状"
+                                    control="segmented"
+                                    value={appearance.shape}
+                                    values={[
+                                        ["rounded", "利落"],
+                                        ["pill", "胶囊"],
+                                    ] as const}
+                                    select={(v) => set("shape", v)}
+                                />
+                                <SettingsRow title="标签图标">
+                                    <RadioGroup
+                                        className="settings-tab-icon-cards inline-grid gap-2 max-w-full"
+                                        value={appearance.tabIcon}
+                                        onValueChange={(next) =>
+                                            set("tabIcon", next as TabIcon)}
+                                        aria-label="标签图标"
+                                    >
+                                        <RadioGroupItem
+                                            value="editorial"
+                                            className="settings-tab-icon-card inline-flex items-center justify-center gap-2 px-3 py-1"
+                                        >
+                                            <img
+                                                src="/icons/favicon-editorial.svg"
+                                                alt=""
+                                                width={16}
+                                                height={16}
+                                                className="settings-tab-icon-card__img block w-4 h-4 shrink-0"
+                                            />
+                                            <span>刊头 s.</span>
+                                        </RadioGroupItem>
+                                        <RadioGroupItem
+                                            value="keycap"
+                                            className="settings-tab-icon-card inline-flex items-center justify-center gap-2 px-3 py-1"
+                                        >
+                                            <img
+                                                src="/icons/favicon-keycap.svg"
+                                                alt=""
+                                                width={16}
+                                                height={16}
+                                                className="settings-tab-icon-card__img block w-4 h-4 shrink-0"
+                                            />
+                                            <span>键帽 /</span>
+                                        </RadioGroupItem>
+                                    </RadioGroup>
+                                </SettingsRow>
+                            </div>
+                        )}
                     </SettingsGroup>
                     <SettingsGroup
                         title="壁纸与插画"
@@ -1336,40 +1530,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 </span>
                             )}
                     >
-                        <SettingsRow
-                            title="深色壁纸"
-                            description={DARK_WALLPAPER_MODE_DESCRIPTIONS[
-                                appearance.darkWallpaperMode
-                            ]}
-                        >
-                            <RadioGroup
-                                variant="segmented"
-                                className="settings-dark-mode-group"
-                                value={appearance.darkWallpaperMode}
-                                onValueChange={(next) => {
-                                    const mode = next as DarkWallpaperMode;
-                                    if (mode === "custom") {
-                                        setEditingSlot(resolvedScheme);
-                                    }
-                                    set("darkWallpaperMode", mode);
-                                }}
-                                aria-label="深色模式壁纸"
-                                data-testid="wallpaper-dark-mode-group"
-                            >
-                                {DARK_WALLPAPER_MODE_CHOICES.map((
-                                    [id, fullLabel, shortLabel],
-                                ) => (
-                                    <RadioGroupItem
-                                        key={id}
-                                        value={id}
-                                        aria-label={fullLabel}
-                                        data-testid={`wallpaper-dark-mode-${id}`}
-                                    >
-                                        {shortLabel}
-                                    </RadioGroupItem>
-                                ))}
-                            </RadioGroup>
-                        </SettingsRow>
                         {isCustomDarkMode && (
                             <SettingsRow title="正在编辑">
                                 <RadioGroup
@@ -1489,21 +1649,6 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             ariaLabel="启用内置插画"
                             testId="wallpaper-scene-switch"
                         />
-                        {hasBotanicalScene && (
-                            <SettingsRow
-                                title="插画枝型"
-                                className="settings-row--vertical"
-                            >
-                                <BotanicalSceneChoices
-                                    className="settings-botanical-group"
-                                    value={appearance.botanicalScene}
-                                    onValueChange={(next) =>
-                                        void handleSelectBotanicalScene(next)}
-                                    testId="wallpaper-scene-group"
-                                    itemTestIdPrefix="wallpaper-scene"
-                                />
-                            </SettingsRow>
-                        )}
                         {showCurrentBackdrop && (
                             <SettingsRow
                                 title="当前背景"
@@ -1622,21 +1767,21 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             {tab === "data" && (
                 <>
                     <div
-                        className="settings-sync-strip"
+                        className="settings-sync-strip flex items-start gap-2.5 px-[var(--space-card-padding)] py-3 mb-5 rounded-[var(--radius)]"
                         data-settings-status={user ? "synced" : "guest"}
                         data-synced={Boolean(user) || undefined}
                     >
                         <span
-                            className="settings-sync-strip__dot"
+                            className="settings-sync-strip__dot w-2 h-2 mt-1.5 rounded-[var(--radius-pill)] shrink-0"
                             aria-hidden="true"
                         />
-                        <div className="settings-sync-strip__copy">
-                            <div className="settings-sync-strip__title">
+                        <div className="settings-sync-strip__copy flex flex-col gap-[var(--space-half)] min-w-0">
+                            <div className="settings-sync-strip__title font-medium text-[var(--foreground)]">
                                 {user
                                     ? `已开启云端同步 · ${user.displayName}`
                                     : "本地访客模式"}
                             </div>
-                            <div className="settings-sync-strip__desc">
+                            <div className="settings-sync-strip__desc text-[var(--muted)]">
                                 {user
                                     ? "数据跨设备同步，任务栏位置仅存本机。"
                                     : "仅存本机，登录后可跨设备同步。"}

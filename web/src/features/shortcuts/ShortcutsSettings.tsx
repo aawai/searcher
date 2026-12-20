@@ -90,19 +90,19 @@ function ShortcutRow({
         : row.description;
     return (
         <SettingsRow title={row.action} description={description}>
-            <span className="settings-shortcut-keycap-group">
+            <span className="settings-shortcut-keycap-group inline-flex items-center gap-2 shrink-0">
                 {row.items.map((item, index) => (
                     <Fragment key={item.id}>
                         {index > 0 && (
                             <span
-                                className="settings-shortcut-arg"
+                                className="settings-shortcut-arg text-[var(--muted)]"
                                 aria-hidden="true"
                             >
                                 或
                             </span>
                         )}
                         <kbd
-                            className="settings-shortcut-keycap"
+                            className="settings-shortcut-keycap inline-flex items-center justify-center min-w-[1.375rem] px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] text-[var(--foreground)] font-mono font-medium tabular-nums whitespace-nowrap select-none"
                             aria-hidden="true"
                         >
                             {formatShortcut(item.binding, platform)}
@@ -124,12 +124,12 @@ function CommandRow({ cmd }: { cmd: SearchQuickCommand }) {
     const takesQuery = commandTakesQuery(cmd);
     return (
         <SettingsRow title={cmd.action}>
-            <span className="settings-shortcut-keycap-group">
-                <kbd className="settings-shortcut-keycap" aria-hidden="true">
+            <span className="settings-shortcut-keycap-group inline-flex items-center gap-2 shrink-0">
+                <kbd className="settings-shortcut-keycap inline-flex items-center justify-center min-w-[1.375rem] px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] text-[var(--foreground)] font-mono font-medium tabular-nums whitespace-nowrap select-none" aria-hidden="true">
                     {cmd.prefix}
                 </kbd>
                 {takesQuery && (
-                    <span className="settings-shortcut-arg" aria-hidden="true">
+                    <span className="settings-shortcut-arg text-[var(--muted)]" aria-hidden="true">
                         关键词
                     </span>
                 )}
@@ -147,7 +147,7 @@ export function ShortcutsSettings(
     const platform: ShortcutPlatform = platformProp ?? getShortcutPlatform();
 
     return (
-        <div className="settings-shortcuts" data-platform={platform}>
+        <div className="settings-shortcuts w-full min-w-0" data-platform={platform}>
             {SHORTCUT_SECTIONS.map((section) => {
                 const sectionItems = KEYBOARD_SHORTCUTS.filter(
                     (s: KeyboardShortcutDefinition) => s.section === section.id,
@@ -173,7 +173,7 @@ export function ShortcutsSettings(
             })}
 
             <SettingsGroup title="快捷命令" footer="在主搜索框中输入 / 触发。">
-                <div className="settings-commands-grid">
+                <div className="settings-commands-grid flex flex-col">
                     {SEARCH_QUICK_COMMANDS.map((cmd: SearchQuickCommand) => (
                         <CommandRow key={cmd.id} cmd={cmd} />
                     ))}

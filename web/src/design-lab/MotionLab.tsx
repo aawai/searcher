@@ -51,7 +51,7 @@ function FolderReference() {
             <p>同一文件夹展开与收起；只有文件夹参与几何变形。</p>
             {open
                 ? (
-                    <div ref={popup} className="motion-lab-object">
+                    <div ref={popup} className="motion-lab-object p-5 text-[var(--foreground)]">
                         <h2>常用工具</h2>
                         <p>文件夹中的应用</p>
                         <Button ref={close} onClick={() => void change(false)}>
@@ -96,7 +96,7 @@ function NotesReference() {
     return (
         <Section title="置顶条目 → 笔记窗口（实验）">
             <p>从关闭、已打开或最小化状态打开同一笔记；窗口不叠加入场动效。</p>
-            <div className="motion-lab-notes-actions">
+            <div className="motion-lab-notes-actions flex flex-wrap gap-2">
                 <Button
                     variant="outline"
                     onClick={() => {
@@ -140,11 +140,11 @@ function NotesReference() {
                 置顶笔记：旅行计划
             </Button>
             {windowState === "open" && (
-                <div className="motion-lab-window">
+                <div className="motion-lab-window mt-4 p-4">
                     <h2>笔记窗口</h2>
                     {selected
                         ? (
-                            <div ref={note} className="motion-lab-object">
+                            <div ref={note} className="motion-lab-object p-5 text-[var(--foreground)]">
                                 <Button ref={title} variant="ghost">
                                     旅行计划
                                 </Button>
@@ -203,7 +203,7 @@ export default function MotionLab() {
     if (supported) mode = reduced ? "fade (reduced motion)" : "morph";
 
     return (
-        <PageShell archetype="workbench" className="motion-lab-page">
+        <PageShell archetype="workbench" className="motion-lab-page flex flex-col gap-5">
             <PageHeader title="共享元素动效" />
             <Link to="/design-lab">返回设计实验室</Link>
             <Section title="同一对象，不同容器状态">
@@ -212,7 +212,7 @@ export default function MotionLab() {
                     geometry morph，其余内容不做位移或缩放动画。
                 </p>
                 <p role="status">当前模式：{mode}</p>
-                <div className="motion-lab-cards" aria-busy={busy}>
+                <div className="motion-lab-cards grid gap-4" aria-busy={busy}>
                     {CARDS.map((card) => {
                         const open = expanded === card.id;
                         return (
@@ -223,7 +223,7 @@ export default function MotionLab() {
                                         objects.current.set(card.id, node);
                                     } else objects.current.delete(card.id);
                                 }}
-                                className="motion-lab-object"
+                                className="motion-lab-object p-5 text-[var(--foreground)]"
                                 data-expanded={open}
                                 hidden={expanded !== null && !open}
                                 aria-labelledby={`motion-${card.id}`}
@@ -245,7 +245,7 @@ export default function MotionLab() {
                                             >
                                                 关闭
                                             </Button>
-                                            <div className="motion-lab-detail">
+                                            <div className="motion-lab-detail mt-6">
                                                 <h3>继续讨论</h3>
                                                 <p>
                                                     这是原卡片的完整视图，不是另一份内容。

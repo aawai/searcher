@@ -6,6 +6,7 @@ import { AuthService } from "../features/auth/service.ts";
 import {
     AUTH_CREDENTIAL_RULES,
     AUTH_USERNAME_PATTERN,
+    DEFAULT_BOTANICAL_SCENE,
 } from "../shared/contracts.ts";
 
 const decoder = new TextDecoder("utf-8");
@@ -127,6 +128,43 @@ function validatePassword(password: string): void {
     }
 }
 
+/** Non-interactive admin creation helper shared by CLI and tests. */
+export async function insertAdminAccount(
+    store: ReturnType<typeof openDatabase>,
+    params: {
+        username: string;
+        passwordHash: string;
+        now?: number;
+        userId?: string;
+    },
+): Promise<string> {
+    const currentTime = params.now ?? Date.now();
+    const userId = params.userId ?? crypto.randomUUID();
+    await store.run(async (db) => {
+        await db.transaction(async (tx) => {
+            await tx.insert(users).values({
+                id: userId,
+                username: params.username,
+                displayName: params.username,
+                passwordHash: params.passwordHash,
+                role: "admin",
+                disabled: false,
+                authVersion: 1,
+                createdAt: currentTime,
+                updatedAt: currentTime,
+            });
+
+            await tx.insert(preferences).values({
+                userId,
+                defaultEngine: "bing",
+                theme: "system",
+                botanicalScene: DEFAULT_BOTANICAL_SCENE,
+            });
+        });
+    });
+    return userId;
+}
+
 async function handleCreateAdmin(
     dbPath: string,
     usernameArg: string,
@@ -167,30 +205,7 @@ async function handleCreateAdmin(
 
         const authService = new AuthService({ store, origin });
         const passwordHash = await authService.hashPassword(pass1);
-        const currentTime = Date.now();
-        const userId = crypto.randomUUID();
-
-        await store.run(async (db) => {
-            await db.transaction(async (tx) => {
-                await tx.insert(users).values({
-                    id: userId,
-                    username,
-                    displayName: username,
-                    passwordHash,
-                    role: "admin",
-                    disabled: false,
-                    authVersion: 1,
-                    createdAt: currentTime,
-                    updatedAt: currentTime,
-                });
-
-                await tx.insert(preferences).values({
-                    userId,
-                    defaultEngine: "bing",
-                    theme: "system",
-                });
-            });
-        });
+        await insertAdminAccount(store, { username, passwordHash });
 
         console.log(`管理员账户 '${username}' 创建成功`);
     } finally {

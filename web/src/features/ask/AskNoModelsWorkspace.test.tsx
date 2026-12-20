@@ -60,3 +60,21 @@ Deno.test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle
     );
     assertEquals(html.includes('aria-label="展开历史侧栏"'), true);
 });
+
+Deno.test("AskNoModelsWorkspace: falls back to inline header when mergeIntoTitlebar is requested without a DOM toolbar mount", () => {
+    const html = ReactDOMServer.renderToString(
+        <TooltipProvider>
+            <AskNoModelsWorkspace
+                isAdmin={false}
+                desktopSidebarCollapsed={false}
+                onOpenDrawer={() => {}}
+                onExpandSidebar={() => {}}
+                Link={StubLink}
+                windowToolbar={null}
+                mergeIntoTitlebar
+            />
+        </TooltipProvider>,
+    );
+    assertEquals(html.includes('class="ask-header"'), true);
+    assertEquals(html.includes("ask-header--in-titlebar"), false);
+});

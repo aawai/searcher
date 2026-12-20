@@ -150,11 +150,14 @@ export function DocumentPaperSettingsDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="document-paper-dialog" surface="grouped">
+            <DialogContent
+                className="document-paper-dialog flex flex-col gap-[var(--space-4)] overflow-hidden"
+                surface="grouped"
+            >
                 <DialogHeader>
                     <DialogTitle>页面设置</DialogTitle>
                 </DialogHeader>
-                <div className="document-paper-settings">
+                <div className="flex min-h-0 flex-1 flex-col gap-[var(--space-4)]">
                     {error && (
                         <StatusBanner tone="error" density="compact">
                             {error}
@@ -163,7 +166,7 @@ export function DocumentPaperSettingsDialog({
                     <form
                         noValidate
                         onSubmit={handleSubmit}
-                        className="document-paper-form"
+                        className="document-paper-form -m-1 flex min-h-0 flex-1 flex-col overflow-y-auto p-1"
                     >
                         <SettingsGroup>
                             <SettingsRow title="纸张">

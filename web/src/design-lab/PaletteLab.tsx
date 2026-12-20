@@ -90,15 +90,15 @@ function Surface({ name, kind, revision, children }: {
         setReadout(results.join(" · "));
     }, [revision, kind]);
     return (
-        <div className={`palette-surface palette-surface--${kind}`} ref={ref}>
+        <div className={`palette-surface palette-surface--${kind} grid gap-2 p-4 text-[var(--foreground)]`} ref={ref}>
             <strong>{name}</strong>
-            <div className="palette-probes">
+            <div className="palette-probes flex flex-wrap gap-3 [&_[data-probe=次要]]:text-[var(--muted)] [&_[data-probe=前景]]:text-[var(--foreground)] [&_[data-probe=强调]]:text-[var(--accent)]">
                 <span data-probe="次要">次要文字</span>
                 <span data-probe="前景">正文文字</span>
                 <span data-probe="强调">强调文字</span>
             </div>
             {children}
-            <small>{readout}</small>
+            <small className="text-[var(--foreground)] tabular-nums">{readout}</small>
         </div>
     );
 }
@@ -140,7 +140,7 @@ export default function PaletteLab() {
     return (
         <PageShell
             archetype="workbench"
-            className="design-lab-page palette-lab"
+            className="design-lab-page palette-lab flex flex-col gap-6 min-w-0"
         >
             <PageHeader title="色阶与浅染实验" />
             <p>
@@ -155,7 +155,7 @@ export default function PaletteLab() {
                     value={accent}
                     onValueChange={(value) =>
                         setAccent(value as AccentPreference)}
-                    className="design-lab-row"
+                    className="design-lab-row flex flex-wrap items-center gap-3"
                 >
                     {ACCENTS.map((item) => (
                         <RadioGroupItem key={item.id} value={item.id}>
@@ -169,14 +169,14 @@ export default function PaletteLab() {
                 </p>
             </Section>
             <Section title="4.1 中性色色温 · 无壁纸">
-                <div className="palette-columns">
+                <div className="palette-columns grid gap-4">
                     {[["neutral", "现行纯冷中性"], ["warm", "暖调纸白候选"]]
                         .map((
                             [scale, label],
                         ) => (
                             <article
                                 key={scale}
-                                className="palette-candidate"
+                                className="palette-candidate grid content-start gap-3 min-w-0 p-4 [&_h3]:m-0 [&_p]:m-0"
                                 data-scale={scale}
                                 ref={scale === "warm"
                                     ? candidateColors
@@ -213,8 +213,8 @@ export default function PaletteLab() {
                     --canvas-derived（浅 94% / 深 86%，高对比
                     100%）。下方内容层保持实色。
                 </p>
-                <div className="palette-columns" ref={candidateColors}>
-                    <article className="palette-candidate">
+                <div className="palette-columns grid gap-4" ref={candidateColors}>
+                    <article className="palette-candidate grid content-start gap-3 min-w-0 p-4 [&_h3]:m-0 [&_p]:m-0">
                         <h3>极淡壁纸色标题栏</h3>
                         <Surface
                             name="标题栏"
@@ -227,7 +227,7 @@ export default function PaletteLab() {
                             revision={revision}
                         />
                     </article>
-                    <article className="palette-candidate">
+                    <article className="palette-candidate grid content-start gap-3 min-w-0 p-4 [&_h3]:m-0 [&_p]:m-0">
                         <h3>现有派生画布</h3>
                         <Surface
                             name="壁纸上的 --canvas-derived"
@@ -252,7 +252,7 @@ export default function PaletteLab() {
                     aria-label="高对比着色映射"
                     value={mapping}
                     onValueChange={(value) => setMapping(String(value))}
-                    className="design-lab-row"
+                    className="design-lab-row flex flex-wrap items-center gap-3"
                 >
                     <RadioGroupItem value="neutral">
                         高对比：中性
@@ -261,21 +261,21 @@ export default function PaletteLab() {
                         高对比：高亮
                     </RadioGroupItem>
                 </RadioGroup>
-                <div className="palette-columns" data-mapping={mapping}>
-                    <article className="palette-candidate palette-coloring">
+                <div className="palette-columns grid gap-4" data-mapping={mapping}>
+                    <article className="palette-candidate palette-coloring grid content-start gap-3 min-w-0 p-4 [&_h3]:m-0 [&_p]:m-0">
                         <h3>非交互着色 / --accent-subtle</h3>
                         <Surface
                             name="浅染色样"
                             kind="subtle"
                             revision={revision}
                         />
-                        <p className="palette-marker">
+                        <p className="palette-marker w-fit m-0 px-2 py-1">
                             分节 · 最近笔记 <span>01</span>
                         </p>
-                        <h4 className="palette-marker">工作空间</h4>
-                        <p className="palette-marker">暂无内容</p>
+                        <h4 className="palette-marker w-fit m-0 px-2 py-1">工作空间</h4>
+                        <p className="palette-marker w-fit m-0 px-2 py-1">暂无内容</p>
                     </article>
-                    <article className="palette-candidate">
+                    <article className="palette-candidate grid content-start gap-3 min-w-0 p-4 [&_h3]:m-0 [&_p]:m-0">
                         <h3>选中态 / --accent-soft</h3>
                         <Surface
                             name="选中表面"

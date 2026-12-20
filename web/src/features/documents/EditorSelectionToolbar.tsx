@@ -113,7 +113,7 @@ export function EditorSelectionToolbar({
     return createPortal(
         <>
             <div
-                className="editor-floating-bar editor-selection-toolbar"
+                className="editor-floating-bar editor-selection-toolbar flex items-center gap-[2px] rounded bg-[var(--surface-l3)] p-1 text-[var(--foreground)]"
                 role="toolbar"
                 aria-label="选中文本格式"
                 style={{ top: `${localPos.top}px`, left: `${localPos.left}px` }}
@@ -125,7 +125,7 @@ export function EditorSelectionToolbar({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="editor-selection-toolbar__ai"
+                            className="h-[28px] gap-1 px-2 text-[length:var(--font-metadata-size)] text-[var(--accent)]"
                             aria-label="对选中内容使用 AI 辅助"
                             onPointerDown={preventFocusLoss}
                             onClick={onOpenAi}
@@ -138,7 +138,7 @@ export function EditorSelectionToolbar({
                             <span>AI</span>
                         </Button>
                         <span
-                            className="editor-floating-bar__divider"
+                            className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                             aria-hidden="true"
                         />
                     </>
@@ -188,14 +188,14 @@ export function EditorSelectionToolbar({
                         }
                     }}
                 >
-                    <span className="editor-color-btn-icon">
+                    <span className="relative inline-flex flex-col items-center justify-center">
                         <Baseline
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
                         />
                         <span
-                            className="editor-color-btn-swatch"
+                            className="-mt-px h-[2px] w-[14px] rounded-full bg-current"
                             aria-hidden="true"
                             style={{
                                 backgroundColor: activeTextStyle?.color ||

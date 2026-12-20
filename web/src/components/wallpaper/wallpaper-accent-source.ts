@@ -11,9 +11,9 @@ import {
 import { formatWallpaperCss } from "./WallpaperSurface.tsx";
 import { hashFnv1a } from "./solar-terms.ts";
 
-/** Longest side of the downsampled image; enough for a hue histogram. */
-const SAMPLE_SIZE = 64;
-const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v5";
+/** Longest side of the downsampled image; enough for hue histogram and texture spread. */
+const SAMPLE_SIZE = 128;
+const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v6";
 const ACCENT_CACHE_MAX = 12;
 
 export interface WallpaperSample {

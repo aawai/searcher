@@ -253,7 +253,7 @@ export function AdminSystemSettings() {
 
     if (!initialized) {
         return (
-            <div className="admin-ops-section">
+            <div className="admin-ops-section flex flex-col gap-5 min-w-0">
                 <AdminPanelHeader title="设置" />
                 {loading
                     ? <LoadingState>加载中…</LoadingState>
@@ -281,7 +281,7 @@ export function AdminSystemSettings() {
         <form
             onSubmit={handleSubmit}
             noValidate
-            className="admin-ops-section"
+            className="admin-ops-section flex flex-col gap-5 min-w-0 [&>.admin-panel-header]:mb-0"
         >
             <AdminPanelHeader title="设置" />
 
@@ -299,21 +299,21 @@ export function AdminSystemSettings() {
                 {webSearchNotice || "系统设置已保存"}
             </StatusBanner>
 
-            <div className="admin-settings-layout">
-                <div className="admin-settings-main">
+            <div className="admin-settings-layout grid gap-5 items-start min-w-0">
+                <div className="admin-settings-main flex flex-col gap-5 min-w-0">
                     <AdminOpsCard
                         headingId="admin-settings-security-heading"
                         title="访问与安全"
                         icon={<ShieldCheck size="1.05em" />}
                         iconTone="accent"
                     >
-                        <div className="admin-ops-card-body">
+                        <div className="admin-ops-card-body flex flex-col min-w-0">
                             <AdminOpsRow
                                 title="允许访客注册"
                                 labelFor="allowRegistration"
                                 description="关闭后仅管理员可创建账户"
                             >
-                                <div className="admin-ops-row-control">
+                                <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                                     <Switch
                                         id="allowRegistration"
                                         aria-label="允许访客注册"
@@ -334,9 +334,9 @@ export function AdminSystemSettings() {
                                 description="超期记录自动清理"
                                 vertical
                             >
-                                <div className="admin-ops-retention-stack">
-                                    <div className="admin-ops-retention-controls">
-                                        <div className="admin-ops-retention-field">
+                                <div className="admin-ops-retention-stack flex flex-col items-start gap-3 min-w-0">
+                                    <div className="admin-ops-retention-controls flex items-center flex-wrap gap-3 min-w-0">
+                                        <div className="admin-ops-retention-field inline-flex items-center gap-2">
                                             <Input
                                                 ref={retentionRef}
                                                 id="auditRetentionDays"
@@ -362,7 +362,7 @@ export function AdminSystemSettings() {
                                                     setRetentionError("");
                                                 }}
                                             />
-                                            <span className="admin-ops-unit">
+                                            <span className="admin-ops-unit text-[var(--muted)]">
                                                 天
                                             </span>
                                         </div>
@@ -397,7 +397,7 @@ export function AdminSystemSettings() {
                                         <div
                                             id="auditRetentionDays-error"
                                             role="alert"
-                                            className="admin-ops-field-message"
+                                            className="admin-ops-field-message text-[var(--muted)]"
                                             data-tone="danger"
                                         >
                                             {retentionError}
@@ -414,9 +414,9 @@ export function AdminSystemSettings() {
                         icon={<SlidersHorizontal size="1.05em" />}
                         iconTone="neutral"
                     >
-                        <div className="admin-ops-card-body">
+                        <div className="admin-ops-card-body flex flex-col min-w-0">
                             <AdminOpsRow title="默认搜索引擎">
-                                <div className="admin-ops-row-control">
+                                <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                                     <Select
                                         items={DEFAULT_ENGINE_ITEMS}
                                         value={settings.defaultEngine}
@@ -453,7 +453,7 @@ export function AdminSystemSettings() {
                             </AdminOpsRow>
 
                             <AdminOpsRow title="默认主题" vertical>
-                                <div className="admin-ops-row-control">
+                                <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                                     <ThemeChoices
                                         value={settings.defaultTheme}
                                         label="默认主题"
@@ -467,7 +467,7 @@ export function AdminSystemSettings() {
                             </AdminOpsRow>
 
                             <AdminOpsRow title="打开方式">
-                                <div className="admin-ops-row-control">
+                                <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                                     <RadioGroup
                                         variant="segmented"
                                         aria-label="打开方式"
@@ -495,18 +495,18 @@ export function AdminSystemSettings() {
 
                     {isDirty && (
                         <div
-                            className="admin-dirty-bar"
+                            className="admin-dirty-bar sticky flex items-center justify-between flex-wrap gap-3 px-4 py-3 rounded-[var(--radius)]"
                             role="region"
                             aria-label="未保存设置操作栏"
                         >
-                            <div className="admin-dirty-bar-info">
+                            <div className="admin-dirty-bar-info inline-flex items-center gap-2 font-medium text-[var(--foreground)] tabular-nums">
                                 <span
-                                    className="admin-dirty-bar-dot"
+                                    className="admin-dirty-bar-dot rounded-[var(--radius-pill)] shrink-0"
                                     aria-hidden="true"
                                 />
                                 <span>{changedCount} 项未保存</span>
                             </div>
-                            <div className="admin-dirty-bar-actions">
+                            <div className="admin-dirty-bar-actions flex items-center gap-2 ms-auto">
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -535,14 +535,14 @@ export function AdminSystemSettings() {
                 </div>
 
                 <aside
-                    className="admin-surface admin-ops-card admin-settings-summary"
+                    className="admin-surface ui-surface-card admin-ops-card admin-settings-summary sticky flex flex-col min-w-0"
                     aria-labelledby="admin-settings-summary-heading"
                 >
-                    <header className="admin-ops-card-head">
-                        <div className="admin-ops-card-titles">
+                    <header className="admin-ops-card-head flex items-start justify-between gap-3 px-5 py-4 min-w-0">
+                        <div className="admin-ops-card-titles flex flex-col gap-[var(--space-half)] min-w-0">
                             <h3
                                 id="admin-settings-summary-heading"
-                                className="admin-ops-card-title"
+                                className="admin-ops-card-title m-0 font-semibold text-[var(--foreground)]"
                             >
                                 策略生效摘要
                             </h3>
@@ -552,23 +552,28 @@ export function AdminSystemSettings() {
                         </AdminPill>
                     </header>
 
-                    <dl className="admin-ops-summary-list">
+                    <dl className="admin-ops-summary-list flex flex-col m-0 py-2">
                         {summaryItems.map(({ label, changed, value, tone }) => (
                             <div
                                 key={label}
-                                className="admin-ops-summary-item"
+                                className="admin-ops-summary-item flex items-center justify-between gap-2 px-5 py-2"
                                 data-changed={changed || undefined}
                             >
-                                <dt>
+                                <dt className="inline-flex items-center gap-1 text-[var(--muted)] m-0 shrink-0">
                                     {changed && (
                                         <span
-                                            className="admin-ops-changed-dot"
+                                            className="admin-ops-changed-dot inline-block rounded-[var(--radius-pill)] shrink-0"
                                             aria-hidden="true"
                                         />
                                     )}
                                     <span>{label}</span>
                                 </dt>
-                                <dd data-tone={tone}>{value}</dd>
+                                <dd
+                                    data-tone={tone}
+                                    className="m-0 font-medium text-[var(--foreground)] tabular-nums text-end min-w-0 [overflow-wrap:anywhere]"
+                                >
+                                    {value}
+                                </dd>
                             </div>
                         ))}
                     </dl>

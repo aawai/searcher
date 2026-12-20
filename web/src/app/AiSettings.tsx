@@ -392,13 +392,13 @@ export function AiSettings({ host }: { host: PageHost }) {
     );
 
     return (
-        <div className="ai-settings-root">
-            <header className="ai-settings-header">
-                <div className="ai-settings-header-main">
+        <div className="ai-settings-root flex flex-col gap-4 min-w-0">
+            <header className="ai-settings-header flex items-center justify-between flex-wrap gap-x-3 gap-y-2 px-1 min-w-0">
+                <div className="ai-settings-header-main flex items-baseline flex-wrap gap-x-2 gap-y-1 min-w-0">
                     <h2
                         ref={headerHeadingRef}
                         tabIndex={-1}
-                        className="ai-settings-heading"
+                        className="ai-settings-heading m-0 font-semibold text-[var(--muted)]"
                     >
                         服务商与模型
                     </h2>
@@ -409,7 +409,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             <StatusBanner
                 open={Boolean(error) && !isModalOpen && !configuringModel}
                 tone="error"
-                className="ai-top-error"
+                className="ai-top-error m-0"
             >
                 {error}
             </StatusBanner>

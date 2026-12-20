@@ -228,7 +228,7 @@ export function EditorAiAssistTrigger({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="editor-ai-assist__trigger"
+                        className="editor-ai-assist__trigger gap-1 text-[var(--accent)]"
                         aria-label="AI 写作辅助"
                         aria-pressed={open}
                         onClick={onOpen}
@@ -264,7 +264,10 @@ export interface EditorAiAssistPanelProps {
     onInsertAtCursor?: (text: string) => void;
     onInsertBelow?: (text: string) => void;
     onApplyTitle?: (title: string) => void;
-    onAskWithNote?: (draft?: string) => void | Promise<void>;
+    onAskWithNote?: (
+        draft?: string,
+        origin?: HTMLElement | null,
+    ) => void | Promise<void>;
 }
 
 interface LastRunMeta {
@@ -980,7 +983,7 @@ export function EditorAiAssistPanel({
                 align={useSelectionAnchor ? "start" : "end"}
                 sideOffset={8}
                 collisionPadding={12}
-                className="editor-ai-assist__panel"
+                className="editor-ai-assist__panel m-0 box-border flex flex-col gap-[var(--space-3)] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--surface-l3)] bg-none p-[var(--space-3)] text-[var(--foreground)]"
                 data-dragging={isDragging ? "true" : undefined}
                 style={dragOffset.x !== 0 || dragOffset.y !== 0
                     ? { translate: `${dragOffset.x}px ${dragOffset.y}px` }
@@ -991,28 +994,28 @@ export function EditorAiAssistPanel({
                 data-document-editor-owner={editorOwner}
             >
                 <div
-                    className="editor-ai-assist__header"
+                    className="editor-ai-assist__header flex cursor-grab items-center justify-between gap-2 select-none"
                     onPointerDown={handleHeaderPointerDown}
                 >
-                    <div className="editor-ai-assist__title-group">
+                    <div className="editor-ai-assist__title-group flex min-w-0 items-center gap-1">
                         <Sparkles
                             size="1em"
-                            className="icon-sm editor-ai-assist__title-icon"
+                            className="icon-sm shrink-0 text-[var(--accent)]"
                             aria-hidden="true"
                         />
-                        <PopoverTitle className="editor-ai-assist__title">
+                        <PopoverTitle className="m-0 whitespace-nowrap text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold text-[var(--foreground)]">
                             AI 辅助
                         </PopoverTitle>
-                        <span className="editor-ai-assist__scope">
+                        <span className="whitespace-nowrap rounded-[var(--radius-pill)] bg-[var(--accent-soft)] px-2 py-[2px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--accent)]">
                             {hasSelection ? "选区" : "全文"}
                         </span>
                         {turnCount > 1 && (
-                            <span className="editor-ai-assist__turn">
+                            <span className="max-w-[132px] truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                 第 {turnCount} 轮
                             </span>
                         )}
                     </div>
-                    <div className="editor-ai-assist__header-actions">
+                    <div className="flex shrink-0 items-center gap-1">
                         {models.length > 1
                             ? (
                                 <Select
@@ -1022,7 +1025,7 @@ export function EditorAiAssistPanel({
                                 >
                                     <SelectTrigger
                                         size="sm"
-                                        className="editor-ai-assist__model-select"
+                                        className="editor-ai-assist__model-select min-h-[var(--control-compact-height)] text-[length:var(--font-metadata-size)]"
                                         aria-label="选择 AI 模型"
                                     >
                                         <SelectValue>
@@ -1040,7 +1043,7 @@ export function EditorAiAssistPanel({
                             )
                             : (
                                 <span
-                                    className="editor-ai-assist__model-badge"
+                                    className="max-w-[132px] truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     title={activeModel.displayName}
                                 >
                                     {activeModel.displayName}
@@ -1056,11 +1059,14 @@ export function EditorAiAssistPanel({
                                             size="icon"
                                             aria-label="转到 AI 问答"
                                             disabled={isStreaming}
-                                            onClick={() => {
+                                            onClick={(event) => {
                                                 const draft =
                                                     customInstruction.trim() ||
                                                     undefined;
-                                                void onAskWithNote(draft);
+                                                void onAskWithNote(
+                                                    draft,
+                                                    event.currentTarget,
+                                                );
                                             }}
                                         />
                                     }
@@ -1092,7 +1098,7 @@ export function EditorAiAssistPanel({
 
                 {!isRefining && (
                     <div
-                        className="editor-ai-assist__presets"
+                        className="flex flex-wrap gap-1"
                         role="group"
                         aria-label="快捷写作指令"
                     >
@@ -1102,7 +1108,7 @@ export function EditorAiAssistPanel({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="editor-ai-assist__preset-btn"
+                                className="min-h-[var(--control-compact-height)]"
                                 disabled={isStreaming}
                                 onClick={() => void runPreset(preset)}
                             >
@@ -1113,7 +1119,7 @@ export function EditorAiAssistPanel({
                 )}
 
                 <form
-                    className="editor-ai-assist__custom-form"
+                    className="flex items-center gap-2"
                     onSubmit={handleCustomSubmit}
                 >
                     <label className="sr-only" htmlFor={inputId}>
@@ -1128,7 +1134,7 @@ export function EditorAiAssistPanel({
                         placeholder={isRefining
                             ? "继续微调，如「再精简一半」「换正式语气」…"
                             : "输入指令，如「改成要点列表」…"}
-                        className="editor-ai-assist__custom-input"
+                        className="editor-ai-assist__custom-input min-w-0 flex-1"
                         disabled={isStreaming}
                     />
                     {isStreaming
@@ -1161,19 +1167,28 @@ export function EditorAiAssistPanel({
                 </form>
 
                 {truncatedNotice && (
-                    <div className="editor-ai-assist__notice" role="status">
+                    <div
+                        className="rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                        role="status"
+                    >
                         长笔记已按大纲与摘要范围截断
                     </div>
                 )}
 
                 {targetStale && (output.length > 0 || isStreaming) && (
-                    <div className="editor-ai-assist__notice" role="status">
+                    <div
+                        className="rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                        role="status"
+                    >
                         正文已变动，仅支持复制或插入末尾
                     </div>
                 )}
 
                 {error && (
-                    <div className="editor-ai-assist__error" role="alert">
+                    <div
+                        className="editor-ai-assist__error flex items-center gap-2 rounded-[var(--control-radius)] px-3 py-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
+                        role="alert"
+                    >
                         <AlertCircle
                             size="1em"
                             className="icon-sm"
@@ -1184,17 +1199,17 @@ export function EditorAiAssistPanel({
                 )}
 
                 {(isStreaming || output.length > 0) && (
-                    <div className="editor-ai-assist__preview-wrap">
-                        <div className="editor-ai-assist__preview-bar">
+                    <div className="flex min-h-0 flex-1 flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
                             <span
-                                className="editor-ai-assist__status"
+                                className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                 role="status"
                             >
                                 {isStreaming ? "生成中…" : "结果预览"}
                             </span>
                             {!isStreaming && output.length > 0 && (
                                 <div
-                                    className="editor-ai-assist__view-switch"
+                                    className="flex items-center gap-1"
                                     role="group"
                                     aria-label="预览视图"
                                 >
@@ -1204,7 +1219,7 @@ export function EditorAiAssistPanel({
                                             ? "outline"
                                             : "ghost"}
                                         size="sm"
-                                        className="editor-ai-assist__view-btn"
+                                        className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
                                         aria-pressed={previewMode ===
                                             "rendered"}
                                         onClick={() =>
@@ -1219,7 +1234,7 @@ export function EditorAiAssistPanel({
                                                 ? "outline"
                                                 : "ghost"}
                                             size="sm"
-                                            className="editor-ai-assist__view-btn"
+                                            className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
                                             aria-pressed={previewMode ===
                                                 "diff"}
                                             onClick={() =>
@@ -1234,7 +1249,7 @@ export function EditorAiAssistPanel({
                                             ? "outline"
                                             : "ghost"}
                                         size="sm"
-                                        className="editor-ai-assist__view-btn"
+                                        className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
                                         aria-pressed={previewMode === "source"}
                                         onClick={() => setPreviewMode("source")}
                                     >
@@ -1247,7 +1262,7 @@ export function EditorAiAssistPanel({
                         {canShowStructuredTitles && previewMode === "rendered"
                             ? (
                                 <div
-                                    className="editor-ai-assist__title-choices"
+                                    className="flex flex-col gap-2"
                                     aria-label="推荐标题候选"
                                 >
                                     {titleSuggestions.map((title) => (
@@ -1256,7 +1271,7 @@ export function EditorAiAssistPanel({
                                             type="button"
                                             variant="outline"
                                             size="sm"
-                                            className="editor-ai-assist__title-choice"
+                                            className="h-auto justify-start px-3 py-2 text-left whitespace-normal"
                                             onClick={() => {
                                                 onApplyTitle?.(title);
                                                 handleClose();
@@ -1271,14 +1286,14 @@ export function EditorAiAssistPanel({
                                     previewMode === "rendered"
                             ? (
                                 <div
-                                    className="editor-ai-assist__structured-box"
+                                    className="editor-ai-assist__structured-box flex flex-col gap-[var(--space-3)] rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
                                     aria-label="推荐标签与双链"
                                 >
                                     {tagLinkSuggestions.tags.length === 0 &&
                                             tagLinkSuggestions.links.length ===
                                                 0
                                         ? (
-                                            <div className="editor-ai-assist__empty-hint">
+                                            <div className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                 未找到可新增的合法标签或已有笔记关联。
                                             </div>
                                         )
@@ -1286,8 +1301,8 @@ export function EditorAiAssistPanel({
                                             <>
                                                 {tagLinkSuggestions.tags
                                                     .length > 0 && (
-                                                    <div className="editor-ai-assist__chip-group">
-                                                        <span className="editor-ai-assist__chip-label">
+                                                    <div className="flex flex-col gap-2">
+                                                        <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                             <Hash
                                                                 size="1em"
                                                                 className="icon-xs"
@@ -1295,7 +1310,7 @@ export function EditorAiAssistPanel({
                                                             />
                                                             推荐标签
                                                         </span>
-                                                        <div className="editor-ai-assist__chips">
+                                                        <div className="flex flex-wrap gap-1">
                                                             {tagLinkSuggestions
                                                                 .tags.map(
                                                                     (tag) => {
@@ -1314,7 +1329,7 @@ export function EditorAiAssistPanel({
                                                                                     ? "default"
                                                                                     : "outline"}
                                                                                 size="sm"
-                                                                                className="editor-ai-assist__chip"
+                                                                                className="min-h-[var(--control-compact-height)] gap-1"
                                                                                 aria-pressed={checked}
                                                                                 onClick={() =>
                                                                                     toggleTag(
@@ -1327,7 +1342,7 @@ export function EditorAiAssistPanel({
                                                                                 {tag
                                                                                     .isExisting &&
                                                                                     (
-                                                                                        <span className="editor-ai-assist__chip-badge">
+                                                                                        <span className="text-[11px] opacity-78">
                                                                                             已有
                                                                                         </span>
                                                                                     )}
@@ -1340,8 +1355,8 @@ export function EditorAiAssistPanel({
                                                 )}
                                                 {tagLinkSuggestions.links
                                                     .length > 0 && (
-                                                    <div className="editor-ai-assist__chip-group">
-                                                        <span className="editor-ai-assist__chip-label">
+                                                    <div className="flex flex-col gap-2">
+                                                        <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                             <Link2
                                                                 size="1em"
                                                                 className="icon-xs"
@@ -1349,7 +1364,7 @@ export function EditorAiAssistPanel({
                                                             />
                                                             关联笔记
                                                         </span>
-                                                        <div className="editor-ai-assist__chips">
+                                                        <div className="flex flex-wrap gap-1">
                                                             {tagLinkSuggestions
                                                                 .links.map(
                                                                     (link) => {
@@ -1368,7 +1383,7 @@ export function EditorAiAssistPanel({
                                                                                     ? "default"
                                                                                     : "outline"}
                                                                                 size="sm"
-                                                                                className="editor-ai-assist__chip"
+                                                                                className="min-h-[var(--control-compact-height)] gap-1"
                                                                                 aria-pressed={checked}
                                                                                 onClick={() =>
                                                                                     toggleLink(
@@ -1392,7 +1407,7 @@ export function EditorAiAssistPanel({
                             : previewMode === "diff" && canShowDiff
                             ? (
                                 <div
-                                    className="editor-ai-assist__preview editor-ai-assist__diff"
+                                    className="editor-ai-assist__preview editor-ai-assist__diff flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
                                     aria-label="原文与改写对比"
                                 >
                                     {diffSegments.map((seg, idx) =>
@@ -1400,7 +1415,7 @@ export function EditorAiAssistPanel({
                                             ? (
                                                 <del
                                                     key={idx}
-                                                    className="editor-ai-assist__diff-del"
+                                                    className="editor-ai-assist__diff-del rounded-[2px] px-[2px] line-through"
                                                 >
                                                     {seg.text}
                                                 </del>
@@ -1409,7 +1424,7 @@ export function EditorAiAssistPanel({
                                             ? (
                                                 <ins
                                                     key={idx}
-                                                    className="editor-ai-assist__diff-ins"
+                                                    className="editor-ai-assist__diff-ins rounded-[2px] px-[2px] no-underline"
                                                 >
                                                     {seg.text}
                                                 </ins>
@@ -1425,7 +1440,7 @@ export function EditorAiAssistPanel({
                             : !isStreaming && previewMode === "rendered"
                             ? (
                                 <div
-                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown"
+                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown flex-1 overflow-y-auto wrap-anywhere rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
                                     aria-label="AI 生成结果预览"
                                 >
                                     <Suspense fallback={<>{output}</>}>
@@ -1435,7 +1450,7 @@ export function EditorAiAssistPanel({
                             )
                             : (
                                 <div
-                                    className="editor-ai-assist__preview"
+                                    className="editor-ai-assist__preview flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
                                     aria-label="AI 生成结果预览"
                                 >
                                     {output}
@@ -1445,8 +1460,8 @@ export function EditorAiAssistPanel({
                 )}
 
                 {output.length > 0 && (
-                    <div className="editor-ai-assist__actions">
-                        <div className="editor-ai-assist__actions-secondary">
+                    <div className="editor-ai-assist__actions flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-1">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -1488,7 +1503,7 @@ export function EditorAiAssistPanel({
                             </Button>
                         </div>
 
-                        <div className="editor-ai-assist__actions-primary">
+                        <div className="flex flex-wrap items-center gap-1">
                             {canShowStructuredTagsLinks &&
                                     previewMode === "rendered"
                                 ? (

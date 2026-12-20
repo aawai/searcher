@@ -138,7 +138,7 @@ function ComposerAttachmentChip() {
 
     return (
         <AttachmentPrimitive.Root
-            className={`ask-composer__attachment-chip ${
+            className={`ask-composer__attachment-chip inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-[10px] py-[3px] pr-1 pl-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] ${
                 isError ? "is-error" : ""
             }`}
         >
@@ -146,7 +146,7 @@ function ComposerAttachmentChip() {
                 ? (
                     <button
                         type="button"
-                        className="ask-composer__attachment-preview-btn"
+                        className="ask-composer__attachment-preview-btn inline-flex min-w-0 cursor-zoom-in items-center gap-1.5 rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-inherit"
                         aria-label={`预览图片：${attachmentName}`}
                         onClick={() => onPreviewImage?.(attachmentId)}
                     >
@@ -155,9 +155,9 @@ function ComposerAttachmentChip() {
                             alt={attachmentName || "图片附件预览"}
                             width={28}
                             height={28}
-                            className="ask-attachment-preview"
+                            className="ask-attachment-preview h-7 w-7 shrink-0 rounded-[7px] object-cover"
                         />
-                        <span className="ask-composer__attachment-name">
+                        <span className="ask-composer__attachment-name min-w-0 truncate">
                             <AttachmentPrimitive.Name />
                         </span>
                     </button>
@@ -170,17 +170,17 @@ function ComposerAttachmentChip() {
                                 alt={attachmentName || "图片附件预览"}
                                 width={28}
                                 height={28}
-                                className="ask-attachment-preview"
+                                className="ask-attachment-preview h-7 w-7 shrink-0 rounded-[7px] object-cover"
                             />
                         )}
                         {isError && (
                             <AlertCircle
                                 size="1em"
-                                className="icon-sm"
+                                className="icon-sm shrink-0"
                                 aria-hidden="true"
                             />
                         )}
-                        <span className="ask-composer__attachment-name">
+                        <span className="ask-composer__attachment-name min-w-0 truncate">
                             <AttachmentPrimitive.Name />
                         </span>
                     </>
@@ -190,7 +190,7 @@ function ComposerAttachmentChip() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="ask-composer__attachment-remove"
+                    className="ask-composer__attachment-remove shrink-0 text-inherit"
                     aria-label="移除附件"
                 >
                     <X size="1em" className="icon-sm" aria-hidden="true" />
@@ -620,9 +620,9 @@ export function SearcherComposer({
         </TooltipTrigger>
     );
     return (
-        <div ref={containerRef} className="ask-composer-container">
+        <div ref={containerRef} className="ask-composer-container mx-auto w-full">
             <ComposerPrimitive.Root
-                className="ask-composer-surface"
+                className="ask-composer-surface relative flex flex-col gap-1"
                 data-composer-compact={isCompact ? "true" : undefined}
                 data-dragging={isDraggingFiles ? "true" : undefined}
                 onFocus={() => setIsFocused(true)}
@@ -654,7 +654,7 @@ export function SearcherComposer({
             >
                 {isDraggingFiles && (
                     <div
-                        className="ask-composer__drop-hint"
+                        className="ask-composer__drop-hint pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] font-medium text-[var(--accent)]"
                         aria-hidden="true"
                     >
                         释放以添加附件
@@ -662,7 +662,7 @@ export function SearcherComposer({
                 )}
                 {/* Unified Context Tray: Attachments + @Note Mentions */}
                 <div
-                    className="ask-composer__context-tray"
+                    className="ask-composer__context-tray flex flex-wrap items-center gap-1.5 px-1 pb-1.5"
                     role="group"
                     aria-label="已添加的附件与引用笔记"
                 >
@@ -678,19 +678,19 @@ export function SearcherComposer({
                     {pendingAttachments.map((pending) => (
                         <span
                             key={pending.id}
-                            className="ask-composer__attachment-chip is-processing"
+                            className="ask-composer__attachment-chip is-processing inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-[10px] py-[3px] pr-2.5 pl-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                             role="status"
                             aria-live="polite"
                         >
                             <Loader2
                                 size="1em"
-                                className="icon-sm ask-composer__attachment-spinner"
+                                className="icon-sm ask-composer__attachment-spinner shrink-0"
                                 aria-hidden="true"
                             />
-                            <span className="ask-composer__attachment-name">
+                            <span className="ask-composer__attachment-name min-w-0 truncate">
                                 {pending.name}
                             </span>
-                            <span className="ask-composer__attachment-status">
+                            <span className="ask-composer__attachment-status shrink-0 text-[length:var(--font-metadata-size)] whitespace-nowrap text-[var(--muted)]">
                                 解析中…
                             </span>
                         </span>
@@ -698,19 +698,19 @@ export function SearcherComposer({
                     {mentionedNotes.map((note) => (
                         <span
                             key={note.id}
-                            className="ask-composer__note-chip"
+                            className="ask-composer__note-chip inline-flex min-h-[30px] max-w-[220px] items-center gap-1 rounded-[10px] pr-[5px] pl-[9px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium"
                         >
                             <FileText
                                 size="1em"
-                                className="icon-sm"
+                                className="icon-sm shrink-0"
                                 aria-hidden="true"
                             />
-                            <span className="ask-composer__note-chip-title">
+                            <span className="ask-composer__note-chip-title min-w-0 truncate">
                                 {note.displayTitle}
                             </span>
                             <button
                                 type="button"
-                                className="ask-composer__note-chip-remove"
+                                className="ask-composer__note-chip-remove inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-pill)] border-0 bg-transparent p-0 text-inherit"
                                 aria-label={`移除引用笔记：${note.displayTitle}`}
                                 disabled={isResolvingMentions}
                                 onClick={() =>
@@ -730,14 +730,14 @@ export function SearcherComposer({
                 {(attachmentError || mentionError) && (
                     <div
                         role="alert"
-                        className="ask-composer__attachment-error"
+                        className="ask-composer__attachment-error mx-1 mb-1 flex items-center gap-2 rounded-[12px] py-1.5 pr-1.5 pl-3 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
                     >
                         <AlertCircle
                             size="1em"
-                            className="icon-sm"
+                            className="icon-sm shrink-0"
                             aria-hidden="true"
                         />
-                        <span className="ask-composer__attachment-error-msg">
+                        <span className="ask-composer__attachment-error-msg min-w-0 flex-1 [overflow-wrap:anywhere]">
                             {attachmentError || mentionError}
                         </span>
                         <Button
@@ -748,7 +748,7 @@ export function SearcherComposer({
                                 clearAttachmentError();
                                 setMentionError(null);
                             }}
-                            className="ask-composer__attachment-error-close"
+                            className="ask-composer__attachment-error-close shrink-0 text-inherit"
                             aria-label="关闭错误提示"
                         >
                             <X
@@ -764,7 +764,7 @@ export function SearcherComposer({
                 <ComposerPrimitive.Input
                     ref={textareaRef}
                     placeholder={isCompact ? "继续提问…" : "输入问题…"}
-                    className="ask-composer__textarea"
+                    className="ask-composer__textarea m-0 block max-h-[200px] min-h-12 w-full resize-none overflow-y-auto border-0 bg-transparent px-1.5 pt-1 pb-2 font-[inherit] text-[0.9375rem] leading-[1.55] text-[var(--foreground)] caret-[var(--accent)] outline-none placeholder:text-[var(--muted)]"
                     rows={1}
                     autoFocus
                     aria-label="向 AI 提问"
@@ -786,8 +786,8 @@ export function SearcherComposer({
                 />
 
                 {/* Bottom Controls Bar */}
-                <div className="ask-composer__toolbar">
-                    <div className="ask-composer__tools-left">
+                <div className="ask-composer__toolbar flex items-center justify-between gap-2 pt-0.5">
+                    <div className="ask-composer__tools-left flex shrink-0 items-center gap-1">
                         {/* Assistant-UI Add Attachment Button */}
                         <Tooltip>
                             <ComposerPrimitive.AddAttachment asChild>
@@ -870,7 +870,7 @@ export function SearcherComposer({
                                     />
                                     {activeTools.length > 0 && (
                                         <span
-                                            className="ask-composer__tools-dot"
+                                            className="ask-composer__tools-dot pointer-events-none absolute top-1 right-1 h-1.5 w-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)]"
                                             aria-hidden="true"
                                         />
                                     )}
@@ -888,23 +888,25 @@ export function SearcherComposer({
                                 side="top"
                                 align="start"
                                 sideOffset={8}
-                                className="ask-composer__settings-panel"
+                                className="ask-composer__settings-panel flex flex-col gap-3 overflow-y-auto overscroll-contain"
                                 data-compact-composer={isCompact
                                     ? "true"
                                     : undefined}
                                 aria-label="问答设置"
                             >
                                 <section className="ask-composer__tools-panel">
-                                    <h3>扩展检索</h3>
+                                    <h3 className="m-0 mb-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-semibold">
+                                        扩展检索
+                                    </h3>
                                     {!supportsTools && !hasNativeWebSearch && (
                                         <p
-                                            className="ask-composer__tools-unavailable"
+                                            className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             role="status"
                                         >
                                             当前模型不支持工具
                                         </p>
                                     )}
-                                    <div className="ask-composer__tool-options">
+                                    <div className="ask-composer__tool-options flex flex-col">
                                         {TOOL_OPTIONS.map((opt) => {
                                             const isWebSearch = opt.key ===
                                                 "webSearch";
@@ -929,11 +931,11 @@ export function SearcherComposer({
                                             return (
                                                 <div
                                                     key={opt.key}
-                                                    className="ask-composer__tool-option"
+                                                    className="ask-composer__tool-option flex min-h-[var(--control-height)] items-center justify-between gap-3"
                                                 >
                                                     {opt.capability
                                                         ? (
-                                                            <div className="ask-composer__tool-label">
+                                                            <div className="ask-composer__tool-label flex min-w-0 flex-1 flex-col">
                                                                 <label
                                                                     htmlFor={opt
                                                                         .id}
@@ -942,7 +944,7 @@ export function SearcherComposer({
                                                                 </label>
                                                                 {toolNote &&
                                                                     (
-                                                                        <span className="ask-composer__tool-note">
+                                                                        <span className="ask-composer__tool-note text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                                             {toolNote}
                                                                         </span>
                                                                     )}
@@ -951,6 +953,7 @@ export function SearcherComposer({
                                                         : (
                                                             <label
                                                                 htmlFor={opt.id}
+                                                                className="min-w-0 flex-1"
                                                             >
                                                                 {opt.label}
                                                             </label>
@@ -983,7 +986,7 @@ export function SearcherComposer({
                                     </div>
                                     {showGeminiConflictHint && (
                                         <p
-                                            className="ask-composer__tools-unavailable"
+                                            className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             role="status"
                                         >
                                             Gemini 原生联网与本地工具冲突，本次仅联网搜索
@@ -1015,7 +1018,7 @@ export function SearcherComposer({
                         </Popover>
                         {!isCompact && activeTools.length > 0 && (
                             <div
-                                className="ask-composer__inline-tools"
+                                className="ask-composer__inline-tools min-w-0 flex-nowrap items-center gap-1"
                                 role="group"
                                 aria-label="已启用的检索工具"
                             >
@@ -1023,7 +1026,7 @@ export function SearcherComposer({
                                     <button
                                         key={tool.key}
                                         type="button"
-                                        className="ask-composer__tool-chip"
+                                        className="ask-composer__tool-chip inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-[var(--accent-soft)] pr-[7px] pl-[9px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--accent)]"
                                         aria-label={`关闭${tool.label}`}
                                         onClick={() =>
                                             onChangeToolsConfig({
@@ -1042,7 +1045,7 @@ export function SearcherComposer({
                             </div>
                         )}
                     </div>
-                    <div className="ask-composer__tools-right">
+                    <div className="ask-composer__tools-right ml-auto flex min-w-0 flex-1 items-center justify-end gap-1">
                         {/* Quick reasoning effort switcher (desktop/tablet) */}
                         {availableReasoningLevels.length > 0 && (
                             <DropdownMenu>
@@ -1125,7 +1128,7 @@ export function SearcherComposer({
                             align="end"
                         />
                         <span
-                            className="ask-composer__toolbar-divider"
+                            className="ask-composer__toolbar-divider mx-1 h-3.5 w-px shrink-0 rounded-[var(--radius-pill)] bg-[var(--border)]"
                             aria-hidden="true"
                         />
                         <ThreadPrimitive.If running={false}>
@@ -1159,7 +1162,7 @@ export function SearcherComposer({
                                         <Square
                                             size="1em"
                                             fill="currentColor"
-                                            className="ask-composer__stop-icon"
+                                            className="ask-composer__stop-icon h-[11px] w-[11px]"
                                             aria-hidden="true"
                                         />
                                     </TooltipTrigger>

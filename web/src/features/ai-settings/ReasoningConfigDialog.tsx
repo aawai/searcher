@@ -192,8 +192,8 @@ export function ReasoningConfigDialog({
                     </DialogDescription>
                 </DialogHeader>
                 {model && (
-                    <div className="model-config-dialog-body">
-                        <div className="reasoning-toggle-row">
+                    <div className="model-config-dialog-body grid gap-4">
+                        <div className="reasoning-toggle-row flex items-center gap-3">
                             <Checkbox
                                 id="manual-vision-toggle"
                                 checked={supportsVision}
@@ -203,12 +203,12 @@ export function ReasoningConfigDialog({
                             />
                             <label
                                 htmlFor="manual-vision-toggle"
-                                className="reasoning-toggle-label"
+                                className="reasoning-toggle-label font-medium cursor-pointer"
                             >
                                 支持视觉（图片输入）
                             </label>
                         </div>
-                        <div className="reasoning-toggle-row">
+                        <div className="reasoning-toggle-row flex items-center gap-3">
                             <Checkbox
                                 id="manual-reasoning-toggle"
                                 checked={manualReasoningEnabled}
@@ -218,7 +218,7 @@ export function ReasoningConfigDialog({
                             />
                             <label
                                 htmlFor="manual-reasoning-toggle"
-                                className="reasoning-toggle-label"
+                                className="reasoning-toggle-label font-medium cursor-pointer"
                             >
                                 开启推理
                             </label>
@@ -230,12 +230,12 @@ export function ReasoningConfigDialog({
                                     role="group"
                                     aria-label="支持的强度"
                                 >
-                                    <div className="reasoning-levels-grid">
+                                    <div className="reasoning-levels-grid grid gap-x-3 gap-y-1">
                                         {CANONICAL_REASONING_EFFORTS.map(
                                             (effort) => (
                                                 <label
                                                     key={effort}
-                                                    className="reasoning-level-item"
+                                                    className="reasoning-level-item flex items-center gap-2 min-h-[var(--control-compact-height)] cursor-pointer"
                                                 >
                                                     <Checkbox
                                                         aria-label={getReasoningEffortLabel(
@@ -311,7 +311,7 @@ export function ReasoningConfigDialog({
                                     ? `推荐：${NATIVE_SEARCH_LABELS[recommendedMode]}，无需外置搜索源`
                                     : undefined}
                             >
-                                <div className="native-search-row">
+                                <div className="native-search-row flex items-center gap-2 [&>:first-child]:flex-auto [&>:first-child]:min-w-0">
                                     <Select
                                         items={NATIVE_WEB_SEARCH_MODES.map(
                                             (mode) => ({
@@ -387,7 +387,7 @@ export function ReasoningConfigDialog({
                                 {error}
                             </StatusBanner>
                         )}
-                        <div className="model-config-actions">
+                        <div className="model-config-actions flex flex-wrap items-center justify-between gap-2 [&>.button--ghost:first-child]:-ms-3">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -397,7 +397,7 @@ export function ReasoningConfigDialog({
                                 <RotateCcw size="1em" className="icon-sm" />
                                 <span>恢复默认</span>
                             </Button>
-                            <div className="model-config-action-group">
+                            <div className="model-config-action-group flex flex-wrap justify-end gap-2">
                                 <Button
                                     type="button"
                                     variant="outline"

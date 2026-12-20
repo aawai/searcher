@@ -7,6 +7,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useRef,
     useState,
 } from "react";
@@ -84,7 +85,7 @@ export interface DocumentsWorkspaceProps {
     fullScreen?: boolean;
     /** True while the notes window is still resolving its initial note (e.g. last-opened). */
     restoring?: boolean;
-    onOpenTrash: () => void;
+    onOpenTrash: (origin?: HTMLElement | null) => void;
     narrow: boolean;
     onDirtyChange?: (dirty: boolean) => void;
     eventSubscriptions?: DocumentEventSubscriptions;
@@ -102,6 +103,7 @@ export interface DocumentsWorkspaceProps {
     onAskWithNote?: (payload: {
         note: MentionedNoteItem;
         draft?: string;
+        origin?: HTMLElement | null;
     }) => void;
 }
 
@@ -113,9 +115,9 @@ function EditorPanePlaceholder({
     children: ReactNode;
 }) {
     return (
-        <div className="documents-editor-empty">
+        <div className="documents-editor-empty relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center">
             {leading && (
-                <div className="document-editor-header document-editor-header--bare">
+                <div className="document-editor-header document-editor-header--bare absolute top-0 left-0 flex items-center gap-[var(--space-control-gap)]">
                     {leading}
                 </div>
             )}
@@ -288,10 +290,26 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         setOutlineOpen(false);
     }, [editorKey]);
 
+    useLayoutEffect(() => {
+        const frame = layoutRef.current?.closest<HTMLElement>(".window-frame");
+        if (!frame) return;
+        if (props.sidebarPersistent) {
+            frame.style.setProperty(
+                "--notes-sidebar-width",
+                `${effectiveSidebarWidth}px`,
+            );
+        } else {
+            frame.style.removeProperty("--notes-sidebar-width");
+        }
+        return () => {
+            frame.style.removeProperty("--notes-sidebar-width");
+        };
+    }, [props.sidebarPersistent, effectiveSidebarWidth]);
+
     return (
         <div
             ref={layoutRef}
-            className="documents-layout"
+            className="documents-layout relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
             style={props.sidebarPersistent
                 ? {
                     "--notes-sidebar-width": `${effectiveSidebarWidth}px`,
@@ -321,8 +339,8 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 restoreFocusRef={props.sidebarTriggerRef}
                 label="笔记侧栏"
                 className={props.sidebarPersistent
-                    ? "documents-sidebar"
-                    : "documents-sidebar documents-sidebar--drawer"}
+                    ? "documents-sidebar vibrancy-sidebar box-border min-h-0 min-w-0"
+                    : "documents-sidebar documents-sidebar--drawer box-border min-h-0 min-w-0"}
             >
                 <nav
                     aria-label="笔记侧栏"
@@ -358,7 +376,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 {!props.sidebarPersistent && (
                     <button
                         type="button"
-                        className="documents-drawer-dismiss"
+                        className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
                         data-notes-action="close-sidebar"
                         aria-label="关闭笔记侧栏"
                         onClick={() => closeDrawer(true)}
@@ -401,16 +419,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             >
                 <button
                     type="button"
-                    className="documents-drawer-dismiss"
+                    className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
                     aria-label="关闭笔记大纲"
                     onClick={() => setOutline(false, true)}
                 />
                 <div
                     ref={setOutlineMount}
-                    className="documents-outline-drawer-content"
+                    className="documents-outline-drawer-content min-w-0 bg-[var(--surface-grouped-canvas)]"
                 />
             </WindowOverlay>
-            <main className="documents-editor-pane">
+            <main className="documents-editor-pane box-border flex min-h-0 min-w-0 flex-1 overflow-hidden pt-[var(--space-4)]">
                 {props.state.view === "documents/root"
                     ? (
                         <EditorPanePlaceholder leading={sidebarToggle}>

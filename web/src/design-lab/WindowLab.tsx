@@ -470,7 +470,7 @@ export default function WindowLab() {
     return (
         <div
             ref={root}
-            className="window-lab"
+            className="window-lab fixed inset-0 overflow-hidden"
             data-theme={theme}
             data-contrast={isHighContrastTheme(appearance.theme)
                 ? "more"
@@ -484,16 +484,16 @@ export default function WindowLab() {
             }}
         >
             <div
-                className="window-lab__desktop"
+                className="window-lab__desktop absolute inset-0"
                 onPointerDown={() => {
                     if (transient()) minimize("apps");
                 }}
             >
-                <header className="window-lab__top">
+                <header className="window-lab__top flex justify-between items-center p-4">
                     <span>
                         Searcher <small>/ 窗口实验 · 非生产</small>
                     </span>
-                    <div>
+                    <div className="flex gap-1">
                         <Button
                             onClick={() =>
                                 setTheme(theme === "light" ? "dark" : "light")}
@@ -505,15 +505,15 @@ export default function WindowLab() {
                         </Button>
                     </div>
                 </header>
-                <main className="window-lab__home">
+                <main className="window-lab__home absolute text-center">
                     <p>你的桌面</p>
                     <h1>今天想找什么？</h1>
                     <input
                         ref={search}
-                        className="window-lab__search"
+                        className="window-lab__search w-full p-3"
                         placeholder="搜索或输入网址"
                     />
-                    <div className="window-lab__home-items">
+                    <div className="window-lab__home-items flex justify-center gap-6 mt-6">
                         <span>◈ 收藏</span>
                         <span>▤ 随手记</span>
                         <span>＋ 更多</span>
@@ -528,7 +528,7 @@ export default function WindowLab() {
                     <section
                         key={id}
                         hidden={state.minimized}
-                        className="window-lab__window"
+                        className="window-lab__window absolute flex flex-col overflow-hidden"
                         data-id={id}
                         data-active={active === id}
                         data-detached={state.detached}
@@ -549,7 +549,7 @@ export default function WindowLab() {
                         aria-label={`${labels[id]}窗口`}
                     >
                         <header
-                            className="window-lab__title"
+                            className="window-lab__title flex items-center gap-3 px-4 py-2 cursor-move"
                             onPointerDown={(event) => {
                                 if (
                                     event.target !== event.currentTarget ||
@@ -565,19 +565,21 @@ export default function WindowLab() {
                             }}
                         >
                             <strong>{labels[id]}</strong>
-                            <span className="window-lab__drag-label">
+                            <span className="window-lab__drag-label flex items-center gap-1 pointer-events-none">
                                 <Move aria-hidden="true" /> 拖动标题栏
                             </span>
-                            <div className="window-lab__actions">
-                                <details className="window-lab__window-menu">
+                            <div className="window-lab__actions flex gap-1 ml-auto cursor-default">
+                                <details className="window-lab__window-menu relative">
                                     <summary
+                                        className="grid place-items-center cursor-pointer"
                                         aria-label={`${labels[id]}窗口操作`}
                                     >
                                         ⋯
                                     </summary>
-                                    <div>
+                                    <div className="absolute right-0 grid p-2">
                                         <button
                                             type="button"
+                                            className="text-left border-0 bg-transparent text-inherit"
                                             onClick={() =>
                                                 startOperation(id, "move")}
                                         >
@@ -585,6 +587,7 @@ export default function WindowLab() {
                                         </button>
                                         <button
                                             type="button"
+                                            className="text-left border-0 bg-transparent text-inherit"
                                             onClick={() =>
                                                 startOperation(id, "resize")}
                                         >
@@ -625,11 +628,11 @@ export default function WindowLab() {
                                 </Button>
                             </div>
                         </header>
-                        <div className="window-lab__content">
+                        <div className="window-lab__content p-6 overflow-auto flex-1 flex flex-col gap-4 [&_h2]:m-0 [&_p]:m-0">
                             {id === "apps"
                                 ? (
                                     <>
-                                        <div className="window-lab__heading">
+                                        <div className="window-lab__heading flex items-center justify-between">
                                             <h2>应用</h2>
                                             <Button
                                                 onClick={() => {
@@ -646,7 +649,7 @@ export default function WindowLab() {
                                                 setQuery(e.target.value)}
                                             placeholder="搜索应用"
                                         />
-                                        <div className="window-lab__grid">
+                                        <div className="window-lab__grid grid gap-4 [&_button]:grid [&_button]:justify-items-center [&_button]:gap-2 [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-inherit [&_button_span]:grid [&_button_span]:place-items-center">
                                             {[
                                                 "邮件",
                                                 "日历",
@@ -678,7 +681,7 @@ export default function WindowLab() {
                                         <h2>笔记</h2>
                                         <p>最近编辑</p>
                                         <Input placeholder="搜索笔记" />
-                                        <div className="window-lab__rows">
+                                        <div className="window-lab__rows grid overflow-hidden [&_p]:flex [&_p]:justify-between [&_p]:p-4 [&_textarea]:p-4 [&_textarea]:border-0">
                                             <p>
                                                 项目想法 <small>刚刚编辑</small>
                                             </p>
@@ -697,7 +700,7 @@ export default function WindowLab() {
                                     <>
                                         <h2>AI 问答</h2>
                                         <p>一个窗口，保留你的对话。</p>
-                                        <div className="window-lab__spacer" />
+                                        <div className="window-lab__spacer flex-1" />
                                         <Input placeholder="输入问题" />
                                     </>
                                 )
@@ -705,7 +708,7 @@ export default function WindowLab() {
                                 ? (
                                     <>
                                         <h2>设置</h2>
-                                        <div className="window-lab__rows">
+                                        <div className="window-lab__rows grid overflow-hidden [&_p]:flex [&_p]:justify-between [&_p]:p-4">
                                             <p>
                                                 账户与安全 <span>›</span>
                                             </p>
@@ -725,7 +728,7 @@ export default function WindowLab() {
                                     <>
                                         <h2>回收站</h2>
                                         <p>已删除的项目</p>
-                                        <div className="window-lab__rows">
+                                        <div className="window-lab__rows grid overflow-hidden [&_p]:flex [&_p]:justify-between [&_p]:p-4">
                                             <p>
                                                 一篇笔记 <span>恢复</span>
                                             </p>
@@ -738,7 +741,7 @@ export default function WindowLab() {
                         </div>
                         {geometry?.wide && !state.maximized && (
                             <button
-                                className="window-lab__resize"
+                                className="window-lab__resize absolute right-0 bottom-0 cursor-nwse-resize border-0 bg-transparent touch-none"
                                 type="button"
                                 aria-label={`调整${labels[id]}窗口右下角`}
                                 onPointerDown={(event) => {
@@ -766,7 +769,7 @@ export default function WindowLab() {
                 );
             })}
             <div
-                className="window-lab__dock-wrap"
+                className="window-lab__dock-wrap absolute w-max"
                 onPointerDown={(event) => {
                     const target = event.target as Element;
                     if (
@@ -785,11 +788,11 @@ export default function WindowLab() {
                     )
                     : (
                         <nav
-                            className="window-lab__dock"
+                            className="window-lab__dock flex items-center box-border max-w-full p-1 gap-1"
                             aria-label="实验任务栏"
                         >
                             <div
-                                className="window-lab__systems"
+                                className="window-lab__systems flex items-center gap-1 min-w-0 shrink-0 overflow-auto"
                                 aria-label="系统入口"
                             >
                                 {!hidden &&
@@ -816,7 +819,7 @@ export default function WindowLab() {
                                                     : open(id)}
                                         >
                                             <Icon />
-                                            <span className="window-lab__indicator">
+                                            <span className="window-lab__indicator absolute bottom-0">
                                                 {id === "home"
                                                     ? active === null ? "◆" : ""
                                                     : windows[id]
@@ -827,11 +830,11 @@ export default function WindowLab() {
                                     ))}
                             </div>
                             <span
-                                className="window-lab__divider"
+                                className="window-lab__divider shrink-0"
                                 aria-hidden="true"
                             />
                             <div
-                                className="window-lab__pinned"
+                                className="window-lab__pinned flex items-center gap-1 min-w-0 shrink overflow-auto"
                                 aria-label="固定应用"
                             >
                                 <button
@@ -854,7 +857,7 @@ export default function WindowLab() {
                                 </button>
                             </div>
                             <span
-                                className="window-lab__divider"
+                                className="window-lab__divider shrink-0"
                                 aria-hidden="true"
                             />
                             <button
@@ -867,7 +870,7 @@ export default function WindowLab() {
                         </nav>
                     )}
                 {list && (
-                    <div className="window-lab__menu">
+                    <div className="window-lab__menu absolute right-0 p-4 [&_div]:flex [&_div]:justify-between [&_button]:text-inherit [&_button]:bg-transparent [&_button]:border-0 [&_label]:flex [&_label]:justify-between">
                         <strong>固定应用</strong>
                         {["邮件", "日历", "收藏"].map((name) => (
                             <div key={name}>
@@ -905,7 +908,7 @@ export default function WindowLab() {
                     </div>
                 )}
             </div>
-            <span className="window-lab__sr" role="status">{announcement}</span>
+            <span className="window-lab__sr sr-only" role="status">{announcement}</span>
             <Dialog
                 open={modal}
                 onOpenChange={(open) => {

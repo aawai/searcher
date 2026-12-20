@@ -1,80 +1,5 @@
-/* ==========================================================================
-   Markdown Stylesheet - Canonical typography for rendered markdown
-   ========================================================================== */
-
-.markdown :is(h1, h2, h3, h4, h5, h6) {
-    font-weight: var(--font-title-weight);
-    margin: var(--space-markdown-heading-before) 0
-        var(--space-markdown-heading-after);
-}
-
-.markdown :is(h1, h2, h3) {
-    color: var(--foreground);
-    font-family: var(--font-serif);
-}
-
-.markdown h1 {
-    font-size: var(--font-markdown-title-size);
-    line-height: 1.25;
-}
-
-.markdown h2 {
-    font-size: var(--font-markdown-section-size);
-    line-height: 1.3;
-}
-
-.markdown h3 {
-    font-size: var(--font-markdown-subsection-size);
-    line-height: 1.35;
-}
-
-.markdown :is(h4, h5, h6) {
-    font-size: 1em;
-}
-
-.markdown ul {
-    list-style-type: disc;
-}
-
-.markdown ol {
-    list-style-type: decimal;
-}
-
-.markdown ul,
-.markdown ol {
-    margin: var(--space-1) 0;
-    padding-left: var(--space-markdown-list-indent);
-}
-.markdown li {
-    margin: calc(var(--space-1) / 2) 0;
-}
-
-.markdown ul.contains-task-list {
-    list-style: none;
-    padding-left: 0;
-}
-
-/* The box hangs in the start padding: wrapped lines align with the text and
-   the whitespace after the input collapses, so the done line-through starts at
-   the text. A taller --task-row-hit pads the row so the first line stays
-   centred on the enlarged hit box. */
-.markdown li.task-list-item {
-    position: relative;
-    padding-block: calc((var(--task-row-hit) - 1lh) / 2);
-    padding-inline-start: max(
-        var(--task-box-hit),
-        var(--icon-md) + var(--space-2)
-    );
-    list-style: none;
-}
-
-/* Task checkbox: drawn, not native, so it reads on every home-note Material
-   (glass-contrast.test.ts). The box is a fixed-size mask centred in the input,
-   so a larger --task-box-hit (with --task-row-hit) enlarges the hit area
-   without changing the drawing; the tick is cut out of the ink fill and shows
-   the paper underneath. */
-.markdown,
-.markdown-editor {
+/* Markdown Stylesheet - Canonical typography for rendered markdown */
+:is(.markdown, .markdown-editor) {
     --task-box-border: color-mix(in srgb, var(--muted) 62%, var(--foreground));
     --task-box-fill: var(--accent);
     --task-done-text: var(--muted);
@@ -83,10 +8,196 @@
     --task-box-unchecked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M4 0h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Zm0 1.5A2.5 2.5 0 0 0 1.5 4v8A2.5 2.5 0 0 0 4 14.5h8a2.5 2.5 0 0 0 2.5-2.5V4A2.5 2.5 0 0 0 12 1.5Z'/%3E%3C/svg%3E");
     --task-box-checked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4'/%3E%3C/svg%3E");
     --task-box-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 8.25 2.5 2.5 5.5-5.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    .editor-text-style {
+        &[data-color-preset="gray"] {
+            color: var(--editor-text-gray) !important;
+        }
+        &[data-color-preset="red"] {
+            color: var(--editor-text-red) !important;
+        }
+        &[data-color-preset="orange"] {
+            color: var(--editor-text-orange) !important;
+        }
+        &[data-color-preset="yellow"] {
+            color: var(--editor-text-yellow) !important;
+        }
+        &[data-color-preset="green"] {
+            color: var(--editor-text-green) !important;
+        }
+        &[data-color-preset="blue"] {
+            color: var(--editor-text-blue) !important;
+        }
+        &[data-color-preset="purple"] {
+            color: var(--editor-text-purple) !important;
+        }
+        &[data-color-preset="pink"] {
+            color: var(--editor-text-pink) !important;
+        }
+        &[data-bg-preset="gray"] {
+            background-color: var(--editor-bg-gray) !important;
+        }
+        &[data-bg-preset="red"] {
+            background-color: var(--editor-bg-red) !important;
+        }
+        &[data-bg-preset="orange"] {
+            background-color: var(--editor-bg-orange) !important;
+        }
+        &[data-bg-preset="yellow"] {
+            background-color: var(--editor-bg-yellow) !important;
+        }
+        &[data-bg-preset="green"] {
+            background-color: var(--editor-bg-green) !important;
+        }
+        &[data-bg-preset="blue"] {
+            background-color: var(--editor-bg-blue) !important;
+        }
+        &[data-bg-preset="purple"] {
+            background-color: var(--editor-bg-purple) !important;
+        }
+        &[data-bg-preset="pink"] {
+            background-color: var(--editor-bg-pink) !important;
+        }
+    }
 }
 
-.markdown .task-list-item > input[type="checkbox"],
-.markdown-editor li[data-item-type="task"] > input[type="checkbox"] {
+.markdown {
+    :is(h1, h2, h3, h4, h5, h6) {
+        font-weight: var(--font-title-weight);
+        margin: var(--space-markdown-heading-before) 0 var(--space-markdown-heading-after);
+    }
+    :is(h1, h2, h3) {
+        color: var(--foreground);
+        font-family: var(--font-serif);
+        letter-spacing: var(--tracking-heading);
+    }
+    h1 {
+        font-size: var(--font-markdown-title-size);
+        line-height: 1.25;
+    }
+    h2 {
+        font-size: var(--font-markdown-section-size);
+        line-height: 1.3;
+    }
+    h3 {
+        font-size: var(--font-markdown-subsection-size);
+        line-height: 1.35;
+    }
+    :is(h4, h5, h6) {
+        font-size: 1em;
+    }
+    ul {
+        list-style-type: disc;
+        &.contains-task-list {
+            list-style: none;
+            padding-left: 0;
+        }
+    }
+    ol {
+        list-style-type: decimal;
+    }
+    :is(ul, ol) {
+        margin: var(--space-1) 0;
+        padding-left: var(--space-markdown-list-indent);
+    }
+    li {
+        margin: calc(var(--space-1) / 2) 0;
+        line-height: var(--font-prose-line-height);
+        &.task-list-item {
+            position: relative;
+            padding-block: calc((var(--task-row-hit) - 1lh) / 2);
+            padding-inline-start: max(var(--task-box-hit), var(--icon-md) + var(--space-2));
+            list-style: none;
+        }
+    }
+    .task-list-item > input[type="checkbox"] {
+        position: absolute;
+        inset-inline-start: 0;
+        inset-block-start: calc((var(--task-row-hit) - var(--task-box-hit)) / 2);
+        &:disabled {
+            pointer-events: none;
+            cursor: default;
+        }
+    }
+    blockquote {
+        margin: var(--space-1) 0;
+        padding-left: var(--space-control-gap);
+        border-left: 3px solid var(--border);
+        color: var(--muted);
+        overflow-wrap: break-word;
+        p:first-child {
+            margin-top: 0;
+        }
+        p:last-child {
+            margin-bottom: 0;
+        }
+    }
+    p {
+        margin: var(--space-control-gap) 0;
+        line-height: var(--font-prose-line-height);
+    }
+    a {
+        color: var(--accent);
+        text-decoration: underline;
+    }
+    pre {
+        overflow: auto;
+        background: var(--surface-soft);
+        padding: var(--space-row-gap);
+        border-radius: var(--radius);
+        font-family: var(--font-mono);
+        font-size: var(--font-code-size);
+        line-height: var(--font-code-line-height);
+        code {
+            background: transparent;
+            padding: 0;
+            border-radius: 0;
+            font-size: inherit;
+            line-height: inherit;
+        }
+    }
+    code {
+        font-family: var(--font-mono);
+        font-size: var(--font-inline-code-size);
+        background: var(--surface-soft);
+        padding: calc(var(--space-1) / 2) var(--space-1);
+        border-radius: var(--radius-inline-code);
+        overflow-wrap: anywhere;
+    }
+    table {
+        display: block;
+        overflow-x: auto;
+        border-collapse: collapse;
+        max-width: 100%;
+        min-width: 100%;
+    }
+    :is(td, th) {
+        border: 1px solid var(--border);
+        padding: var(--space-control-gap) var(--space-3);
+        vertical-align: top;
+        text-align: left;
+        overflow-wrap: break-word;
+        font-variant-numeric: tabular-nums;
+    }
+    th {
+        background: var(--surface-ink-1);
+        font-size: var(--font-metadata-size);
+        font-weight: var(--font-label-weight);
+        color: color-mix(in srgb, var(--foreground) 84%, var(--muted));
+    }
+    hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+        margin: var(--space-3) 0;
+    }
+    img {
+        max-width: 100%;
+        height: auto;
+        display: block;
+    }
+}
+
+/* Task checkbox: drawn via mask so it reads on every home-note Material. */
+:is(.markdown .task-list-item, .markdown-editor li[data-item-type="task"]) > input[type="checkbox"] {
     appearance: none;
     flex: none;
     inline-size: var(--task-box-hit);
@@ -94,217 +205,102 @@
     margin: 0;
     font: inherit;
     background: var(--task-box-border);
-    mask: var(--task-box-unchecked) center / var(--icon-md) var(--icon-md)
-        no-repeat;
+    mask: var(--task-box-unchecked) center / var(--icon-md) var(--icon-md) no-repeat;
     cursor: pointer;
-}
-
-/* Centred on the first line of the item. */
-.markdown .task-list-item > input[type="checkbox"] {
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-start: calc((var(--task-row-hit) - var(--task-box-hit)) / 2);
-}
-
-.markdown .task-list-item > input[type="checkbox"]:checked,
-.markdown-editor li[data-item-type="task"] > input[type="checkbox"]:checked {
-    background: var(--task-box-fill);
-    mask-image: var(--task-box-checked);
-}
-
-.markdown .task-list-item > input[type="checkbox"]:checked::after,
-.markdown-editor li[data-item-type="task"] > input[type="checkbox"]:checked::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: var(--accent-foreground);
-    mask: var(--task-box-tick) center / var(--icon-md) var(--icon-md) no-repeat;
-    pointer-events: none;
-}
-
-@media (forced-colors: active) {
-    .markdown .task-list-item > input[type="checkbox"],
-    .markdown-editor li[data-item-type="task"] > input[type="checkbox"] {
-        background: ButtonText;
-    }
-    .markdown .task-list-item > input[type="checkbox"]:checked,
-    .markdown-editor li[data-item-type="task"] > input[type="checkbox"]:checked {
-        forced-color-adjust: none;
-        background: Highlight;
-    }
-    .markdown .task-list-item > input[type="checkbox"]:checked::after,
-    .markdown-editor li[data-item-type="task"] > input[type="checkbox"]:checked::after {
-        forced-color-adjust: none;
-        background: HighlightText;
+    &:checked {
+        background: var(--task-box-fill);
+        mask-image: var(--task-box-checked);
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: var(--accent-foreground);
+            mask: var(--task-box-tick) center / var(--icon-md) var(--icon-md) no-repeat;
+            pointer-events: none;
+        }
     }
 }
 
-/* The live editor lays task rows out as flex: centre the box on the first line. */
 .markdown-editor li[data-item-type="task"] > input[type="checkbox"] {
     position: relative;
     align-self: flex-start;
     margin-block-start: calc((1lh - var(--task-box-hit)) / 2);
 }
 
-/* The mask clips outlines, so keyboard focus rings the row instead. */
-.markdown li.task-list-item:has(> input:focus-visible),
-.markdown-editor li[data-item-type="task"]:has(> input:focus-visible) {
+:is(.markdown li.task-list-item, .markdown-editor li[data-item-type="task"]):has(> input:focus-visible) {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
     border-radius: var(--control-radius);
 }
 
-.markdown li.task-list-item:has(> input:checked),
-.markdown-editor li[data-item-type="task"][data-checked="true"] > .markdown-list-item-content {
+:is(
+    .markdown li.task-list-item:has(> input:checked),
+    .markdown-editor li[data-item-type="task"][data-checked="true"] > .markdown-list-item-content
+) {
     color: var(--task-done-text);
     text-decoration-line: line-through;
 }
 
-/* Read-only renderings are disabled; only interactive task lists accept pointer input. */
-.markdown .task-list-item > input[type="checkbox"]:disabled {
-    pointer-events: none;
-    cursor: default;
+/* Shared syntax highlighting tokens for both read-only markdown/AI and Milkdown editor. */
+:is(.markdown pre code, .ProseMirror) {
+    :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-link) {
+        color: var(--syntax-keyword);
+    }
+    :is(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-template-variable) {
+        color: var(--syntax-string);
+    }
+    :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable) {
+        color: var(--syntax-number);
+    }
+    :is(.hljs-comment, .hljs-quote) {
+        color: var(--syntax-comment);
+        font-style: italic;
+    }
+    :is(.hljs-title, .hljs-type, .hljs-class, .hljs-function) {
+        color: var(--syntax-title);
+    }
+    :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-selector-attr, .hljs-selector-class) {
+        color: var(--syntax-attr);
+    }
+    :is(.hljs-built_in, .hljs-name, .hljs-tag) {
+        color: var(--syntax-builtin);
+    }
+    :is(.hljs-meta, .hljs-doctag) {
+        color: var(--syntax-meta);
+    }
+    .hljs-addition {
+        color: var(--syntax-addition);
+    }
+    .hljs-deletion {
+        color: var(--syntax-deletion);
+    }
 }
 
-.markdown blockquote {
-    margin: var(--space-1) 0;
-    padding-left: var(--space-control-gap);
-    border-left: 3px solid var(--border);
-    color: var(--muted);
-    overflow-wrap: break-word;
-}
-
-.markdown p {
-    margin: var(--space-control-gap) 0;
-}
-
-.markdown blockquote p:first-child {
-    margin-top: 0;
-}
-
-.markdown blockquote p:last-child {
-    margin-bottom: 0;
-}
-
-.markdown a {
-    color: var(--accent);
-    text-decoration: underline;
-}
-
-.markdown pre {
-    overflow: auto;
-    background: var(--surface-soft);
-    padding: var(--space-row-gap);
-    border-radius: var(--radius);
-    font-family: var(--font-mono);
-    font-size: var(--font-code-size);
-    line-height: var(--font-code-line-height);
-}
-
-.markdown code {
-    font-family: var(--font-mono);
-    font-size: var(--font-inline-code-size);
-    background: var(--surface-soft);
-    padding: calc(var(--space-1) / 2) var(--space-1);
-    border-radius: var(--radius-inline-code);
-    overflow-wrap: anywhere;
-}
-
-.markdown pre code {
-    background: transparent;
-    padding: 0;
-    border-radius: 0;
-    font-size: inherit;
-    line-height: inherit;
-}
-
-.markdown table {
-    display: block;
-    overflow-x: auto;
-    border-collapse: collapse;
-    max-width: 100%;
-    min-width: 100%;
-}
-
-.markdown td,
-.markdown th {
-    border: 1px solid var(--border);
-    padding: var(--space-control-gap) var(--space-3);
-    vertical-align: top;
-    text-align: left;
-    overflow-wrap: break-word;
-}
-
-.markdown th {
-    background: var(--surface-soft);
-    font-weight: var(--font-title-weight);
-}
-
-.markdown hr {
-    border: 0;
-    border-top: 1px solid var(--border);
-    margin: var(--space-3) 0;
-}
-
-.markdown img {
-    max-width: 100%;
-    height: auto;
-    display: block;
-}
-
-/* Whitelisted text color & highlight spans (shared by read-only markdown and Milkdown editor). */
 .editor-text-style[data-bg-color] {
     border-radius: 3px;
     padding-inline: 2px;
     box-decoration-break: clone;
 }
 
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="gray"] {
-    color: var(--editor-text-gray) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="red"] {
-    color: var(--editor-text-red) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="orange"] {
-    color: var(--editor-text-orange) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="yellow"] {
-    color: var(--editor-text-yellow) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="green"] {
-    color: var(--editor-text-green) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="blue"] {
-    color: var(--editor-text-blue) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="purple"] {
-    color: var(--editor-text-purple) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-color-preset="pink"] {
-    color: var(--editor-text-pink) !important;
+[data-contrast="more"] .markdown th {
+    background: var(--surface-soft);
+    color: var(--foreground);
 }
 
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="gray"] {
-    background-color: var(--editor-bg-gray) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="red"] {
-    background-color: var(--editor-bg-red) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="orange"] {
-    background-color: var(--editor-bg-orange) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="yellow"] {
-    background-color: var(--editor-bg-yellow) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="green"] {
-    background-color: var(--editor-bg-green) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="blue"] {
-    background-color: var(--editor-bg-blue) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="purple"] {
-    background-color: var(--editor-bg-purple) !important;
-}
-:is(.markdown, .markdown-editor) .editor-text-style[data-bg-preset="pink"] {
-    background-color: var(--editor-bg-pink) !important;
+@media (forced-colors: active) {
+    :is(.markdown .task-list-item, .markdown-editor li[data-item-type="task"]) > input[type="checkbox"] {
+        background: ButtonText;
+        &:checked {
+            forced-color-adjust: none;
+            background: Highlight;
+            &::after {
+                forced-color-adjust: none;
+                background: HighlightText;
+            }
+        }
+    }
+    .markdown th {
+        background: Canvas;
+        color: CanvasText;
+    }
 }

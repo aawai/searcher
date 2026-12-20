@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { type ComponentProps, useRef } from "react";
 import {
     Tabs as TabsPrimitive,
     TabsList as TabsListPrimitive,
@@ -6,6 +6,7 @@ import {
     TabsTab,
 } from "@ui-sdk/react/tabs";
 import { cn } from "../../lib/utils.ts";
+import { useSlidingIndicator } from "./use-sliding-indicator.ts";
 
 type TabsChangeDetails = Parameters<
     NonNullable<ComponentProps<typeof TabsPrimitive>["onValueChange"]>
@@ -57,10 +58,25 @@ type TabsListProps =
 function TabsList({
     className,
     variant = "default",
+    ref,
     ...props
 }: TabsListProps) {
+    const listRef = useRef<HTMLDivElement | null>(null);
+    useSlidingIndicator(
+        listRef,
+        '[data-slot="tabs-tab"][data-selected]',
+        true,
+    );
+    const setRef = (node: HTMLDivElement | null) => {
+        listRef.current = node;
+        if (typeof ref === "function") ref(node);
+        else if (ref && "current" in ref) {
+            (ref as { current: HTMLDivElement | null }).current = node;
+        }
+    };
     return (
         <TabsListPrimitive
+            ref={setRef}
             data-variant={variant}
             className={className}
             {...props}

@@ -43,7 +43,7 @@ export function AskBranchPager({
 }) {
     return (
         <BranchPickerPrimitive.Root
-            className="ask-branch-pager"
+            className="ask-branch-pager inline-flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums"
             aria-label={label}
             hideWhenSingleBranch
         >
@@ -51,7 +51,7 @@ export function AskBranchPager({
                 <Button
                     variant="ghost"
                     size="icon"
-                    className="ask-branch-pager__btn"
+                    className="ask-branch-pager__btn text-[var(--muted)]"
                     aria-label={previousLabel}
                 >
                     <ChevronLeft
@@ -61,7 +61,7 @@ export function AskBranchPager({
                     />
                 </Button>
             </BranchPickerPrimitive.Previous>
-            <span className="ask-branch-pager__indicator">
+            <span className="ask-branch-pager__indicator px-1">
                 <BranchPickerPrimitive.Number /> /{" "}
                 <BranchPickerPrimitive.Count />
             </span>
@@ -69,7 +69,7 @@ export function AskBranchPager({
                 <Button
                     variant="ghost"
                     size="icon"
-                    className="ask-branch-pager__btn"
+                    className="ask-branch-pager__btn text-[var(--muted)]"
                     aria-label={nextLabel}
                 >
                     <ChevronRight
@@ -108,7 +108,7 @@ function UserMessageEditComposer({
 
     return (
         <form
-            className="ask-user-edit-wrap"
+            className="ask-user-edit-wrap flex w-full min-w-0 flex-col gap-2"
             onSubmit={(e) => {
                 e.preventDefault();
                 handleSaveAndSend();
@@ -116,27 +116,27 @@ function UserMessageEditComposer({
         >
             {editNotes.length > 0 && (
                 <div
-                    className="ask-user-edit-notes"
+                    className="ask-user-edit-notes inline-flex min-w-0 flex-wrap items-center gap-1"
                     aria-label="编辑时保留的引用笔记"
                 >
                     {editNotes.map((note) => (
                         <span
                             key={note.id}
-                            className="ask-user-ref-chip ask-user-ref-chip--editable"
+                            className="ask-user-ref-chip ask-user-ref-chip--editable inline-flex min-h-[var(--control-compact-height)] max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border)] bg-[var(--surface)] pr-[3px] pl-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
                         >
                             <FileText
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span className="ask-user-ref-chip__title">
+                            <span className="ask-user-ref-chip__title min-w-0 truncate">
                                 {note.title}
                             </span>
                             <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="ask-user-ref-chip__remove"
+                                className="ask-user-ref-chip__remove h-5 min-h-5 w-5 min-w-5 shrink-0 rounded-[var(--radius-pill)] text-[var(--muted)]"
                                 aria-label={`移除引用笔记：${note.title}`}
                                 onClick={() =>
                                     setEditNotes((prev) =>
@@ -159,7 +159,7 @@ function UserMessageEditComposer({
             <Textarea
                 aria-label="编辑提问内容"
                 placeholder="输入问题…"
-                className="ask-user-edit-textarea"
+                className="ask-user-edit-textarea resize-y"
                 rows={3}
                 autoFocus
                 value={editText}
@@ -175,7 +175,7 @@ function UserMessageEditComposer({
                 }}
             />
 
-            <div className="ask-user-edit-actions">
+            <div className="ask-user-edit-actions flex justify-end gap-2">
                 <Button
                     type="button"
                     variant="outline"
@@ -289,13 +289,13 @@ export function SearcherUserMessage() {
 
     return (
         <MessagePrimitive.Root
-            className="ask-user-msg-container"
+            className="ask-user-msg-container relative mx-auto flex w-full flex-col items-end"
             data-message-id={rawMessage?.id}
             aria-label="用户提问"
         >
             {/* Collapsible referenced notes chips right-aligned above the bubble in read mode */}
             {!editing && parsed.hasReferencedNotes && (
-                <div className="ask-user-ref-notes">
+                <div className="ask-user-ref-notes mb-1.5 flex min-w-0 flex-col items-end gap-2">
                     <Button
                         type="button"
                         variant="ghost"
@@ -306,19 +306,19 @@ export function SearcherUserMessage() {
                     >
                         <FileText
                             size="1em"
-                            className="icon-sm ask-user-ref-notes__icon"
+                            className="icon-sm ask-user-ref-notes__icon shrink-0 text-[var(--muted)]"
                             aria-hidden="true"
                         />
-                        <span className="ask-user-ref-notes__summary">
+                        <span className="ask-user-ref-notes__summary shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]">
                             引用 {parsed.notes.length} 篇笔记
                         </span>
-                        <span className="ask-user-ref-notes__titles">
+                        <span className="ask-user-ref-notes__titles inline-flex min-w-0 flex-wrap items-center gap-1">
                             {parsed.notes.map((note) => (
                                 <span
                                     key={note.id}
-                                    className="ask-user-ref-chip"
+                                    className="ask-user-ref-chip inline-flex max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-[7px] py-px text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
                                 >
-                                    <span className="ask-user-ref-chip__title">
+                                    <span className="ask-user-ref-chip__title min-w-0 truncate">
                                         {note.title}
                                     </span>
                                 </span>
@@ -326,7 +326,7 @@ export function SearcherUserMessage() {
                         </span>
                         <ChevronDown
                             size="1em"
-                            className={`icon-sm ask-user-ref-notes__chevron ${
+                            className={`icon-sm ask-user-ref-notes__chevron ml-0.5 shrink-0 text-[var(--muted)] ${
                                 notesExpanded ? "is-open" : ""
                             }`}
                             aria-hidden="true"
@@ -334,26 +334,26 @@ export function SearcherUserMessage() {
                     </Button>
 
                     {notesExpanded && (
-                        <div className="ask-user-ref-notes__list">
+                        <div className="ask-user-ref-notes__list flex w-full flex-col gap-2 rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2.5 text-left">
                             {parsed.notes.map((note) => (
                                 <div
                                     key={note.id}
-                                    className="ask-user-ref-note-preview"
+                                    className="ask-user-ref-note-preview flex min-w-0 flex-col gap-1"
                                 >
-                                    <div className="ask-user-ref-note-preview__head">
-                                        <span className="ask-user-ref-note-preview__index">
+                                    <div className="ask-user-ref-note-preview__head flex min-w-0 items-center gap-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                                        <span className="ask-user-ref-note-preview__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-1 font-mono text-[var(--muted)] tabular-nums">
                                             {note.index}
                                         </span>
-                                        <span className="ask-user-ref-note-preview__title">
+                                        <span className="ask-user-ref-note-preview__title min-w-0 truncate font-medium text-[var(--foreground)]">
                                             {note.title}
                                         </span>
                                         {note.truncated && (
-                                            <span className="ask-user-ref-note-preview__badge">
+                                            <span className="ask-user-ref-note-preview__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-1.5 text-[var(--muted)]">
                                                 已截断
                                             </span>
                                         )}
                                     </div>
-                                    <p className="ask-user-ref-note-preview__body">
+                                    <p className="ask-user-ref-note-preview__body m-0 max-h-[120px] overflow-y-auto text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] [overflow-wrap:anywhere] whitespace-pre-wrap text-[var(--muted)]">
                                         {note.body}
                                     </p>
                                 </div>
@@ -371,7 +371,7 @@ export function SearcherUserMessage() {
                 >
                     {/* Render attachments preview if present */}
                     {attachmentParts.length > 0 && (
-                        <div className="ask-user-attachments">
+                        <div className="ask-user-attachments flex flex-wrap gap-2">
                             {attachmentParts.map((part) => {
                                 if (part.type !== "attachment") return null;
                                 const src = part.data || part.url;
@@ -386,7 +386,7 @@ export function SearcherUserMessage() {
                                         <button
                                             key={part.id}
                                             type="button"
-                                            className="ask-user-attachment-chip ask-user-attachment-chip--image"
+                                            className="ask-user-attachment-chip ask-user-attachment-chip--image inline-flex max-w-full items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             aria-label={`预览图片：${part.name}`}
                                             onClick={() =>
                                                 setPreviewIndex(
@@ -400,9 +400,9 @@ export function SearcherUserMessage() {
                                                 alt={part.name}
                                                 width={20}
                                                 height={20}
-                                                className="ask-user-attachment-img"
+                                                className="ask-user-attachment-img h-[var(--icon-lg)] w-[var(--icon-lg)] shrink-0 rounded-[var(--radius-inline-code)] object-cover"
                                             />
-                                            <span className="ask-user-attachment-name">
+                                            <span className="ask-user-attachment-name min-w-0 truncate">
                                                 {part.name}
                                             </span>
                                         </button>
@@ -411,14 +411,14 @@ export function SearcherUserMessage() {
                                 return (
                                     <div
                                         key={part.id}
-                                        className="ask-user-attachment-chip"
+                                        className="ask-user-attachment-chip inline-flex max-w-full items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     >
                                         <FileText
                                             size="1em"
                                             className="icon-sm"
                                             aria-hidden="true"
                                         />
-                                        <span className="ask-user-attachment-name">
+                                        <span className="ask-user-attachment-name min-w-0 truncate">
                                             {part.name}
                                         </span>
                                     </div>
@@ -438,23 +438,23 @@ export function SearcherUserMessage() {
                             <>
                                 <div
                                     ref={textRef}
-                                    className={`ask-user-text-wrap ${
+                                    className={`ask-user-text-wrap relative min-w-0 ${
                                         isCollapsed ? "is-collapsed" : ""
                                     }`}
                                 >
-                                    <div className="ask-user-text">
+                                    <div className="ask-user-text text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-normal [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
                                         {parsed.hasReferencedNotes
                                             ? parsed.userText
                                             : <MessagePrimitive.Content />}
                                     </div>
                                 </div>
                                 {isPromptOverflowing && (
-                                    <div className="ask-user-expand-row">
+                                    <div className="ask-user-expand-row mt-1 flex items-center">
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            className="ask-user-expand-btn"
+                                            className="ask-user-expand-btn -ml-2 min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)] font-medium text-[var(--muted)]"
                                             aria-expanded={promptExpanded}
                                             onClick={() =>
                                                 setPromptExpanded((prev) =>
@@ -471,19 +471,19 @@ export function SearcherUserMessage() {
             )}
 
             {/* User message action bar & branch navigation below bubble, right-aligned */}
-            <div className="ask-user-footer">
+            <div className="ask-user-footer mt-1 flex min-h-[var(--control-compact-height)] items-center justify-end gap-2">
                 <AskBranchPager
                     label="提问版本切换"
                     previousLabel="上一个提问版本"
                     nextLabel="下一个提问版本"
                 />
 
-                <ActionBarPrimitive.Root className="ask-user-actions">
+                <ActionBarPrimitive.Root className="ask-user-actions flex items-center gap-1">
                     <ActionBarPrimitive.Copy asChild>
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="ask-action-icon-btn"
+                            className="ask-action-icon-btn text-[var(--muted)]"
                             aria-label={copied ? "已复制" : "复制"}
                         >
                             <CopyIcon
@@ -499,7 +499,7 @@ export function SearcherUserMessage() {
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="ask-action-icon-btn"
+                                className="ask-action-icon-btn text-[var(--muted)]"
                                 aria-label="编辑提问"
                             >
                                 <Pencil

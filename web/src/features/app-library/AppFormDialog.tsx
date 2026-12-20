@@ -38,8 +38,14 @@ export function AppFormDialog({ target, onRequestClose }: {
         >
             <DialogPortal>
                 <DialogBackdrop />
-                <DialogPopup className="app-form-dialog" surface="grouped">
-                    <DialogTitle className="app-form-dialog-title">
+                <DialogPopup
+                    className="app-form-dialog"
+                    surface="grouped"
+                    size="lg"
+                    placement="top"
+                    scrollable
+                >
+                    <DialogTitle className="app-form-dialog-title flex-none pt-[var(--space-4)] px-[var(--space-5)] pb-[var(--space-2)]">
                         {target.mode === "create" ? "添加应用" : "编辑应用"}
                     </DialogTitle>
                     <Suspense

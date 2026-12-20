@@ -1,105 +1,91 @@
 import { assert, assertEquals } from "@std/assert";
-import {
-    cascadeTheme,
-    hex,
-    resolveToken,
-} from "../../design-system/test-helpers.ts";
-import { iconFallback } from "./iconFallback.ts";
+import { oklchToSrgb } from "../../design-system/wallpaper-accent.ts";
+import { ICON_FALLBACK_HUES, iconFallback } from "./iconFallback.ts";
 
 function linearChannel(value: number): number {
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    const s = value / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-function relativeLuminance(r: number, g: number, b: number): number {
-    return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) +
-        0.0722 * linearChannel(b);
+function relativeLuminance(rgb: readonly [number, number, number]): number {
+    return 0.2126 * linearChannel(rgb[0]) +
+        0.7152 * linearChannel(rgb[1]) +
+        0.0722 * linearChannel(rgb[2]);
+}
+
+function contrastRatio(
+    a: readonly [number, number, number],
+    b: readonly [number, number, number],
+): number {
+    const la = relativeLuminance(a);
+    const lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
 function parseLightDark(value: string): readonly [string, string] {
-    const match = /^light-dark\(([^,]+),\s*(.+)\)$/.exec(value);
-    assert(match, `expected light-dark(...), got ${value}`);
+    const match = /^light-dark\((.+),\s*(oklch\([^)]+\))\)$/.exec(value);
+    assert(match, `expected light-dark(oklch, oklch), got ${value}`);
     return [match[1], match[2]];
 }
 
-function parseHslBounds(value: string): {
-    hue: number;
-    saturation: number;
-    minChannel: number;
-    maxChannel: number;
-} {
-    const match = /^hsl\((\d+) (\d+)% (\d+)%\)$/.exec(value);
-    assert(match, `expected hsl(...), got ${value}`);
-    const hue = Number(match[1]);
-    const saturation = Number(match[2]);
-    const sat = saturation / 100;
-    const lightness = Number(match[3]) / 100;
-    const halfChroma = ((1 - Math.abs(2 * lightness - 1)) * sat) / 2;
-    return {
-        hue,
-        saturation,
-        minChannel: lightness - halfChroma,
-        maxChannel: lightness + halfChroma,
-    };
+function parseOklch(value: string): readonly [number, number, number] {
+    const match = /^oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*[\d.]+)?\)$/
+        .exec(value);
+    assert(match, `expected oklch(...), got ${value}`);
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-Deno.test("fallback surface is low-chroma, domain-stable, token-backed, and keeps AA contrast in both themes", () => {
+Deno.test("iconFallback emits domain-stable CSS custom properties without inline color/background overrides", () => {
     const a = iconFallback("https://Example.com/one");
     assertEquals(a, iconFallback("https://example.com/two"));
-    assert(a.background !== iconFallback("https://other.example").background);
-    assertEquals(a.color, "var(--foreground)");
-    assertEquals(a.fontWeight, 600);
-    assert(a.boxShadow.includes("inset 0 0 0 1px var(--border)"));
+    assertEquals("background" in a, false);
+    assertEquals("color" in a, false);
+    assertEquals("boxShadow" in a, false);
 
-    const [lightBg, darkBg] = parseLightDark(a.background);
-    const lightCanvas = parseHslBounds(lightBg);
-    const darkCanvas = parseHslBounds(darkBg);
-    assertEquals(darkCanvas.hue, lightCanvas.hue);
-    assert(
-        lightCanvas.saturation <= 14,
-        `expected low-chroma light bg, got ${lightCanvas.saturation}%`,
-    );
-    assert(
-        darkCanvas.saturation <= 14,
-        `expected low-chroma dark bg, got ${darkCanvas.saturation}%`,
-    );
+    const seen = new Set<string>();
+    for (
+        const url of [
+            "https://github.com",
+            "https://linear.app",
+            "https://figma.com",
+            "https://notion.so",
+            "https://deno.com",
+            "https://stripe.com",
+            "https://developer.mozilla.org",
+            "https://raycast.com",
+        ]
+    ) {
+        seen.add(iconFallback(url)["--icon-fallback-bg"]);
+    }
+    assert(seen.size >= 6, `expected distinct hues, got ${seen.size}`);
 
-    const lightFg = hex(
-        resolveToken(
-            cascadeTheme({
-                label: "light",
-                scheme: "light",
-                highContrast: false,
-            }),
-            "--foreground",
-        ),
-    );
-    const darkFg = hex(
-        resolveToken(
-            cascadeTheme({
-                label: "dark",
-                scheme: "dark",
-                highContrast: false,
-            }),
-            "--foreground",
-        ),
-    );
+    const [lightBgStr, darkBgStr] = parseLightDark(a["--icon-fallback-bg"]);
+    const [lightFgStr, darkFgStr] = parseLightDark(a["--icon-fallback-fg"]);
+    const lightBg = parseOklch(lightBgStr);
+    const darkBg = parseOklch(darkBgStr);
+    const lightFg = parseOklch(lightFgStr);
+    const darkFg = parseOklch(darkFgStr);
+    assertEquals(lightBg[2], darkBg[2]);
+    assertEquals(lightFg[2], lightBg[2]);
+    assertEquals(darkFg[2], darkBg[2]);
+    assert(ICON_FALLBACK_HUES.includes(lightBg[2]));
+});
 
-    const lightCanvasLuminance = linearChannel(lightCanvas.minChannel);
-    const lightInkLuminance = relativeLuminance(
-        lightFg[0] / 255,
-        lightFg[1] / 255,
-        lightFg[2] / 255,
-    );
-    const lightRatio = (lightCanvasLuminance + 0.05) /
-        (lightInkLuminance + 0.05);
-    assert(lightRatio >= 4.5, `light contrast ${lightRatio} below WCAG AA`);
-
-    const darkCanvasLuminance = linearChannel(darkCanvas.maxChannel);
-    const darkInkLuminance = relativeLuminance(
-        darkFg[0] / 255,
-        darkFg[1] / 255,
-        darkFg[2] / 255,
-    );
-    const darkRatio = (darkInkLuminance + 0.05) / (darkCanvasLuminance + 0.05);
-    assert(darkRatio >= 4.5, `dark contrast ${darkRatio} below WCAG AA`);
+Deno.test("all curated Morandi fallback hues maintain WCAG AA >= 4.5:1 in both themes", () => {
+    for (const hue of ICON_FALLBACK_HUES) {
+        const lightBg = oklchToSrgb(0.945, 0.030, hue);
+        const lightFg = oklchToSrgb(0.36, 0.085, hue);
+        const darkBg = oklchToSrgb(0.245, 0.032, hue);
+        const darkFg = oklchToSrgb(0.86, 0.060, hue);
+        const lightRatio = contrastRatio(lightBg, lightFg);
+        const darkRatio = contrastRatio(darkBg, darkFg);
+        assert(
+            lightRatio >= 4.5,
+            `hue ${hue} light contrast ${lightRatio.toFixed(2)} below 4.5`,
+        );
+        assert(
+            darkRatio >= 4.5,
+            `hue ${hue} dark contrast ${darkRatio.toFixed(2)} below 4.5`,
+        );
+    }
 });

@@ -69,7 +69,7 @@ function AssistantActionButton({
                     size="icon"
                     disabled={disabled}
                     onClick={onClick}
-                    className="ask-action-icon-btn"
+                    className="ask-action-icon-btn text-[var(--muted)]"
                     aria-label={label}
                 />
             }
@@ -177,26 +177,26 @@ export function SearcherAssistantMessage() {
 
     return (
         <MessagePrimitive.Root
-            className="ask-assistant-msg-container"
+            className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"
             data-message-id={rawMessage?.id}
             aria-label="AI 回复"
         >
             {/* Tool Calls & Results inspection block */}
             {hasTools && (
-                <div className="ask-tools-card">
+                <div className="ask-tools-card flex flex-col items-start gap-2">
                     <Button
                         type="button"
                         variant="ghost"
                         onClick={() => setToolsExpanded(!toolsExpanded)}
-                        className="ask-tools-card__toggle"
+                        className="ask-tools-card__toggle -ml-2 min-h-[var(--control-compact-height)] gap-1 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                         aria-expanded={toolsExpanded}
                     >
-                        <div className="ask-tools-card__summary">
+                        <div className="ask-tools-card__summary inline-flex items-center gap-1">
                             <Wrench
                                 size="1em"
                                 className="icon-sm"
                             />
-                            <span className="ask-tools-card__label">
+                            <span className="ask-tools-card__label font-medium">
                                 检索过程（{toolCallParts.length}）
                             </span>
                         </div>
@@ -209,7 +209,7 @@ export function SearcherAssistantMessage() {
                     </Button>
 
                     {toolsExpanded && (
-                        <div className="ask-tools-card__content">
+                        <div className="ask-tools-card__content flex w-full min-w-0 flex-col gap-3">
                             {toolCallParts.map((call, idx) => {
                                 if (call.type !== "tool-call") return null;
                                 const matchingResult = toolResultParts.find(
@@ -221,10 +221,10 @@ export function SearcherAssistantMessage() {
                                 return (
                                     <div
                                         key={call.callId || `call-${idx}`}
-                                        className="ask-tool-item"
+                                        className="ask-tool-item flex min-w-0 flex-col gap-1"
                                     >
-                                        <div className="ask-tool-item__head">
-                                            <span className="ask-tool-item__name">
+                                        <div className="ask-tool-item__head flex items-center justify-between gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                                            <span className="ask-tool-item__name inline-flex items-center gap-1 font-medium">
                                                 <Terminal
                                                     size="1em"
                                                     className="icon-sm"
@@ -233,7 +233,7 @@ export function SearcherAssistantMessage() {
                                                     "搜索应用"}
                                             </span>
                                             <span
-                                                className={`ask-tool-item__status ${
+                                                className={`ask-tool-item__status text-[var(--muted)] ${
                                                     matchingResult?.error
                                                         ? "is-error"
                                                         : ""
@@ -257,20 +257,20 @@ export function SearcherAssistantMessage() {
                                                     : ""}
                                             </span>
                                         </div>
-                                        <div className="ask-tool-item__payload">
+                                        <div className="ask-tool-item__payload overflow-x-auto rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-3 py-2 font-mono text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--muted)]">
                                             <div>
                                                 参数：{JSON.stringify(
                                                     call.args,
                                                 )}
                                             </div>
                                             {matchingResult?.error && (
-                                                <div className="ask-tool-item__error">
+                                                <div className="ask-tool-item__error mt-1 text-[var(--danger)]">
                                                     错误：{matchingResult.error}
                                                 </div>
                                             )}
                                             {matchingResult?.result !==
                                                     undefined && (
-                                                <div className="ask-tool-item__result">
+                                                <div className="ask-tool-item__result mt-1 text-[var(--foreground)]">
                                                     结果：{typeof matchingResult
                                                             .result === "string"
                                                         ? matchingResult.result
@@ -289,14 +289,14 @@ export function SearcherAssistantMessage() {
                 </div>
             )}
 
-            <div className="ask-assistant-body-stage">
+            <div className="ask-assistant-body-stage relative min-w-0">
                 {exitingThinkingLabel && (
                     <div
-                        className="ask-thinking-indicator is-exiting"
+                        className="ask-thinking-indicator is-exiting inline-flex items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                         aria-hidden="true"
                     >
                         <span
-                            className="ask-thinking-indicator__pulse"
+                            className="ask-thinking-indicator__pulse h-[7px] w-[7px] shrink-0 rounded-[var(--radius-pill)] bg-[var(--muted)]"
                             aria-hidden="true"
                         />
                         <span>{exitingThinkingLabel}</span>
@@ -305,22 +305,22 @@ export function SearcherAssistantMessage() {
                 {isThinking
                     ? (
                         <div
-                            className="ask-thinking-indicator"
+                            className="ask-thinking-indicator inline-flex items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                             aria-hidden="true"
                         >
                             <span
-                                className="ask-thinking-indicator__pulse"
+                                className="ask-thinking-indicator__pulse h-[7px] w-[7px] shrink-0 rounded-[var(--radius-pill)] bg-[var(--muted)]"
                                 aria-hidden="true"
                             />
                             <span>{thinkingLabel}</span>
-                            <span className="ask-thinking-indicator__elapsed">
+                            <span className="ask-thinking-indicator__elapsed ms-1 text-[length:var(--font-metadata-size)] text-[var(--muted)] opacity-[0.82] tabular-nums">
                                 {formatLiveElapsedMs(liveElapsedMs)}
                             </span>
                         </div>
                     )
                     : (
                         <div
-                            className="ask-assistant-body-wrap"
+                            className="ask-assistant-body-wrap min-w-0"
                             data-arriving={bodyArriving ? "true" : undefined}
                             data-stream-caret={streamCaretState}
                         >
@@ -331,8 +331,8 @@ export function SearcherAssistantMessage() {
 
             {/* Footnote-style sources bar */}
             {allSources.length > 0 && (
-                <div className="ask-sources-section">
-                    <div className="ask-sources-section__label">
+                <div className="ask-sources-section flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                    <div className="ask-sources-section__label flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                         <Search
                             size="1em"
                             className="icon-sm"
@@ -340,7 +340,7 @@ export function SearcherAssistantMessage() {
                         />
                         <span>参考来源（{allSources.length}）</span>
                     </div>
-                    <div className="ask-sources-grid">
+                    <div className="ask-sources-grid flex flex-wrap gap-1.5">
                         {allSources.map((source, idx) => {
                             const key = source.type === "document"
                                 ? `document:${source.documentId}`
@@ -354,23 +354,23 @@ export function SearcherAssistantMessage() {
                             const content = (
                                 <>
                                     <span
-                                        className="ask-source-card__index"
+                                        className="ask-source-card__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-1 font-mono text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums"
                                         aria-hidden="true"
                                     >
                                         {idx + 1}
                                     </span>
-                                    <span className="ask-source-card__title-text">
+                                    <span className="ask-source-card__title-text min-w-0 flex-1 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium">
                                         {title}
                                     </span>
                                     {source.type === "document"
                                         ? (
                                             <>
-                                                <span className="ask-source-card__kind">
+                                                <span className="ask-source-card__kind shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-[5px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                                     笔记
                                                 </span>
                                                 <ArrowRight
                                                     size="1em"
-                                                    className="icon-sm ask-source-card__icon"
+                                                    className="icon-sm ask-source-card__icon shrink-0 text-[var(--muted)]"
                                                     aria-hidden="true"
                                                 />
                                             </>
@@ -378,7 +378,7 @@ export function SearcherAssistantMessage() {
                                         : (
                                             <ExternalLink
                                                 size="1em"
-                                                className="icon-sm ask-source-card__icon"
+                                                className="icon-sm ask-source-card__icon shrink-0 text-[var(--muted)]"
                                                 aria-hidden="true"
                                             />
                                         )}
@@ -431,23 +431,23 @@ export function SearcherAssistantMessage() {
 
             {(isInterrupted || isFailed) && (
                 <div
-                    className="ask-interrupted-banner"
+                    className="ask-interrupted-banner flex flex-wrap items-center justify-between gap-3 rounded bg-[var(--surface-soft)] px-4 py-3"
                     data-ask-status={isFailed ? "failed" : "interrupted"}
                     role="alert"
                 >
-                    <div className="ask-interrupted-banner__content">
+                    <div className="ask-interrupted-banner__content flex min-w-0 flex-1 items-start gap-3">
                         <AlertCircle
                             size="1em"
-                            className={`icon-md ask-interrupted-banner__icon ${
+                            className={`icon-md ask-interrupted-banner__icon mt-1 shrink-0 ${
                                 isFailed ? "is-failed" : "is-interrupted"
                             }`}
                         />
-                        <div className="ask-interrupted-banner__message">
-                            <span className="ask-interrupted-banner__title">
+                        <div className="ask-interrupted-banner__message flex min-w-0 flex-col">
+                            <span className="ask-interrupted-banner__title font-medium">
                                 {isFailed ? "生成失败" : "生成已中断"}
                             </span>
                             {isFailed && (
-                                <p>
+                                <p className="m-0 [overflow-wrap:anywhere] text-[var(--muted)]">
                                     {sanitizeFailureReason(
                                         rawMessage?.failureReason,
                                     )}
@@ -455,7 +455,7 @@ export function SearcherAssistantMessage() {
                             )}
                         </div>
                     </div>
-                    <ActionBarPrimitive.Root className="ask-interrupted-banner__actions">
+                    <ActionBarPrimitive.Root className="ask-interrupted-banner__actions flex shrink-0 items-center">
                         <ActionBarPrimitive.Reload asChild>
                             <Button
                                 type="button"
@@ -474,7 +474,7 @@ export function SearcherAssistantMessage() {
 
             {/* Action Bar & Variant Switcher using Assistant-UI primitives */}
             <div
-                className="ask-assistant-footer"
+                className="ask-assistant-footer flex min-h-[var(--control-compact-height)] items-center gap-2"
                 data-streaming={isStreamingMessage ? "true" : undefined}
                 data-just-settled={justSettled ? "true" : undefined}
             >
@@ -484,7 +484,7 @@ export function SearcherAssistantMessage() {
                     nextLabel="下一个回答版本"
                 />
 
-                <ActionBarPrimitive.Root className="ask-assistant-actions">
+                <ActionBarPrimitive.Root className="ask-assistant-actions flex items-center gap-1">
                     <AssistantActionButton
                         label={copied ? "已复制" : "复制"}
                         icon={copied

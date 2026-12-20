@@ -27,6 +27,10 @@ import type {
 import { WebAppIcon } from "../../components/searcher/WebAppIcon.tsx";
 import { keyboardDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
 import {
+    getDndDropAnimation,
+    getSortableTransition,
+} from "../../components/searcher/drag-motion.ts";
+import {
     ActionCell,
     AppTile,
     FolderTile,
@@ -65,7 +69,11 @@ function SortableTile({
         transition,
         isDragging,
         isOver,
-    } = useSortable({ id: tile.id, disabled: !managing });
+    } = useSortable({
+        id: tile.id,
+        disabled: !managing,
+        transition: getSortableTransition(),
+    });
     const isFolderDropTarget = Boolean(
         tile.type === "folder" && isOver && activeDragId &&
             !activeDragId.startsWith("folder:"),
@@ -84,7 +92,7 @@ function SortableTile({
             },
         }
         : undefined;
-    const className = `launcher-tile${managing ? " is-managing" : ""}${
+    const className = `launcher-tile relative min-w-0 min-h-0 size-full${managing ? " is-managing" : ""}${
         isDragging ? " is-dragging" : ""
     }${isOver ? " is-over" : ""}${
         isFolderDropTarget ? " is-folder-drop-target" : ""
@@ -235,7 +243,12 @@ function LauncherDndShell({
             </SortableContext>
             {createPortal(
                 <DragOverlay
-                    className={`launcher-drag-overlay launcher-drag-overlay--${overlayVariant}`}
+                    dropAnimation={getDndDropAnimation()}
+                    className={`launcher-drag-overlay launcher-drag-overlay--${overlayVariant} ${
+                        overlayVariant === "popup"
+                            ? "z-[var(--elevation-popover)]"
+                            : "z-[var(--elevation-drag)]"
+                    }`}
                 >
                     {active && managing
                         ? (
@@ -309,7 +322,7 @@ export function LibraryLauncherGrid({
         >
             {(activeId) => (
                 <div
-                    className="launcher-grid launcher-grid--library"
+                    className="launcher-grid launcher-grid--library grid w-full auto-cols-[var(--launcher-col-w)] auto-rows-[var(--launcher-row-h)] gap-x-[var(--space-launcher-gap-x)] gap-y-[var(--space-launcher-gap-y)] justify-center isolate"
                     data-library-apps-grid
                     data-pointer-active={pointerActive || undefined}
                     data-labels={actions.showAppLabels ? undefined : "hidden"}

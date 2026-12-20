@@ -114,6 +114,7 @@ export function AskContent(props: {
     routeId?: string;
     aiModels?: AiModelDto[];
     aiModelsLoaded?: boolean;
+    windowToolbar?: HTMLElement | null;
 }) {
     const { user } = useAppState();
     return (
@@ -129,11 +130,13 @@ function AskWorkspaceContent(
         routeId,
         aiModels: sharedAiModels,
         aiModelsLoaded: sharedAiModelsLoaded,
+        windowToolbar,
     }: {
         host: PageHost;
         routeId?: string;
         aiModels?: AiModelDto[];
         aiModelsLoaded?: boolean;
+        windowToolbar?: HTMLElement | null;
     },
 ) {
     const { user, loadPreferences, updatePreferencesCache } = useAppState();
@@ -943,6 +946,10 @@ function AskWorkspaceContent(
                             onOpenDrawer={() => setDrawerOpen(true)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
                             Link={Link}
+                            windowToolbar={windowToolbar}
+                            mergeIntoTitlebar={Boolean(
+                                host.inWindow && host.narrow && windowToolbar,
+                            )}
                         />
                     )
                     : (
@@ -1045,6 +1052,7 @@ function AskWorkspaceContent(
                             onSelectLeafMessage={selectLeafMessage}
                             isNewConversationTemporary={!newConvHistoryEnabled}
                             newConversationInstruction={newConvSystemInstruction}
+                            windowToolbar={windowToolbar}
                         />
                     )}
             </div>

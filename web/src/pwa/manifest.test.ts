@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
+import { declarationsFrom } from "../design-system/test-helpers.ts";
 import { syncThemeColor, THEME_BACKGROUND_COLORS } from "./theme-color.ts";
 
 const publicDir = new URL("../../public/", import.meta.url);
@@ -14,10 +15,7 @@ const indexHtml = await Deno.readTextFile(
 );
 
 function background(selector: string): string {
-    const start = tokens.indexOf(`${selector} {`);
-    assert(start >= 0, selector);
-    const block = tokens.slice(start, tokens.indexOf("}", start));
-    const value = block.match(/--background:\s*([^;]+);/)?.[1];
+    const value = declarationsFrom(tokens, selector).get("--background");
     assert(value, `${selector} --background`);
     return value.trim();
 }

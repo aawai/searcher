@@ -42,7 +42,11 @@ import {
     DesktopStage,
     preloadAskWindow,
 } from "./features/windowing/DesktopCoordinator.tsx";
-import { useWindowManager } from "./features/windowing/window-context.tsx";
+import {
+    useWindowManager,
+    type WindowId,
+} from "./features/windowing/window-context.tsx";
+import { rectFromElement } from "./features/windowing/window-motion.ts";
 import { windowForLocation } from "./features/windowing/window-state.ts";
 import {
     NavigationGuardProvider,
@@ -192,7 +196,18 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                         onClick={(event) => {
                             if (!windowManager) return;
                             event.preventDefault();
-                            windowManager.open("ai");
+                            const box = event.currentTarget
+                                .getBoundingClientRect();
+                            windowManager.open("ai", {
+                                originRect: box.width > 0 && box.height > 0
+                                    ? {
+                                        x: box.left,
+                                        y: box.top,
+                                        width: box.width,
+                                        height: box.height,
+                                    }
+                                    : null,
+                            });
                         }}
                     />
                 }
@@ -223,9 +238,22 @@ function SettingsTopbarLink({ active }: { active: boolean }) {
                             : "topbar-link"}
                         aria-label="设置"
                         onClick={(event) => {
-                            if (!settingsOpen || !windowManager) return;
-                            event.preventDefault();
-                            windowManager.close("settings");
+                            if (!windowManager) return;
+                            if (settingsOpen) {
+                                event.preventDefault();
+                                windowManager.close("settings");
+                                return;
+                            }
+                            const box = event.currentTarget
+                                .getBoundingClientRect();
+                            if (box.width > 0 && box.height > 0) {
+                                windowManager.recordOrigin("settings", {
+                                    x: box.left,
+                                    y: box.top,
+                                    width: box.width,
+                                    height: box.height,
+                                });
+                            }
                         }}
                     />
                 }
@@ -245,8 +273,135 @@ function SettingsTopbarLink({ active }: { active: boolean }) {
     );
 }
 
-function Layout() {
+function TopbarUserMenu({
+    user,
+    resolvedScheme,
+    logoutBusy,
+    onRequestLogout,
+}: {
+    user: NonNullable<ReturnType<typeof useAppState>["user"]>;
+    resolvedScheme: "light" | "dark";
+    logoutBusy: boolean;
+    onRequestLogout: () => Promise<void>;
+}) {
     const navigate = useNavigate();
+    const windowManager = useWindowManager();
+    const triggerRef = useRef<HTMLButtonElement>(null);
+
+    const recordMenuOrigin = (
+        windowId: WindowId,
+        itemEl: Element | null | undefined,
+    ) => {
+        if (!windowManager) return;
+        const rect = rectFromElement(itemEl) ??
+            rectFromElement(triggerRef.current);
+        if (rect) windowManager.recordOrigin(windowId, rect);
+    };
+
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger
+                ref={triggerRef}
+                className="user-avatar-trigger"
+                aria-label={`用户菜单：${user.displayName}`}
+            >
+                <span
+                    className="user-avatar-badge"
+                    data-theme={resolvedScheme}
+                >
+                    <UserAvatar user={user} />
+                </span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent sideOffset={8}>
+                <div className="user-menu-identity">
+                    <span>{user.displayName}</span>
+                    <span>@{user.username}</span>
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                    data-user-menu-item="settings"
+                    onClick={(event) => {
+                        recordMenuOrigin("settings", event.currentTarget);
+                        navigate(routes.settings(), {
+                            viewTransition: true,
+                        });
+                    }}
+                >
+                    <Settings
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>设置</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    data-user-menu-item="account"
+                    onClick={(event) => {
+                        recordMenuOrigin("settings", event.currentTarget);
+                        navigate(routes.account, {
+                            viewTransition: true,
+                        });
+                    }}
+                >
+                    <UserRound
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>账户</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    data-user-menu-item="trash"
+                    onClick={(event) => {
+                        recordMenuOrigin("trash", event.currentTarget);
+                        navigate(routes.trash, {
+                            viewTransition: true,
+                        });
+                    }}
+                >
+                    <Trash2
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>回收站</span>
+                </DropdownMenuItem>
+                {user.role === "admin" && (
+                    <DropdownMenuItem
+                        data-user-menu-item="admin"
+                        onClick={() =>
+                            navigate(routes.admin(), {
+                                viewTransition: true,
+                            })}
+                    >
+                        <Shield
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>管理后台</span>
+                    </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                    data-user-menu-item="logout"
+                    variant="destructive"
+                    disabled={logoutBusy}
+                    onClick={() => void onRequestLogout()}
+                >
+                    <LogOut
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
+                    <span>退出</span>
+                </DropdownMenuItem>
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
+function Layout() {
     const location = useLocation();
     const isHomePage = location.pathname === routes.home;
     const isAuthPage = location.pathname === routes.login ||
@@ -434,6 +589,8 @@ function Layout() {
                             resolvedScheme={resolvedScheme}
                             accent={appearance.accent}
                             botanicalScene={appearance.botanicalScene}
+                            glassIntensity={appearance.glassIntensity}
+                            shape={appearance.shape}
                             wallpaper={appearance.wallpaper}
                             darkWallpaperMode={appearance.darkWallpaperMode}
                             darkWallpaper={appearance.darkWallpaper}
@@ -443,14 +600,10 @@ function Layout() {
                             historyOwnerKey={user?.id ?? null}
                             onThemeChange={(theme) =>
                                 void setAppearance({ theme })}
-                            onAccentChange={(accent) =>
-                                void setAppearance({ accent })}
-                            onBotanicalSceneChange={(botanicalScene) =>
-                                void setAppearance({ botanicalScene })}
+                            onPatchAppearance={(patch) =>
+                                void setAppearance(patch)}
                             onWallpaperChange={(patch) =>
                                 void setAppearance(patch)}
-                            onDarkWallpaperModeChange={(darkWallpaperMode) =>
-                                void setAppearance({ darkWallpaperMode })}
                             onDarkWallpaperChange={(patch) =>
                                 void setAppearance(patch)}
                         />
@@ -465,98 +618,12 @@ function Layout() {
                         )}
                         {user
                             ? (
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger
-                                        className="user-avatar-trigger"
-                                        aria-label={`用户菜单：${user.displayName}`}
-                                    >
-                                        <span
-                                            className="user-avatar-badge"
-                                            data-theme={resolvedScheme}
-                                        >
-                                            <UserAvatar user={user} />
-                                        </span>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent sideOffset={8}>
-                                        <div className="user-menu-identity">
-                                            <span>{user.displayName}</span>
-                                            <span>@{user.username}</span>
-                                        </div>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            data-user-menu-item="settings"
-                                            onClick={() =>
-                                                navigate(routes.settings(), {
-                                                    viewTransition: true,
-                                                })}
-                                        >
-                                            <Settings
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>设置</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            data-user-menu-item="account"
-                                            onClick={() =>
-                                                navigate(routes.account, {
-                                                    viewTransition: true,
-                                                })}
-                                        >
-                                            <UserRound
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>账户</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                            data-user-menu-item="trash"
-                                            onClick={() =>
-                                                navigate(routes.trash, {
-                                                    viewTransition: true,
-                                                })}
-                                        >
-                                            <Trash2
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>回收站</span>
-                                        </DropdownMenuItem>
-                                        {user.role === "admin" && (
-                                            <DropdownMenuItem
-                                                data-user-menu-item="admin"
-                                                onClick={() =>
-                                                    navigate(routes.admin(), {
-                                                        viewTransition: true,
-                                                    })}
-                                            >
-                                                <Shield
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                                <span>管理后台</span>
-                                            </DropdownMenuItem>
-                                        )}
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                            data-user-menu-item="logout"
-                                            variant="destructive"
-                                            disabled={logoutBusy}
-                                            onClick={() => void requestLogout()}
-                                        >
-                                            <LogOut
-                                                size="1em"
-                                                className="icon-sm"
-                                                aria-hidden="true"
-                                            />
-                                            <span>退出</span>
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
+                                <TopbarUserMenu
+                                    user={user}
+                                    resolvedScheme={resolvedScheme}
+                                    logoutBusy={logoutBusy}
+                                    onRequestLogout={requestLogout}
+                                />
                             )
                             : (location.pathname !== routes.login &&
                                 location.pathname !== routes.register) && (

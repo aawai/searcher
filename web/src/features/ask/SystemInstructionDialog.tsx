@@ -51,7 +51,7 @@ export function SystemInstructionDialog({
                     placeholder="如：用简洁的中文回答，优先给代码示例"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    className="ask-system-dialog__textarea"
+                    className="ask-system-dialog__textarea resize-y"
                 />
 
                 <DialogFooter>

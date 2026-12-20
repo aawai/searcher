@@ -52,6 +52,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     isNewConversationTemporary?: boolean;
     newConversationInstruction?: string | null;
     platform?: ShortcutPlatform;
+    windowToolbar?: HTMLElement | null;
     /** Reports how many attachments the composer holds but has not sent. */
     onAttachmentCountChange?: (count: number) => void;
 }
@@ -81,10 +82,12 @@ export function ConversationWorkspace({
     isNewConversationTemporary = false,
     newConversationInstruction = null,
     platform,
+    windowToolbar = null,
     onAttachmentCountChange,
     ...composerProps
 }: ConversationWorkspaceProps) {
-    const { active } = usePageHost();
+    const host = usePageHost();
+    const { active } = host;
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchFocusKey, setSearchFocusKey] = useState(0);
     const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
@@ -239,7 +242,7 @@ export function ConversationWorkspace({
                 )}
         >
             <section
-                className="ask-workspace"
+                className="ask-workspace relative flex h-full min-w-0 flex-1 flex-col"
                 aria-label="对话工作区"
                 data-shared-target={ASK_SHARED_TARGET}
             >
@@ -270,6 +273,10 @@ export function ConversationWorkspace({
                     isNewConversationTemporary={isNewConversationTemporary}
                     newConversationInstruction={newConversationInstruction}
                     platform={platform}
+                    windowToolbar={windowToolbar}
+                    mergeIntoTitlebar={Boolean(
+                        host.inWindow && host.narrow && windowToolbar,
+                    )}
                 />
 
                 <SearcherThread

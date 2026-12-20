@@ -333,14 +333,14 @@ export function DocumentToolbar({
                                         />
                                     }
                                 >
-                                    <span className="editor-color-btn-icon">
+                                    <span className="relative inline-flex flex-col items-center justify-center">
                                         <Baseline
                                             size="1em"
                                             className="icon-md"
                                             aria-hidden="true"
                                         />
                                         <span
-                                            className="editor-color-btn-swatch"
+                                            className="-mt-px h-[2px] w-[14px] rounded-full bg-current"
                                             aria-hidden="true"
                                             style={{
                                                 backgroundColor: activeTextStyle

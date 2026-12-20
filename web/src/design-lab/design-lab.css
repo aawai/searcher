@@ -1,271 +1,147 @@
 /* Design Lab: smoke surface for tokens and primitives. Not a product page. */
-
-.design-lab-page {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-6);
-    min-width: 0;
-}
-
-.design-lab-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-}
-
 .design-lab-form {
-    display: grid;
-    gap: var(--space-3);
     max-width: 360px;
 }
-
-/* Text field prototype: five states on three containers. Hover and focus are
-   static previews of the primitives.css owner and consume the same tokens. */
 .design-lab-field-surface {
-    padding: var(--space-4);
-    border-radius: var(--radius);
+    &[data-surface="dialog"] {
+        background: var(--surface-solid);
+    }
+    &[data-surface="canvas"] {
+        background: var(--background);
+    }
 }
-
-.design-lab-field-surface[data-surface="dialog"] {
-    background: var(--surface-solid);
-}
-
-.design-lab-field-surface[data-surface="canvas"] {
-    background: var(--background);
-}
-
 .design-lab-field-states {
-    display: grid;
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: var(--space-3);
-    width: 100%;
 }
-
 .design-lab-field-state {
-    display: grid;
-    gap: var(--space-1);
-    color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
+    &[data-state="hover"] .cn-input {
+        border-color: var(--field-border-hover);
+    }
+    &[data-state="focus"] .cn-input {
+        border-color: var(--ring);
+        box-shadow: var(--shadow-field-focus);
+    }
 }
-
-.design-lab-field-state[data-state="hover"] .cn-input {
-    border-color: var(--field-border-hover);
-}
-
-.design-lab-field-state[data-state="focus"] .cn-input {
-    border-color: var(--ring);
-    box-shadow: var(--shadow-field-focus);
-}
-
 .design-lab-slider {
     width: 160px;
 }
-
-/* Colour roles */
 .design-lab-swatches {
-    display: grid;
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: var(--space-3);
 }
-
-.design-lab-swatch {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
+:is(.design-lab-swatch, .design-lab-radius, .design-lab-type-metadata) {
     color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
-
-.design-lab-swatch-chip {
-    display: block;
-    height: 48px;
-    border-radius: var(--control-radius);
+:is(.design-lab-swatch-chip, .design-lab-radius-chip) {
     outline: 1px solid var(--border);
     outline-offset: -1px;
 }
-
-.design-lab-swatch-chip[data-token="--background"] {
-    background: var(--background);
+.design-lab-swatch-chip {
+    height: 48px;
+    border-radius: var(--control-radius);
+    &[data-token="--background"] {
+        background: var(--background);
+    }
+    &[data-token="--surface-solid"] {
+        background: var(--surface-solid);
+    }
+    &[data-token="--surface-soft"] {
+        background: var(--surface-soft);
+    }
+    &[data-token="--foreground"] {
+        background: var(--foreground);
+    }
+    &[data-token="--muted"] {
+        background: var(--muted);
+    }
+    &[data-token="--border"] {
+        background: var(--border);
+    }
+    &[data-token="--accent"] {
+        background: var(--accent);
+    }
+    &[data-token="--danger"] {
+        background: var(--danger);
+    }
 }
-.design-lab-swatch-chip[data-token="--surface-solid"] {
-    background: var(--surface-solid);
-}
-.design-lab-swatch-chip[data-token="--surface-soft"] {
-    background: var(--surface-soft);
-}
-.design-lab-swatch-chip[data-token="--foreground"] {
-    background: var(--foreground);
-}
-.design-lab-swatch-chip[data-token="--muted"] {
-    background: var(--muted);
-}
-.design-lab-swatch-chip[data-token="--border"] {
-    background: var(--border);
-}
-.design-lab-swatch-chip[data-token="--accent"] {
-    background: var(--accent);
-}
-.design-lab-swatch-chip[data-token="--danger"] {
-    background: var(--danger);
-}
-
-.design-lab-swatch-dot {
-    display: block;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-}
-
-/* Type scale: 12 / 14 / 16 / 22 */
-.design-lab-type {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    color: var(--foreground);
-}
-
-.design-lab-type p {
-    margin: 0;
-}
-
 .design-lab-type-page {
     font-size: var(--font-page-title-size);
     line-height: var(--font-page-title-line-height);
-    font-weight: var(--font-title-weight);
 }
-
 .design-lab-type-title {
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);
-    font-weight: var(--font-title-weight);
 }
-
 .design-lab-type-body {
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     font-weight: var(--font-body-weight);
 }
-
-.design-lab-type-metadata {
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
-/* Radius */
-.design-lab-radii {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-4);
-}
-
-.design-lab-radius {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-2);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
 .design-lab-radius-chip {
-    display: block;
     width: 72px;
     height: 56px;
     background: var(--accent-soft);
-    outline: 1px solid var(--border);
-    outline-offset: -1px;
+    &[data-token="--control-radius"] {
+        border-radius: var(--control-radius);
+    }
+    &[data-token="--radius-input"] {
+        border-radius: var(--radius-input);
+    }
+    &[data-token="--radius-sheet"] {
+        border-radius: var(--radius-sheet);
+    }
 }
-
-.design-lab-radius-chip[data-token="--control-radius"] {
-    border-radius: var(--control-radius);
-}
-.design-lab-radius-chip[data-token="--radius-input"] {
-    border-radius: var(--radius-input);
-}
-.design-lab-radius-chip[data-token="--radius-sheet"] {
-    border-radius: var(--radius-sheet);
-}
-
-/* Materials over a high-contrast fixture: stripes plus saturated blobs, so blur, fill and edge are all visible. */
 .design-lab-wallpaper {
-    display: grid;
     grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
-    gap: var(--space-3);
-    padding: var(--space-4);
     border-radius: var(--radius-sheet);
 }
 .design-lab-glass-tier {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
     background:
         radial-gradient(40% 60% at 15% 30%, #E5322D, transparent),
         radial-gradient(40% 60% at 85% 70%, #1F6FEB, transparent),
         repeating-linear-gradient(90deg, #111 0 14px, #F5F5F5 14px 28px);
 }
-
 .design-lab-material {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     width: 160px;
     height: 88px;
     border-radius: var(--radius);
     background: var(--material-regular-sheen), var(--material-regular);
     backdrop-filter: var(--material-regular-filter);
     box-shadow: var(--shadow-material-edge), var(--shadow-l2);
-    color: var(--foreground);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
 }
-
 .design-lab-material-thick {
     background: var(--material-thick-sheen), var(--material-thick);
     backdrop-filter: var(--material-thick-filter);
 }
-
+.design-lab-composition-scroll {
+    max-width: 576px;
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+}
+.design-lab-composition-viewport {
+    width: 576px;
+    height: 360px;
+    iframe {
+        width: 1440px;
+        height: 900px;
+        border: 0;
+        transform: scale(0.4);
+        transform-origin: top left;
+        pointer-events: none;
+    }
+}
 @media (max-width: 639px) {
     .design-lab-form {
         max-width: none;
     }
-
-    .design-lab-slider {
+    :is(.design-lab-slider, .design-lab-material) {
         width: 100%;
     }
-
-    .design-lab-material {
-        width: 100%;
-    }
-}
-
-.design-lab-composition-scroll {
-    width: 100%;
-    max-width: 576px;
-    overflow-x: auto;
-}
-
-.design-lab-composition-scroll:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-/* Fixed source viewport makes anchor comparisons independent of lab width. */
-.design-lab-composition-viewport {
-    width: 576px;
-    height: 360px;
-    overflow: hidden;
-}
-.design-lab-composition-viewport iframe {
-    width: 1440px;
-    height: 900px;
-    border: 0;
-    transform: scale(0.4);
-    transform-origin: top left;
-    pointer-events: none;
 }

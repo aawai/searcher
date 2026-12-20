@@ -16,6 +16,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import { usePresence } from "../../components/ui/presence.ts";
+import { useSmoothPanelHeight } from "../../components/ui/use-smooth-height.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import { runSharedElementTransition } from "../../lib/shared-element.ts";
 import { ASK_HANDOFF_BODY_NAME } from "../ask/shared-target.ts";
@@ -74,6 +75,8 @@ export function InlineAnswerCard(
     const { navigate } = usePageHost();
     const presence = usePresence<HTMLElement>(view !== null);
     const handoffRef = useRef<HTMLDivElement>(null);
+    const contentRef = useRef<HTMLDivElement>(null);
+    const contentInnerRef = useRef<HTMLDivElement>(null);
     const lastView = useRef(view);
     if (view) lastView.current = view;
     const [expanding, setExpanding] = useState(false);
@@ -83,6 +86,10 @@ export function InlineAnswerCard(
     );
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const shown = view ?? lastView.current;
+    useSmoothPanelHeight(contentRef, contentInnerRef, {
+        enabled: view !== null && !presence.ending,
+        resetKey: shown?.question ?? "",
+    });
 
     useEffect(() => () => {
         if (copyTimerRef.current !== null) {
@@ -155,7 +162,7 @@ export function InlineAnswerCard(
     return (
         <section
             ref={presence.ref}
-            className="inline-ai-card"
+            className="inline-ai-card mt-2 flex w-full flex-col overflow-hidden"
             data-inline-ai-card=""
             aria-label="AI 回答"
             aria-busy={!settled}
@@ -170,15 +177,21 @@ export function InlineAnswerCard(
                     ? "复制失败，请手动选中复制"
                     : STATUS_LABEL[shown.status]}
             </p>
-            <div ref={handoffRef} className="inline-ai-handoff">
-                <header className="inline-ai-header">
-                    <p className="inline-ai-question" title={shown.question}>
+            <div
+                ref={handoffRef}
+                className="inline-ai-handoff flex min-h-0 flex-1 flex-col"
+            >
+                <header className="inline-ai-header flex shrink-0 items-center justify-between gap-2 py-2 pr-2.5 pl-4">
+                    <p
+                        className="inline-ai-question m-0 min-w-0 flex-1 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]"
+                        title={shown.question}
+                    >
                         {shown.question}
                     </p>
-                    <div className="inline-ai-header-end">
+                    <div className="inline-ai-header-end inline-flex shrink-0 items-center gap-1.5">
                         {!settled && (
                             <span
-                                className="inline-ai-status-dot"
+                                className="inline-ai-status-dot h-1.5 w-1.5 rounded-full bg-[var(--muted)]"
                                 aria-hidden="true"
                             />
                         )}
@@ -202,107 +215,115 @@ export function InlineAnswerCard(
                         </Tooltip>
                     </div>
                 </header>
-                <div className="inline-ai-content">
-                    <div className="inline-ai-body">
-                        {shown.status === "pending"
-                            ? (
-                                <p className="inline-ai-pending">
-                                    {STATUS_LABEL.pending}…
-                                </p>
-                            )
-                            : (
-                                <Suspense
-                                    fallback={
-                                        <p className="inline-ai-pending">
-                                            {shown.answer}
-                                        </p>
-                                    }
+                <div
+                    ref={contentRef}
+                    className="inline-ai-content min-h-0 max-h-[min(48dvh,360px)] flex-1 overflow-y-auto px-4 py-3"
+                >
+                    <div
+                        ref={contentInnerRef}
+                        className="inline-ai-content-stage flex flex-col gap-3"
+                    >
+                        <div className="inline-ai-body">
+                            {shown.status === "pending"
+                                ? (
+                                    <p className="inline-ai-pending m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
+                                        {STATUS_LABEL.pending}…
+                                    </p>
+                                )
+                                : (
+                                    <Suspense
+                                        fallback={
+                                            <p className="inline-ai-pending m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
+                                                {shown.answer}
+                                            </p>
+                                        }
+                                    >
+                                        <AssistantMarkdown text={shown.answer} />
+                                    </Suspense>
+                                )}
+                            {shown.status === "failed" && (
+                                <p
+                                    className="inline-ai-notice is-failed mt-2 mb-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
+                                    role="alert"
                                 >
-                                    <AssistantMarkdown text={shown.answer} />
-                                </Suspense>
+                                    {shown.failureReason}
+                                </p>
                             )}
-                        {shown.status === "failed" && (
-                            <p
-                                className="inline-ai-notice is-failed"
-                                role="alert"
+                            {shown.status === "interrupted" && (
+                                <p className="inline-ai-notice mt-2 mb-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                    回答已中断，展开后可继续。
+                                </p>
+                            )}
+                        </div>
+                        {shown.sources.length > 0 && (
+                            <section
+                                className="inline-ai-sources pt-2"
+                                aria-label="参考来源"
                             >
-                                {shown.failureReason}
-                            </p>
-                        )}
-                        {shown.status === "interrupted" && (
-                            <p className="inline-ai-notice">
-                                回答已中断，展开后可继续。
-                            </p>
+                                <h2 className="inline-ai-sources-title m-0 mb-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                    来源
+                                </h2>
+                                <ul className="m-0 list-none p-0">
+                                    {shown.sources.map((source) => (
+                                        <li
+                                            key={source.type === "document"
+                                                ? `document:${source.documentId}`
+                                                : `web:${source.url}`}
+                                        >
+                                            {source.type === "document"
+                                                ? (
+                                                    <Button
+                                                        type="button"
+                                                        variant="content"
+                                                        className="inline-ai-source"
+                                                        onClick={() =>
+                                                            onOpenDocument(
+                                                                source.documentId,
+                                                            )}
+                                                    >
+                                                        <span className="inline-ai-source-kind shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                                            笔记
+                                                        </span>
+                                                        <span className="inline-ai-source-title min-w-0 flex-1 truncate">
+                                                            {source.title}
+                                                        </span>
+                                                    </Button>
+                                                )
+                                                : (
+                                                    <Button
+                                                        variant="content"
+                                                        className="inline-ai-source"
+                                                        render={
+                                                            <a
+                                                                href={source.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                            />
+                                                        }
+                                                    >
+                                                        <span className="inline-ai-source-kind shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                                            网页
+                                                        </span>
+                                                        <span className="inline-ai-source-title min-w-0 flex-1 truncate">
+                                                            {source.title ||
+                                                                source.url}
+                                                        </span>
+                                                        <ExternalLink
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                        />
+                                                    </Button>
+                                                )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
                         )}
                     </div>
-                    {shown.sources.length > 0 && (
-                        <section
-                            className="inline-ai-sources"
-                            aria-label="参考来源"
-                        >
-                            <h2 className="inline-ai-sources-title">
-                                来源
-                            </h2>
-                            <ul>
-                                {shown.sources.map((source) => (
-                                    <li
-                                        key={source.type === "document"
-                                            ? `document:${source.documentId}`
-                                            : `web:${source.url}`}
-                                    >
-                                        {source.type === "document"
-                                            ? (
-                                                <Button
-                                                    type="button"
-                                                    variant="content"
-                                                    className="inline-ai-source"
-                                                    onClick={() =>
-                                                        onOpenDocument(
-                                                            source.documentId,
-                                                        )}
-                                                >
-                                                    <span className="inline-ai-source-kind">
-                                                        笔记
-                                                    </span>
-                                                    <span className="inline-ai-source-title">
-                                                        {source.title}
-                                                    </span>
-                                                </Button>
-                                            )
-                                            : (
-                                                <Button
-                                                    variant="content"
-                                                    className="inline-ai-source"
-                                                    render={
-                                                        <a
-                                                            href={source.url}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                        />
-                                                    }
-                                                >
-                                                    <span className="inline-ai-source-kind">
-                                                        网页
-                                                    </span>
-                                                    <span className="inline-ai-source-title">
-                                                        {source.title ||
-                                                            source.url}
-                                                    </span>
-                                                    <ExternalLink
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                    />
-                                                </Button>
-                                            )}
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
-                    )}
                 </div>
             </div>
-            <footer className="inline-ai-footer">
-                <div className="inline-ai-actions">
+            <footer className="inline-ai-footer flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-3 py-2">
+                <div className="inline-ai-actions flex flex-wrap items-center gap-1">
                     <Button
                         type="button"
                         variant="ghost"

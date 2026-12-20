@@ -83,7 +83,7 @@ function DrillLink({
         <Button
             variant="ghost"
             size="sm"
-            className="admin-kpi-link"
+            className="admin-kpi-link -me-2 text-[var(--muted)]"
             aria-label={accessibleLabel}
             render={<Link to={to} replace={replace} />}
         >
@@ -107,17 +107,17 @@ function KpiCard({
     children: ReactNode;
 }) {
     return (
-        <article className="admin-kpi-card">
-            <div className="admin-kpi-head">
-                <div className="admin-kpi-title-group">
+        <article className="admin-kpi-card ui-surface-card grid gap-2 p-4 min-w-0">
+            <div className="admin-kpi-head flex items-center justify-between gap-2">
+                <div className="admin-kpi-title-group inline-flex items-center gap-2 min-w-0">
                     <span
-                        className="admin-kpi-icon"
+                        className="admin-kpi-icon inline-flex items-center justify-center shrink-0"
                         data-tone={iconTone}
                         aria-hidden="true"
                     >
                         <Icon size="1em" className="icon-sm" />
                     </span>
-                    <span className="admin-kpi-label">{label}</span>
+                    <span className="admin-kpi-label font-medium text-[var(--muted)] whitespace-nowrap">{label}</span>
                 </div>
                 {action}
             </div>
@@ -235,7 +235,7 @@ export function AdminOverview() {
                 </StatusBanner>
             )}
 
-            <div className="admin-kpi-grid">
+            <div className="admin-kpi-grid grid gap-3 mb-5">
                 <KpiCard
                     icon={Users}
                     iconTone="accent"
@@ -249,23 +249,27 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value">{overview.totalUsers}</div>
-                    <div className="admin-kpi-footer">
-                        <div className="admin-kpi-bar" aria-hidden="true">
+                    <div className="admin-kpi-metric flex items-baseline min-h-[2.125rem] min-w-0">
+                        <div className="admin-kpi-value font-semibold tabular-nums text-[var(--foreground)]">
+                            {overview.totalUsers}
+                        </div>
+                    </div>
+                    <div className="admin-kpi-footer flex flex-col justify-end gap-1">
+                        <div className="admin-kpi-bar flex w-full rounded-[var(--radius-pill)] overflow-hidden" aria-hidden="true">
                             {activeRatio > 0 && (
                                 <span
-                                    className="admin-kpi-bar-active"
+                                    className="admin-kpi-bar-active block h-full"
                                     style={{ width: `${activeRatio}%` }}
                                 />
                             )}
                             {disabledRatio > 0 && (
                                 <span
-                                    className="admin-kpi-bar-disabled"
+                                    className="admin-kpi-bar-disabled block h-full"
                                     style={{ width: `${disabledRatio}%` }}
                                 />
                             )}
                         </div>
-                        <div className="admin-kpi-sub">
+                        <div className="admin-kpi-sub text-[var(--muted)] tabular-nums">
                             活跃 {overview.activeUsers} · 禁用{" "}
                             {overview.disabledUsers}
                         </div>
@@ -273,22 +277,35 @@ export function AdminOverview() {
                 </KpiCard>
 
                 <KpiCard icon={Layers} iconTone="neutral" label="工作区内容">
-                    <div className="admin-kpi-dual">
-                        <div className="admin-kpi-dual-item">
-                            <span className="admin-kpi-dual-value">
-                                {overview.totalWebApps}
-                            </span>
-                            <span className="admin-kpi-dual-label">应用</span>
+                    <div className="admin-kpi-metric flex items-baseline min-h-[2.125rem] min-w-0">
+                        <div className="admin-kpi-dual flex items-baseline gap-3 min-w-0">
+                            <div className="admin-kpi-dual-item inline-flex items-baseline gap-1 min-w-0">
+                                <span className="admin-kpi-dual-value font-semibold tabular-nums text-[var(--foreground)]">
+                                    {overview.totalWebApps}
+                                </span>
+                                <span className="admin-kpi-dual-label text-[var(--muted)]">
+                                    应用
+                                </span>
+                            </div>
+                            <span
+                                className="admin-kpi-dual-divider self-center w-px h-[18px] bg-[var(--border)] shrink-0"
+                                aria-hidden="true"
+                            />
+                            <div className="admin-kpi-dual-item inline-flex items-baseline gap-1 min-w-0">
+                                <span className="admin-kpi-dual-value font-semibold tabular-nums text-[var(--foreground)]">
+                                    {overview.totalDocuments}
+                                </span>
+                                <span className="admin-kpi-dual-label text-[var(--muted)]">
+                                    笔记
+                                </span>
+                            </div>
                         </div>
-                        <span
-                            className="admin-kpi-dual-divider"
-                            aria-hidden="true"
-                        />
-                        <div className="admin-kpi-dual-item">
-                            <span className="admin-kpi-dual-value">
-                                {overview.totalDocuments}
-                            </span>
-                            <span className="admin-kpi-dual-label">笔记</span>
+                    </div>
+                    <div className="admin-kpi-footer flex flex-col justify-end gap-1">
+                        <div className="admin-kpi-sub text-[var(--muted)] tabular-nums">
+                            共 {overview.totalWebApps + overview.totalDocuments}
+                            {" "}
+                            项内容
                         </div>
                     </div>
                 </KpiCard>
@@ -305,14 +322,18 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value-row">
-                        <span className="admin-kpi-value">
-                            {overview.totalAiProviders}
-                        </span>
-                        <span className="admin-kpi-unit">服务商</span>
+                    <div className="admin-kpi-metric flex items-baseline min-h-[2.125rem] min-w-0">
+                        <div className="admin-kpi-value-row flex items-baseline gap-1 min-w-0">
+                            <span className="admin-kpi-value font-semibold tabular-nums text-[var(--foreground)]">
+                                {overview.totalAiProviders}
+                            </span>
+                            <span className="admin-kpi-unit font-medium text-[var(--muted)]">服务商</span>
+                        </div>
                     </div>
-                    <div className="admin-kpi-sub">
-                        已配置 {overview.totalAiModels} 个模型
+                    <div className="admin-kpi-footer flex flex-col justify-end gap-1">
+                        <div className="admin-kpi-sub text-[var(--muted)] tabular-nums">
+                            已配置 {overview.totalAiModels} 个模型
+                        </div>
                     </div>
                 </KpiCard>
 
@@ -329,20 +350,24 @@ export function AdminOverview() {
                         />
                     }
                 >
-                    <div className="admin-kpi-value">
-                        {overview.totalAuditLogs}
+                    <div className="admin-kpi-metric flex items-baseline min-h-[2.125rem] min-w-0">
+                        <div className="admin-kpi-value font-semibold tabular-nums text-[var(--foreground)]">
+                            {overview.totalAuditLogs}
+                        </div>
                     </div>
-                    <div className="admin-kpi-sub">
-                        保留 {settings.auditRetentionDays} 天
+                    <div className="admin-kpi-footer flex flex-col justify-end gap-1">
+                        <div className="admin-kpi-sub text-[var(--muted)] tabular-nums">
+                            保留 {settings.auditRetentionDays} 天
+                        </div>
                     </div>
                 </KpiCard>
             </div>
 
-            <div className="admin-overview-split">
-                <section className="admin-surface">
-                    <header className="admin-surface-header">
-                        <div className="admin-surface-heading">
-                            <h3 className="admin-surface-title">
+            <div className="admin-overview-split grid gap-4 items-start">
+                <section className="admin-surface ui-surface-card min-w-0">
+                    <header className="admin-surface-header flex items-center justify-between gap-3 px-4 py-3 min-w-0">
+                        <div className="admin-surface-heading flex flex-col gap-[var(--space-half)] min-w-0">
+                            <h3 className="admin-surface-title m-0 font-semibold text-[var(--foreground)]">
                                 最近操作
                             </h3>
                         </div>
@@ -356,7 +381,7 @@ export function AdminOverview() {
 
                     {recentError
                         ? (
-                            <div className="admin-surface-body">
+                            <div className="admin-surface-body p-4 min-w-0">
                                 <StatusBanner tone="error" density="compact">
                                     无法加载最近操作：{recentError}
                                 </StatusBanner>
@@ -364,7 +389,7 @@ export function AdminOverview() {
                         )
                         : recentLogs.length === 0
                         ? (
-                            <div className="admin-surface-body">
+                            <div className="admin-surface-body p-4 min-w-0">
                                 <EmptyState
                                     density="inline"
                                     title="暂无操作记录"
@@ -372,7 +397,7 @@ export function AdminOverview() {
                             </div>
                         )
                         : (
-                            <ul className="admin-activity-list">
+                            <ul className="admin-activity-list m-0 p-0 list-none">
                                 {recentLogs.map((log) => {
                                     const action = describeAuditAction(
                                         log.action,
@@ -385,9 +410,9 @@ export function AdminOverview() {
                                     return (
                                         <li
                                             key={log.id}
-                                            className="admin-activity-item"
+                                            className="admin-activity-item flex items-center justify-between gap-3 px-4 py-3"
                                         >
-                                            <div className="admin-activity-main">
+                                            <div className="admin-activity-main flex items-center flex-wrap gap-2 min-w-0 flex-1">
                                                 <AdminPill
                                                     tone={activityTone(
                                                         log.action,
@@ -396,23 +421,23 @@ export function AdminOverview() {
                                                 >
                                                     {action.label}
                                                 </AdminPill>
-                                                <div className="admin-activity-meta">
-                                                    <span className="admin-activity-actor">
+                                                <div className="admin-activity-meta inline-flex items-baseline flex-wrap gap-1 min-w-0">
+                                                    <span className="admin-activity-actor font-medium text-[var(--foreground)] [overflow-wrap:anywhere]">
                                                         {formatAuditActor(log)
                                                             .label}
                                                     </span>
                                                     <span
-                                                        className="admin-activity-arrow"
+                                                        className="admin-activity-arrow text-[var(--muted)]"
                                                         aria-hidden="true"
                                                     >
                                                         →
                                                     </span>
-                                                    <span className="admin-activity-target">
+                                                    <span className="admin-activity-target text-[var(--muted)] [overflow-wrap:anywhere]">
                                                         {target.label}
                                                     </span>
                                                 </div>
                                             </div>
-                                            <time className="admin-activity-time">
+                                            <time className="admin-activity-time text-[var(--muted)] tabular-nums whitespace-nowrap shrink-0">
                                                 {formatAdminTime(
                                                     log.createdAt,
                                                     "recent",
@@ -425,10 +450,10 @@ export function AdminOverview() {
                         )}
                 </section>
 
-                <section className="admin-surface admin-policy-card">
-                    <header className="admin-surface-header">
-                        <div className="admin-surface-heading">
-                            <h3 className="admin-surface-title">
+                <section className="admin-surface ui-surface-card admin-policy-card flex flex-col min-w-0">
+                    <header className="admin-surface-header flex items-center justify-between gap-3 px-4 py-3 min-w-0">
+                        <div className="admin-surface-heading flex flex-col gap-[var(--space-half)] min-w-0">
+                            <h3 className="admin-surface-title m-0 font-semibold text-[var(--foreground)]">
                                 当前策略
                             </h3>
                         </div>
@@ -440,11 +465,11 @@ export function AdminOverview() {
                         />
                     </header>
 
-                    <dl className="admin-policy-list">
+                    <dl className="admin-policy-list m-0 p-0">
                         {policyRows.map(({ label, value }) => (
-                            <div key={label} className="admin-policy-row">
-                                <dt className="admin-policy-label">{label}</dt>
-                                <dd className="admin-policy-value">{value}</dd>
+                            <div key={label} className="admin-policy-row flex items-center justify-between gap-3 px-4 py-3">
+                                <dt className="admin-policy-label m-0">{label}</dt>
+                                <dd className="admin-policy-value m-0 font-medium text-[var(--foreground)] tabular-nums text-end">{value}</dd>
                             </div>
                         ))}
                     </dl>

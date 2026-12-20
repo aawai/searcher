@@ -1,106 +1,57 @@
-/* Auth: unified solid panel inside the narrow-form column (narrow-form.css)
-   over the wallpaper-derived canvas. The page title is the only heading. */
-
+/* Auth: unified solid panel inside the narrow-form column (narrow-form.css). */
 .auth-page {
     min-height: calc(100dvh - var(--topbar-height) - var(--space-page-block) - var(--space-10));
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+    .narrow-form {
+        padding-block-start: 0;
+    }
 }
-
-.auth-page .narrow-form {
-    padding-block-start: 0;
-}
-
 .auth-panel {
     background: var(--surface-l3);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-l2);
-    padding: var(--space-6);
 }
-
+.auth-brand {
+    border-bottom: var(--space-hairline) solid var(--border-subtle);
+}
+.auth-brand-mark {
+    font-size: var(--font-brand-size);
+    letter-spacing: -0.04em;
+}
+.auth-brand-name {
+    font-family: var(--font-serif);
+    font-size: var(--font-body-size);
+    letter-spacing: 0.04em;
+}
+.auth-title {
+    font-size: var(--font-page-title-size);
+    line-height: var(--font-page-title-line-height);
+    letter-spacing: -0.025em;
+}
+.auth-footer {
+    border-top: 1px solid var(--border);
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-line-height);
+    a {
+        color: var(--accent);
+        font-weight: var(--font-label-weight);
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+}
 @media (max-width: 639px) {
     .auth-panel {
         padding: var(--space-6) var(--space-5);
     }
 }
-
 @media (forced-colors: active) {
     .auth-panel {
         outline: 1px solid CanvasText;
     }
 }
-
-.auth-header {
-    margin-bottom: var(--space-5);
-}
-
-.auth-title {
-    margin: 0;
-    font-size: var(--font-page-title-size);
-    line-height: var(--font-page-title-line-height);
-    font-weight: var(--font-title-weight);
-    letter-spacing: -0.025em;
-    color: var(--foreground);
-}
-
-.auth-subtitle {
-    margin: var(--space-2) 0 0;
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    color: var(--muted);
-}
-
-.auth-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-}
-
-.auth-registration {
-    display: grid;
-    gap: var(--space-3);
-}
-
-.auth-retry {
-    justify-self: start;
-}
-
-.auth-fields {
-    display: grid;
-    gap: var(--space-4);
-}
-
-.auth-submit {
-    width: 100%;
-    margin-top: var(--space-2);
-}
-
-.auth-footer {
-    margin: 0;
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
-    text-align: center;
-    color: var(--muted);
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-}
-
-.auth-footer a {
-    color: var(--accent);
-    font-weight: var(--font-label-weight);
-}
-
-.auth-footer a:hover {
-    text-decoration: underline;
-}
-
 @media (pointer: coarse) {
     .auth-footer a {
-        /* The target grows to the right so the word stays beside its prompt;
-           the inline-flex box's baseline is the word's, so it stays on the
-           prompt's baseline. */
         display: inline-flex;
         align-items: center;
         min-width: var(--control-touch-target);

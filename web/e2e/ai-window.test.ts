@@ -513,6 +513,14 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                 async (page) => {
                     await openAi(page, origin);
                     await askAndWait(page, "移动端历史");
+                    const titlebar = aiWindow(page).locator(
+                        ".window-frame__titlebar",
+                    );
+                    await titlebar.locator('[data-ask-action="history"]')
+                        .waitFor({ state: "visible" });
+                    await titlebar.locator(
+                        '.ask-header__new-btn--narrow[data-ask-action="new"]',
+                    ).waitFor({ state: "visible" });
                     await harness.app.store.run((db) =>
                         db.update(aiModels).set({ enabled: false }).run()
                     );

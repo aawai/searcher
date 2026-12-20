@@ -146,7 +146,7 @@ export function SecurityPasswordSection({
                         onKeyDown={handleDialogTabWrap}
                     >
                         <form
-                            className="account-password-form"
+                            className="account-password-form flex flex-col gap-4 min-w-0"
                             onSubmit={handleChangePassword}
                         >
                             <DialogHeader>

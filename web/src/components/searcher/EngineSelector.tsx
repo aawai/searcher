@@ -116,7 +116,10 @@ export function EngineIcon(
     const Icon = ENGINE_ICONS[id];
     if (Icon) return <Icon className={className} />;
     return (
-        <span className="engine-mark" aria-hidden="true">
+        <span
+            className="engine-mark w-[var(--icon-md)] h-[var(--icon-md)] grid place-items-center bg-[var(--surface-soft)] text-[var(--foreground)] rounded-[var(--control-radius)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium"
+            aria-hidden="true"
+        >
             {((id as string) ?? "?")[0]?.toUpperCase() ?? "?"}
         </span>
     );
@@ -147,7 +150,7 @@ export function EngineSelector(
     return (
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
-                className="search-engine"
+                className="search-engine inline-flex items-center justify-center gap-1 h-[var(--control-height)] px-2 border-0 rounded-[var(--radius-search-inner)] bg-transparent text-[var(--search-placeholder)] shrink-0"
                 data-menu-open={menuOpen ? "true" : undefined}
                 aria-label={`当前搜索引擎：${
                     current?.label || engine
@@ -187,15 +190,15 @@ export function EngineSelector(
                                             render={
                                                 <span
                                                     className={status.ok
-                                                        ? "engine-status engine-status--online"
-                                                        : "engine-status engine-status--failed"}
+                                                        ? "engine-status engine-status--online shrink-0 ms-auto inline-flex items-center justify-center"
+                                                        : "engine-status engine-status--failed shrink-0 ms-auto inline-flex items-center justify-center text-[var(--danger)]"}
                                                     role="img"
                                                     aria-label={statusText}
                                                 >
                                                     {status.ok
                                                         ? (
                                                             <span
-                                                                className="status-dot online"
+                                                                className="status-dot online block w-2 h-2 rounded-full bg-[var(--success)]"
                                                                 aria-hidden="true"
                                                             />
                                                         )

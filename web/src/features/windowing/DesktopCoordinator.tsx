@@ -5,6 +5,7 @@ import {
     Suspense,
     useCallback,
     useContext,
+    useEffect,
     useLayoutEffect,
     useMemo,
     useRef,
@@ -48,8 +49,13 @@ import {
     type WindowId,
     type WindowManager,
     WindowManagerContext,
+    type WindowOpenOptions,
 } from "./window-context.tsx";
-import { DEFAULT_WINDOW_WIDTHS } from "./window-geometry.ts";
+import { DEFAULT_WINDOW_WIDTHS, type Rect } from "./window-geometry.ts";
+import {
+    applyDesktopOcclusion,
+    computeDesktopOcclusion,
+} from "./window-occlusion.ts";
 import {
     applyWindowLeave,
     locationUrl,
@@ -112,7 +118,10 @@ interface StageValue {
     setWidth: (id: WindowId, width: number) => void;
     /** Navigation for a window's content; see `WindowSession.navigateWindow`. */
     navigateWindow: (id: WindowId) => NavigateFunction;
+    peekOriginRect: (id: WindowId) => Rect | null;
 }
+
+const ORIGIN_TTL_MS = 800;
 
 const StageContext = createContext<StageValue | null>(null);
 
@@ -187,6 +196,25 @@ function WindowSession(
     const focusDesktop = useRef<DesktopFocus>(null);
     const closeGuards = useRef(new Map<WindowId, CloseGuard>());
     const desktopFocus = useRef<(() => HTMLElement | null) | null>(null);
+    const originRectsRef = useRef<
+        Partial<Record<WindowId, { rect: Rect; at: number }>>
+    >({});
+    const recordOrigin = useCallback((id: WindowId, rect: Rect | null) => {
+        if (!rect || rect.width <= 0 || rect.height <= 0) {
+            delete originRectsRef.current[id];
+            return;
+        }
+        originRectsRef.current[id] = { rect, at: performance.now() };
+    }, []);
+    const peekOriginRect = useCallback((id: WindowId): Rect | null => {
+        const entry = originRectsRef.current[id];
+        if (!entry) return null;
+        if (performance.now() - entry.at > ORIGIN_TTL_MS) {
+            delete originRectsRef.current[id];
+            return null;
+        }
+        return entry.rect;
+    }, []);
     /**
      * A conversation that got its id while its window was in the background
      * has no history entry of its own: remember which entry was current, so
@@ -251,15 +279,21 @@ function WindowSession(
         return record ? locationUrl(record.location) : windowUrl(id);
     }, []);
 
-    const activate = useCallback((id: WindowId) => {
-        if (!authenticated && id !== "settings") return;
-        if (
-            navigationPending ||
-            windowForLocation(locationRef.current, authenticated) === id
-        ) return;
-        pending.current = null;
-        navigate(destination(id));
-    }, [authenticated, destination, navigate, navigationPending]);
+    const activate = useCallback(
+        (id: WindowId, options?: WindowOpenOptions) => {
+            if (!authenticated && id !== "settings") return;
+            if (options?.originRect !== undefined) {
+                recordOrigin(id, options.originRect);
+            }
+            if (
+                navigationPending ||
+                windowForLocation(locationRef.current, authenticated) === id
+            ) return;
+            pending.current = null;
+            navigate(destination(id));
+        },
+        [authenticated, destination, navigate, navigationPending, recordOrigin],
+    );
 
     const showDesktop = useCallback(() => {
         if (navigationPending) return;
@@ -320,7 +354,7 @@ function WindowSession(
         [leaveWindow],
     );
     /** Dock/command entry: the focused window collapses, any other is shown. */
-    const open = useCallback((id: WindowId) => {
+    const open = useCallback((id: WindowId, options?: WindowOpenOptions) => {
         const current = stateRef.current;
         const record = current.windows.find((window) => window.id === id);
         if (record?.status === "visible" && current.activeId === id) {
@@ -328,7 +362,7 @@ function WindowSession(
             else close(id);
             return;
         }
-        activate(id);
+        activate(id, options);
     }, [activate, authenticated, close, minimize]);
     const registerCloseGuard = useCallback(
         (id: WindowId, guard: CloseGuard) => {
@@ -410,6 +444,7 @@ function WindowSession(
             minimize,
             close,
             showDesktop,
+            recordOrigin,
             registerCloseGuard,
             registerDesktopFocus,
         }),
@@ -421,6 +456,7 @@ function WindowSession(
             minimize,
             close,
             showDesktop,
+            recordOrigin,
             registerCloseGuard,
             registerDesktopFocus,
         ],
@@ -436,6 +472,7 @@ function WindowSession(
             widths,
             setWidth,
             navigateWindow,
+            peekOriginRect,
         }),
         [
             authenticated,
@@ -447,6 +484,7 @@ function WindowSession(
             widths,
             setWidth,
             navigateWindow,
+            peekOriginRect,
         ],
     );
     return (
@@ -481,6 +519,7 @@ function ActiveDesktopStage(
         widths,
         setWidth,
         navigateWindow,
+        peekOriginRect,
     }: StageValue,
 ) {
     const { location } = host;
@@ -494,6 +533,140 @@ function ActiveDesktopStage(
     useBackgroundTabSkip(desktop, currentId !== null);
     const lastLocations = useRef<Partial<Record<WindowId, Location>>>({});
     const [nodes, setNodes] = useState<Record<string, HTMLElement | null>>({});
+    const windowRectsRef = useRef<Partial<Record<WindowId, Rect>>>({});
+    const syncOcclusionRef = useRef<() => void>(() => {});
+    const rectReporters = useMemo(() => {
+        const make = (id: WindowId) => (rect: Rect | null) => {
+            const current = windowRectsRef.current;
+            const prev = current[id];
+            if (!rect) {
+                if (!prev) return;
+                delete current[id];
+                syncOcclusionRef.current();
+                return;
+            }
+            if (
+                prev && prev.x === rect.x && prev.y === rect.y &&
+                prev.width === rect.width && prev.height === rect.height
+            ) {
+                return;
+            }
+            current[id] = rect;
+            syncOcclusionRef.current();
+        };
+        return {
+            apps: make("apps"),
+            notes: make("notes"),
+            ai: make("ai"),
+            settings: make("settings"),
+            trash: make("trash"),
+        } satisfies Record<WindowId, (rect: Rect | null) => void>;
+    }, []);
+    // Keep desktop occlusion attributes synced without rerendering on drag/resize.
+    useEffect(() => {
+        const shell = desktop.current?.closest<HTMLElement>(".app-shell");
+        if (!shell) return;
+        const clear = () =>
+            applyDesktopOcclusion(shell.dataset, {
+                mastheadOccluded: false,
+                heroOccluded: false,
+            });
+        if (!visible) {
+            clear();
+            syncOcclusionRef.current = () => {};
+            return;
+        }
+        const toRect = (el: Element | null): Rect | null => {
+            if (!el) return null;
+            const box = el.getBoundingClientRect();
+            if (box.width <= 0 || box.height <= 0) return null;
+            return { x: box.left, y: box.top, width: box.width, height: box.height };
+        };
+        let observedMasthead: Element | null = null;
+        let observedHero: Element | null = null;
+        let rafId: number | null = null;
+        const sync = () => {
+            const activeRects = Object.values(windowRectsRef.current);
+            if (activeRects.length === 0) {
+                clear();
+                return;
+            }
+            applyDesktopOcclusion(
+                shell.dataset,
+                computeDesktopOcclusion(
+                    activeRects,
+                    toRect(observedMasthead),
+                    toRect(observedHero),
+                ),
+            );
+        };
+        const scheduleSync = () => {
+            if (typeof requestAnimationFrame !== "function") {
+                sync();
+                return;
+            }
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                sync();
+            });
+        };
+        const observer = typeof ResizeObserver === "function"
+            ? new ResizeObserver(scheduleSync)
+            : null;
+        const refreshObservers = (): boolean => {
+            const mastheadEl = shell.querySelector(
+                ".home-masthead__column, .home-masthead__stamp",
+            );
+            const heroEl = shell.querySelector(".hero .search-frame");
+            let changed = false;
+            if (mastheadEl !== observedMasthead) {
+                if (observedMasthead) observer?.unobserve(observedMasthead);
+                if (mastheadEl) observer?.observe(mastheadEl);
+                observedMasthead = mastheadEl;
+                changed = true;
+            }
+            if (heroEl !== observedHero) {
+                if (observedHero) observer?.unobserve(observedHero);
+                if (heroEl) observer?.observe(heroEl);
+                observedHero = heroEl;
+                changed = true;
+            }
+            return changed;
+        };
+        refreshObservers();
+        sync();
+        syncOcclusionRef.current = scheduleSync;
+        globalThis.addEventListener("resize", scheduleSync);
+        // Only recompute layout when lazy masthead/stamp or hero nodes actually swap.
+        const mutationObserver = typeof MutationObserver === "function" &&
+                desktop.current
+            ? new MutationObserver(() => {
+                if (
+                    refreshObservers() &&
+                    Object.keys(windowRectsRef.current).length > 0
+                ) {
+                    scheduleSync();
+                }
+            })
+            : null;
+        if (mutationObserver && desktop.current) {
+            mutationObserver.observe(desktop.current, {
+                childList: true,
+                subtree: true,
+            });
+        }
+        return () => {
+            if (rafId !== null && typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(rafId);
+            }
+            globalThis.removeEventListener("resize", scheduleSync);
+            mutationObserver?.disconnect();
+            observer?.disconnect();
+            syncOcclusionRef.current = () => {};
+            clear();
+        };
+    }, [visible]);
     // Stable ref callbacks: a changing identity would re-run them every render.
     const mounts = useMemo(() => {
         const mount = (key: string) => (node: HTMLElement | null) =>
@@ -505,6 +678,7 @@ function ActiveDesktopStage(
             "apps:toolbar": mount("apps:toolbar"),
             "notes:content": mount("notes:content"),
             "notes:toolbar": mount("notes:toolbar"),
+            "ai:toolbar": mount("ai:toolbar"),
         };
     }, []);
     const libraryWindows: LibraryWindows = authenticated
@@ -589,7 +763,7 @@ function ActiveDesktopStage(
                         ? (
                             <div
                                 ref={mounts[`${id}:content`]}
-                                className="window-frame__slot"
+                                className="window-frame__slot flex h-full min-h-0 flex-col"
                             />
                         )
                         : (
@@ -610,6 +784,9 @@ function ActiveDesktopStage(
                                                 ) ?? undefined}
                                                 aiModels={aiModels}
                                                 aiModelsLoaded={aiModelsLoaded}
+                                                windowToolbar={nodes[
+                                                    "ai:toolbar"
+                                                ] ?? null}
                                             />
                                         )
                                         : (
@@ -638,8 +815,12 @@ function ActiveDesktopStage(
                                 : undefined}
                             onClose={() => manager.close(id)}
                             onHostWidthChange={(width) => setWidth(id, width)}
+                            onVisibleRectChange={rectReporters[id]}
+                            peekOriginRect={() => peekOriginRect(id)}
                             libraryView={isLibraryWindow(id) ? id : undefined}
-                            toolbarRef={isLibraryWindow(id)
+                            toolbarRef={id === "ai"
+                                ? mounts["ai:toolbar"]
+                                : isLibraryWindow(id)
                                 ? mounts[`${id}:toolbar`]
                                 : undefined}
                         >

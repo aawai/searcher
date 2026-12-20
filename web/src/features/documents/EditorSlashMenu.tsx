@@ -86,7 +86,7 @@ export function EditorSlashMenu({
     return createPortal(
         <div
             ref={listRef}
-            className="editor-slash-menu"
+            className="editor-slash-menu flex max-h-[320px] w-[248px] flex-col gap-[2px] overflow-y-auto rounded bg-[var(--surface-l3)] p-1"
             role="listbox"
             aria-label="插入块命令"
             style={{ top: `${top}px`, left: `${left}px` }}
@@ -94,7 +94,7 @@ export function EditorSlashMenu({
         >
             {items.length === 0
                 ? (
-                    <div className="editor-slash-menu__empty">
+                    <div className="p-[var(--space-3)] text-center text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                         没有匹配的命令
                     </div>
                 )
@@ -109,23 +109,23 @@ export function EditorSlashMenu({
                                 role="option"
                                 aria-selected={active}
                                 data-slash-index={idx}
-                                className={`editor-slash-menu__item${
+                                className={`editor-slash-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[var(--foreground)]${
                                     active ? " is-active" : ""
                                 }`}
                                 onMouseEnter={() => onHoverIndex(idx)}
                                 onClick={() => onSelect(item)}
                             >
                                 <span
-                                    className="editor-slash-menu__icon"
+                                    className="inline-flex h-[26px] w-[26px] flex-none items-center justify-center rounded-[var(--radius-inline-code)] bg-[var(--surface-soft)] text-[var(--foreground)]"
                                     aria-hidden="true"
                                 >
                                     <Icon size="1em" className="icon-md" />
                                 </span>
-                                <span className="editor-slash-menu__text">
-                                    <span className="editor-slash-menu__label">
+                                <span className="flex min-w-0 flex-col">
+                                    <span className="text-[length:var(--font-body-size)] leading-[1.3] font-medium">
                                         {item.label}
                                     </span>
-                                    <span className="editor-slash-menu__desc">
+                                    <span className="truncate text-[length:var(--font-metadata-size)] leading-[1.25] text-[var(--muted)]">
                                         {item.description}
                                     </span>
                                 </span>

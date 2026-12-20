@@ -243,7 +243,7 @@ export function SessionsSection({
                     ? (
                         <LoadingState
                             density="compact"
-                            className="account-device-empty"
+                            className="account-device-empty px-[var(--space-card-padding)] py-3 text-start"
                         >
                             加载中…
                         </LoadingState>
@@ -254,7 +254,7 @@ export function SessionsSection({
                             density="inline"
                             headingLevel={3}
                             title="暂无登录设备"
-                            className="account-device-empty"
+                            className="account-device-empty px-[var(--space-card-padding)] py-3 text-start"
                         />
                     )
                     : (
@@ -262,14 +262,14 @@ export function SessionsSection({
                             {devices.map((device) => (
                                 <SettingsRow
                                     key={device.id}
-                                    className="account-device-item"
+                                    className="account-device-item [overflow-wrap:anywhere]"
                                     title={describeDevice(device.userAgent)}
                                     description={
-                                        <span className="account-device-meta">
+                                        <span className="account-device-meta flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
                                             {device.isCurrent && (
-                                                <span className="account-device-current">
+                                                <span className="account-device-current inline-flex items-center gap-1 text-[var(--accent)] font-medium">
                                                     <span
-                                                        className="account-device-dot"
+                                                        className="account-device-dot w-1.5 h-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)] shrink-0"
                                                         aria-hidden="true"
                                                     />
                                                     当前设备
@@ -313,12 +313,12 @@ export function SessionsSection({
             </SettingsGroup>
 
             {devicesActionMsg && (
-                <StatusBanner tone="success" className="account-status">
+                <StatusBanner tone="success" className="account-status mt-3">
                     {devicesActionMsg}
                 </StatusBanner>
             )}
             {devicesError && (
-                <StatusBanner tone="error" className="account-status">
+                <StatusBanner tone="error" className="account-status mt-3">
                     {devicesError}
                 </StatusBanner>
             )}

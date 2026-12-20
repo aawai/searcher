@@ -355,7 +355,7 @@ export function ConversationInlineSearch({
     return (
         <div
             ref={rootRef}
-            className="ask-inline-search"
+            className="ask-inline-search relative inline-flex min-w-0 items-center gap-1"
             data-expanded={isExpanded ? "true" : undefined}
             data-open={open ? "true" : undefined}
             data-has-query={trimmed ? "true" : undefined}
@@ -363,13 +363,13 @@ export function ConversationInlineSearch({
             onMouseLeave={handleMouseLeave}
             onKeyDown={handleRootKeyDown}
         >
-            <div className="ask-inline-search__bar">
+            <div className="ask-inline-search__bar inline-flex min-w-0 items-center rounded-[var(--radius-pill)]">
                 <Button
                     ref={triggerRef}
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="ask-header__icon-btn ask-inline-search__trigger"
+                    className="ask-header__icon-btn ask-inline-search__trigger shrink-0"
                     onClick={handleTriggerClick}
                     aria-label={open
                         ? "聚焦搜索框"
@@ -384,7 +384,7 @@ export function ConversationInlineSearch({
                 </Button>
 
                 <div
-                    className="ask-inline-search__collapsible"
+                    className="ask-inline-search__collapsible flex min-w-0 items-center gap-1 overflow-hidden"
                     aria-hidden={!isExpanded}
                 >
                     <Input
@@ -393,7 +393,7 @@ export function ConversationInlineSearch({
                         variant="search"
                         placeholder="查找当前对话…"
                         aria-label="搜索当前对话消息"
-                        className="ask-inline-search__input"
+                        className="ask-inline-search__input w-full min-w-0 flex-1"
                         tabIndex={isExpanded ? 0 : -1}
                         value={query}
                         onFocus={() => {
@@ -416,9 +416,9 @@ export function ConversationInlineSearch({
 
                     {trimmed && (
                         <>
-                            <div className="ask-inline-search__desktop-controls">
+                            <div className="ask-inline-search__desktop-controls inline-flex shrink-0 items-center gap-0.5">
                                 <span
-                                    className="ask-inline-search__count"
+                                    className="ask-inline-search__count px-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-nowrap text-[var(--muted)] tabular-nums"
                                     data-empty={results.length === 0
                                         ? "true"
                                         : undefined}
@@ -522,12 +522,12 @@ export function ConversationInlineSearch({
                     role="region"
                     aria-label="匹配结果导航"
                 >
-                    <span className="ask-inline-search__mobile-stepper-count">
+                    <span className="ask-inline-search__mobile-stepper-count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                         {results.length > 0
                             ? `第 ${safeActiveIndex + 1} / ${results.length} 条`
                             : "无匹配消息"}
                     </span>
-                    <div className="ask-inline-search__mobile-stepper-actions">
+                    <div className="ask-inline-search__mobile-stepper-actions inline-flex items-center gap-0.5">
                         <Button
                             type="button"
                             variant="ghost"
@@ -581,12 +581,12 @@ export function ConversationInlineSearch({
 
             {open && trimmed && resultsOpen && (
                 <div
-                    className="ask-inline-search__results-panel"
+                    className="ask-inline-search__results-panel flex flex-col rounded-[var(--radius-lg)] p-2"
                     role="region"
                     aria-label="对话搜索结果"
                 >
-                    <div className="ask-inline-search__results-head">
-                        <span className="ask-inline-search__results-summary">
+                    <div className="ask-inline-search__results-head mb-1 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2 pt-1 pb-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                        <span className="ask-inline-search__results-summary font-medium text-[var(--foreground)] tabular-nums">
                             {results.length > 0
                                 ? `找到 ${results.length} 条匹配`
                                 : "无匹配消息"}
@@ -594,7 +594,7 @@ export function ConversationInlineSearch({
                         {results.length > 0 && (
                             <>
                                 <span
-                                    className="ask-inline-search__results-hint"
+                                    className="ask-inline-search__results-hint text-[var(--muted)]"
                                     aria-hidden="true"
                                 >
                                     Enter 跳转
@@ -637,7 +637,7 @@ export function ConversationInlineSearch({
 
                     <div
                         ref={resultsListRef}
-                        className="ask-inline-search__results"
+                        className="ask-inline-search__results flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain"
                         role="listbox"
                         aria-label="匹配消息列表"
                     >
@@ -655,12 +655,12 @@ export function ConversationInlineSearch({
                                     aria-selected={isActive}
                                     key={m.id}
                                     onClick={() => handleSelectResult(idx)}
-                                    className={`ask-search-result${
+                                    className={`ask-search-result flex w-full flex-col items-stretch gap-1 rounded-[var(--control-radius)] px-2.5 py-2 text-left${
                                         isActive ? " is-active" : ""
                                     }`}
                                 >
-                                    <span className="ask-search-result__meta">
-                                        <span className="ask-search-result__role">
+                                    <span className="ask-search-result__meta flex items-center justify-between gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                        <span className="ask-search-result__role font-medium text-[var(--foreground)]">
                                             {m.role === "user" ? "你" : "AI"}
                                         </span>
                                         <span>
@@ -668,11 +668,11 @@ export function ConversationInlineSearch({
                                                 .toLocaleTimeString()}
                                         </span>
                                     </span>
-                                    <span className="ask-search-result__snippet">
+                                    <span className="ask-search-result__snippet line-clamp-2 overflow-hidden">
                                         {snippet.prefixEllipsis ? "…" : ""}
                                         {snippet.before}
                                         {snippet.match && (
-                                            <mark className="ask-search-highlight">
+                                            <mark className="ask-search-highlight rounded-[3px] px-0.5 font-medium text-[var(--foreground)]">
                                                 {snippet.match}
                                             </mark>
                                         )}
@@ -683,7 +683,7 @@ export function ConversationInlineSearch({
                             );
                         })}
                         {results.length === 0 && (
-                            <div className="ask-inline-search__empty">
+                            <div className="ask-inline-search__empty py-4 text-center text-[var(--muted)]">
                                 无匹配消息
                             </div>
                         )}

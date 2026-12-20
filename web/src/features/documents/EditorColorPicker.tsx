@@ -19,6 +19,28 @@ export interface EditorColorPickerProps {
     onMouseLeave?: () => void;
 }
 
+const TEXT_PRESET_CLASS: Record<string, string> = {
+    gray: "text-[var(--editor-text-gray)]",
+    red: "text-[var(--editor-text-red)]",
+    orange: "text-[var(--editor-text-orange)]",
+    yellow: "text-[var(--editor-text-yellow)]",
+    green: "text-[var(--editor-text-green)]",
+    blue: "text-[var(--editor-text-blue)]",
+    purple: "text-[var(--editor-text-purple)]",
+    pink: "text-[var(--editor-text-pink)]",
+};
+
+const BG_PRESET_CLASS: Record<string, string> = {
+    gray: "bg-[var(--editor-bg-gray)]",
+    red: "bg-[var(--editor-bg-red)]",
+    orange: "bg-[var(--editor-bg-orange)]",
+    yellow: "bg-[var(--editor-bg-yellow)]",
+    green: "bg-[var(--editor-bg-green)]",
+    blue: "bg-[var(--editor-bg-blue)]",
+    purple: "bg-[var(--editor-bg-purple)]",
+    pink: "bg-[var(--editor-bg-pink)]",
+};
+
 /**
  * Compact portal color palette popover for text color & background highlight.
  * Uses `onPointerDown` preventDefault so clicking swatches never loses editor selection.
@@ -80,7 +102,7 @@ export function EditorColorPicker({
     return createPortal(
         <div
             ref={panelRef}
-            className="editor-color-picker"
+            className="editor-color-picker flex w-[248px] flex-col gap-2 rounded bg-[var(--surface-l3)] p-2"
             role="dialog"
             aria-label="文字颜色与高亮"
             style={{ top: `${top}px`, left: `${left}px` }}
@@ -88,27 +110,27 @@ export function EditorColorPicker({
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
         >
-            <div className="editor-color-picker__section">
-                <div className="editor-color-picker__title">文字颜色</div>
+            <div className="flex flex-col gap-[6px]">
+                <div className="px-[2px] text-[length:var(--font-metadata-size)] text-[var(--muted)]">
+                    文字颜色
+                </div>
                 <div
-                    className="editor-color-picker__grid"
+                    className="grid grid-cols-9 gap-1"
                     role="group"
                     aria-label="文字颜色预设"
                 >
                     {TEXT_COLOR_PRESETS.map((preset) => {
                         const active = activeColor === preset.value;
+                        const presetClass = TEXT_PRESET_CLASS[preset.id] ?? "";
                         return (
                             <button
                                 key={preset.id}
                                 type="button"
-                                className="editor-color-swatch editor-color-swatch--text"
+                                className={`editor-color-swatch inline-flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[var(--radius-inline-code)] bg-[var(--surface)] p-0 text-[12px] leading-none font-semibold ${presetClass || "text-[var(--foreground)]"}`}
                                 data-preset={preset.id}
                                 aria-label={`文字颜色：${preset.label}`}
                                 aria-pressed={active}
                                 title={preset.label}
-                                style={preset.value
-                                    ? { color: preset.value }
-                                    : undefined}
                                 onClick={() => {
                                     onSelectColor(preset.value);
                                     onClose();
@@ -121,27 +143,27 @@ export function EditorColorPicker({
                 </div>
             </div>
 
-            <div className="editor-color-picker__section">
-                <div className="editor-color-picker__title">背景高亮</div>
+            <div className="flex flex-col gap-[6px]">
+                <div className="px-[2px] text-[length:var(--font-metadata-size)] text-[var(--muted)]">
+                    背景高亮
+                </div>
                 <div
-                    className="editor-color-picker__grid"
+                    className="grid grid-cols-9 gap-1"
                     role="group"
                     aria-label="背景高亮预设"
                 >
                     {BG_COLOR_PRESETS.map((preset) => {
                         const active = activeBackground === preset.value;
+                        const presetClass = BG_PRESET_CLASS[preset.id] ?? "";
                         return (
                             <button
                                 key={preset.id}
                                 type="button"
-                                className="editor-color-swatch editor-color-swatch--bg"
+                                className={`editor-color-swatch inline-flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[var(--radius-inline-code)] p-0 text-[12px] leading-none font-semibold text-[var(--foreground)] ${presetClass || "bg-[var(--surface)]"}`}
                                 data-preset={preset.id}
                                 aria-label={`背景高亮：${preset.label}`}
                                 aria-pressed={active}
                                 title={preset.label}
-                                style={preset.value
-                                    ? { backgroundColor: preset.value }
-                                    : undefined}
                                 onClick={() => {
                                     onSelectBackground(preset.value);
                                     onClose();

@@ -133,7 +133,7 @@ function PaletteTable(
     { theme, palette }: { theme: "light" | "dark"; palette: AccentPalette },
 ) {
     return (
-        <table className="accent-lab-table" data-testid={`accent-lab-${theme}`}>
+        <table className="accent-lab-table border-collapse tabular-nums" data-testid={`accent-lab-${theme}`}>
             <caption>
                 {`${
                     theme === "light"
@@ -231,7 +231,7 @@ export default function AccentLab() {
         : `色相 ${derived.seed.hue}° · 彩度 ${derived.seed.chroma}`;
 
     return (
-        <PageShell archetype="workbench" className="design-lab-page accent-lab">
+        <PageShell archetype="workbench" className="design-lab-page accent-lab flex flex-col gap-6 min-w-0">
             <PageHeader title="壁纸取色" />
             <p>
                 原型：强调色基于整张壁纸主色（以画面中心平滑软加权、与构图焦点解耦），按浅色 /
@@ -257,9 +257,9 @@ export default function AccentLab() {
                         </RadioGroupItem>
                     ))}
                 </RadioGroup>
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Input
-                        className="accent-lab-remote"
+                        className="accent-lab-remote max-w-full"
                         placeholder="https:// 图片地址"
                         aria-label="图片地址"
                         value={remote}
@@ -290,14 +290,14 @@ export default function AccentLab() {
                         移除壁纸
                     </Button>
                 </div>
-                <div className="accent-lab-stage">
+                <div className="accent-lab-stage relative w-full aspect-video overflow-hidden cursor-crosshair touch-none">
                     <WallpaperSurface
                         embedded
                         source={source}
                     />
                 </div>
                 <p
-                    className="accent-lab-status"
+                    className="accent-lab-status m-0 text-[var(--muted)]"
                     data-testid="accent-lab-status"
                 >
                     {status}
@@ -305,7 +305,7 @@ export default function AccentLab() {
             </Section>
 
             <Section title="强调色来源">
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <RadioGroup
                         variant="swatch"
                         aria-label="强调色"
@@ -319,7 +319,7 @@ export default function AccentLab() {
                             title="跟随壁纸"
                         >
                             <span
-                                className="design-lab-swatch-dot"
+                                className="design-lab-swatch-dot block w-4 h-4 rounded-[var(--radius-pill)] bg-[var(--accent)]"
                                 data-accent="wallpaper"
                                 aria-hidden="true"
                             />
@@ -332,7 +332,7 @@ export default function AccentLab() {
                                 title={item.label}
                             >
                                 <span
-                                    className="design-lab-swatch-dot"
+                                    className="design-lab-swatch-dot block w-4 h-4 rounded-[var(--radius-pill)] bg-[var(--accent)]"
                                     data-accent={item.id}
                                     aria-hidden="true"
                                 />
@@ -341,7 +341,7 @@ export default function AccentLab() {
                     </RadioGroup>
                     <ThemeChoices value={theme} onValueChange={setTheme} />
                 </div>
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Button variant="default">主要操作</Button>
                     <Button variant="outline">次要操作</Button>
                     <Switch
@@ -349,14 +349,14 @@ export default function AccentLab() {
                         onCheckedChange={setChecked}
                         aria-label="示例开关"
                     />
-                    <span className="accent-lab-ring">焦点环</span>
+                    <span className="accent-lab-ring px-3 py-1">焦点环</span>
                 </div>
             </Section>
 
             <Section title="派生结果" id="accent-lab-palettes">
                 {derived
                     ? (
-                        <div className="accent-lab-palettes">
+                        <div className="accent-lab-palettes grid gap-4">
                             <PaletteTable
                                 theme="light"
                                 palette={derived.light}

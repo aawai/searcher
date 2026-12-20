@@ -519,11 +519,17 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         await waitCurrent(uploadedSource);
         await page.getByTestId("wallpaper-clear-btn").click();
         await waitCurrent(null);
-        assertEquals(
-            await page.getByTestId("wallpaper-current-preview").count(),
-            0,
-            "Current preview must be detached when wallpaper is cleared",
-        );
+        await page.getByTestId("wallpaper-current-preview-image").waitFor({
+            state: "detached",
+        });
+        const preview = page.getByTestId("wallpaper-current-preview");
+        if (await preview.count() > 0) {
+            assertEquals(
+                await preview.getAttribute("data-substrate"),
+                "canvas",
+                "Remaining preview stage must be the botanical canvas, not an image",
+            );
+        }
         assertEquals(
             await page.getByTestId("wallpaper-current-adjust-focal-btn")
                 .count(),

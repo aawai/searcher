@@ -39,7 +39,12 @@ import {
 } from "./background-tab-order.ts";
 import { useWindowPointerActivation } from "./window-pointer-activation.ts";
 import {
+    type OriginSnapshot,
     prefersReducedMotion,
+    queryDockOriginRect,
+    resolveExitOriginRect,
+    runOriginEnterAnimation,
+    runOriginExitAnimation,
     runPresetFlipAnimation,
 } from "./window-motion.ts";
 import { WindowFrameMenu } from "./WindowFrameMenu.tsx";
@@ -118,6 +123,17 @@ function applyFrameDelta(
         : resize(base, direction, dx, dy, geometry);
 }
 
+const RESIZE_DIR_CLASS: Record<string, string> = {
+    n: "inset-x-2 -top-1 h-2 cursor-ns-resize",
+    s: "inset-x-2 -bottom-1 h-2 cursor-ns-resize",
+    e: "inset-y-2 -right-1 w-2 cursor-ew-resize",
+    w: "inset-y-2 -left-1 w-2 cursor-ew-resize",
+    ne: "-top-1 -right-1 h-4 w-4 cursor-nesw-resize",
+    nw: "-top-1 -left-1 h-4 w-4 cursor-nwse-resize",
+    se: "-bottom-1 -right-1 h-4 w-4 cursor-nwse-resize",
+    sw: "-bottom-1 -left-1 h-4 w-4 cursor-nesw-resize",
+};
+
 function FrameActionButton({
     label,
     tooltip,
@@ -174,6 +190,10 @@ export interface WindowFrameProps {
     /** Receives the mount point for the view's own controls in the title bar. */
     toolbarRef?: (node: HTMLElement | null) => void;
     onHostWidthChange: (width: number) => void;
+    /** Reports the live viewport rectangle while visible and not exiting. */
+    onVisibleRectChange?: (rect: Rect | null) => void;
+    /** Returns the triggering element rect when opening from outside the Dock. */
+    peekOriginRect?: () => Rect | null;
     children: ReactNode;
 }
 
@@ -192,6 +212,8 @@ export function WindowFrame(
         libraryView,
         toolbarRef,
         onHostWidthChange,
+        onVisibleRectChange,
+        peekOriginRect,
         children,
     }: WindowFrameProps,
 ) {
@@ -244,9 +266,17 @@ export function WindowFrame(
     const measureRef = useRef<() => void>(() => {});
     const pendingFlipRef = useRef<Rect | null>(null);
     const flipAnimationRef = useRef<Animation | null>(null);
+    const originAnimationRef = useRef<Animation | null>(null);
+    const lastOriginVisibleRef = useRef(false);
+    const lastVisibleRectRef = useRef<Rect | null>(null);
+    const lastCustomOriginRef = useRef<Rect | null>(null);
+    const geometryReadyRef = useRef(false);
+    const initialOpenRef = useRef(open && !minimized);
     useEffect(() => () => {
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
+        originAnimationRef.current?.cancel();
+        originAnimationRef.current = null;
     }, []);
 
     useLayoutEffect(() => {
@@ -674,13 +704,105 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    const prevVisibleRef = useRef(false);
-    if (visible !== prevVisibleRef.current) {
-        prevVisibleRef.current = visible;
+    if (visible && rect) lastVisibleRectRef.current = rect;
+    useLayoutEffect(() => {
+        if (rect && !geometryReadyRef.current) {
+            geometryReadyRef.current = true;
+            if (initialOpenRef.current && visible) {
+                lastOriginVisibleRef.current = true;
+                return;
+            }
+        }
+        const wasVisible = lastOriginVisibleRef.current;
+        if (visible === wasVisible) return;
+        lastOriginVisibleRef.current = visible;
         pendingFlipRef.current = null;
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
-    }
+        const node = frame.current;
+        if (!node) return;
+        let interrupted: OriginSnapshot | null = null;
+        const prevAnim = originAnimationRef.current;
+        if (prevAnim) {
+            if (prevAnim.playState === "running") {
+                const liveBox = node.getBoundingClientRect();
+                const liveOpacity = Number.parseFloat(
+                    getComputedStyle(node).opacity,
+                );
+                interrupted = {
+                    rect: {
+                        x: liveBox.left,
+                        y: liveBox.top,
+                        width: liveBox.width,
+                        height: liveBox.height,
+                    },
+                    opacity: Number.isFinite(liveOpacity) ? liveOpacity : 1,
+                };
+            }
+            prevAnim.cancel();
+            originAnimationRef.current = null;
+        }
+        const clearMarker = (anim: Animation) => {
+            if (originAnimationRef.current === anim) {
+                delete node.dataset.originMotion;
+            }
+        };
+        if (visible && rect) {
+            const customOrigin = peekOriginRect?.() ?? null;
+            if (customOrigin) {
+                lastCustomOriginRef.current = customOrigin;
+            } else {
+                lastCustomOriginRef.current = null;
+            }
+            const origin = customOrigin ?? queryDockOriginRect(id);
+            const anim = runOriginEnterAnimation(
+                node,
+                rect,
+                origin,
+                interrupted,
+            );
+            if (anim) {
+                node.dataset.originMotion = "true";
+                originAnimationRef.current = anim;
+                anim.addEventListener("finish", () => {
+                    clearMarker(anim);
+                    if (originAnimationRef.current === anim) {
+                        originAnimationRef.current = null;
+                    }
+                }, { once: true });
+                anim.addEventListener("cancel", () => clearMarker(anim), {
+                    once: true,
+                });
+            } else {
+                delete node.dataset.originMotion;
+            }
+        } else if (!visible && lastVisibleRectRef.current) {
+            const targetOrigin = resolveExitOriginRect({
+                open,
+                minimized,
+                customOrigin: lastCustomOriginRef.current,
+                dockOrigin: queryDockOriginRect(id),
+            });
+            if (!open) {
+                lastCustomOriginRef.current = null;
+            }
+            const anim = runOriginExitAnimation(
+                node,
+                lastVisibleRectRef.current,
+                targetOrigin,
+                interrupted?.opacity ?? 1,
+            );
+            if (anim) {
+                node.dataset.originMotion = "true";
+                originAnimationRef.current = anim;
+                anim.addEventListener("cancel", () => clearMarker(anim), {
+                    once: true,
+                });
+            } else {
+                delete node.dataset.originMotion;
+            }
+        }
+    }, [visible, open, id, minimized, rect?.x, rect?.y, rect?.width, rect?.height]);
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
         if (!from || !rect || !visible || drag.current) {
@@ -694,6 +816,28 @@ export function WindowFrame(
         flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
     }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
     const presence = usePresence<HTMLElement>(visible);
+    useEffect(() => {
+        if (!presence.mounted && originAnimationRef.current) {
+            originAnimationRef.current.cancel();
+            originAnimationRef.current = null;
+            if (frame.current) delete frame.current.dataset.originMotion;
+        }
+    }, [presence.mounted]);
+    const visibleRect = visible && !presence.ending ? rect : null;
+    const reportRectRef = useRef(onVisibleRectChange);
+    reportRectRef.current = onVisibleRectChange;
+    useEffect(() => {
+        reportRectRef.current?.(visibleRect);
+    }, [
+        visibleRect?.x,
+        visibleRect?.y,
+        visibleRect?.width,
+        visibleRect?.height,
+        Boolean(visibleRect),
+    ]);
+    useEffect(() => () => {
+        reportRectRef.current?.(null);
+    }, []);
     const prevOpenRef = useRef(open);
     const sessionKeyRef = useRef(0);
     if (open && !prevOpenRef.current) {
@@ -734,13 +878,13 @@ export function WindowFrame(
         <>
             <div
                 ref={safe}
-                className="window-frame__safe-area"
+                className="window-frame__safe-area pointer-events-none invisible fixed inset-0"
                 aria-hidden="true"
             />
             <section
                 ref={setFrameRef}
                 tabIndex={-1}
-                className="window-frame"
+                className="window-frame fixed box-border flex min-h-0 min-w-0 flex-col text-[var(--foreground)]"
                 data-window-id={id}
                 data-active={active ? "true" : "false"}
                 data-ending-style={presence.ending ? "" : undefined}
@@ -755,16 +899,19 @@ export function WindowFrame(
                 <header
                     ref={titlebar}
                     tabIndex={-1}
-                    className="window-frame__titlebar"
+                    className="window-frame__titlebar flex min-h-[var(--control-touch-target)] flex-none cursor-move items-center select-none"
                     data-focus-origin={restoredFocus ? "restore" : undefined}
                     onBlur={() => setRestoredFocus(false)}
                     onKeyDown={() => setRestoredFocus(false)}
                     onPointerDown={(event) => {
+                        const target = event.target as HTMLElement;
                         if (
                             event.target === event.currentTarget ||
-                            (event.target as HTMLElement).closest(
-                                ".window-frame__title",
-                            )
+                            target.closest(".window-frame__title") ||
+                            (target.closest(".ask-header--in-titlebar") &&
+                                !target.closest(
+                                    "button, a, input, textarea, select, [role='button'], [role='menuitem']",
+                                ))
                         ) {
                             beginPointer(
                                 event,
@@ -778,11 +925,13 @@ export function WindowFrame(
                         if (geometry?.wide && !operation) toggleMaximize();
                     }}
                 >
-                    <span className="window-frame__title">{title}</span>
+                    <span className="window-frame__title min-w-0 flex-1 truncate text-[length:var(--font-body-size)] font-semibold">
+                        {title}
+                    </span>
                     {toolbarRef && (
                         <div
                             ref={toolbarRef}
-                            className="window-frame__toolbar"
+                            className="window-frame__toolbar contents cursor-default"
                             onDoubleClick={(event) => event.stopPropagation()}
                         />
                     )}
@@ -824,7 +973,7 @@ export function WindowFrame(
                 </header>
                 {operation && (
                     <div
-                        className="window-frame__operation"
+                        className="window-frame__operation flex flex-none flex-wrap items-center gap-2 px-[var(--space-4)] py-[var(--space-2)]"
                         data-window-operation-bar=""
                     >
                         <span>
@@ -848,7 +997,10 @@ export function WindowFrame(
                         </Button>
                     </div>
                 )}
-                <div ref={host} className="window-frame__content">
+                <div
+                    ref={host}
+                    className="window-frame__content min-h-0 min-w-0 flex-1 overflow-auto"
+                >
                     {open || presence.ending
                         ? <Fragment key={sessionKey}>{children}</Fragment>
                         : null}
@@ -858,7 +1010,7 @@ export function WindowFrame(
                         <div
                             key={direction}
                             aria-hidden="true"
-                            className={`window-frame__resize window-frame__resize--${direction}`}
+                            className={`window-frame__resize window-frame__resize--${direction} absolute touch-none ${RESIZE_DIR_CLASS[direction]}`}
                             onPointerDown={(event) => {
                                 if (event.pointerType !== "touch") {
                                     beginPointer(event, direction);
@@ -867,7 +1019,7 @@ export function WindowFrame(
                         />
                     ))}
             </section>
-            <span className="window-frame__status" role="status">
+            <span className="window-frame__status sr-only" role="status">
                 {announcement}
             </span>
         </>

@@ -261,7 +261,7 @@ export function AppTile({
         <ContextMenu>
             <ContextMenuTrigger
                 render={tileRender}
-                className={`launcher-app${
+                className={`launcher-app min-w-0 min-h-0 size-full${
                     tileClassName ? ` ${tileClassName}` : ""
                 }`}
             >
@@ -290,8 +290,20 @@ export function AppTile({
     );
 }
 
-function MiniGlyph({ app }: { app: LauncherApp }) {
-    return <WebAppGlyph app={app} className="launcher-folder-mini-glyph" />;
+function MiniGlyph({
+    app,
+    variant = "mini",
+}: {
+    app: LauncherApp;
+    variant?: "mini" | "micro";
+}) {
+    return (
+        <WebAppGlyph
+            app={app}
+            variant={variant}
+            className="launcher-folder-mini-glyph aspect-square"
+        />
+    );
 }
 
 export function FolderManageMenuItems({
@@ -370,7 +382,7 @@ export function FolderTile({
         <ContextMenu>
             <ContextMenuTrigger
                 render={tileRender}
-                className={`launcher-folder-item launcher-folder-item--${
+                className={`launcher-folder-item min-w-0 min-h-0 size-full box-border flex flex-col items-center launcher-folder-item--${
                     large ? "large" : "small"
                 }${isFolderDropTarget ? " is-folder-drop-target" : ""}${
                     tileClassName ? ` ${tileClassName}` : ""
@@ -383,10 +395,16 @@ export function FolderTile({
                 title={tile.group.name}
                 tabIndex={managing ? -1 : 0}
             >
-                <div className="launcher-folder-surface">
+                <div
+                    className={`launcher-folder-surface relative grid place-items-center aspect-square flex-none rounded-[var(--radius-launcher-icon)] box-border overflow-hidden${
+                        !large
+                            ? " w-[var(--launcher-icon)] h-[var(--launcher-icon)]"
+                            : ""
+                    }`}
+                >
                     <button
                         type="button"
-                        className="launcher-folder-background"
+                        className="launcher-folder-background absolute inset-0 size-full border-0 bg-transparent rounded-[inherit]"
                         aria-label={isFolderDropTarget
                             ? `${preview.folderLabel}；松开以移入此文件夹`
                             : managing
@@ -397,7 +415,7 @@ export function FolderTile({
                     />
                     {isFolderDropTarget && (
                         <div
-                            className="launcher-folder-drop-badge"
+                            className="launcher-folder-drop-badge absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[var(--elevation-local-5)] flex items-center gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--accent-foreground)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium pointer-events-none whitespace-nowrap"
                             aria-hidden="true"
                         >
                             <FolderInput size="1em" className="icon-sm" />
@@ -405,14 +423,26 @@ export function FolderTile({
                         </div>
                     )}
                     <span
-                        className={`launcher-folder-preview${
-                            shape ? ` launcher-folder-preview--${shape}` : ""
+                        className={`launcher-folder-preview relative grid place-content-center box-border size-full pointer-events-none${
+                            shape
+                                ? ` launcher-folder-preview--${shape} text-[var(--muted)]`
+                                : ""
+                        }${
+                            !large
+                                ? (shape === "empty"
+                                    ? " grid-cols-1 grid-rows-1 place-items-center"
+                                    : " grid-cols-[repeat(2,14px)] grid-rows-[repeat(2,14px)] gap-[var(--space-1)]")
+                                : ""
                         }`}
                     >
                         {shape === "empty" && (
                             <Folder
                                 size="1em"
-                                className="launcher-folder-empty-icon"
+                                className={`launcher-folder-empty-icon${
+                                    large
+                                        ? " size-[38px] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+                                        : " size-[22px]"
+                                }`}
                                 aria-hidden="true"
                             />
                         )}
@@ -420,7 +450,7 @@ export function FolderTile({
                             <button
                                 key={app.id}
                                 type="button"
-                                className="launcher-folder-mini"
+                                className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 border-0 p-0 bg-transparent text-[var(--foreground)] pointer-events-auto"
                                 title={managing
                                     ? `编辑 ${app.name}`
                                     : `打开 ${app.name}`}
@@ -449,16 +479,19 @@ export function FolderTile({
                         {!large && preview.miniPreview.map((app) => (
                             <span
                                 key={app.id}
-                                className="launcher-folder-mini"
+                                className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 pointer-events-none"
                                 aria-hidden="true"
                             >
-                                <MiniGlyph app={app} />
+                                <MiniGlyph
+                                    app={app}
+                                    variant="micro"
+                                />
                             </span>
                         ))}
                         {preview.remainderLabel && (
                             <button
                                 type="button"
-                                className="launcher-folder-mini launcher-folder-remainder"
+                                className="launcher-folder-mini launcher-folder-remainder relative grid place-items-center size-full min-w-0 min-h-0 border-0 p-0 bg-transparent text-[var(--foreground)] pointer-events-auto cursor-pointer"
                                 title={preview.remainderLabel}
                                 aria-label={preview.remainderLabel}
                                 onClick={(event) => {
@@ -467,7 +500,7 @@ export function FolderTile({
                                 }}
                             >
                                 <span
-                                    className="launcher-folder-remainder-grid"
+                                    className="launcher-folder-remainder-grid grid grid-cols-2 grid-rows-2 box-border size-full rounded-[var(--radius-launcher-mini)]"
                                     aria-hidden="true"
                                 >
                                     {preview.remainderPreview.map((app) => (
@@ -478,14 +511,17 @@ export function FolderTile({
                         )}
                     </span>
                     {managing && (
-                        <span className="launcher-drag-cue" aria-hidden="true">
+                        <span
+                            className="launcher-drag-cue absolute top-0.5 right-0.5 grid place-items-center size-[22px] rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] pointer-events-none"
+                            aria-hidden="true"
+                        >
                             <GripVertical size="1em" className="icon-sm" />
                         </span>
                     )}
                 </div>
                 {actions.showAppLabels && (
                     <span
-                        className="launcher-folder-name"
+                        className="launcher-folder-name block w-full flex-none truncate text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--foreground)] [text-shadow:none]"
                         title={tile.group.name}
                     >
                         {tile.group.name}
@@ -533,19 +569,23 @@ export function ActionCell({
     return (
         <button
             type="button"
-            className="webapp-icon launcher-action-cell"
+            className="webapp-icon launcher-action-cell relative flex flex-col items-center border-0 rounded-[var(--radius)] bg-transparent text-[var(--foreground)]"
             data-library-cell={cellId}
             aria-label={accessibleLabel ?? label}
             title={accessibleLabel ?? label}
             onClick={(event) => onClick(event.currentTarget)}
         >
             <span
-                className="webapp-glyph launcher-action-glyph"
+                className="webapp-glyph launcher-action-glyph relative grid place-items-center flex-none w-[var(--launcher-icon)] h-[var(--launcher-icon)] rounded-[var(--radius-launcher-icon)] text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold overflow-visible text-[var(--muted)]"
                 aria-hidden="true"
             >
                 {icon}
             </span>
-            {showLabel && <span className="webapp-name">{label}</span>}
+            {showLabel && (
+                <span className="webapp-name block w-max max-w-none overflow-visible text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--foreground)] [text-shadow:none]">
+                    {label}
+                </span>
+            )}
         </button>
     );
 }

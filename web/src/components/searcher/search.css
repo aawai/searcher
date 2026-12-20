@@ -1,12 +1,8 @@
-.search-form-wrap,
-.search-form {
+:is(.search-form-wrap, .search-form) {
     width: 100%;
     max-width: var(--layout-home-search-max);
     position: relative;
 }
-
-/* Search is a calm macOS glass bar over the home canvas: single material layer,
-   crisp hairline rim, restrained focus ring. */
 .search-frame {
     --search-focus-glow-tint: color-mix(in oklab, var(--ring) 70%, white);
     --search-focus-edge-color: color-mix(in oklab, var(--ring) 46%, transparent);
@@ -19,37 +15,53 @@
         0 10px 22px -8px rgb(15 23 42 / 0.07);
     --search-porcelain-border: 0 0 0 1px rgb(15 23 42 / 0.08);
     --search-porcelain-border-hover: 0 0 0 1px rgb(15 23 42 / 0.12);
-    position: relative;
-    display: flex;
-    align-items: center;
-    width: 100%;
-    height: var(--search-height);
-    gap: 0;
-    padding: var(--space-search-inset-block) var(--space-search-inset-inline);
     background-color: var(--material-regular);
     background-image: var(--material-regular-sheen);
     -webkit-backdrop-filter: var(--material-regular-filter);
     backdrop-filter: var(--material-regular-filter);
-    border-radius: var(--search-radius);
     outline: 1px solid transparent;
     outline-offset: 0;
     box-shadow: var(--shadow-elevation-material);
     transition: background-color var(--motion-fast) var(--ease-standard),
         outline-color var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
-}
-
-@media (min-resolution: 2dppx) {
-    .search-frame {
-        --search-porcelain-border: 0 0 0 0.5px rgb(15 23 42 / 0.11);
-        --search-porcelain-border-hover: 0 0 0 0.5px rgb(15 23 42 / 0.15);
+    &:focus-within {
+        background-color: var(--material-thick);
+        background-image: var(--material-thick-sheen);
+        -webkit-backdrop-filter: var(--material-thick-filter);
+        backdrop-filter: var(--material-thick-filter);
+        & .search-engine :is(.engine-icon, .engine-mark) {
+            filter: saturate(1);
+            opacity: 1;
+        }
+        &:not(:has(input:focus-visible)) {
+            outline-color: var(--search-focus-edge-soft-color);
+            box-shadow: var(--search-focus-inner-glow),
+                0 0 3px 0 color-mix(in oklab, var(--search-focus-feather-color) 70%, transparent),
+                0 0 8px 0 color-mix(in oklab, var(--search-focus-halo-color) 70%, transparent),
+                0 5px 15px -3px color-mix(in oklab, var(--search-focus-ambient-color) 70%, transparent),
+                var(--search-focus-elevation);
+        }
+    }
+    &:has(input:focus-visible) {
+        outline-color: var(--search-focus-edge-color);
+        box-shadow: var(--search-focus-inner-glow),
+            0 0 3px 0 var(--search-focus-feather-color),
+            0 0 10px 0 var(--search-focus-halo-color),
+            0 6px 18px -3px var(--search-focus-ambient-color),
+            var(--search-focus-elevation);
+    }
+    & input::placeholder {
+        color: var(--search-placeholder);
+        letter-spacing: 0.01em;
+    }
+    & .search-submit:disabled {
+        color: var(--search-placeholder);
+        opacity: 0.72;
     }
 }
-
 [data-theme="dark"] .search-frame {
     --search-focus-glow-tint: var(--ring);
-    --search-focus-edge-color: color-mix(in oklab, var(--ring) 46%, transparent);
-    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 32%, transparent);
     --search-focus-inner-glow: inset 0 0 12px -6px color-mix(in oklab, var(--ring) 20%, transparent);
     --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 16%, transparent);
     --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
@@ -57,33 +69,25 @@
     --search-focus-elevation: 0 2px 8px -2px rgb(0 0 0 / 0.40),
         0 12px 28px -6px rgb(0 0 0 / 0.56);
 }
-
-:root:not([data-theme="dark"]):not([data-accent="mono"]) .app-shell[data-wallpaper-image="true"] .search-frame {
+:root:not([data-accent="mono"]) .app-shell[data-wallpaper-image="true"] .search-frame {
     --search-focus-edge-color: color-mix(in oklab, var(--ring) 54%, transparent);
     --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 38%, transparent);
     --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 16%, transparent);
     --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 9%, transparent);
     --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
 }
-
 [data-theme="dark"]:not([data-accent="mono"]) .app-shell[data-wallpaper-image="true"] .search-frame {
-    --search-focus-edge-color: color-mix(in oklab, var(--ring) 54%, transparent);
-    --search-focus-edge-soft-color: color-mix(in oklab, var(--ring) 38%, transparent);
     --search-focus-inner-glow: inset 0 0 10px -6px color-mix(in oklab, var(--ring) 16%, transparent);
     --search-focus-feather-color: color-mix(in oklab, var(--search-focus-glow-tint) 12%, transparent);
     --search-focus-halo-color: color-mix(in oklab, var(--search-focus-glow-tint) 7%, transparent);
-    --search-focus-ambient-color: color-mix(in oklab, var(--search-focus-glow-tint) 8%, transparent);
 }
-
 [data-accent="mono"] .search-frame {
     --search-focus-edge-color: rgb(24 24 27 / 0.34);
     --search-focus-edge-soft-color: rgb(24 24 27 / 0.22);
-    --search-focus-inner-glow: inset 0 0 0 0 transparent;
     --search-focus-feather-color: rgb(24 24 27 / 0.08);
     --search-focus-halo-color: rgb(24 24 27 / 0.05);
     --search-focus-ambient-color: rgb(24 24 27 / 0.05);
 }
-
 [data-theme="dark"][data-accent="mono"] .search-frame {
     --search-focus-edge-color: rgb(228 228 231 / 0.42);
     --search-focus-edge-soft-color: rgb(228 228 231 / 0.28);
@@ -92,171 +96,25 @@
     --search-focus-halo-color: rgb(228 228 231 / 0.06);
     --search-focus-ambient-color: rgb(228 228 231 / 0.07);
 }
-
-/* No-wallpaper light home: precision cold porcelain relief (near-solid white,
-   pure white top bevel, clean two-layer cool gray shadow). Wallpaper glass tiers
-   under [data-wallpaper-image="true"] remain untouched. */
-@media (forced-colors: none) {
-    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame {
-        background-color: var(--surface-solid);
-        background-image: none;
-        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.96),
-            var(--search-porcelain-border),
-            0 1px 2px rgb(15 23 42 / 0.04),
-            0 6px 18px -6px rgb(15 23 42 / 0.09);
-    }
-}
-
-@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame {
-        background-color: rgb(255 255 255 / 0.92);
-    }
-
-    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame:focus-within {
-        background-color: rgb(255 255 255 / 0.98);
-    }
-}
-
-@media (hover: hover) {
-    .search-frame:not(:focus-within):hover {
-        box-shadow: inset 0 1px 0 var(--glass-edge-top),
-            inset 0 0 0 1px color-mix(in oklab, var(--foreground) 12%,
-            var(--glass-edge-ring)),
-            inset 0 -1px 0 var(--glass-edge-bottom),
-            var(--shadow-l2);
-    }
-
-    .search-engine:hover,
-    .search-frame [data-slot="button"].search-submit:hover {
-        background: var(--surface-highlight);
-    }
-
-    .search-frame:hover .search-engine :is(.engine-icon, .engine-mark),
-    .search-engine:hover :is(.engine-icon, .engine-mark) {
-        filter: saturate(1);
-        opacity: 1;
-    }
-
-    .model-trigger:hover {
-        color: var(--foreground);
-    }
-}
-
-@media (hover: hover) and (forced-colors: none) {
-    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame:not(:focus-within):hover {
-        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.98),
-            var(--search-porcelain-border-hover),
-            0 2px 4px rgb(15 23 42 / 0.05),
-            0 10px 24px -8px rgb(15 23 42 / 0.12);
-    }
-}
-
-/* Focus lifts the material to thick so controls and typing stay legible over any wallpaper. */
-.search-frame:focus-within {
-    background-color: var(--material-thick);
-    background-image: var(--material-thick-sheen);
-    -webkit-backdrop-filter: var(--material-thick-filter);
-    backdrop-filter: var(--material-thick-filter);
-}
-
-.search-frame:has(input:focus-visible) {
-    outline-color: var(--search-focus-edge-color);
-    box-shadow: var(--search-focus-inner-glow),
-        0 0 3px 0 var(--search-focus-feather-color),
-        0 0 10px 0 var(--search-focus-halo-color),
-        0 6px 18px -3px var(--search-focus-ambient-color),
-        var(--search-focus-elevation);
-}
-
-.search-frame:focus-within:not(:has(input:focus-visible)) {
-    outline-color: var(--search-focus-edge-soft-color);
-    box-shadow: var(--search-focus-inner-glow),
-        0 0 3px 0 color-mix(in oklab, var(--search-focus-feather-color) 70%, transparent),
-        0 0 8px 0 color-mix(in oklab, var(--search-focus-halo-color) 70%, transparent),
-        0 5px 15px -3px color-mix(in oklab, var(--search-focus-ambient-color) 70%, transparent),
-        var(--search-focus-elevation);
-}
-
 [data-contrast="more"] .search-frame:has(input:focus-visible) {
     outline: 2px solid var(--ring);
     outline-offset: 0;
     box-shadow: var(--shadow-elevation-material);
 }
-
-@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame {
-        --search-placeholder: var(--material-obsidian-muted);
-        background-color: var(--material-obsidian-regular);
-        background-image: none;
-        -webkit-backdrop-filter: var(--material-obsidian-filter);
-        backdrop-filter: var(--material-obsidian-filter);
-    }
-
-    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame:focus-within {
-        background-color: var(--material-thick);
-        -webkit-backdrop-filter: var(--material-obsidian-thick-filter);
-        backdrop-filter: var(--material-obsidian-thick-filter);
-    }
-
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .search-frame {
-        background-color: var(--material-pearl-regular);
-        background-image: none;
-        -webkit-backdrop-filter: var(--material-pearl-filter);
-        backdrop-filter: var(--material-pearl-filter);
-    }
-}
-
-/* Forced colours drop the shadows that edge the frame and the suggestion
-   list and ring the frame's focus (A7). */
-@media (forced-colors: active) {
-    .search-frame,
-    .search-suggestions {
-        outline: 1px solid CanvasText;
-    }
-    .search-frame:has(input:focus-visible) {
-        outline: 2px solid Highlight;
-    }
-    .search-engine :is(.engine-icon, .engine-mark) {
-        filter: none;
-        opacity: 1;
-    }
-    .search-frame__capture-sweep {
-        background: Highlight;
-    }
-}
-
-/* Shift+Enter quick-capture ink sweep along the search bar bottom rim. */
 .search-frame__capture-sweep {
     --search-capture-sweep-peak: rgb(148 163 184 / 0.82);
     --search-capture-sweep-edge: rgb(148 163 184 / 0.16);
-    position: absolute;
-    left: var(--search-radius);
-    right: var(--search-radius);
-    bottom: 0;
-    height: 1.5px;
-    border-radius: var(--radius-pill);
-    pointer-events: none;
-    background: linear-gradient(
-        90deg,
-        transparent 0%,
-        var(--search-capture-sweep-edge) 18%,
-        var(--search-capture-sweep-peak) 84%,
-        transparent 100%
-    );
-    transform-origin: left center;
+    background: linear-gradient(90deg, transparent 0%, var(--search-capture-sweep-edge) 18%, var(--search-capture-sweep-peak) 84%, transparent 100%);
     animation: search-capture-sweep 260ms var(--ease-out-expo) both;
 }
-
 [data-theme="dark"] .search-frame__capture-sweep {
     --search-capture-sweep-peak: rgb(226 232 240 / 0.88);
     --search-capture-sweep-edge: rgb(203 213 225 / 0.22);
 }
-
 [data-contrast="more"] .search-frame__capture-sweep {
     --search-capture-sweep-peak: var(--foreground);
     --search-capture-sweep-edge: transparent;
 }
-
 @keyframes search-capture-sweep {
     0% {
         opacity: 0;
@@ -274,7 +132,6 @@
         transform: scaleX(1);
     }
 }
-
 @keyframes search-capture-sweep-reduced {
     0% {
         opacity: 0;
@@ -286,80 +143,23 @@
         opacity: 0;
     }
 }
-
 .search-engine {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    height: var(--control-height);
-    padding: 0 var(--space-2);
-    border: 0;
-    border-radius: var(--radius-search-inner);
-    background: transparent;
-    color: var(--search-placeholder);
-    flex-shrink: 0;
-    cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard);
+    & :is(.engine-icon, .engine-mark) {
+        filter: saturate(0.22);
+        opacity: 0.78;
+        transition: filter var(--motion-fast) var(--ease-standard),
+            opacity var(--motion-fast) var(--ease-standard);
+    }
+    &:is(:focus-visible, [aria-expanded="true"], [data-open], [data-menu-open="true"]) :is(.engine-icon, .engine-mark) {
+        filter: saturate(1);
+        opacity: 1;
+    }
 }
-
-.search-engine :is(.engine-icon, .engine-mark) {
-    filter: saturate(0.22);
-    opacity: 0.78;
-    transition: filter var(--motion-fast) var(--ease-standard),
-        opacity var(--motion-fast) var(--ease-standard);
-}
-
-.search-frame:focus-within .search-engine :is(.engine-icon, .engine-mark),
-.search-engine:is(:focus-visible, [aria-expanded="true"], [data-open], [data-menu-open="true"]) :is(.engine-icon, .engine-mark),
 [data-contrast="more"] .search-engine :is(.engine-icon, .engine-mark) {
     filter: saturate(1);
     opacity: 1;
 }
-
-.engine-mark {
-    width: var(--icon-md);
-    height: var(--icon-md);
-    display: grid;
-    place-items: center;
-    background: var(--surface-soft);
-    color: var(--foreground);
-    border-radius: var(--control-radius);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-weight: var(--font-label-weight);
-}
-
-.search-frame input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--foreground);
-    caret-color: var(--accent);
-    padding-block: 0;
-    padding-inline: var(--space-1) var(--space-2);
-    font-size: var(--font-search-input-size);
-    line-height: var(--font-title-line-height);
-}
-
-.search-frame input::placeholder {
-    color: var(--search-placeholder);
-    letter-spacing: 0.01em;
-}
-
-.search-frame .search-submit:disabled {
-    color: var(--search-placeholder);
-    opacity: 0.72;
-}
-
-.search-submit-tooltip {
-    display: inline-flex;
-    flex-shrink: 0;
-}
-
 .search-submit {
     width: var(--control-height);
     min-width: var(--control-height);
@@ -372,7 +172,6 @@
     border-radius: var(--radius-search-inner);
     flex-shrink: 0;
 }
-
 .model-pill {
     display: inline-flex;
     align-items: center;
@@ -388,361 +187,209 @@
     line-height: var(--font-metadata-line-height);
     white-space: nowrap;
 }
-
 .model-trigger {
     cursor: pointer;
 }
-
 .model-pill-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-
-.model-menu {
-    max-height: 360px;
-    overflow-y: auto;
-}
-
-.model-option-label,
-.suggestion-text,
-.suggestion-badge {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.model-option-label {
-    flex: 1;
-    min-width: 0;
-}
-
-.model-option-provider,
-.suggestion-group-label,
-.suggestion-badge,
-.search-suggestions-status {
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
-.model-option-provider {
-    flex-shrink: 0;
-}
-
-/* Suggestions are a floating layer: solid surface, one shadow. */
 .search-suggestions {
-    margin: 0;
-    border: 1px solid var(--border);
-    width: var(--anchor-width, 100%);
-    max-height: min(360px, var(--available-height, 360px));
-    overflow-y: auto;
-    padding: var(--space-1);
     background: var(--material-thick-sheen), var(--material-thick);
     -webkit-backdrop-filter: var(--material-thick-filter);
     backdrop-filter: var(--material-thick-filter);
-    border-radius: var(--shape-suggestions-radius);
     box-shadow: var(--shadow-elevation-floating);
-    z-index: var(--elevation-suggestions);
     transition: opacity var(--motion-base) var(--ease-out-expo),
         margin-top var(--motion-base) var(--ease-out-expo);
+    &:is([data-starting-style], [data-ending-style]) {
+        opacity: 0;
+        margin-top: -6px;
+    }
 }
-
 @starting-style {
     .search-suggestions {
         opacity: 0;
         margin-top: -6px;
     }
 }
-
-.search-suggestions:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
-    margin-top: -6px;
+.search-suggestions-viewport[data-height-animating="true"] {
+    overflow: hidden;
 }
-
 .suggestion-item {
-    width: 100%;
-    min-height: var(--control-height);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: 0 var(--space-3);
-    border-radius: var(--shape-suggestions-inner-radius);
-    color: var(--foreground);
-    text-align: left;
-    font-size: var(--font-body-size);
-    cursor: pointer;
+    &:is(.active, [aria-selected="true"], [data-highlighted]) {
+        background: var(--surface-highlight);
+        & .suggestion-icon {
+            color: var(--foreground);
+        }
+    }
+    &[data-highlight-source="keyboard"] {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
 }
-
-/* Groups are separated by whitespace and a hairline; the label is a quiet caption. */
 .suggestion-group + .suggestion-group {
     margin-top: var(--space-2);
     padding-top: var(--space-1);
     border-top: 1px solid var(--border);
 }
-
-.suggestion-group-label {
-    padding: var(--space-1) var(--space-3);
-}
-
 .suggestion-app-icon {
     --launcher-icon: var(--icon-lg);
-    --radius-launcher-icon: calc(
-        var(--launcher-icon) * var(--radius-launcher-ratio)
-    );
+    --radius-launcher-icon: calc(var(--launcher-icon) * var(--radius-launcher-ratio));
     border-radius: var(--radius-launcher-icon);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
-    flex-shrink: 0;
 }
-
-/* Same highlight as menu items: a neutral fill, with the 3:1 ring only when the
-   keyboard moved it (focus stays in the field via aria-activedescendant). */
-.suggestion-item.active,
-.suggestion-item[aria-selected="true"],
-.suggestion-item[data-highlighted] {
-    background: var(--surface-highlight);
-}
-
-.suggestion-item[data-highlight-source="keyboard"] {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
-
-.suggestion-item-main {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    flex: 1;
-}
-
-.suggestion-icon {
-    flex-shrink: 0;
-    color: var(--muted);
-}
-
-.suggestion-item.active .suggestion-icon,
-.suggestion-item[aria-selected="true"] .suggestion-icon,
-.suggestion-item[data-highlighted] .suggestion-icon {
-    color: var(--foreground);
-}
-
-.suggestion-completion {
-    font-weight: var(--font-title-weight);
-}
-
-.suggestion-badge {
-    flex-shrink: 0;
-    max-width: 140px;
-}
-
-.suggestion-calc-main {
-    display: inline-flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-width: 0;
-    flex: 1;
-}
-
-.suggestion-calc-value {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    font-size: var(--font-search-input-size);
-    font-weight: var(--font-title-weight);
-    color: var(--accent);
-    white-space: nowrap;
-}
-
-.suggestion-calc-expr {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .suggestion-calc-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
+    &.is-copied {
+        color: var(--success);
+    }
+    &.is-failed {
+        color: var(--danger);
+    }
 }
-
-.suggestion-calc-badge.is-copied {
-    color: var(--success);
-}
-
-.suggestion-calc-badge.is-failed {
-    color: var(--danger);
-}
-
-.search-suggestions-capture.has-divider {
-    margin-top: var(--space-1);
-    padding-top: var(--space-1);
-    border-top: 1px solid var(--border);
-}
-
 .suggestion-capture-btn {
-    width: 100%;
-    min-height: var(--control-height);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--shape-suggestions-inner-radius);
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
-    text-align: left;
-    cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
+    &:disabled {
+        opacity: var(--opacity-disabled);
+        cursor: default;
+    }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
 }
-
-.suggestion-capture-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
+:is(.engine-status, .status-dot) + .menu-item-indicator {
+    margin-inline-start: 0;
 }
-
+@media (min-resolution: 2dppx) {
+    .search-frame {
+        --search-porcelain-border: 0 0 0 0.5px rgb(15 23 42 / 0.11);
+        --search-porcelain-border-hover: 0 0 0 0.5px rgb(15 23 42 / 0.15);
+    }
+}
+@media (forced-colors: none) {
+    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame {
+        background-color: var(--surface-solid);
+        background-image: none;
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.96),
+            var(--search-porcelain-border),
+            0 1px 2px rgb(15 23 42 / 0.04),
+            0 6px 18px -6px rgb(15 23 42 / 0.09);
+    }
+}
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame {
+        background-color: rgb(255 255 255 / 0.92);
+        &:focus-within {
+            background-color: rgb(255 255 255 / 0.98);
+        }
+    }
+    [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] .search-frame {
+        --search-placeholder: var(--material-obsidian-muted);
+        background-color: var(--material-obsidian-regular);
+        background-image: none;
+        -webkit-backdrop-filter: var(--material-obsidian-filter);
+        backdrop-filter: var(--material-obsidian-filter);
+        &:focus-within {
+            background-color: var(--material-thick);
+            -webkit-backdrop-filter: var(--material-obsidian-thick-filter);
+            backdrop-filter: var(--material-obsidian-thick-filter);
+        }
+    }
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .search-frame {
+        background-color: var(--material-pearl-regular);
+        background-image: none;
+        -webkit-backdrop-filter: var(--material-pearl-filter);
+        backdrop-filter: var(--material-pearl-filter);
+    }
+}
 @media (hover: hover) {
+    .search-frame:not(:focus-within):hover {
+        box-shadow: inset 0 1px 0 var(--glass-edge-top),
+            inset 0 0 0 1px color-mix(in oklab, var(--foreground) 12%, var(--glass-edge-ring)),
+            inset 0 -1px 0 var(--glass-edge-bottom),
+            var(--shadow-l2);
+    }
+    .search-engine:hover, .search-frame [data-slot="button"].search-submit:hover {
+        background: var(--surface-highlight);
+    }
+    :is(.search-frame:hover .search-engine, .search-engine:hover) :is(.engine-icon, .engine-mark) {
+        filter: saturate(1);
+        opacity: 1;
+    }
+    .model-trigger:hover {
+        color: var(--foreground);
+    }
     .suggestion-capture-btn:not(:disabled):hover {
         background: var(--surface-hover);
         color: var(--foreground);
+        & .suggestion-icon {
+            color: var(--foreground);
+        }
     }
-
-    .suggestion-capture-btn:not(:disabled):hover .suggestion-icon {
-        color: var(--foreground);
+}
+@media (hover: hover) and (forced-colors: none) {
+    :where(:root:not([data-theme="dark"]):not([data-contrast="more"]) .app-shell:not([data-wallpaper-image="true"])) .search-frame:not(:focus-within):hover {
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.98),
+            var(--search-porcelain-border-hover),
+            0 2px 4px rgb(15 23 42 / 0.05),
+            0 10px 24px -8px rgb(15 23 42 / 0.12);
     }
 }
-
-.suggestion-capture-btn:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
+@media (forced-colors: active) {
+    :is(.search-frame, .search-suggestions) {
+        outline: 1px solid CanvasText;
+    }
+    .search-frame:has(input:focus-visible) {
+        outline: 2px solid Highlight;
+    }
+    .search-engine :is(.engine-icon, .engine-mark) {
+        filter: none;
+        opacity: 1;
+    }
+    .search-frame__capture-sweep {
+        background: Highlight;
+    }
 }
-
-.suggestion-capture-main {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    flex: 1;
-}
-
-.suggestion-capture-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.suggestion-capture-kbd {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    padding: var(--space-half) var(--space-1-5);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-soft);
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: var(--font-metadata-size);
-    line-height: 1;
-}
-
-.search-suggestions-status {
-    margin: 0;
-    padding: var(--space-2) var(--space-3);
-}
-
-/* Engine reachability: online dot or warning icon with time/latency tooltip. */
-.engine-status {
-    flex-shrink: 0;
-    margin-inline-start: auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.engine-status--failed {
-    color: var(--danger);
-}
-
-.status-dot {
-    display: block;
-    width: var(--space-2);
-    height: var(--space-2);
-    border-radius: 50%;
-    background: var(--danger);
-}
-
-.status-dot.online {
-    background: var(--success);
-}
-
-/* The current-engine check follows the reachability indicator at the row end. */
-.engine-status + .menu-item-indicator,
-.status-dot + .menu-item-indicator {
-    margin-inline-start: 0;
-}
-
 @media (max-width: 767px) {
     .model-pill {
         max-width: 96px;
     }
 }
-
 @media (pointer: coarse) {
     .search-frame {
         padding-block: 0;
     }
-
-    .search-engine,
-    .search-submit {
+    :is(.search-engine, .search-submit) {
         min-height: var(--control-touch-target);
         min-width: var(--control-touch-target);
     }
-
-    .model-trigger,
-    .suggestion-item,
-    .suggestion-capture-btn {
+    :is(.model-trigger, .suggestion-item, .suggestion-capture-btn) {
         min-height: var(--control-touch-target);
     }
 }
-
 @media (prefers-reduced-motion: reduce) {
-    .search-frame,
-    .search-engine,
-    .search-engine :is(.engine-icon, .engine-mark),
-    .suggestion-capture-btn {
+    :is(.search-frame, .search-engine, .search-engine :is(.engine-icon, .engine-mark), .suggestion-capture-btn) {
         transition: none;
     }
-
     .search-suggestions {
         transition: opacity var(--motion-fast) var(--ease-standard);
+        &:is([data-starting-style], [data-ending-style]) {
+            opacity: 0;
+            margin-top: 0;
+        }
     }
-
     @starting-style {
         .search-suggestions {
             opacity: 0;
             margin-top: 0;
         }
     }
-
-    .search-suggestions:is([data-starting-style], [data-ending-style]) {
-        opacity: 0;
-        margin-top: 0;
-    }
-
     .search-frame__capture-sweep {
-        animation: search-capture-sweep-reduced var(--motion-fast)
-            var(--ease-standard) both;
+        animation: search-capture-sweep-reduced var(--motion-fast) var(--ease-standard) both;
     }
 }

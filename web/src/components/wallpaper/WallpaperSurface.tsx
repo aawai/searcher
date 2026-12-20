@@ -113,15 +113,15 @@ export function WallpaperSurface({
     testId,
     children,
 }: WallpaperSurfaceProps) {
-    const botanicalSpecies = !disableScene && !derived
-        ? (normalizeBotanicalSpecies(botanicalScene) ??
-            parseBotanicalSceneSource(source))
-        : null;
     const wallpaperUrl = extractWallpaperUrl(source);
     const wallpaperCss = wallpaperUrl
         ? `url(${JSON.stringify(wallpaperUrl)})`
         : "none";
     const hasImage = wallpaperCss !== "none" && mode !== "canvas";
+    const botanicalSpecies = !disableScene && !(derived && hasImage)
+        ? (normalizeBotanicalSpecies(botanicalScene) ??
+            parseBotanicalSceneSource(source))
+        : null;
     const [displayedCss, setDisplayedCss] = useState<string>(() =>
         hasImage ? wallpaperCss : "none"
     );
@@ -265,8 +265,10 @@ export function WallpaperSurface({
     return (
         <div
             className={cn(
-                "wallpaper-surface",
-                embedded && "wallpaper-surface--embedded",
+                "wallpaper-surface inset-0 isolate overflow-hidden pointer-events-none",
+                embedded
+                    ? "wallpaper-surface--embedded absolute"
+                    : "fixed",
                 derived && "wallpaper-surface--derived",
                 className,
             )}
@@ -290,7 +292,7 @@ export function WallpaperSurface({
         >
             {previousCss !== "none" && imagePresence.mounted && (
                 <div
-                    className="wallpaper-surface__image wallpaper-surface__image--previous"
+                    className="wallpaper-surface__image wallpaper-surface__image--previous absolute inset-0"
                     aria-hidden="true"
                 />
             )}
@@ -298,15 +300,20 @@ export function WallpaperSurface({
                 <div
                     key={effectiveDisplayedCss}
                     ref={imagePresence.ref}
-                    className="wallpaper-surface__image"
+                    className="wallpaper-surface__image absolute inset-0"
                     data-ending-style={imagePresence.ending ? "" : undefined}
                     data-testid={testId ? `${testId}-image` : undefined}
                 />
             )}
             {!derived && !embedded && (
-                <div className="wallpaper-surface__grain" aria-hidden="true" />
+                <div
+                    className="wallpaper-surface__grain absolute inset-0 pointer-events-none"
+                    aria-hidden="true"
+                />
             )}
-            {derived && <div className="wallpaper-surface__mask" />}
+            {derived && (
+                <div className="wallpaper-surface__mask absolute inset-0" />
+            )}
             {botanicalSpecies && typeof window !== "undefined" && (
                 <Suspense fallback={null}>
                     <BotanicalSceneCanvas

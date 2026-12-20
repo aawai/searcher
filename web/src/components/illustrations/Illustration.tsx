@@ -21,6 +21,14 @@ export interface IllustrationProps {
     className?: string;
 }
 
+const BASE_ILLUSTRATION_CLASS =
+    "system-illustration block h-auto shrink-0 select-none pointer-events-auto overflow-visible";
+const SIZE_CLASS: Record<"sm" | "md" | "lg", string> = {
+    sm: "w-[140px]",
+    md: "w-[192px]",
+    lg: "w-[232px]",
+};
+
 function IllustrationFallback({
     name,
     size,
@@ -35,7 +43,7 @@ function IllustrationFallback({
             viewBox="24 10 132 100"
             fill="none"
             aria-hidden="true"
-            className={cn("system-illustration", className)}
+            className={cn(BASE_ILLUSTRATION_CLASS, SIZE_CLASS[size], className)}
             data-illustration={name}
             data-illustration-style="botanical"
             data-size={size}
@@ -61,7 +69,11 @@ export function Illustration({
             <LazyBotanicalIllustration
                 name={name}
                 size={size}
-                className={cn("system-illustration", className)}
+                className={cn(
+                    BASE_ILLUSTRATION_CLASS,
+                    SIZE_CLASS[size],
+                    className,
+                )}
             />
         </Suspense>
     );

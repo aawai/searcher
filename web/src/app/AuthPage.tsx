@@ -232,16 +232,22 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
     }
 
     return (
-        <PageShell archetype="utility" className="auth-page">
+        <PageShell archetype="utility" className="auth-page flex flex-col justify-center">
             <div className="narrow-form">
-                <div className="auth-panel">
-                    <header className="auth-header">
-                        <h1 className="auth-title">{pageTitles[kind]}</h1>
+                <div className="auth-panel p-6">
+                    <header className="auth-header mb-5">
+                        <div className="auth-brand flex items-baseline gap-2 pb-3 mb-4" aria-hidden="true">
+                            <span className="auth-brand-mark font-semibold leading-none text-[var(--foreground)]">
+                                s<span className="auth-brand-dot text-[var(--accent)]">.</span>
+                            </span>
+                            <span className="auth-brand-name font-semibold text-[var(--muted)]">Searcher</span>
+                        </div>
+                        <h1 className="auth-title m-0 font-semibold text-[var(--foreground)]">{pageTitles[kind]}</h1>
                     </header>
-                    <div className="auth-body">
+                    <div className="auth-body flex flex-col gap-5">
                         {kind === "register" &&
                             registrationAvailability !== "open" && (
-                            <div className="auth-registration">
+                            <div className="auth-registration grid gap-3">
                                 <StatusBanner
                                     data-auth-status={registrationAvailability}
                                     tone={registrationAvailability === "unknown"
@@ -256,7 +262,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                         variant="outline"
                                         size="sm"
                                         data-auth-action="retry"
-                                        className="auth-retry"
+                                        className="auth-retry justify-self-start"
                                         disabled={busy}
                                         onClick={() =>
                                             void refreshRegistrationAvailability()}
@@ -267,7 +273,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                             </div>
                         )}
                         <form
-                            className="auth-fields"
+                            className="auth-fields grid gap-4"
                             noValidate
                             onSubmit={submit}
                         >
@@ -393,7 +399,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                             <Button
                                 variant="default"
                                 type="submit"
-                                className="auth-submit"
+                                className="auth-submit w-full mt-2"
                                 disabled={busy ||
                                     (kind === "register" &&
                                         registrationAvailability !== "open")}
@@ -405,7 +411,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                         </form>
                         {kind === "register"
                             ? (
-                                <p className="auth-footer">
+                                <p className="auth-footer m-0 pt-4 text-center text-[var(--muted)]">
                                     已有账户？<Link
                                         to={toggleToLogin}
                                         viewTransition
@@ -415,7 +421,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
                                 </p>
                             )
                             : offerRegistration && (
-                                <p className="auth-footer">
+                                <p className="auth-footer m-0 pt-4 text-center text-[var(--muted)]">
                                     没有账户？<Link
                                         to={toggleToRegister}
                                         viewTransition

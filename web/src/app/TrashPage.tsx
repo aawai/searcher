@@ -130,7 +130,7 @@ function TrashSection(
                 {loading ? <LoadingState /> : (
                     <EmptyState
                         illustration="empty-trash"
-                        className="trash-empty-state"
+                        className="trash-empty-state items-center text-center"
                         title={emptyTitle}
                     />
                 )}
@@ -149,7 +149,7 @@ function TrashSection(
                         <TableRow>
                             <TableHead scope="col">{columnTitle}</TableHead>
                             <TableHead scope="col">删除时间</TableHead>
-                            <TableHead scope="col" className="trash-cell-end">
+                            <TableHead scope="col" className="trash-cell-end whitespace-nowrap text-end">
                                 <span className="sr-only">操作</span>
                             </TableHead>
                         </TableRow>
@@ -158,18 +158,18 @@ function TrashSection(
                         {rows.map((row) => (
                             <TableRow key={row.id}>
                                 <TableCell>
-                                    <div className="trash-item-name">
+                                    <div className="trash-item-name font-medium [overflow-wrap:anywhere]">
                                         {row.title}
                                     </div>
-                                    <div className="trash-item-sub">
+                                    <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">
                                         {row.detail}
                                     </div>
                                 </TableCell>
-                                <TableCell className="trash-item-date">
+                                <TableCell className="trash-item-date text-[var(--muted)] tabular-nums whitespace-nowrap">
                                     {formatDate(row.deletedAt)}
                                 </TableCell>
-                                <TableCell className="trash-cell-end">
-                                    <div className="trash-item-actions">
+                                <TableCell className="trash-cell-end whitespace-nowrap text-end">
+                                    <div className="trash-item-actions flex items-center justify-end gap-2">
                                         <TrashRowActions
                                             row={row}
                                             layout="table"
@@ -181,15 +181,15 @@ function TrashSection(
                     </TableBody>
                 </ManagementTable>
             </div>
-            <div className="trash-mobile-list">
+            <div className="trash-mobile-list px-4">
                 {rows.map((row) => (
-                    <div key={row.id} className="trash-mobile-card">
-                        <div className="trash-item-name">{row.title}</div>
-                        <div className="trash-item-sub">{row.detail}</div>
-                        <div className="trash-item-date">
+                    <div key={row.id} className="trash-mobile-card grid gap-1 py-3">
+                        <div className="trash-item-name font-medium [overflow-wrap:anywhere]">{row.title}</div>
+                        <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">{row.detail}</div>
+                        <div className="trash-item-date text-[var(--muted)] tabular-nums whitespace-nowrap">
                             删除时间：{formatDate(row.deletedAt)}
                         </div>
-                        <div className="trash-card-actions">
+                        <div className="trash-card-actions flex flex-wrap gap-2 mt-2">
                             <TrashRowActions row={row} layout="card" />
                         </div>
                     </div>
@@ -412,7 +412,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                 <PageHeader title="回收站" />
                 <EmptyState
                     illustration="auth-required"
-                    className="trash-empty-state"
+                    className="trash-empty-state items-center text-center"
                     title="未登录"
                     action={
                         <Button
@@ -489,9 +489,9 @@ export function TrashContent({ host }: { host: PageHost }) {
             <Tabs
                 value={tab}
                 onValueChange={(val) => setTab(val as "webapps" | "documents")}
-                className="trash-tabs"
+                className="trash-tabs m-0 gap-0"
             >
-                <div className="trash-toolbar">
+                <div className="trash-toolbar ui-toolbar gap-3 mb-4">
                     <TabsList>
                         <TabsTrigger value="webapps">
                             应用 {webapps.length}
@@ -503,12 +503,12 @@ export function TrashContent({ host }: { host: PageHost }) {
                     {host.inWindow && refreshButton}
                 </div>
                 {status && (
-                    <StatusBanner tone="success" className="trash-status">
+                    <StatusBanner tone="success" className="trash-status mb-4">
                         {status}
                     </StatusBanner>
                 )}
                 {error && (
-                    <StatusBanner tone="error" className="trash-status">
+                    <StatusBanner tone="error" className="trash-status mb-4">
                         {error}
                     </StatusBanner>
                 )}

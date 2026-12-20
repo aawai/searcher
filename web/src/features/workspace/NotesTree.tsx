@@ -275,7 +275,7 @@ export function NotesTree({
                     data-notes-tree=""
                     aria-label={label}
                     {...focusContainer}
-                    className="documents-tree"
+                    className="documents-tree flex min-w-0 flex-col gap-1"
                     onKeyDown={onKeyDown}
                     onClick={(event) => {
                         if (
@@ -308,15 +308,17 @@ export function NotesTree({
             <DragOverlay dropAnimation={null}>
                 {source && (
                     <div
-                        className="documents-tree-row documents-tree-drag-overlay"
+                        className="documents-tree-row documents-tree-drag-overlay relative flex min-w-0 cursor-pointer items-center gap-1 rounded-[var(--control-radius)] px-2 select-none"
                         data-drop-invalid={drop && !drop.valid ? "" : undefined}
                     >
                         {source.kind === "notebook"
-                            ? <Folder className="icon-md documents-tree-icon" />
+                            ? (
+                                <Folder className="icon-md flex-none text-[var(--muted)]" />
+                            )
                             : (
-                                <FileText className="icon-md documents-tree-icon" />
+                                <FileText className="icon-md flex-none text-[var(--muted)]" />
                             )}
-                        <span className="documents-tree-label">
+                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
                             {sourceName}
                         </span>
                     </div>
@@ -418,7 +420,7 @@ export function NotesTreeRow({
         },
         role: "treeitem",
         "aria-label": label,
-        className: "documents-tree-row",
+        className: "documents-tree-row relative flex min-w-0 cursor-pointer items-center gap-1 select-none",
         "data-tree-id": entry.id,
         "data-kind": entry.kind,
         "data-selected": selected ? "" : undefined,

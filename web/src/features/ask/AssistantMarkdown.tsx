@@ -1,31 +1,107 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+    type ReactNode,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { Button } from "../../components/ui/button.tsx";
+import { useSlidingIndicator } from "../../components/ui/use-sliding-indicator.ts";
+import {
+    bindHorizontalOverflowFade,
+    computeHorizontalOverflow,
+} from "../../lib/horizontal-overflow-fade.ts";
 import {
     Dialog,
     DialogContent,
     DialogHeader,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
+import { HighlightedCode } from "./HighlightedCode.tsx";
 import { prepareSvgPreview } from "./svg-preview.ts";
 import "../../components/searcher/markdown.css";
 import "./ask-answer.css";
 
+export { computeHorizontalOverflow };
+
+function useHorizontalOverflowFade(wrapRef: React.RefObject<HTMLElement | null>) {
+    const scrollRef = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        const scroller = scrollRef.current;
+        const wrap = wrapRef.current;
+        if (!scroller || !wrap) return;
+        return bindHorizontalOverflowFade(wrap, scroller);
+    }, [wrapRef]);
+    return scrollRef;
+}
+
+function ScrollableCodePre({
+    className,
+    lang,
+    code,
+}: {
+    className?: string;
+    lang: string;
+    code: string;
+}) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const preRef = useHorizontalOverflowFade(wrapRef);
+    return (
+        <div
+            ref={wrapRef}
+            className="ask-codeblock__body overflow-fade-x relative max-w-full"
+        >
+            <pre
+                ref={preRef as React.RefObject<HTMLPreElement>}
+                className="ask-codeblock__pre overflow-x-auto"
+                tabIndex={0}
+                role="region"
+                aria-label="代码块"
+            >
+                <HighlightedCode className={className} lang={lang} code={code} />
+            </pre>
+        </div>
+    );
+}
+
+function ScrollableTable({ children }: { children?: ReactNode }) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useHorizontalOverflowFade(wrapRef);
+    return (
+        <div
+            ref={wrapRef}
+            className="ask-table-wrap overflow-fade-x relative max-w-full"
+        >
+            <div
+                ref={scrollRef as React.RefObject<HTMLDivElement>}
+                className="ask-table-scroll max-w-full overflow-x-auto"
+                tabIndex={0}
+                role="region"
+                aria-label="回复中的表格"
+            >
+                <table>{children}</table>
+            </div>
+        </div>
+    );
+}
+
 function SvgCodeBlock({
     lang,
     className,
+    rawText,
     rawCode,
     sanitizedSvg,
-    children,
 }: {
     lang: string;
     className?: string;
+    rawText: string;
     rawCode: string;
     sanitizedSvg: string;
-    children?: React.ReactNode;
 }) {
     const [mode, setMode] = useState<"preview" | "code">("preview");
     const [renderFailed, setRenderFailed] = useState(false);
@@ -68,23 +144,32 @@ function SvgCodeBlock({
     }
 
     const showPreview = mode === "preview" && !renderFailed && Boolean(blobUrl);
+    const svgTabsRef = useRef<HTMLDivElement>(null);
+    useSlidingIndicator(
+        svgTabsRef,
+        '.ask-svg-preview__tab[aria-pressed="true"]',
+        true,
+        [showPreview, renderFailed],
+    );
     const CopyIcon = copied ? Check : Copy;
 
     return (
         <div className="ask-codeblock ask-codeblock--svg">
-            <div className="ask-codeblock__header">
-                <div className="ask-codeblock__header-left">
-                    <span className="ask-codeblock__lang">
+            <div className="ask-codeblock__header flex min-h-[34px] flex-wrap items-center justify-between gap-2 gap-y-1 py-1 pr-1.5 pl-3">
+                <div className="ask-codeblock__header-left flex min-w-0 shrink-0 items-center gap-1.5">
+                    <span className="ask-codeblock__lang shrink-0 tracking-[0.01em] whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                         {lang || "svg"}
                     </span>
                     <div
-                        className="ask-svg-preview__tabs"
+                        ref={svgTabsRef}
+                        data-indicator-variant="thumb"
+                        className="ask-svg-preview__tabs sliding-indicator inline-flex shrink-0 items-center rounded-[var(--radius-pill)] p-0.5"
                         role="group"
                         aria-label="SVG 视图切换"
                     >
                         <button
                             type="button"
-                            className="ask-svg-preview__tab"
+                            className="ask-svg-preview__tab inline-flex min-h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-transparent px-2 text-[length:var(--font-metadata-size)] leading-none font-medium whitespace-nowrap"
                             aria-pressed={showPreview}
                             disabled={renderFailed}
                             onClick={() => setMode("preview")}
@@ -98,7 +183,7 @@ function SvgCodeBlock({
                         </button>
                         <button
                             type="button"
-                            className="ask-svg-preview__tab"
+                            className="ask-svg-preview__tab inline-flex min-h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-transparent px-2 text-[length:var(--font-metadata-size)] leading-none font-medium whitespace-nowrap"
                             aria-pressed={!showPreview}
                             onClick={() => setMode("code")}
                         >
@@ -111,7 +196,7 @@ function SvgCodeBlock({
                         </button>
                     </div>
                 </div>
-                <div className="ask-codeblock__actions">
+                <div className="ask-codeblock__actions ml-auto flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1">
                     {showPreview && (
                         <Button
                             variant="ghost"
@@ -160,32 +245,38 @@ function SvgCodeBlock({
                 </div>
             </div>
             {copyError && (
-                <p role="alert" className="ask-codeblock__error">
+                <p
+                    role="alert"
+                    className="ask-codeblock__error m-0 px-3 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
+                >
                     复制失败
                 </p>
             )}
             {renderFailed && (
-                <p role="status" className="ask-svg-preview__fallback-note">
+                <p
+                    role="status"
+                    className="ask-svg-preview__fallback-note m-0 px-3 py-1.5 text-[length:var(--font-metadata-size)] text-[var(--muted)]"
+                >
                     SVG 渲染失败，已切换至源码
                 </p>
             )}
             {showPreview && blobUrl
                 ? (
                     <div
-                        className="ask-svg-preview__stage"
+                        className="ask-svg-preview__stage p-3"
                         role="region"
                         aria-label="SVG 图像预览区域"
                     >
                         <button
                             type="button"
-                            className="ask-svg-preview__canvas-btn"
+                            className="ask-svg-preview__canvas-btn flex w-full items-center justify-center rounded-[var(--radius-sm)] p-3"
                             onClick={() => setLightboxOpen(true)}
                             aria-label="点击放大查看 SVG 图像"
                         >
                             <img
                                 src={blobUrl}
                                 alt="SVG 图像预览"
-                                className="ask-svg-preview__img"
+                                className="ask-svg-preview__img block h-auto max-h-[480px] max-w-full object-contain"
                                 onError={() => {
                                     setRenderFailed(true);
                                     setMode("code");
@@ -195,14 +286,11 @@ function SvgCodeBlock({
                     </div>
                 )
                 : (
-                    <pre
-                        className="ask-codeblock__pre"
-                        tabIndex={0}
-                        role="region"
-                        aria-label="代码块"
-                    >
-                        <code className={className}>{children}</code>
-                    </pre>
+                    <ScrollableCodePre
+                        className={className}
+                        lang={lang || "svg"}
+                        code={rawText}
+                    />
                 )}
 
             <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
@@ -210,12 +298,12 @@ function SvgCodeBlock({
                     <DialogHeader>
                         <DialogTitle>SVG 图像预览</DialogTitle>
                     </DialogHeader>
-                    <div className="ask-svg-lightbox__body">
+                    <div className="ask-svg-lightbox__body flex max-h-[76vh] items-center justify-center overflow-auto rounded p-4">
                         {blobUrl && (
                             <img
                                 src={blobUrl}
                                 alt="SVG 图像放大预览"
-                                className="ask-svg-lightbox__img"
+                                className="ask-svg-lightbox__img block h-auto max-h-[70vh] max-w-full object-contain"
                             />
                         )}
                     </div>
@@ -252,11 +340,10 @@ function CodeBlock({
             <SvgCodeBlock
                 lang={lang}
                 className={className}
+                rawText={rawText}
                 rawCode={rawCode}
                 sanitizedSvg={svgPreview.sanitized}
-            >
-                {children}
-            </SvgCodeBlock>
+            />
         );
     }
 
@@ -274,8 +361,10 @@ function CodeBlock({
     const CopyIcon = copied ? Check : Copy;
     return (
         <div className="ask-codeblock">
-            <div className="ask-codeblock__header">
-                <span className="ask-codeblock__lang">{lang}</span>
+            <div className="ask-codeblock__header flex min-h-[34px] items-center justify-between gap-2 py-1 pr-1.5 pl-3">
+                <span className="ask-codeblock__lang shrink-0 tracking-[0.01em] whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                    {lang}
+                </span>
                 <Button
                     variant="ghost"
                     size="sm"
@@ -292,18 +381,18 @@ function CodeBlock({
                 </Button>
             </div>
             {copyError && (
-                <p role="alert" className="ask-codeblock__error">
+                <p
+                    role="alert"
+                    className="ask-codeblock__error m-0 px-3 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
+                >
                     复制失败
                 </p>
             )}
-            <pre
-                className="ask-codeblock__pre"
-                tabIndex={0}
-                role="region"
-                aria-label="代码块"
-            >
-                <code className={className}>{children}</code>
-            </pre>
+            <ScrollableCodePre
+                className={className}
+                lang={lang}
+                code={rawText}
+            />
         </div>
     );
 }
@@ -311,7 +400,7 @@ function CodeBlock({
 /** Assistant answer body, shared by the Ask thread and the home answer card. */
 export function AssistantMarkdown({ text }: { text: string }) {
     return (
-        <div className="ask-assistant-body markdown">
+        <div className="ask-assistant-body markdown min-w-0">
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeSanitize]}
@@ -319,14 +408,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
                     pre: ({ children }) => <>{children}</>,
                     code: CodeBlock,
                     table: ({ children }) => (
-                        <div
-                            className="ask-table-scroll"
-                            tabIndex={0}
-                            role="region"
-                            aria-label="回复中的表格"
-                        >
-                            <table>{children}</table>
-                        </div>
+                        <ScrollableTable>{children}</ScrollableTable>
                     ),
                     a: ({ href, children }) => (
                         <a

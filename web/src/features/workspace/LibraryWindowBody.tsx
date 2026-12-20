@@ -4,7 +4,11 @@ import "./workspace.css";
 /** View controls are rendered into the window title bar. */
 export function LibraryWindowToolbar({ actions }: { actions?: ReactNode }) {
     return actions
-        ? <div className="workspace-toolbar-actions">{actions}</div>
+        ? (
+            <div className="workspace-toolbar-actions ms-auto flex shrink-0 items-center gap-[var(--space-control-gap)]">
+                {actions}
+            </div>
+        )
         : null;
 }
 
@@ -18,11 +22,11 @@ export function LibraryWindowBody(
 ) {
     return (
         <div
-            className="library-window"
+            className="library-window flex h-full min-h-0 flex-1 flex-col text-[var(--foreground)]"
             data-window-fullscreen={fullScreen || undefined}
         >
             <div
-                className="workspace-body"
+                className="workspace-body min-h-0 flex-1 overflow-auto overscroll-contain p-[var(--space-4)]"
                 data-layout={editor ? "editor" : undefined}
             >
                 {children}

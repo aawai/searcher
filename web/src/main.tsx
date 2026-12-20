@@ -9,6 +9,8 @@ import "./styles/global.css";
 // Self-hosted Noto Serif SC 600 for `--font-serif`: @font-face declarations only,
 // each unicode-range slice downloads when a registered serif role first uses it.
 import "@fontsource/noto-serif-sc/600.css";
+// Self-hosted Inter Variable Latin (single woff2, weight 100-900, unicode-range & size-adjust scoped in Vite).
+import "@fontsource-variable/inter/wght.css";
 import "./components/ui/primitives.css";
 import "./components/wallpaper/wallpaper.css";
 import "./components/searcher/search.css";

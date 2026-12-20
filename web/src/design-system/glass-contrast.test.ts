@@ -181,6 +181,44 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
     }
 });
 
+for (const scheme of SCHEMES) {
+    Deno.test(`vibrancy sidebar ${scheme}: --material-vibrancy holds WCAG AA (4.5:1) across all glass tiers`, () => {
+        const tokens = cascadeTheme({
+            label: scheme,
+            scheme,
+            highContrast: false,
+        });
+        const fg = resolveColorValue(tokens, "var(--foreground)");
+        const grouped = resolveColorValue(
+            tokens,
+            "var(--surface-grouped-canvas)",
+        );
+        const worstBackdrop: Rgb = scheme === "light"
+            ? [0, 0, 0]
+            : [255, 255, 255];
+
+        for (const tier of GLASS_TIERS) {
+            const fillPct = parsePercentage(
+                declarations(`[data-glass="${tier}"]`).get(
+                    scheme === "light"
+                        ? "--glass-thick-light"
+                        : "--glass-thick-dark",
+                )!,
+            );
+            const composited = compositeRgb(
+                grouped,
+                fillPct / 100,
+                worstBackdrop,
+            );
+            assertContrastAA(
+                fg,
+                composited,
+                `${scheme} --foreground on --material-vibrancy (glass=${tier}, ${fillPct}% over worst backdrop)`,
+            );
+        }
+    });
+}
+
 for (const mode of THEME_MODES) {
     Deno.test(`StatusBanner ${mode.label}: all tones hold WCAG AA (4.5:1) on inline, opaque, and floating surfaces`, () => {
         const tokens = cascadeTheme(mode);

@@ -1,56 +1,22 @@
 /* Body of the apps and notes windows; the window frame owns the chrome. */
-.library-window {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    color: var(--foreground);
-}
-
 .workspace-body {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding: var(--space-4);
-}
-
-.workspace-body:has([data-workspace-editor]) {
-    overflow: hidden;
-}
-
-.workspace-body:has(> .library-pane--notes) {
-    padding-block-end: 0;
-}
-
-.workspace-body:has(> .library-pane--notes .documents-layout:is([data-drawer], [data-outline-drawer])) {
-    transition: background-color 0s linear var(--motion-base);
-}
-
-.workspace-body:has(> .library-pane--notes .documents-layout:is([data-drawer="open"], [data-outline-drawer="open"])) {
-    background-color: var(--surface-grouped-canvas);
-    transition-delay: 0s;
-}
-
-.workspace-root {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-section-gap);
-    width: 100%;
-    min-width: 0;
-}
-
-.workspace-toolbar-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-control-gap);
-    margin-inline-start: auto;
-    flex-shrink: 0;
-}
-
-@media (max-height: 480px) {
-    .workspace-body {
+    &:has([data-workspace-editor]) {
+        overflow: hidden;
+    }
+    &:has(> .library-pane--notes) {
+        padding: 0;
+    }
+    &:has(> .library-pane--notes .documents-layout:is([data-drawer], [data-outline-drawer])) {
+        transition: background-color 0s linear var(--motion-base);
+    }
+    &:has(> .library-pane--notes .documents-layout:is([data-drawer="open"], [data-outline-drawer="open"])) {
+        background-color: var(--surface-grouped-canvas);
+        transition-delay: 0s;
+    }
+    @media (max-height: 480px) {
         padding-block: var(--space-1);
+        &:has(> .library-pane--notes) {
+            padding: 0;
+        }
     }
 }

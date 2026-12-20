@@ -71,7 +71,7 @@ export function AppForm() {
     // fetch feedback arriving later never moves the rows and footer below it.
     const urlMessage = (
         <span
-            className="app-dialog-url-status"
+            className="app-dialog-url-status flex flex-wrap items-center gap-[var(--space-inline-gap)] min-h-[var(--control-compact-height)]"
             data-tone={urlValidationError || urlFetchStatus === "error"
                 ? "danger"
                 : urlFetchStatus === "success"
@@ -119,13 +119,16 @@ export function AppForm() {
     const isAutoLoading = urlFetchStatus === "loading";
 
     return (
-        <div className="app-panel-form-container">
-            <form onSubmit={s.handleSubmit} className="app-dialog-form">
-                <div className="app-dialog-body">
+        <div className="flex flex-col flex-1 min-h-0">
+            <form
+                onSubmit={s.handleSubmit}
+                className="app-dialog-form flex flex-col flex-1 min-h-0 overflow-hidden"
+            >
+                <div className="flex-1 min-h-0 overflow-y-auto pt-[var(--space-row-gap)] px-[var(--space-5)] pb-[var(--space-5)]">
                     {s.formError && (
                         <StatusBanner
                             tone="error"
-                            className="app-dialog-form-error"
+                            className="mb-[var(--space-4)]"
                         >
                             {s.formError}
                         </StatusBanner>
@@ -268,7 +271,7 @@ export function AppForm() {
                                 {iconExpanded ? "收起" : "更换图标"}
                             </Button>
                             <WebAppGlyph
-                                className="app-dialog-preview-icon"
+                                className="app-dialog-preview-icon flex-none"
                                 app={{
                                     name: s.previewName,
                                     url: `https://${s.previewDomain}`,
@@ -348,17 +351,17 @@ export function AppForm() {
                                         title=""
                                         className="settings-row--vertical"
                                     >
-                                        <label className="app-upload-dropzone">
+                                        <label className="app-upload-dropzone relative flex flex-col items-center justify-center gap-1 w-full p-3 border border-dashed border-[var(--field-border)] rounded-[var(--control-radius)] bg-[var(--surface-soft)] cursor-pointer text-center">
                                             <Upload
                                                 size="1em"
-                                                className="icon-lg app-upload-icon"
+                                                className="icon-lg text-[var(--muted)]"
                                             />
-                                            <span className="app-upload-text">
+                                            <span className="text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
                                                 {s.isUploadingIcon
                                                     ? "上传中…"
                                                     : "上传图片"}
                                             </span>
-                                            <span className="app-upload-hint">
+                                            <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                 PNG / JPG / WebP / AVIF / SVG /
                                                 ICO，≤{" "}
                                                 {WEBAPP_ICON_UPLOAD_MAX_MIB} MB
@@ -366,7 +369,7 @@ export function AppForm() {
                                             <input
                                                 type="file"
                                                 accept="image/png, image/jpeg, image/webp, image/avif, image/svg+xml, image/x-icon"
-                                                className="app-upload-input"
+                                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                                                 disabled={s.isUploadingIcon}
                                                 onChange={(e) =>
                                                     void s.handleFileUpload(e)}
@@ -380,10 +383,11 @@ export function AppForm() {
                                         labelFor="app-icon-url-input"
                                         className="settings-row--vertical"
                                     >
-                                        <div className="app-input-with-button">
+                                        <div className="flex items-center gap-[var(--space-control-gap)] w-full">
                                             <Input
                                                 id="app-icon-url-input"
                                                 type="url"
+                                                className="flex-1 m-0"
                                                 aria-label="图片网址"
                                                 placeholder="https://example.com/icon.png"
                                                 value={s.iconImageUrl}
@@ -416,7 +420,7 @@ export function AppForm() {
                     </SettingsGroup>
                 </div>
 
-                <div className="app-dialog-footer">
+                <div className="flex justify-end gap-[var(--space-control-gap)] shrink-0 border-t border-[var(--border)] px-[var(--space-5)] pt-[var(--space-3)] pb-[max(var(--space-3),env(safe-area-inset-bottom))]">
                     <Button
                         variant="outline"
                         type="button"

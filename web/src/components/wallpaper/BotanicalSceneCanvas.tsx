@@ -1034,7 +1034,7 @@ export default function BotanicalSceneCanvas({
     return (
         <canvas
             ref={canvasRef}
-            className="wallpaper-surface__scene"
+            className="wallpaper-surface__scene absolute inset-0 w-full h-full block pointer-events-none"
             data-testid={testId ? `${testId}-scene` : undefined}
             data-botanical-species={species}
             data-scene-side={sceneSide}

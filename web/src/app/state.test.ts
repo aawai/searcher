@@ -532,13 +532,13 @@ Deno.test("Appearance store: stale owner isolation, delayed cloud revision guard
     assertEquals(seedChanges.map((next) => next.theme), ["high-contrast-dark"]);
 });
 
-Deno.test("Appearance: anonymous guests default to rose accent and plum botanical scene while preserving explicit overrides", async () => {
+Deno.test("Appearance: anonymous guests default to wallpaper accent and auto botanical scene while preserving explicit overrides", async () => {
     const guestNorm = (raw: unknown) =>
         normalizeAppearance(raw, { guest: true });
     const guestDefaults = guestNorm({});
     assertEquals([guestDefaults.accent, guestDefaults.botanicalScene], [
-        "rose",
-        "plum",
+        "wallpaper",
+        "auto",
     ]);
 
     const invalidGuest = guestNorm({
@@ -546,8 +546,8 @@ Deno.test("Appearance: anonymous guests default to rose accent and plum botanica
         botanicalScene: "cactus",
     });
     assertEquals([invalidGuest.accent, invalidGuest.botanicalScene], [
-        "rose",
-        "plum",
+        "wallpaper",
+        "auto",
     ]);
 
     for (
@@ -580,8 +580,8 @@ Deno.test("Appearance: anonymous guests default to rose accent and plum botanica
     });
     await store.hydrate();
     assertEquals([store.current().accent, store.current().botanicalScene], [
-        "rose",
-        "plum",
+        "wallpaper",
+        "auto",
     ]);
 
     await store.update({ botanicalScene: null });
@@ -599,12 +599,12 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
     assertEquals(extractGuestRegistrationPreferences(guestDefault), {
         defaultEngine: "bing",
         theme: "system",
-        accent: "rose",
+        accent: "wallpaper",
         searchShape: "rounded",
         glassIntensity: "regular",
         tabIcon: "editorial",
         darkWallpaperMode: "follow",
-        botanicalScene: "plum",
+        botanicalScene: "auto",
         searchTarget: "same",
         showHomeDate: true,
         showHomeTime: false,

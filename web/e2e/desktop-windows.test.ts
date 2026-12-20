@@ -458,6 +458,7 @@ Deno.test("desktop windows contracts", async (t) => {
                         completed.width < before.width,
                 );
 
+                await frame.locator("[data-appearance-advanced-toggle]").click();
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 const swatches = frame.getByRole("radiogroup", {
                     name: "强调色",
@@ -1211,5 +1212,189 @@ Deno.test("desktop windows contracts", async (t) => {
                 assertEquals(new URL(page.url()).pathname, "/settings");
                 assertEquals(await settings.getAttribute("data-active"), "true");
             }),
+    );
+
+    await t.step(
+        "双栏 Vibrancy 窗口标题栏与内容区接缝无 1px 透底缝隙",
+        () =>
+            withUser(
+                "dw_step_15",
+                "/",
+                async (page) => {
+                    await page.evaluate(() => {
+                        document.documentElement.dataset.theme = "dark";
+                        document.documentElement.dataset.glass = "clear";
+                        document.documentElement.dataset.contrast = "normal";
+                    });
+
+                    const probeId = "vibrancy-titlebar-seam-probe";
+                    const windows = [
+                        ["settings", ".settings-layout"],
+                        ["ai", ".ask-page-shell"],
+                        ["notes", ".documents-layout"],
+                    ] as const;
+
+                    try {
+                        for (const [winId, readySel] of windows) {
+                            const win = windowFrame(page, winId);
+                            await dockItem(page, winId).click();
+                            await win.locator(readySel).waitFor({
+                                state: "visible",
+                            });
+                            await settleAnimations(
+                                page,
+                                `[data-window-id="${winId}"]`,
+                            );
+                            // Place window at odd Y so titlebar bottom (143px) lands on a half device pixel at 1.5x (214.5px).
+                            await page.evaluate((id) => {
+                                const frame = document.querySelector<
+                                    HTMLElement
+                                >(
+                                    `[data-window-id="${id}"]`,
+                                )!;
+                                frame.style.top = "104px";
+                            }, winId);
+
+                            const titlebar = win.locator(
+                                ".window-frame__titlebar",
+                            );
+                            const titleBox = await titlebar.boundingBox();
+                            assert(titleBox);
+                            const seamY = Math.floor(
+                                titleBox.y + titleBox.height,
+                            );
+
+                            await page.evaluate(
+                                ({ id, winId, top }) => {
+                                    document.getElementById(id)?.remove();
+                                    const frame = document.querySelector(
+                                        `[data-window-id="${winId}"]`,
+                                    )!;
+                                    const probe = document.createElement("div");
+                                    probe.id = id;
+                                    Object.assign(probe.style, {
+                                        position: "fixed",
+                                        left: "0",
+                                        right: "0",
+                                        top: `${top}px`,
+                                        height: "2px",
+                                        background: "#ff0000",
+                                        zIndex: "1",
+                                        pointerEvents: "none",
+                                    });
+                                    frame.parentElement!.insertBefore(
+                                        probe,
+                                        frame.parentElement!.firstChild,
+                                    );
+                                },
+                                { id: probeId, winId, top: seamY - 1 },
+                            );
+
+                            const readMaxRedBleed = async (clipX: number) => {
+                                const strip = await page.screenshot({
+                                    clip: {
+                                        x: clipX,
+                                        y: seamY - 3,
+                                        width: 120,
+                                        height: 6,
+                                    },
+                                });
+                                return await page.evaluate(
+                                    async (base64) => {
+                                        const bytes = Uint8Array.from(
+                                            atob(base64),
+                                            (c) => c.charCodeAt(0),
+                                        );
+                                        const image = await createImageBitmap(
+                                            new Blob([bytes], {
+                                                type: "image/png",
+                                            }),
+                                        );
+                                        const canvas = new OffscreenCanvas(
+                                            image.width,
+                                            image.height,
+                                        );
+                                        const ctx = canvas.getContext("2d")!;
+                                        ctx.drawImage(image, 0, 0);
+                                        const data = ctx.getImageData(
+                                            0,
+                                            0,
+                                            image.width,
+                                            image.height,
+                                        ).data;
+                                        let maxDiff = -Infinity;
+                                        for (let i = 0; i < data.length; i += 4) {
+                                            const diff = data[i] - data[i + 2];
+                                            if (diff > maxDiff) maxDiff = diff;
+                                        }
+                                        return maxDiff;
+                                    },
+                                    strip.toString("base64"),
+                                );
+                            };
+
+                            const rightRedBleed = await readMaxRedBleed(
+                                Math.floor(titleBox.x + 280),
+                            );
+                            assert(
+                                rightRedBleed < 15,
+                                `expected no red bleed across ${winId} right titlebar seam at 1.5x, got max(r - b) = ${rightRedBleed}`,
+                            );
+
+                            const leftRedBleed = await readMaxRedBleed(
+                                Math.floor(titleBox.x + 40),
+                            );
+                            assert(
+                                leftRedBleed < 35,
+                                `expected blurred continuous vibrancy across ${winId} left titlebar seam at 1.5x, got max(r - b) = ${leftRedBleed}`,
+                            );
+
+                            const vibrancyStyles = await win.evaluate(
+                                (el) => {
+                                    const tb = el.querySelector(
+                                        ".window-frame__titlebar",
+                                    )!;
+                                    const frameBefore = getComputedStyle(
+                                        el,
+                                        "::before",
+                                    );
+                                    return {
+                                        borderBottomWidth: getComputedStyle(tb)
+                                            .borderBottomWidth,
+                                        frameBeforeBackdrop: frameBefore
+                                            .backdropFilter,
+                                        frameBeforeContent: frameBefore.content,
+                                    };
+                                },
+                            );
+                            assertEquals(
+                                vibrancyStyles.borderBottomWidth,
+                                "1px",
+                                `${winId} vibrancy borderBottomWidth`,
+                            );
+                            assert(
+                                vibrancyStyles.frameBeforeBackdrop.includes(
+                                    "blur(",
+                                ),
+                                `expected ${winId} .window-frame::before blur backdropFilter, got ${vibrancyStyles.frameBeforeBackdrop}`,
+                            );
+                        }
+
+                        const notesFrame = windowFrame(page, "notes");
+                        await page.evaluate(() => {
+                            document.documentElement.dataset.glass = "off";
+                        });
+                        const fallbackBeforeContent = await notesFrame.evaluate(
+                            (el) => getComputedStyle(el, "::before").content,
+                        );
+                        assertEquals(fallbackBeforeContent, "none");
+                    } finally {
+                        await page.evaluate((id) => {
+                            document.getElementById(id)?.remove();
+                        }, probeId);
+                    }
+                },
+                { ...DESKTOP, deviceScaleFactor: 1.5 },
+            ),
     );
 });

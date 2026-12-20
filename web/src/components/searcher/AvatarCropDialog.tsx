@@ -172,7 +172,7 @@ export function AvatarCropDialog({
                     </DialogHeader>
 
                     <ImageCropper
-                        className="avatar-crop-workspace"
+                        className="avatar-crop-workspace flex flex-col items-center gap-4 my-4"
                         aria-label="头像裁剪区域，支持拖动、滚轮缩放或方向键微调位置"
                         src={imageUrl ?? undefined}
                         mode="frame"
@@ -189,25 +189,25 @@ export function AvatarCropDialog({
                             }
                         }}
                     >
-                        <ImageCropperViewport className="avatar-crop-stage">
+                        <ImageCropperViewport className="avatar-crop-stage relative aspect-square overflow-hidden rounded-[var(--radius)] cursor-grab touch-none select-none outline-none">
                             <ImageCropperImage
                                 alt="待裁剪头像"
                                 onLoad={handleImageLoad}
                             />
-                            <ImageCropperSelection className="avatar-crop-mask" />
+                            <ImageCropperSelection className="avatar-crop-mask absolute inset-0 pointer-events-none" />
                         </ImageCropperViewport>
 
-                        <div className="avatar-crop-controls">
-                            <div className="avatar-crop-preview-row">
+                        <div className="avatar-crop-controls flex flex-col gap-3 w-full">
+                            <div className="avatar-crop-preview-row flex items-center gap-3 px-3 py-2 rounded-[var(--radius)] bg-[var(--surface-soft)]">
                                 <div
-                                    className="avatar-crop-preview"
+                                    className="avatar-crop-preview relative flex-none overflow-hidden rounded-[var(--radius-pill)]"
                                     aria-hidden="true"
                                 >
                                     {imageUrl && previewStyle && (
                                         <img
                                             src={imageUrl}
                                             alt=""
-                                            className="avatar-crop-preview-image"
+                                            className="avatar-crop-preview-image absolute max-w-none max-h-none pointer-events-none select-none"
                                             draggable={false}
                                             style={previewStyle}
                                         />
@@ -215,7 +215,7 @@ export function AvatarCropDialog({
                                 </div>
                             </div>
 
-                            <div className="avatar-crop-zoom-row">
+                            <div className="avatar-crop-zoom-row flex items-center gap-2 [&_.slider]:flex-1 [&_.slider]:min-w-0">
                                 <Button
                                     type="button"
                                     variant="ghost"

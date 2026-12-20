@@ -78,7 +78,7 @@ export function DocumentModeSwitch({
     };
 
     return (
-        <div className="document-mode-switch">
+        <div className="document-mode-switch flex min-w-0 flex-none items-center">
             <DropdownMenu
                 controller={controller}
                 modal={false}
@@ -132,7 +132,7 @@ export function DocumentModeSwitch({
                     align="start"
                     sideOffset={6}
                     aria-label="视图模式"
-                    className="document-view-switch"
+                    className="document-view-switch min-w-[168px]"
                     data-doc-mode-menu=""
                     data-document-editor-owner={editorOwner}
                     onPointerEnter={(e) => {
