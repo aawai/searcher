@@ -97,25 +97,25 @@ export function ImagePreviewDialog({
 
     return (
         <Dialog open={open && Boolean(activeImage)} onOpenChange={onOpenChange}>
-            <DialogContent className="ask-image-lightbox">
-                <DialogHeader className="ask-image-lightbox__header">
-                    <div className="ask-image-lightbox__meta">
+            <DialogContent className="ask-image-lightbox flex flex-col gap-3">
+                <DialogHeader className="ask-image-lightbox__header flex min-w-0 items-center justify-between gap-3">
+                    <div className="ask-image-lightbox__meta flex min-w-0 flex-1 items-center gap-2">
                         <DialogTitle
-                            className="ask-image-lightbox__title"
+                            className="ask-image-lightbox__title min-w-0 truncate"
                             title={activeImage?.name}
                         >
                             {activeImage?.name ?? "图片预览"}
                         </DialogTitle>
                         {hasMultiple && (
                             <span
-                                className="ask-image-lightbox__counter"
+                                className="ask-image-lightbox__counter shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-2 py-0.5 text-[length:var(--font-metadata-size)] text-[var(--muted)] tabular-nums"
                                 aria-live="polite"
                             >
                                 {currentIndex + 1} / {images.length}
                             </span>
                         )}
                     </div>
-                    <div className="ask-image-lightbox__actions">
+                    <div className="ask-image-lightbox__actions flex shrink-0 items-center gap-1">
                         {activeImage && (
                             <Button
                                 type="button"
@@ -152,13 +152,13 @@ export function ImagePreviewDialog({
                     </div>
                 </DialogHeader>
 
-                <div className="ask-image-lightbox__stage">
+                <div className="ask-image-lightbox__stage relative flex max-h-[76vh] min-h-[220px] items-center justify-center overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--surface-soft)] p-4">
                     {hasMultiple && (
                         <Button
                             type="button"
                             variant="outline"
                             size="icon"
-                            className="ask-image-lightbox__nav ask-image-lightbox__nav--prev"
+                            className="ask-image-lightbox__nav ask-image-lightbox__nav--prev absolute start-3 top-1/2 -translate-y-1/2"
                             onClick={handlePrev}
                             aria-label="上一张图片"
                         >
@@ -174,7 +174,7 @@ export function ImagePreviewDialog({
                         ? (
                             <p
                                 role="status"
-                                className="ask-image-lightbox__error"
+                                className="ask-image-lightbox__error m-0 text-[length:var(--font-body-size)] text-[var(--muted)]"
                             >
                                 图片加载失败
                             </p>
@@ -183,7 +183,7 @@ export function ImagePreviewDialog({
                             <img
                                 src={activeImage.src}
                                 alt={activeImage.name}
-                                className="ask-image-lightbox__img"
+                                className="ask-image-lightbox__img block h-auto max-h-[70vh] max-w-full rounded-[var(--radius-sm)] object-contain"
                                 onError={() => setLoadError(true)}
                             />
                         )}
@@ -193,7 +193,7 @@ export function ImagePreviewDialog({
                             type="button"
                             variant="outline"
                             size="icon"
-                            className="ask-image-lightbox__nav ask-image-lightbox__nav--next"
+                            className="ask-image-lightbox__nav ask-image-lightbox__nav--next absolute end-3 top-1/2 -translate-y-1/2"
                             onClick={handleNext}
                             aria-label="下一张图片"
                         >

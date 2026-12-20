@@ -1,218 +1,67 @@
 /* Note Mention Picker & Composer Chips */
-.ask-composer__note-chip,
-.note-mention-popover__title,
-.note-mention-popover__count,
-.note-mention-popover__item-snippet,
-.note-mention-popover__status {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
-.ask-composer__note-chip-title,
-.note-mention-popover__item-title,
-.note-mention-popover__item-snippet {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.note-mention-popover,
-.note-mention-popover__list,
-.note-mention-popover__item-body {
-    display: flex;
-    flex-direction: column;
-}
-
 .ask-composer__note-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: 220px;
-    min-height: 30px;
-    padding: 0 5px 0 9px;
-    border-radius: 10px;
     background: var(--accent-soft);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%,
-        transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
     color: var(--accent);
-    font-weight: var(--font-label-weight);
-}
-
-.ask-composer__note-chip > svg {
-    flex-shrink: 0;
-}
-
-.ask-composer__note-chip-title {
-    min-width: 0;
 }
 
 .ask-composer__note-chip-remove {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
     transition: background-color var(--motion-fast) var(--ease-standard);
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 1px;
+    }
 }
 
-.ask-composer__note-chip-remove:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 1px;
+.note-mention-popover {
+    width: min(320px, calc(100vw - 24px));
+}
+
+.note-mention-popover__search-input {
+    padding-left: var(--space-7);
+}
+
+.note-mention-popover__item {
+    border-radius: var(--control-radius);
+    color: var(--foreground);
+    transition: background-color var(--motion-fast) var(--ease-standard);
+    &[data-highlighted] {
+        background: var(--surface-hover);
+    }
+    &:is(.is-selected, [data-selected]) {
+        background: var(--accent-soft);
+        color: var(--accent);
+        .note-mention-popover__item-icon {
+            color: var(--accent);
+        }
+    }
+    &:is(:disabled, [data-disabled]) {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+    }
 }
 
 [data-contrast="more"] .ask-composer__note-chip {
     border: 1px solid var(--accent);
 }
 
-/* Popover panel */
-.note-mention-popover {
-    width: min(320px, calc(100vw - 24px));
-    padding: var(--space-2);
-    gap: var(--space-2);
-}
-
-.note-mention-popover__header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: 0 var(--space-1);
-}
-
-.note-mention-popover__title {
-    margin: 0;
-    font-weight: var(--font-title-weight);
-    color: var(--foreground);
-}
-
-.note-mention-popover__count {
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-}
-
-.note-mention-popover__search {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.note-mention-popover__search-icon {
-    position: absolute;
-    left: var(--space-2);
-    color: var(--muted);
-    pointer-events: none;
-}
-
-.note-mention-popover__search-input {
-    width: 100%;
-    padding-left: var(--space-7);
-}
-
-.note-mention-popover__list {
-    gap: 2px;
-    max-height: 240px;
-    overflow-y: auto;
-}
-
-.note-mention-popover__item {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2);
-    width: 100%;
-    padding: var(--space-2);
-    border: 0;
-    border-radius: var(--control-radius);
-    background: transparent;
-    color: var(--foreground);
-    text-align: left;
-    cursor: pointer;
-    transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
 @media (hover: hover) {
     .ask-composer__note-chip-remove:hover {
         background: color-mix(in srgb, var(--accent) 18%, transparent);
     }
-
-    .note-mention-popover__item:hover:not(:disabled):not([data-disabled]) {
+    .note-mention-popover__item:hover:not(:disabled, [data-disabled]) {
         background: var(--surface-hover);
     }
-}
-
-.note-mention-popover__item[data-highlighted] {
-    background: var(--surface-hover);
-}
-
-.note-mention-popover__item.is-selected,
-.note-mention-popover__item[data-selected] {
-    background: var(--accent-soft);
-    color: var(--accent);
-}
-
-.note-mention-popover__item:disabled,
-.note-mention-popover__item[data-disabled] {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.note-mention-popover__item:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
-
-.note-mention-popover__item-icon,
-.note-mention-popover__item-check {
-    flex-shrink: 0;
-    margin-top: 2px;
-}
-
-.note-mention-popover__item-icon {
-    color: var(--muted);
-}
-
-.note-mention-popover__item.is-selected .note-mention-popover__item-icon,
-.note-mention-popover__item-check {
-    color: var(--accent);
-}
-
-.note-mention-popover__item-body {
-    flex: 1;
-    gap: 2px;
-    min-width: 0;
-}
-
-.note-mention-popover__item-title {
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
-}
-
-.note-mention-popover__item-snippet {
-    color: var(--muted);
-}
-
-.note-mention-popover__status {
-    padding: var(--space-4) var(--space-2);
-    text-align: center;
-    color: var(--muted);
-}
-
-.note-mention-popover__status.is-error {
-    color: var(--danger);
 }
 
 @media (pointer: coarse) {
     .ask-composer__note-chip {
         min-height: var(--control-touch-target);
     }
-
     .ask-composer__note-chip-remove {
         width: 28px;
         height: 28px;
@@ -222,5 +71,11 @@
 @media (forced-colors: active) {
     .ask-composer__note-chip {
         border: 1px solid ButtonText;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :is(.ask-composer__note-chip-remove, .note-mention-popover__item) {
+        transition: none;
     }
 }

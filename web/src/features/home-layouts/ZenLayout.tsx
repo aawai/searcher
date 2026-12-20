@@ -116,7 +116,7 @@ export function ZenLayout(props: HomeLayoutProps) {
     return (
         <>
             <section
-                className="hero"
+                className="hero w-full flex flex-col items-center"
                 aria-label="搜索"
                 ref={heroRef}
                 data-masthead-sheet={dockShift === null ? undefined : "open"}

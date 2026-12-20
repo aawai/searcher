@@ -30,7 +30,7 @@ export function AskNoModelsWorkspace({
                 : "ask-header"}
             aria-label="对话标题与操作"
         >
-            <div className="ask-header__left">
+            <div className="ask-header__left flex min-w-0 items-center gap-2">
                 <AskHeaderNavControls
                     sidebarCollapsed={desktopSidebarCollapsed}
                     onExpandSidebar={onExpandSidebar}
@@ -42,11 +42,11 @@ export function AskNoModelsWorkspace({
     );
 
     return (
-        <div className="ask-workspace">
+        <div className="ask-workspace relative flex h-full min-w-0 flex-1 flex-col">
             {merged && windowToolbar
                 ? createPortal(header, windowToolbar)
                 : header}
-            <div className="ask-workspace__empty">
+            <div className="ask-workspace__empty flex min-h-0 flex-1 flex-col items-center justify-center">
                 <EmptyState
                     illustration="empty-ask"
                     title="暂无可用模型"

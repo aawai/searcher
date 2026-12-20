@@ -50,7 +50,7 @@ export function EditorTableToolbar({
 
     return createPortal(
         <div
-            className="editor-floating-bar editor-table-toolbar"
+            className="editor-floating-bar editor-table-toolbar flex items-center gap-[2px] rounded bg-[var(--surface-l3)] p-1 text-[var(--foreground)]"
             role="toolbar"
             aria-label="表格操作"
             style={{ top: `${localPos.top}px`, left: `${localPos.left}px` }}
@@ -95,7 +95,7 @@ export function EditorTableToolbar({
             </Button>
 
             <span
-                className="editor-floating-bar__divider"
+                className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                 aria-hidden="true"
             />
 
@@ -138,7 +138,7 @@ export function EditorTableToolbar({
             </Button>
 
             <span
-                className="editor-floating-bar__divider"
+                className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                 aria-hidden="true"
             />
 
@@ -184,7 +184,7 @@ export function EditorTableToolbar({
             </Button>
 
             <span
-                className="editor-floating-bar__divider"
+                className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                 aria-hidden="true"
             />
 

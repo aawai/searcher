@@ -159,23 +159,23 @@ export function SaveToNoteDialog({
                     ? (
                         <>
                             <div
-                                className="ask-save-note-dialog__success"
+                                className="ask-save-note-dialog__success flex items-start gap-3 rounded bg-[var(--surface-soft)] px-4 py-3"
                                 role="status"
                                 aria-live="polite"
                             >
                                 <CheckCircle2
                                     size="1em"
-                                    className="icon-md ask-save-note-dialog__success-icon"
+                                    className="icon-md ask-save-note-dialog__success-icon mt-0.5 shrink-0 text-[var(--accent)]"
                                     aria-hidden="true"
                                 />
-                                <div className="ask-save-note-dialog__success-body">
-                                    <p className="ask-save-note-dialog__success-title">
+                                <div className="ask-save-note-dialog__success-body flex min-w-0 flex-col gap-1">
+                                    <p className="ask-save-note-dialog__success-title m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
                                         {savedResult.mode === "create"
                                             ? "已存为新笔记"
                                             : "已追加到笔记"}
                                     </p>
                                     <p
-                                        className="ask-save-note-dialog__success-doc"
+                                        className="ask-save-note-dialog__success-doc m-0 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                         title={savedResult.document
                                             .displayTitle}
                                     >
@@ -205,15 +205,15 @@ export function SaveToNoteDialog({
                     )
                     : (
                         <form
-                            className="ask-save-note-dialog__form"
+                            className="ask-save-note-dialog__form flex flex-col gap-3"
                             onSubmit={handleSubmit}
                         >
                             <Tabs
                                 value={mode}
                                 onValueChange={handleModeChange}
-                                className="ask-save-note-dialog__tabs"
+                                className="ask-save-note-dialog__tabs w-full"
                             >
-                                <TabsList className="ask-save-note-dialog__tabs-list">
+                                <TabsList className="ask-save-note-dialog__tabs-list w-full">
                                     <TabsTrigger value="create">
                                         新建笔记
                                     </TabsTrigger>
@@ -223,10 +223,10 @@ export function SaveToNoteDialog({
                                 </TabsList>
 
                                 <TabsContent value="create">
-                                    <div className="ask-save-note-dialog__field">
+                                    <div className="ask-save-note-dialog__field flex flex-col gap-2 pt-2">
                                         <label
                                             htmlFor={titleInputId}
-                                            className="ask-save-note-dialog__label"
+                                            className="ask-save-note-dialog__label text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
                                         >
                                             标题
                                         </label>
@@ -241,7 +241,7 @@ export function SaveToNoteDialog({
                                             autoFocus
                                         />
                                         {sourceCount > 0 && (
-                                            <p className="ask-save-note-dialog__hint">
+                                            <p className="ask-save-note-dialog__hint m-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                 {`将附带 ${sourceCount} 条参考来源`}
                                             </p>
                                         )}
@@ -249,11 +249,11 @@ export function SaveToNoteDialog({
                                 </TabsContent>
 
                                 <TabsContent value="append">
-                                    <div className="ask-save-note-dialog__field">
+                                    <div className="ask-save-note-dialog__field flex flex-col gap-2 pt-2">
                                         {loadingRecent
                                             ? (
                                                 <div
-                                                    className="ask-save-note-dialog__state"
+                                                    className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                                     role="status"
                                                 >
                                                     加载中…
@@ -261,7 +261,7 @@ export function SaveToNoteDialog({
                                             )
                                             : recentError
                                             ? (
-                                                <div className="ask-save-note-dialog__state">
+                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                     <span>{recentError}</span>
                                                     <Button
                                                         type="button"
@@ -276,12 +276,12 @@ export function SaveToNoteDialog({
                                             )
                                             : recentNotes.length === 0
                                             ? (
-                                                <div className="ask-save-note-dialog__state">
+                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                     暂无笔记
                                                 </div>
                                             )
                                             : (
-                                                <div className="ask-save-note-dialog__recent-wrap">
+                                                <div className="ask-save-note-dialog__recent-wrap max-h-[min(240px,40dvh)] overflow-y-auto p-0.5">
                                                     <RadioGroup
                                                         variant="rows"
                                                         aria-label="选择目标笔记"
@@ -314,11 +314,11 @@ export function SaveToNoteDialog({
                                                                     key={doc.id}
                                                                     value={doc
                                                                         .id}
-                                                                    className="ask-save-note-dialog__recent-item"
+                                                                    className="ask-save-note-dialog__recent-item flex w-full items-start gap-2 text-left"
                                                                 >
-                                                                    <span className="ask-save-note-dialog__recent-meta">
+                                                                    <span className="ask-save-note-dialog__recent-meta flex min-w-0 flex-1 flex-col gap-0.5">
                                                                         <span
-                                                                            className="ask-save-note-dialog__recent-title"
+                                                                            className="ask-save-note-dialog__recent-title truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]"
                                                                             title={doc
                                                                                 .displayTitle}
                                                                         >
@@ -327,7 +327,7 @@ export function SaveToNoteDialog({
                                                                         </span>
                                                                         {meta &&
                                                                             (
-                                                                                <span className="ask-save-note-dialog__recent-snippet">
+                                                                                <span className="ask-save-note-dialog__recent-snippet truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                                                     {meta}
                                                                                 </span>
                                                                             )}
@@ -340,7 +340,7 @@ export function SaveToNoteDialog({
                                             )}
 
                                         {sourceCount > 0 && (
-                                            <p className="ask-save-note-dialog__hint">
+                                            <p className="ask-save-note-dialog__hint m-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                 {`追加至文末并附带 ${sourceCount} 条参考来源`}
                                             </p>
                                         )}
@@ -350,7 +350,7 @@ export function SaveToNoteDialog({
 
                             {error && (
                                 <p
-                                    className="ask-save-note-dialog__error"
+                                    className="ask-save-note-dialog__error m-0 rounded px-3 py-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
                                     role="alert"
                                 >
                                     {error}

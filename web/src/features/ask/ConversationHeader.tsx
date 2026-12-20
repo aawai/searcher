@@ -228,9 +228,11 @@ export function ConversationHeader({
     );
     const headerNode = (
         <header
-            className={mergedIntoTitlebar
-                ? "ask-header ask-header--in-titlebar"
-                : "ask-header"}
+            className={`${
+                mergedIntoTitlebar
+                    ? "ask-header ask-header--in-titlebar"
+                    : "ask-header"
+            } relative flex shrink-0 items-center justify-between gap-3`}
             data-sidebar-collapsed={sidebarCollapsed ? "true" : undefined}
             data-has-left-chrome={sidebarCollapsed || isTemporary
                 ? "true"
@@ -238,7 +240,7 @@ export function ConversationHeader({
             data-search-open={searchOpen ? "true" : undefined}
             aria-label="对话标题与操作"
         >
-            <div className="ask-header__left">
+            <div className="ask-header__left flex min-w-0 items-center gap-2">
                 <AskHeaderNavControls
                     sidebarCollapsed={sidebarCollapsed}
                     onExpandSidebar={onExpandSidebar}
@@ -249,23 +251,23 @@ export function ConversationHeader({
                     "ask-header__icon-btn ask-header__new-btn ask-header__new-btn--desktop",
                 )}
 
-                <div className="ask-header__title-row">
+                <div className="ask-header__title-row flex min-w-0 items-center gap-2">
                     {conversation
                         ? (
-                            <h1 className="ask-header__heading">
+                            <h1 className="ask-header__heading m-0 min-w-0 font-[inherit]">
                                 <Button
                                     type="button"
                                     variant="ghost"
-                                    className="ask-header__title"
+                                    className="ask-header__title max-w-full p-0"
                                     onClick={() => setRenameOpen(true)}
                                     title="重命名对话"
                                 >
-                                    <span className="ask-header__title-text">
+                                    <span className="ask-header__title-text min-w-0 truncate">
                                         {title}
                                     </span>
                                     <Pencil
                                         size="1em"
-                                        className="icon-sm ask-header__title-edit-icon"
+                                        className="icon-sm ask-header__title-edit-icon shrink-0 text-[var(--muted)]"
                                     />
                                 </Button>
                             </h1>
@@ -274,7 +276,7 @@ export function ConversationHeader({
 
                     {isTemporary && (
                         <span
-                            className="ask-header__temp-badge"
+                            className="ask-header__temp-badge inline-flex min-h-[var(--control-compact-height)] shrink-0 items-center rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--muted)]"
                             title="切换或关闭后不会保存"
                         >
                             临时对话
@@ -283,7 +285,7 @@ export function ConversationHeader({
                 </div>
             </div>
 
-            <div className="ask-header__right">
+            <div className="ask-header__right flex shrink-0 items-center gap-1">
                 {activeInstruction && (
                     <Tooltip>
                         <TooltipTrigger
@@ -292,7 +294,7 @@ export function ConversationHeader({
                                     type="button"
                                     variant="outline"
                                     size="sm"
-                                    className="ask-header__instruction-chip"
+                                    className="ask-header__instruction-chip gap-1 rounded-[var(--radius-pill)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     onClick={() => setInstructionOpen(true)}
                                     aria-label="编辑系统指令"
                                 />
@@ -377,7 +379,7 @@ export function ConversationHeader({
                                     aria-hidden="true"
                                 />
                                 <span>搜索对话</span>
-                                <span className="ask-menu-shortcut">
+                                <span className="ask-menu-shortcut ms-auto ps-4 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                     {searchHint}
                                 </span>
                             </DropdownMenuItem>

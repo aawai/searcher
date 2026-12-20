@@ -1,11 +1,43 @@
 @import "../design-system/tokens.css";
 
-* {
-    box-sizing: border-box;
-}
+@layer base {
+    * {
+        box-sizing: border-box;
+    }
 
-html {
-    min-width: 320px;
+    html {
+        min-width: 320px;
+    }
+
+    body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--background);
+        color: var(--foreground);
+        font: var(--font-body-size)/var(--font-body-line-height) var(--font-sans);
+        font-feature-settings: "cv02", "cv03", "cv04", "cv05";
+        -webkit-font-smoothing: antialiased;
+    }
+
+    :is(button, input, textarea, select) {
+        font: inherit;
+    }
+    button {
+        cursor: pointer;
+        &:disabled {
+            cursor: not-allowed;
+            opacity: var(--opacity-disabled);
+        }
+    }
+    a {
+        color: inherit;
+        text-decoration: none;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
 }
 
 /* Scrollbars stay hidden until scrolling (`data-scrolling`) or thumb hover. */
@@ -37,7 +69,6 @@ html {
         }
     }
 }
-
 @supports not selector(::-webkit-scrollbar) {
     * {
         scrollbar-width: thin;
@@ -47,42 +78,6 @@ html {
     :where(*):hover {
         scrollbar-color: var(--scrollbar-thumb) transparent;
     }
-}
-
-body {
-    margin: 0;
-    min-height: 100dvh;
-    background: var(--background);
-    color: var(--foreground);
-    font: var(--font-body-size)/var(--font-body-line-height) var(--font-sans);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv05";
-    -webkit-font-smoothing: antialiased;
-}
-
-button,
-input,
-textarea,
-select {
-    font: inherit;
-}
-
-button {
-    cursor: pointer;
-}
-
-button:disabled {
-    cursor: not-allowed;
-    opacity: var(--opacity-disabled);
-}
-
-a {
-    color: inherit;
-    text-decoration: none;
-}
-
-:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
 }
 
 .window-frame [data-focus-origin="restore"]:focus-visible {
@@ -110,7 +105,6 @@ a {
     white-space: nowrap;
     border: 0;
 }
-
 .skip-link:focus-visible {
     position: fixed;
     inset-block-start: var(--space-2);
@@ -127,21 +121,19 @@ a {
     min-height: 100dvh;
     position: relative;
     isolation: isolate;
-}
-
-.app-shell[data-home="true"],
-.app-shell[data-home="true"] > div:has(> .home) {
-    display: flex;
-    flex-direction: column;
-}
-
-.app-shell[data-home="true"] > :is(.topbar, .connection-banner) {
-    flex-shrink: 0;
-}
-
-.app-shell[data-home="true"] > div:has(> .home) {
-    flex: 1;
-    min-height: 0;
+    &[data-home="true"] {
+        display: flex;
+        flex-direction: column;
+        & > :is(.topbar, .connection-banner) {
+            flex-shrink: 0;
+        }
+        & > div:has(> .home) {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+        }
+    }
 }
 
 .topbar {
@@ -153,6 +145,10 @@ a {
     padding: 0 var(--space-page-inline);
     gap: var(--space-section);
     transition: opacity var(--motion-base) var(--ease-standard);
+    &:has(.sync-failed-badge) {
+        height: auto;
+        min-height: var(--topbar-height);
+    }
 }
 
 .connection-banner {
@@ -170,8 +166,7 @@ a {
 }
 
 .wordmark-small,
-.top-actions a,
-.top-actions button {
+.top-actions :is(a, button) {
     min-width: var(--topbar-target);
     min-height: var(--topbar-target);
     display: inline-flex;
@@ -182,7 +177,6 @@ a {
     transition: background var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
-
 .wordmark-small {
     padding-inline: var(--space-2);
     margin-inline-start: calc(-1 * var(--space-2));
@@ -190,13 +184,10 @@ a {
     font-size: var(--font-brand-size);
     line-height: 1;
     letter-spacing: -0.04em;
-    text-decoration: none;
+    &:lang(zh) {
+        letter-spacing: normal;
+    }
 }
-
-.wordmark-small:lang(zh) {
-    letter-spacing: normal;
-}
-
 .wordmark-dot {
     color: var(--accent);
 }
@@ -205,77 +196,60 @@ a {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-}
-
-.sync-status:empty {
-    display: none;
-}
-
-.topbar:has(.sync-failed-badge) {
-    height: auto;
-    min-height: var(--topbar-height);
-}
-
-.top-actions:has(.sync-failed-badge) {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-}
-
-.top-actions .sync-status {
-    order: 1;
-}
-
-.top-actions .sync-failed-badge {
-    gap: var(--space-1);
-    padding-inline: var(--space-2);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    color: var(--danger);
-    white-space: nowrap;
-}
-
-.top-actions a,
-.top-actions button {
-    border: 0;
-    background: transparent;
-}
-
-.top-actions [data-open],
-.top-actions .topbar-link--active {
-    background: var(--surface-soft);
+    &:has(.sync-failed-badge) {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        min-width: 0;
+        & :is(.user-link, .user-avatar-trigger) {
+            margin-inline-end: 0;
+        }
+    }
+    & :is(a, button) {
+        border: 0;
+        background: transparent;
+    }
+    & :is([data-open], .topbar-link--active) {
+        background: var(--surface-soft);
+    }
+    & .sync-status {
+        order: 1;
+        &:empty {
+            display: none;
+        }
+    }
+    & .sync-failed-badge {
+        gap: var(--space-1);
+        padding-inline: var(--space-2);
+        font-size: var(--font-metadata-size);
+        line-height: var(--font-metadata-line-height);
+        color: var(--danger);
+        white-space: nowrap;
+    }
+    & .top-actions-separator[data-orientation="vertical"] {
+        align-self: center;
+        height: var(--space-4);
+        margin-inline: var(--space-3);
+    }
+    & .user-link {
+        gap: var(--space-2);
+        padding: 0 var(--space-3);
+        margin-inline-end: calc(-1 * var(--space-3));
+        font-size: var(--font-body-size);
+        font-weight: var(--font-label-weight);
+    }
+    & .user-avatar-trigger {
+        width: var(--topbar-target);
+        height: var(--topbar-target);
+        padding: 0;
+        margin-inline-end: calc((var(--space-6) - var(--topbar-target)) / 2);
+        border-radius: var(--radius-pill);
+    }
 }
 
 .topbar-icon-chip {
     display: inline-grid;
     place-items: center;
     color: inherit;
-}
-
-.top-actions .top-actions-separator[data-orientation="vertical"] {
-    align-self: center;
-    height: var(--space-4);
-    margin-inline: var(--space-3);
-}
-
-.top-actions .user-link {
-    gap: var(--space-2);
-    padding: 0 var(--space-3);
-    margin-inline-end: calc(-1 * var(--space-3));
-    font-size: var(--font-body-size);
-    font-weight: var(--font-label-weight);
-}
-
-.top-actions .user-avatar-trigger {
-    width: var(--topbar-target);
-    height: var(--topbar-target);
-    padding: 0;
-    margin-inline-end: calc((var(--space-6) - var(--topbar-target)) / 2);
-    border-radius: var(--radius-pill);
-}
-
-.top-actions:has(.sync-failed-badge) :is(.user-link, .user-avatar-trigger) {
-    margin-inline-end: 0;
 }
 
 .user-avatar-badge {
@@ -293,23 +267,22 @@ a {
     line-height: 1;
 }
 
-.app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions .user-link > span) {
-    -webkit-text-stroke: var(--wallpaper-text-stroke);
-    paint-order: stroke fill;
-    text-shadow: var(--wallpaper-text-halo);
-}
-
-.app-shell[data-home][data-wallpaper-image="true"] .top-actions-separator {
-    background: var(--border-on-wallpaper);
-}
-
-.app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):is(:focus-visible, [data-open]),
-.app-shell[data-home][data-wallpaper-image="true"] .top-actions .topbar-link--active,
-.app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge {
-    background: var(--topbar-adaptive-hover-bg);
-    -webkit-backdrop-filter: var(--topbar-adaptive-hover-filter);
-    backdrop-filter: var(--topbar-adaptive-hover-filter);
-    box-shadow: var(--topbar-adaptive-hover-shadow);
+.app-shell[data-home][data-wallpaper-image="true"] {
+    & :is(.wordmark-small, .top-actions .user-link > span) {
+        -webkit-text-stroke: var(--wallpaper-text-stroke);
+        paint-order: stroke fill;
+        text-shadow: var(--wallpaper-text-halo);
+    }
+    & .top-actions-separator {
+        background: var(--border-on-wallpaper);
+    }
+    & :is(.wordmark-small, .top-actions a, .top-actions button):is(:focus-visible, [data-open]),
+    & .top-actions :is(.topbar-link--active, .sync-failed-badge) {
+        background: var(--topbar-adaptive-hover-bg);
+        -webkit-backdrop-filter: var(--topbar-adaptive-hover-filter);
+        backdrop-filter: var(--topbar-adaptive-hover-filter);
+        box-shadow: var(--topbar-adaptive-hover-shadow);
+    }
 }
 
 .user-menu-identity {
@@ -317,17 +290,15 @@ a {
     gap: var(--space-half);
     padding: var(--space-2) var(--space-2) var(--space-1);
     min-width: 0;
-}
-
-.user-menu-identity > span:first-child {
-    font-weight: var(--font-title-weight);
-    overflow-wrap: anywhere;
-}
-
-.user-menu-identity > span:last-child {
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
+    & > span:first-child {
+        font-weight: var(--font-title-weight);
+        overflow-wrap: anywhere;
+    }
+    & > span:last-child {
+        color: var(--muted);
+        font-size: var(--font-metadata-size);
+        line-height: var(--font-metadata-line-height);
+    }
 }
 
 .muted {
@@ -335,66 +306,58 @@ a {
 }
 
 /* View & loading transitions */
-::view-transition-group(root) {
-    animation: none;
-}
-
-::view-transition-old(root) {
-    animation: page-crossfade-out var(--motion-base) var(--ease-standard) both;
-}
-
-::view-transition-new(root) {
-    animation: page-crossfade-in var(--motion-base) var(--ease-standard) both;
-}
-
 @keyframes page-crossfade-out {
     to {
         opacity: 0;
     }
 }
-
 @keyframes page-crossfade-in {
     from {
         opacity: 0;
     }
 }
+::view-transition-group(root) {
+    animation: none;
+}
+::view-transition-old(root) {
+    animation: page-crossfade-out var(--motion-base) var(--ease-standard) both;
+}
+::view-transition-new(root) {
+    animation: page-crossfade-in var(--motion-base) var(--ease-standard) both;
+}
 
 .loading-state[data-delayed-reveal="true"],
 .route-loading-fallback {
     opacity: 0;
-    animation: page-crossfade-in var(--motion-base) var(--ease-standard) 150ms
-        both;
+    animation: page-crossfade-in var(--motion-base) var(--ease-standard) 150ms both;
 }
 
 :root.shared-element-transition {
     view-transition-name: none;
+    &::view-transition-group(*) {
+        animation-duration: var(--motion-panel);
+        animation-timing-function: var(--ease-out-expo);
+    }
+    &::view-transition-old(*) {
+        animation: page-crossfade-out var(--motion-panel) var(--ease-out-expo) both;
+    }
+    &::view-transition-new(*) {
+        animation: page-crossfade-in var(--motion-panel) var(--ease-out-expo) both;
+    }
 }
 
-:root.shared-element-transition::view-transition-group(*) {
-    animation-duration: var(--motion-panel);
-    animation-timing-function: var(--ease-out-expo);
+:root.theme-iris-transition {
+    &::view-transition-old(root),
+    &::view-transition-new(root) {
+        animation: none;
+        mix-blend-mode: normal;
+    }
+    &::view-transition-new(root) {
+        z-index: 1;
+    }
 }
 
-:root.shared-element-transition::view-transition-old(*) {
-    animation: page-crossfade-out var(--motion-panel) var(--ease-out-expo) both;
-}
-
-:root.shared-element-transition::view-transition-new(*) {
-    animation: page-crossfade-in var(--motion-panel) var(--ease-out-expo) both;
-}
-
-:root.theme-iris-transition::view-transition-old(root),
-:root.theme-iris-transition::view-transition-new(root) {
-    animation: none;
-    mix-blend-mode: normal;
-}
-
-:root.theme-iris-transition::view-transition-new(root) {
-    z-index: 1;
-}
-
-/* Freeze CSS transitions for the full theme switch lifetime so snapshot capture
-   and crossfade/iris playback never interpolate stale colors or wallpaper opacity. */
+/* Freeze CSS transitions while theme switch captures view-transition snapshots. */
 :root[data-theme-switching],
 :root[data-theme-switching] *,
 :root[data-theme-switching] *::before,
@@ -406,11 +369,9 @@ a {
 /* Media adaptations */
 @media (hover: hover) {
     .wordmark-small:hover,
-    .top-actions a:hover,
-    .top-actions button:hover {
+    .top-actions :is(a, button):hover {
         background: var(--surface-soft);
     }
-
     .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):hover {
         background: var(--topbar-adaptive-hover-bg);
         -webkit-backdrop-filter: var(--topbar-adaptive-hover-filter);
@@ -441,7 +402,6 @@ a {
     .top-actions .top-actions-separator[data-orientation="vertical"] {
         margin-inline: var(--space-1);
     }
-
     .top-actions .user-link {
         padding: 0 var(--space-2);
         margin-inline-end: calc(-1 * var(--space-2));
@@ -452,7 +412,6 @@ a {
     .skip-link:focus-visible {
         border: 1px solid CanvasText;
     }
-
     .app-shell[data-home][data-wallpaper-image="true"] .top-actions .sync-failed-badge:not(:focus-visible) {
         outline: 1px solid CanvasText;
     }
@@ -460,8 +419,7 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
     :root:not([data-contrast="more"]) .app-shell[data-home="true"] .wallpaper-surface__scene {
-        transition:
-            opacity var(--motion-base) var(--ease-standard),
+        transition: opacity var(--motion-base) var(--ease-standard),
             transform var(--motion-panel) var(--ease-out-expo);
     }
 }
@@ -473,8 +431,7 @@ a {
 }
 
 @media (max-width: 767px) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has([data-masthead-sheet="open"]) .wallpaper-surface__scene,
-    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has(.hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"])) .wallpaper-surface__scene {
+    :root:not([data-contrast="more"]) .app-shell[data-home="true"]:has(:is([data-masthead-sheet="open"], .hero:is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]))) .wallpaper-surface__scene {
         opacity: 0.16;
     }
 }
@@ -495,26 +452,22 @@ a {
     .topbar {
         transition: opacity var(--motion-fast) linear;
     }
-
     .wordmark-small,
-    .top-actions a,
-    .top-actions button {
+    .top-actions :is(a, button) {
         transition: none;
     }
-
     .loading-state[data-delayed-reveal="true"],
     .route-loading-fallback {
         animation: page-crossfade-in 1ms linear 150ms both;
     }
-
     ::view-transition-old(root),
-    ::view-transition-new(root) {
-        animation: none;
-        mix-blend-mode: normal;
-    }
-
+    ::view-transition-new(root),
     :root.shared-element-transition::view-transition-group(*),
     :root.shared-element-transition::view-transition-image-pair(*) {
         animation: none;
+    }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        mix-blend-mode: normal;
     }
 }

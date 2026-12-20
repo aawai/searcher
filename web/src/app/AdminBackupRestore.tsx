@@ -339,10 +339,10 @@ export function AdminBackupRestore() {
         : [];
 
     return (
-        <div className="admin-ops-section">
+        <div className="admin-ops-section flex flex-col gap-5 min-w-0 [&>.admin-panel-header]:mb-0">
             <AdminPanelHeader title="备份" />
 
-            <div className="admin-backup-grid">
+            <div className="admin-backup-grid grid gap-5 items-stretch min-w-0">
                 <AdminOpsCard
                     headingId="admin-backup-export-heading"
                     title="导出备份"
@@ -350,10 +350,10 @@ export function AdminBackupRestore() {
                     icon={<HardDriveDownload size="1.1em" />}
                     iconTone="accent"
                 >
-                    <div className="admin-ops-card-body admin-ops-card-body--padded">
-                        <div className="admin-ops-callout">
+                    <div className="admin-ops-card-body admin-ops-card-body--padded flex flex-col flex-1 gap-4 px-5 py-4 min-w-0">
+                        <div className="admin-ops-callout flex items-start gap-2 p-3 rounded-[var(--control-radius)] text-[var(--muted)]">
                             <KeyRound
-                                className="admin-ops-callout-icon"
+                                className="admin-ops-callout-icon shrink-0 text-[var(--muted)]"
                                 aria-hidden="true"
                             />
                             <span>
@@ -363,7 +363,7 @@ export function AdminBackupRestore() {
                             </span>
                         </div>
 
-                        <div className="admin-ops-card-actions">
+                        <div className="admin-ops-card-actions flex items-center flex-wrap gap-2 mt-auto pt-2">
                             <Button
                                 variant="default"
                                 render={
@@ -388,7 +388,7 @@ export function AdminBackupRestore() {
                     iconTone="danger"
                     className="admin-danger-surface"
                 >
-                    <div className="admin-ops-card-body admin-ops-card-body--padded">
+                    <div className="admin-ops-card-body admin-ops-card-body--padded flex flex-col flex-1 gap-4 px-5 py-4 min-w-0">
                         <input
                             ref={zipInputRef}
                             id="backup-restore-file"
@@ -404,7 +404,7 @@ export function AdminBackupRestore() {
                         {!zip.file
                             ? (
                                 <div
-                                    className="admin-ops-dropzone"
+                                    className="admin-ops-dropzone flex flex-col flex-1 items-center justify-center text-center gap-2 px-4 py-5 rounded-[var(--control-radius)] cursor-pointer"
                                     data-dragging={isDraggingZip || undefined}
                                     data-disabled={zipBusy || undefined}
                                     onDragEnter={handleZipDragOver}
@@ -421,10 +421,10 @@ export function AdminBackupRestore() {
                                     }}
                                 >
                                     <Upload
-                                        className="admin-ops-dropzone-icon"
+                                        className="admin-ops-dropzone-icon icon-lg text-[var(--muted)]"
                                         aria-hidden="true"
                                     />
-                                    <p className="admin-ops-dropzone-title">
+                                    <p className="admin-ops-dropzone-title m-0 font-medium text-[var(--foreground)]">
                                         拖入或选择 ZIP 备份（最大 50 MB）
                                     </p>
                                     <Button
@@ -439,24 +439,24 @@ export function AdminBackupRestore() {
                                 </div>
                             )
                             : (
-                                <div className="admin-ops-file-card">
-                                    <div className="admin-ops-file-info">
+                                <div className="admin-ops-file-card flex items-center justify-between flex-wrap gap-3 p-3 rounded-[var(--control-radius)] min-w-0">
+                                    <div className="admin-ops-file-info flex items-center gap-3 min-w-0">
                                         <span
-                                            className="admin-ops-icon-chip"
+                                            className="admin-ops-icon-chip inline-flex items-center justify-center shrink-0"
                                             aria-hidden="true"
                                         >
                                             <FileArchive size="1.05em" />
                                         </span>
-                                        <div className="admin-ops-file-meta">
-                                            <span className="admin-ops-file-name">
+                                        <div className="admin-ops-file-meta flex flex-col gap-px min-w-0">
+                                            <span className="admin-ops-file-name font-medium text-[var(--foreground)] [overflow-wrap:anywhere]">
                                                 {zip.file.name}
                                             </span>
-                                            <span className="admin-ops-file-size">
+                                            <span className="admin-ops-file-size text-[var(--muted)] tabular-nums">
                                                 {formatFileSize(zip.file.size)}
                                             </span>
                                         </div>
                                     </div>
-                                    <div className="admin-ops-file-actions">
+                                    <div className="admin-ops-file-actions flex items-center gap-1 shrink-0">
                                         <Button
                                             type="button"
                                             variant="outline"
@@ -490,7 +490,7 @@ export function AdminBackupRestore() {
                         )}
 
                         {zip.file && !zip.manifest && (
-                            <div className="admin-ops-action-row">
+                            <div className="admin-ops-action-row flex items-center flex-wrap gap-2">
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -511,7 +511,7 @@ export function AdminBackupRestore() {
                         {zip.manifest && (
                             <>
                                 <div
-                                    className="admin-ops-verified-strip"
+                                    className="admin-ops-verified-strip flex items-center gap-2 px-3 py-2 rounded-[var(--control-radius)] font-medium"
                                     role="status"
                                 >
                                     <CheckCircle2
@@ -530,22 +530,22 @@ export function AdminBackupRestore() {
                                     </StatusBanner>
                                 )}
 
-                                <dl className="admin-ops-manifest-grid">
+                                <dl className="admin-ops-manifest-grid grid gap-2 m-0">
                                     {manifestCells.map(({ label, value }) => (
                                         <div
                                             key={label}
-                                            className="admin-ops-manifest-cell"
+                                            className="admin-ops-manifest-cell flex flex-col gap-[var(--space-half)] px-3 py-2 rounded-[var(--control-radius)] min-w-0"
                                         >
-                                            <dt>{label}</dt>
-                                            <dd>{value}</dd>
+                                            <dt className="m-0 text-[var(--muted)]">{label}</dt>
+                                            <dd className="m-0 font-semibold text-[var(--foreground)] tabular-nums [overflow-wrap:anywhere]">{value}</dd>
                                         </div>
                                     ))}
                                 </dl>
 
-                                <div className="admin-ops-restore-box">
-                                    <p className="admin-ops-reassurance">
+                                <div className="admin-ops-restore-box flex flex-col gap-3 pt-3">
+                                    <p className="admin-ops-reassurance flex items-start gap-2 m-0 text-[var(--muted)]">
                                         <ShieldCheck
-                                            className="admin-ops-reassurance-icon"
+                                            className="admin-ops-reassurance-icon shrink-0"
                                             aria-hidden="true"
                                         />
                                         <span>
@@ -578,7 +578,7 @@ export function AdminBackupRestore() {
                                         </StatusBanner>
                                     )}
 
-                                    <div className="admin-ops-action-row">
+                                    <div className="admin-ops-action-row flex items-center flex-wrap gap-2">
                                         <Button
                                             ref={restoreTriggerRef}
                                             type="button"
@@ -628,7 +628,7 @@ export function AdminBackupRestore() {
                 icon={<FileJson size="1.1em" />}
             >
                 {(configSuccess || configError) && (
-                    <div className="admin-ops-config-feedback">
+                    <div className="admin-ops-config-feedback px-5 pt-3">
                         {configSuccess && (
                             <StatusBanner tone="success" density="compact">
                                 {configSuccess}
@@ -646,12 +646,12 @@ export function AdminBackupRestore() {
                     </div>
                 )}
 
-                <div className="admin-ops-config-split">
-                    <div className="admin-ops-config-pane">
-                        <h4 className="admin-ops-config-pane-title">
+                <div className="admin-ops-config-split grid min-w-0">
+                    <div className="admin-ops-config-pane flex flex-col gap-3 px-5 py-4 min-w-0">
+                        <h4 className="admin-ops-config-pane-title m-0 font-medium text-[var(--foreground)]">
                             导出配置
                         </h4>
-                        <div className="admin-ops-action-row">
+                        <div className="admin-ops-action-row flex items-center flex-wrap gap-2">
                             <Button
                                 variant="outline"
                                 render={
@@ -667,11 +667,11 @@ export function AdminBackupRestore() {
                         </div>
                     </div>
 
-                    <div className="admin-ops-config-pane">
-                        <h4 className="admin-ops-config-pane-title">
+                    <div className="admin-ops-config-pane flex flex-col gap-3 px-5 py-4 min-w-0">
+                        <h4 className="admin-ops-config-pane-title m-0 font-medium text-[var(--foreground)]">
                             导入配置
                         </h4>
-                        <div className="admin-ops-action-row">
+                        <div className="admin-ops-action-row flex items-center flex-wrap gap-2">
                             <input
                                 ref={configInputRef}
                                 id="config-import-file"
@@ -699,7 +699,7 @@ export function AdminBackupRestore() {
                                 </span>
                             </Button>
                             {configFileName && !pendingImport && (
-                                <span className="admin-ops-file-size">
+                                <span className="admin-ops-file-size text-[var(--muted)] tabular-nums">
                                     {configFileName}
                                 </span>
                             )}

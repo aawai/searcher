@@ -123,6 +123,17 @@ function applyFrameDelta(
         : resize(base, direction, dx, dy, geometry);
 }
 
+const RESIZE_DIR_CLASS: Record<string, string> = {
+    n: "inset-x-2 -top-1 h-2 cursor-ns-resize",
+    s: "inset-x-2 -bottom-1 h-2 cursor-ns-resize",
+    e: "inset-y-2 -right-1 w-2 cursor-ew-resize",
+    w: "inset-y-2 -left-1 w-2 cursor-ew-resize",
+    ne: "-top-1 -right-1 h-4 w-4 cursor-nesw-resize",
+    nw: "-top-1 -left-1 h-4 w-4 cursor-nwse-resize",
+    se: "-bottom-1 -right-1 h-4 w-4 cursor-nwse-resize",
+    sw: "-bottom-1 -left-1 h-4 w-4 cursor-nesw-resize",
+};
+
 function FrameActionButton({
     label,
     tooltip,
@@ -867,13 +878,13 @@ export function WindowFrame(
         <>
             <div
                 ref={safe}
-                className="window-frame__safe-area"
+                className="window-frame__safe-area pointer-events-none invisible fixed inset-0"
                 aria-hidden="true"
             />
             <section
                 ref={setFrameRef}
                 tabIndex={-1}
-                className="window-frame"
+                className="window-frame fixed box-border flex min-h-0 min-w-0 flex-col text-[var(--foreground)]"
                 data-window-id={id}
                 data-active={active ? "true" : "false"}
                 data-ending-style={presence.ending ? "" : undefined}
@@ -888,7 +899,7 @@ export function WindowFrame(
                 <header
                     ref={titlebar}
                     tabIndex={-1}
-                    className="window-frame__titlebar"
+                    className="window-frame__titlebar flex min-h-[var(--control-touch-target)] flex-none cursor-move items-center select-none"
                     data-focus-origin={restoredFocus ? "restore" : undefined}
                     onBlur={() => setRestoredFocus(false)}
                     onKeyDown={() => setRestoredFocus(false)}
@@ -914,11 +925,13 @@ export function WindowFrame(
                         if (geometry?.wide && !operation) toggleMaximize();
                     }}
                 >
-                    <span className="window-frame__title">{title}</span>
+                    <span className="window-frame__title min-w-0 flex-1 truncate text-[length:var(--font-body-size)] font-semibold">
+                        {title}
+                    </span>
                     {toolbarRef && (
                         <div
                             ref={toolbarRef}
-                            className="window-frame__toolbar"
+                            className="window-frame__toolbar contents cursor-default"
                             onDoubleClick={(event) => event.stopPropagation()}
                         />
                     )}
@@ -960,7 +973,7 @@ export function WindowFrame(
                 </header>
                 {operation && (
                     <div
-                        className="window-frame__operation"
+                        className="window-frame__operation flex flex-none flex-wrap items-center gap-2 px-[var(--space-4)] py-[var(--space-2)]"
                         data-window-operation-bar=""
                     >
                         <span>
@@ -984,7 +997,10 @@ export function WindowFrame(
                         </Button>
                     </div>
                 )}
-                <div ref={host} className="window-frame__content">
+                <div
+                    ref={host}
+                    className="window-frame__content min-h-0 min-w-0 flex-1 overflow-auto"
+                >
                     {open || presence.ending
                         ? <Fragment key={sessionKey}>{children}</Fragment>
                         : null}
@@ -994,7 +1010,7 @@ export function WindowFrame(
                         <div
                             key={direction}
                             aria-hidden="true"
-                            className={`window-frame__resize window-frame__resize--${direction}`}
+                            className={`window-frame__resize window-frame__resize--${direction} absolute touch-none ${RESIZE_DIR_CLASS[direction]}`}
                             onPointerDown={(event) => {
                                 if (event.pointerType !== "touch") {
                                     beginPointer(event, direction);
@@ -1003,7 +1019,7 @@ export function WindowFrame(
                         />
                     ))}
             </section>
-            <span className="window-frame__status" role="status">
+            <span className="window-frame__status sr-only" role="status">
                 {announcement}
             </span>
         </>

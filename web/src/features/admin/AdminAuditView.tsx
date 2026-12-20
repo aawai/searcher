@@ -120,9 +120,9 @@ function describeAuditRow(log: AuditLogDto) {
 function CopyableIdButton({ id, label }: { id: string; label: string }) {
     const { copied, copyError, copy } = useCopyText();
     return (
-        <div className="admin-inspector-copy-wrap">
-            <div className="admin-inspector-copy-cell">
-                <code className="admin-mono-value">{id}</code>
+        <div className="admin-inspector-copy-wrap flex flex-col gap-1 min-w-0">
+            <div className="admin-inspector-copy-cell flex items-center justify-between gap-2 min-w-0">
+                <code className="admin-mono-value text-[var(--foreground)] [overflow-wrap:anywhere] min-w-0">{id}</code>
                 <CopyButton
                     copied={copied}
                     label={label}
@@ -130,7 +130,7 @@ function CopyableIdButton({ id, label }: { id: string; label: string }) {
                 />
             </div>
             {copyError && (
-                <p role="alert" className="admin-inline-alert">
+                <p role="alert" className="admin-inline-alert m-0 px-3 py-1 text-[var(--danger)]">
                     复制失败，请手动复制
                 </p>
             )}
@@ -142,7 +142,7 @@ function CopyableIdButton({ id, label }: { id: string; label: string }) {
 function AuditTargetId({ id }: { id: string }) {
     const { copied, copyError, copy } = useCopyText();
     if (id.length <= 10) {
-        return <span className="admin-ua-audit-id">{id}</span>;
+        return <span className="admin-ua-audit-id inline-flex items-center gap-1 text-[var(--muted)] [overflow-wrap:anywhere]">{id}</span>;
     }
     const prefix = `${id.slice(0, 10)}…`;
     return (
@@ -153,7 +153,7 @@ function AuditTargetId({ id }: { id: string }) {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="admin-ua-audit-id admin-ua-audit-id-trigger"
+                        className="admin-ua-audit-id admin-ua-audit-id-trigger inline-flex items-center gap-1 px-2 text-[var(--muted)] [overflow-wrap:anywhere]"
                         aria-label={`${prefix} 查看完整 ID`}
                     />
                 }
@@ -171,8 +171,8 @@ function AuditTargetId({ id }: { id: string }) {
                 className="admin-ua-id-popover"
                 aria-label="完整对象 ID"
             >
-                <div className="admin-ua-popover-row">
-                    <span className="admin-ua-audit-id admin-ua-full-id">
+                <div className="admin-ua-popover-row flex items-center gap-3 min-w-0">
+                    <span className="admin-ua-audit-id inline-flex items-center gap-1 text-[var(--foreground)] [overflow-wrap:anywhere]">
                         {id}
                     </span>
                     <CopyButton
@@ -182,7 +182,7 @@ function AuditTargetId({ id }: { id: string }) {
                     />
                 </div>
                 {copyError && (
-                    <p role="alert" className="admin-inline-alert">
+                    <p role="alert" className="admin-inline-alert m-0 px-3 py-1 text-[var(--danger)]">
                         复制失败，请手动复制
                     </p>
                 )}
@@ -195,20 +195,20 @@ function AuditSummaryChips(
     { details }: { details: { label: string; value: string }[] },
 ) {
     if (details.length === 0) {
-        return <span className="admin-ua-muted">—</span>;
+        return <span className="text-[var(--muted)]">—</span>;
     }
     const visible = details.slice(0, 2);
     const remaining = details.length - visible.length;
     return (
-        <div className="admin-meta-chips">
+        <div className="admin-meta-chips flex flex-wrap items-center gap-1 min-w-0">
             {visible.map(({ label, value }) => (
-                <span key={label} className="admin-meta-chip">
-                    <span className="admin-meta-chip-label">{label}</span>
-                    <span className="admin-meta-chip-value">{value}</span>
+                <span key={label} className="admin-meta-chip inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] [overflow-wrap:anywhere]">
+                    <span className="text-[var(--muted)]">{label}</span>
+                    <span className="text-[var(--foreground)] font-medium tabular-nums">{value}</span>
                 </span>
             ))}
             {remaining > 0 && (
-                <span className="admin-meta-chip admin-meta-chip--more">
+                <span className="admin-meta-chip admin-meta-chip--more inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] font-medium">
                     +{remaining}
                 </span>
             )}
@@ -222,8 +222,8 @@ function AuditActorChip(
     return (
         <span
             className={actor.muted
-                ? "admin-actor-chip admin-actor-chip--muted"
-                : "admin-actor-chip"}
+                ? "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] font-normal max-w-full [overflow-wrap:anywhere]"
+                : "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--foreground)] font-medium max-w-full [overflow-wrap:anywhere]"}
         >
             {actor.label}
         </span>
@@ -242,7 +242,7 @@ function AuditInspectButton({
             type="button"
             variant="ghost"
             size="sm"
-            className="admin-ua-detail-btn"
+            className="admin-ua-detail-btn shrink-0 text-[var(--muted)]"
             onClick={(event) => onInspect(log, event.currentTarget)}
         >
             详情
@@ -274,28 +274,28 @@ function AuditEventInspectorDialog({
                     <DialogTitle>审计详情</DialogTitle>
                 </DialogHeader>
                 {activeLog && row && (
-                    <div className="admin-inspector-body">
-                        <div className="admin-audit-inspector-head">
-                            <div className="admin-audit-inspector-action">
+                    <div className="admin-inspector-body flex flex-col gap-4 min-w-0">
+                        <div className="admin-audit-inspector-head flex flex-wrap items-center justify-between gap-2">
+                            <div className="admin-audit-inspector-action flex flex-wrap items-center gap-2 min-w-0">
                                 <AdminPill tone={row.tone}>
                                     {row.action.label}
                                 </AdminPill>
-                                <code className="admin-mono-tag">
+                                <code className="admin-mono-tag px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] [overflow-wrap:anywhere]">
                                     {activeLog.action}
                                 </code>
                             </div>
-                            <time className="admin-ua-muted admin-tabular admin-audit-inspector-time">
+                            <time className="text-[var(--muted)] tabular-nums admin-audit-inspector-time">
                                 {row.time}
                             </time>
                         </div>
 
-                        <dl className="admin-inspector-list">
+                        <dl className="admin-inspector-list flex flex-col m-0 rounded-[var(--control-radius)] overflow-hidden">
                             <InspectorRow label="操作者">
                                 {activeLog.actorDisplayName
                                     ? (
                                         <span>
                                             {activeLog.actorDisplayName}{" "}
-                                            <span className="admin-ua-muted">
+                                            <span className="text-[var(--muted)]">
                                                 ({row.actor.label})
                                             </span>
                                         </span>
@@ -324,16 +324,16 @@ function AuditEventInspectorDialog({
                         </dl>
 
                         {row.details.length > 0 && (
-                            <div className="admin-audit-inspector-section">
-                                <h3 className="admin-audit-inspector-subtitle">
+                            <div className="admin-audit-inspector-section flex flex-col gap-2">
+                                <h3 className="admin-audit-inspector-subtitle m-0 font-semibold text-[var(--muted)]">
                                     操作明细
                                 </h3>
-                                <dl className="admin-inspector-list">
+                                <dl className="admin-inspector-list flex flex-col m-0 rounded-[var(--control-radius)] overflow-hidden">
                                     {row.details.map(({ label, value }) => (
                                         <InspectorRow
                                             key={label}
                                             label={label}
-                                            valueClassName="admin-tabular"
+                                            valueClassName="tabular-nums"
                                         >
                                             {value}
                                         </InspectorRow>
@@ -342,9 +342,9 @@ function AuditEventInspectorDialog({
                             </div>
                         )}
 
-                        <details className="admin-raw-json">
-                            <summary>原始 JSON</summary>
-                            <pre className="admin-raw-json-pre">
+                        <details className="admin-raw-json rounded-[var(--control-radius)] overflow-hidden">
+                            <summary className="px-3 py-2 font-medium text-[var(--muted)] cursor-pointer select-none">原始 JSON</summary>
+                            <pre className="admin-raw-json-pre m-0 p-3 text-[var(--foreground)] overflow-x-auto">
                                 <code>
                                     {JSON.stringify(
                                         activeLog.metadata ?? {},
@@ -378,31 +378,31 @@ function AuditLogRow({
     );
     return (
         <TableRow>
-            <TableCell className="admin-ua-audit-date-col admin-ua-nowrap admin-ua-muted admin-tabular">
+            <TableCell className="admin-ua-audit-date-col whitespace-nowrap text-[var(--muted)] tabular-nums">
                 {time}
             </TableCell>
-            <TableCell className="admin-ua-nowrap">
+            <TableCell className="whitespace-nowrap">
                 <AuditActorChip actor={actor} />
             </TableCell>
-            <TableCell className="admin-ua-audit-action-col">
-                <div className="admin-ua-audit-action-stack">
+            <TableCell className="admin-ua-audit-action-col whitespace-nowrap">
+                <div className="admin-ua-audit-action-stack flex flex-col items-start gap-1">
                     <AdminPill tone={tone}>{action.label}</AdminPill>
                     {action.rawKey && (
-                        <code className="admin-ua-audit-id">
+                        <code className="admin-ua-audit-id inline-flex items-center gap-1 text-[var(--muted)] [overflow-wrap:anywhere]">
                             {action.rawKey}
                         </code>
                     )}
-                    <time className="admin-ua-audit-tablet-time admin-tabular">
+                    <time className="admin-ua-audit-tablet-time tabular-nums">
                         {time}
                     </time>
                 </div>
             </TableCell>
             <TableCell className="admin-ua-audit-target-col">
-                <span className="admin-ua-audit-target">{target.label}</span>
+                <span className="admin-ua-audit-target block text-[var(--foreground)] break-words">{target.label}</span>
                 {target.id && <AuditTargetId id={target.id} />}
             </TableCell>
             <TableCell>
-                <div className="admin-ua-audit-summary-cell">
+                <div className="admin-ua-audit-summary-cell flex items-center justify-between gap-2 min-w-0">
                     <AuditSummaryChips details={details} />
                     <AuditInspectButton log={log} onInspect={onInspect} />
                 </div>
@@ -422,27 +422,27 @@ function AuditEventCard({
         log,
     );
     return (
-        <article role="listitem" className="admin-ua-audit-card">
-            <div className="admin-ua-audit-card-head">
-                <div className="admin-ua-audit-action-stack">
+        <article role="listitem" className="admin-ua-audit-card flex flex-col gap-2 px-4 py-3 min-w-0">
+            <div className="admin-ua-audit-card-head flex items-start justify-between gap-2 min-w-0">
+                <div className="admin-ua-audit-action-stack flex flex-col items-start gap-1">
                     <AdminPill tone={tone}>{action.label}</AdminPill>
                     {action.rawKey && (
-                        <code className="admin-ua-audit-id">
+                        <code className="admin-ua-audit-id inline-flex items-center gap-1 text-[var(--muted)] [overflow-wrap:anywhere]">
                             {action.rawKey}
                         </code>
                     )}
                 </div>
-                <time className="admin-ua-card-time admin-ua-muted admin-tabular">
+                <time className="admin-ua-card-time text-[var(--muted)] tabular-nums">
                     {time}
                 </time>
             </div>
-            <div className="admin-ua-audit-card-flow">
+            <div className="admin-ua-audit-card-flow flex flex-wrap items-center gap-2 min-w-0">
                 <AuditActorChip actor={actor} />
-                <span className="admin-ua-muted" aria-hidden="true">→</span>
-                <span className="admin-ua-audit-target">{target.label}</span>
+                <span className="text-[var(--muted)]" aria-hidden="true">→</span>
+                <span className="admin-ua-audit-target block text-[var(--foreground)] break-words">{target.label}</span>
                 {target.id && <AuditTargetId id={target.id} />}
             </div>
-            <div className="admin-ua-audit-card-foot">
+            <div className="admin-ua-audit-card-foot flex flex-wrap items-center justify-between gap-2 [&>.admin-ua-detail-btn]:ms-auto">
                 <AuditSummaryChips details={details} />
                 <AuditInspectButton log={log} onInspect={onInspect} />
             </div>
@@ -534,7 +534,7 @@ export function AdminAuditView() {
                 </StatusBanner>
             )}
 
-            <WorkspaceToolbar className="admin-ua-toolbar admin-ua-audit-toolbar">
+            <WorkspaceToolbar className="admin-ua-toolbar admin-ua-audit-toolbar items-center justify-between gap-3 py-0">
                 <form
                     role="search"
                     className="admin-ua-search-field"
@@ -549,7 +549,7 @@ export function AdminAuditView() {
                     />
                 </form>
 
-                <div className="admin-ua-audit-controls">
+                <div className="admin-ua-audit-controls flex flex-nowrap items-center flex-none gap-2 min-w-0 [&_[data-slot=radio-group][data-variant=segmented]]:min-w-fit [&_[data-slot=radio-group][data-variant=segmented]]:shrink-0">
                     <RadioGroup
                         variant="segmented"
                         aria-label="按分类筛选审计日志"
@@ -642,7 +642,7 @@ export function AdminAuditView() {
                 )
                 : (
                     <>
-                        <div className="admin-ua-desktop admin-surface admin-ua-table-surface">
+                        <div className="admin-ua-desktop admin-surface ui-surface-card admin-ua-table-surface min-w-0 overflow-hidden">
                             <ManagementTable
                                 caption="审计日志"
                                 className="admin-ua-table"
@@ -678,7 +678,7 @@ export function AdminAuditView() {
                         </div>
 
                         <div
-                            className="admin-ua-mobile-list admin-surface"
+                            className="admin-ua-mobile-list admin-surface ui-surface-card min-w-0 overflow-hidden"
                             role="list"
                             aria-label="审计日志列表"
                         >

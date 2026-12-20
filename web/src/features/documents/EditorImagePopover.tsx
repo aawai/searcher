@@ -78,7 +78,7 @@ export function EditorImagePopover({
 
     return createPortal(
         <div
-            className="editor-floating-bar editor-image-popover"
+            className="editor-floating-bar editor-image-popover flex flex-col items-stretch gap-2 rounded bg-[var(--surface-l3)] p-1 text-[var(--foreground)]"
             role="dialog"
             aria-label="图片设置"
             style={{ top: `${localPos.top}px`, left: `${localPos.left}px` }}
@@ -106,7 +106,7 @@ export function EditorImagePopover({
             />
 
             <div
-                className="editor-image-popover__row"
+                className="flex items-center gap-[2px]"
                 onPointerDown={(e) => e.preventDefault()}
             >
                 {WIDTH_PRESETS.map((preset) => (
@@ -125,7 +125,7 @@ export function EditorImagePopover({
                     </Button>
                 ))}
                 <span
-                    className="editor-floating-bar__divider"
+                    className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                     aria-hidden="true"
                 />
                 <Button
@@ -152,7 +152,7 @@ export function EditorImagePopover({
                     <Upload size="1em" className="icon-sm" aria-hidden="true" />
                 </Button>
                 <span
-                    className="editor-floating-bar__divider"
+                    className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                     aria-hidden="true"
                 />
                 <Button
@@ -170,7 +170,7 @@ export function EditorImagePopover({
 
             {editingMeta && (
                 <form
-                    className="editor-image-popover__meta"
+                    className="editor-image-popover__meta flex min-w-[280px] flex-col gap-2 p-2"
                     onSubmit={(e) => {
                         e.preventDefault();
                         const nextSrc = srcDraft.trim();
@@ -184,7 +184,7 @@ export function EditorImagePopover({
                         setEditingMeta(false);
                     }}
                 >
-                    <label className="editor-image-popover__field">
+                    <label className="flex flex-col gap-1 text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                         <span>图注</span>
                         <Input
                             value={titleDraft}
@@ -192,7 +192,7 @@ export function EditorImagePopover({
                             placeholder="显示在图片下方的说明"
                         />
                     </label>
-                    <label className="editor-image-popover__field">
+                    <label className="flex flex-col gap-1 text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                         <span>替代文本</span>
                         <Input
                             value={altDraft}
@@ -201,7 +201,7 @@ export function EditorImagePopover({
                         />
                     </label>
                     {!image.src.startsWith("asset://") && (
-                        <label className="editor-image-popover__field">
+                        <label className="flex flex-col gap-1 text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                             <span>图片地址</span>
                             <Input
                                 type="url"
@@ -211,7 +211,7 @@ export function EditorImagePopover({
                             />
                         </label>
                     )}
-                    <div className="editor-image-popover__actions">
+                    <div className="flex justify-end gap-1">
                         <Button
                             type="button"
                             variant="ghost"

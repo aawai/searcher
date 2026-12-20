@@ -86,25 +86,25 @@ function UserIdentityButton({
         <button
             type="button"
             className={className
-                ? `admin-user-identity-btn ${className}`
-                : "admin-user-identity-btn"}
+                ? `admin-user-identity-btn flex items-center gap-3 min-w-0 px-2 py-1 border-0 rounded-[var(--control-radius)] bg-transparent text-inherit text-start cursor-pointer ${className}`
+                : "admin-user-identity-btn flex items-center gap-3 min-w-0 px-2 py-1 border-0 rounded-[var(--control-radius)] bg-transparent text-inherit text-start cursor-pointer"}
             onClick={(event) => onInspect(user, event.currentTarget)}
             aria-label={`查看用户 ${label} 详情`}
         >
-            <span className="admin-user-avatar" aria-hidden="true">
+            <span className="admin-user-avatar inline-flex items-center justify-center shrink-0 rounded-[var(--radius-pill)] font-semibold overflow-hidden select-none" aria-hidden="true">
                 <UserAvatar user={user} />
             </span>
-            <span className="admin-user-text">
-                <span className="admin-user-name-line">
-                    <span className="admin-user-name">{label}</span>
+            <span className="admin-user-text flex flex-col gap-[var(--space-half)] min-w-0">
+                <span className="admin-user-name-line flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="admin-user-name font-semibold text-[var(--foreground)] [overflow-wrap:anywhere]">{label}</span>
                     {isSelf && <AdminPill tone="accent">当前</AdminPill>}
                 </span>
-                <span className="admin-user-handle">
+                <span className="admin-user-handle block text-[var(--muted)] [overflow-wrap:anywhere]">
                     @{user.username}
                     {user.email ? ` · ${user.email}` : ""}
                 </span>
                 {showInlineDate && (
-                    <span className="admin-user-handle admin-ua-user-date-inline admin-tabular">
+                    <span className="admin-user-handle admin-ua-user-date-inline text-[var(--muted)] [overflow-wrap:anywhere] tabular-nums">
                         创建于 {formatAdminTime(user.createdAt, "compact")}
                     </span>
                 )}
@@ -138,7 +138,7 @@ function UserRowActions({
 
     if (isSelf) {
         return (
-            <div className="admin-ua-row-actions">
+            <div className="admin-ua-row-actions inline-flex items-center justify-end gap-1 shrink-0">
                 <Button
                     type="button"
                     variant="ghost"
@@ -155,7 +155,7 @@ function UserRowActions({
 
     if (isAdmin) {
         return (
-            <div className="admin-ua-row-actions">
+            <div className="admin-ua-row-actions inline-flex items-center justify-end gap-1 shrink-0">
                 <Button
                     type="button"
                     variant="ghost"
@@ -166,7 +166,7 @@ function UserRowActions({
                     详情
                 </Button>
                 <span
-                    className="admin-protected-tag"
+                    className="admin-protected-tag inline-flex items-center gap-1 px-2 text-[var(--muted)] font-medium whitespace-nowrap"
                     title="受安全策略保护，不可在后台修改"
                 >
                     <Lock size="1em" className="icon-sm" aria-hidden="true" />
@@ -177,7 +177,7 @@ function UserRowActions({
     }
 
     return (
-        <div className="admin-ua-row-actions">
+        <div className="admin-ua-row-actions inline-flex items-center justify-end gap-1 shrink-0">
             <Button
                 type="button"
                 variant="ghost"
@@ -376,7 +376,7 @@ export function AdminUsersView() {
                 </StatusBanner>
             )}
 
-            <WorkspaceToolbar className="admin-ua-toolbar">
+            <WorkspaceToolbar className="admin-ua-toolbar justify-between gap-3 py-0">
                 <form
                     role="search"
                     className="admin-ua-search-field"
@@ -446,7 +446,7 @@ export function AdminUsersView() {
                 )
                 : (
                     <>
-                        <div className="admin-ua-desktop admin-surface admin-ua-table-surface">
+                        <div className="admin-ua-desktop admin-surface ui-surface-card admin-ua-table-surface min-w-0 overflow-hidden">
                             <ManagementTable
                                 caption="用户列表"
                                 className="admin-ua-table admin-ua-users-table"
@@ -469,7 +469,7 @@ export function AdminUsersView() {
                                         </TableHead>
                                         <TableHead
                                             scope="col"
-                                            className="admin-ua-cell-actions"
+                                            className="admin-ua-cell-actions whitespace-nowrap text-end"
                                         >
                                             <span className="sr-only">
                                                 操作
@@ -484,7 +484,7 @@ export function AdminUsersView() {
                                         return (
                                             <TableRow key={u.id}>
                                                 <TableCell>
-                                                    <div className="admin-user-cell">
+                                                    <div className="admin-user-cell flex items-center min-w-0">
                                                         <UserIdentityButton
                                                             user={u}
                                                             isSelf={isSelf}
@@ -500,17 +500,17 @@ export function AdminUsersView() {
                                                         />
                                                     </div>
                                                 </TableCell>
-                                                <TableCell className="admin-ua-hide-narrow admin-ua-nowrap">
+                                                <TableCell className="admin-ua-hide-narrow whitespace-nowrap">
                                                     <UserRolePill
                                                         isAdmin={u.role ===
                                                             "admin"}
                                                     />
                                                 </TableCell>
-                                                <TableCell className="admin-ua-nowrap">
+                                                <TableCell className="whitespace-nowrap">
                                                     <UserStatusPills user={u} />
                                                 </TableCell>
                                                 <TableCell
-                                                    className="admin-ua-user-date-col admin-ua-muted admin-tabular admin-ua-nowrap"
+                                                    className="admin-ua-user-date-col text-[var(--muted)] tabular-nums whitespace-nowrap"
                                                     title={formatAdminTime(
                                                         u.createdAt,
                                                         "full",
@@ -521,7 +521,7 @@ export function AdminUsersView() {
                                                         "compact",
                                                     )}
                                                 </TableCell>
-                                                <TableCell className="admin-ua-cell-actions">
+                                                <TableCell className="admin-ua-cell-actions whitespace-nowrap text-end">
                                                     <UserRowActions
                                                         user={u}
                                                         isSelf={isSelf}
@@ -539,7 +539,7 @@ export function AdminUsersView() {
                         </div>
 
                         <div
-                            className="admin-ua-mobile-list admin-surface"
+                            className="admin-ua-mobile-list admin-surface ui-surface-card min-w-0 overflow-hidden"
                             role="list"
                             aria-label="用户列表"
                         >
@@ -548,14 +548,14 @@ export function AdminUsersView() {
                                 return (
                                     <article
                                         role="listitem"
-                                        className="admin-ua-user-card"
+                                        className="admin-ua-user-card flex flex-col gap-2 px-4 py-3 min-w-0"
                                         key={u.id}
                                     >
-                                        <div className="admin-ua-user-card-head">
+                                        <div className="admin-ua-user-card-head flex items-start justify-between gap-2 min-w-0">
                                             <UserIdentityButton
                                                 user={u}
                                                 isSelf={isSelf}
-                                                className="admin-ua-user-card-identity"
+                                                className="admin-ua-user-card-identity flex-auto"
                                                 onInspect={(target, trigger) =>
                                                     openModal(
                                                         "inspect",
@@ -564,15 +564,15 @@ export function AdminUsersView() {
                                                     )}
                                             />
                                         </div>
-                                        <div className="admin-ua-user-card-meta">
-                                            <div className="admin-status-group">
+                                        <div className="admin-ua-user-card-meta flex flex-wrap items-center justify-between gap-2">
+                                            <div className="admin-status-group inline-flex flex-wrap items-center gap-1">
                                                 <UserRolePill
                                                     isAdmin={u.role === "admin"}
                                                 />
                                                 <UserStatusPills user={u} />
                                             </div>
                                             <time
-                                                className="admin-ua-muted admin-tabular admin-ua-card-time"
+                                                className="admin-ua-muted text-[var(--muted)] tabular-nums admin-ua-card-time"
                                                 title={formatAdminTime(
                                                     u.createdAt,
                                                     "full",
@@ -584,7 +584,7 @@ export function AdminUsersView() {
                                                 )}
                                             </time>
                                         </div>
-                                        <div className="admin-ua-user-card-actions">
+                                        <div className="admin-ua-user-card-actions flex items-center justify-end pt-2 [&>.admin-ua-row-actions]:w-full">
                                             <UserRowActions
                                                 user={u}
                                                 isSelf={isSelf}

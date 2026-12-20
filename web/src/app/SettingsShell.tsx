@@ -111,33 +111,36 @@ export function SettingsShell(
             >
                 <nav
                     ref={navRef}
-                    className="settings-nav"
+                    className={`settings-nav sliding-indicator sticky flex flex-col gap-2 min-w-0${
+                        host.inWindow && !mobile ? " vibrancy-sidebar" : ""
+                    }`}
                     data-nav="settings"
+                    data-vibrancy-sidebar={host.inWindow && !mobile ? "thick" : undefined}
                     aria-label="设置分类"
                 >
                     <h1 className="settings-nav-title">设置</h1>
                     {user && (
-                        <div className="settings-nav-profile-wrap">
+                        <div className="settings-nav-profile-wrap pb-2">
                             <Link
                                 to={routes.account}
                                 replace={!mobile}
-                                className="settings-nav-item settings-nav-profile"
+                                className="settings-nav-item ui-nav-item settings-nav-profile"
                                 aria-label="账户"
                                 aria-current={current === "account"
                                     ? "page"
                                     : undefined}
                             >
                                 <span
-                                    className="settings-nav-avatar"
+                                    className="settings-nav-avatar inline-flex flex-none items-center justify-center overflow-hidden rounded-[var(--radius-pill)] text-[var(--foreground)] font-semibold"
                                     aria-hidden="true"
                                 >
                                     <UserAvatar user={user} />
                                 </span>
-                                <span className="settings-nav-profile-copy">
-                                    <span className="settings-nav-profile-name">
+                                <span className="settings-nav-profile-copy flex flex-col flex-1 min-w-0">
+                                    <span className="settings-nav-profile-name font-semibold text-[var(--foreground)] truncate">
                                         {user.displayName}
                                     </span>
-                                    <span className="settings-nav-profile-meta">
+                                    <span className="settings-nav-profile-meta text-[var(--muted)] truncate">
                                         @{user.username}
                                     </span>
                                 </span>
@@ -149,7 +152,7 @@ export function SettingsShell(
                             </Link>
                         </div>
                     )}
-                    <ul className="settings-nav-list">
+                    <ul className="settings-nav-list flex flex-col gap-[var(--space-half)] m-0 p-0 list-none">
                         {PREFERENCE_SECTIONS.map((id) => {
                             const { icon: Icon, label, to } = sections[id];
                             return (
@@ -157,7 +160,7 @@ export function SettingsShell(
                                     <Link
                                         to={to}
                                         replace={!mobile}
-                                        className="settings-nav-item"
+                                        className="settings-nav-item ui-nav-item"
                                         aria-current={current === id
                                             ? "page"
                                             : undefined}
@@ -167,7 +170,7 @@ export function SettingsShell(
                                             className="icon-md"
                                             aria-hidden="true"
                                         />
-                                        <span className="settings-nav-label">
+                                        <span className="settings-nav-label flex-1 min-w-0 [overflow-wrap:anywhere]">
                                             {label}
                                         </span>
                                         <ChevronRight
@@ -181,35 +184,35 @@ export function SettingsShell(
                         })}
                     </ul>
                     {user?.role === "admin" && (
-                        <div className="settings-nav-footer">
+                        <div className="settings-nav-footer mt-auto pt-2">
                             <Link
                                 to={routes.admin()}
                                 viewTransition
-                                className="settings-nav-item settings-nav-admin"
+                                className="settings-nav-item ui-nav-item settings-nav-admin"
                             >
                                 <Shield
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"
                                 />
-                                <span className="settings-nav-label">
+                                <span className="settings-nav-label flex-1 min-w-0 [overflow-wrap:anywhere]">
                                     管理后台
                                 </span>
                                 <ArrowUpRight
                                     size="1em"
-                                    className="settings-nav-external icon-sm"
+                                    className="settings-nav-external shrink-0 text-[var(--muted)] icon-sm"
                                     aria-hidden="true"
                                 />
                             </Link>
                         </div>
                     )}
                 </nav>
-                <section className="settings-panel">
+                <section className="settings-panel relative flex flex-col min-w-0 w-full">
                     <div
                         className="settings-panel-header"
                         data-has-actions={actions ? "true" : undefined}
                     >
-                        <Link to={routes.settings()} className="settings-back">
+                        <Link to={routes.settings()} className="settings-back no-underline">
                             <ChevronLeft
                                 size="1em"
                                 className="icon-md"
@@ -222,8 +225,8 @@ export function SettingsShell(
                             actions={actions}
                         />
                     </div>
-                    <div ref={panelScrollRef} className="settings-panel-scroll">
-                        <div className="settings-content">{children}</div>
+                    <div ref={panelScrollRef} className="settings-panel-scroll min-w-0">
+                        <div className="settings-content w-full min-w-0">{children}</div>
                     </div>
                 </section>
             </div>

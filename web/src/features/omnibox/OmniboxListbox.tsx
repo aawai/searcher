@@ -99,18 +99,28 @@ const SIMPLE_ITEM_ICONS = {
 
 function ItemIcon({ item }: { item: OmniboxItem }) {
     if (item.kind === "app") {
-        return <WebAppGlyph app={item.app} className="suggestion-app-icon" />;
+        return (
+            <WebAppGlyph
+                app={item.app}
+                className="suggestion-app-icon shrink-0"
+            />
+        );
     }
     if (item.kind === "command") {
         return (
             <QuickCommandIcon
                 command={item.command}
-                className="icon-md suggestion-icon"
+                className="icon-md suggestion-icon shrink-0 text-[var(--muted)]"
             />
         );
     }
     const Icon = SIMPLE_ITEM_ICONS[item.kind];
-    return <Icon size="1em" className="icon-md suggestion-icon" />;
+    return (
+        <Icon
+            size="1em"
+            className="icon-md suggestion-icon shrink-0 text-[var(--muted)]"
+        />
+    );
 }
 
 function itemLabel(item: OmniboxItem): string {
@@ -215,7 +225,7 @@ export function OmniboxListbox(
                 >
                     <AutocompleteGroupLabel
                         id={`${id}-group-${group.id}`}
-                        className="suggestion-group-label"
+                        className="suggestion-group-label px-[var(--space-3)] py-[var(--space-1)] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
                     >
                         {group.label}
                     </AutocompleteGroupLabel>
@@ -238,7 +248,7 @@ export function OmniboxListbox(
                                 data-highlight-source={selected
                                     ? view.selection?.source
                                     : undefined}
-                                className={`suggestion-item${
+                                className={`suggestion-item w-full min-h-[var(--control-height)] flex items-center justify-between gap-[var(--space-3)] px-[var(--space-3)] rounded-[var(--shape-suggestions-inner-radius)] text-[var(--foreground)] text-left text-[length:var(--font-body-size)] cursor-pointer${
                                     item.kind === "calculator"
                                         ? " suggestion-item--calculator"
                                         : ""
@@ -266,21 +276,21 @@ export function OmniboxListbox(
                                     }
                                 }}
                             >
-                                <div className="suggestion-item-main">
+                                <div className="suggestion-item-main flex items-center gap-[var(--space-2)] min-w-0 flex-1">
                                     <ItemIcon item={item} />
                                     {item.kind === "calculator"
                                         ? (
-                                            <span className="suggestion-calc-main">
-                                                <span className="suggestion-calc-value">
+                                            <span className="suggestion-calc-main inline-flex items-baseline gap-[var(--space-2)] min-w-0 flex-1">
+                                                <span className="suggestion-calc-value font-mono tabular-nums text-[length:var(--font-search-input-size)] font-semibold text-[var(--accent)] whitespace-nowrap">
                                                     = {item.result.formatted}
                                                 </span>
-                                                <span className="suggestion-calc-expr">
+                                                <span className="suggestion-calc-expr font-mono tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] truncate">
                                                     {item.result.expression}
                                                 </span>
                                             </span>
                                         )
                                         : (
-                                            <span className="suggestion-text">
+                                            <span className="suggestion-text truncate">
                                                 {item.kind === "ai"
                                                     ? itemLabel(item)
                                                     : splitSuggestionLabel(
@@ -293,6 +303,10 @@ export function OmniboxListbox(
                                                                     .kind ===
                                                                     "plain"
                                                                 ? undefined
+                                                                : segment
+                                                                        .kind ===
+                                                                        "completion"
+                                                                ? "suggestion-completion font-[var(--font-title-weight)]"
                                                                 : `suggestion-${segment.kind}`}
                                                         >
                                                             {segment.text}
@@ -304,7 +318,7 @@ export function OmniboxListbox(
                                 {item.kind === "calculator"
                                     ? (
                                         <span
-                                            className={`suggestion-badge suggestion-calc-badge${
+                                            className={`suggestion-badge suggestion-calc-badge inline-flex items-center gap-[var(--space-1)] shrink-0 max-w-[140px] truncate text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]${
                                                 calcStatus === "copied"
                                                     ? " is-copied"
                                                     : calcStatus === "failed"
@@ -338,7 +352,7 @@ export function OmniboxListbox(
                                         </span>
                                     )
                                     : badge && (
-                                        <span className="suggestion-badge">
+                                        <span className="suggestion-badge shrink-0 max-w-[140px] truncate text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                             {badge}
                                         </span>
                                     )}

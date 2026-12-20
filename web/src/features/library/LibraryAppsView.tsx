@@ -269,7 +269,7 @@ export function LibraryAppsView({
 
     return (
         <div
-            className="library-apps"
+            className="library-apps flex flex-1 flex-col min-w-0 min-h-0 h-full gap-[var(--space-3)]"
             data-library-view="apps"
             data-library-apps
             onPointerMove={() => {
@@ -304,7 +304,7 @@ export function LibraryAppsView({
                     </Button>
                 </StatusBanner>
             ))}
-            <div className="library-apps-controls">
+            <div className="library-apps-controls flex items-center gap-[var(--space-2)]">
                 <WorkspaceSearch
                     value={query}
                     onChange={(value) => {
@@ -363,7 +363,7 @@ export function LibraryAppsView({
                     render={
                         <div
                             ref={surface}
-                            className="library-apps-scroll"
+                            className="library-apps-scroll flex flex-1 flex-col min-h-0 overflow-y-auto overscroll-contain pb-[var(--space-5)]"
                             data-library-apps-scroll
                             tabIndex={0}
                             aria-label="应用库空白区域"
@@ -371,7 +371,7 @@ export function LibraryAppsView({
                     }
                 >
                     {((activeFolder && !searching) || managing) && (
-                        <div className="library-apps-section-heading">
+                        <div className="library-apps-section-heading flex flex-wrap items-center min-h-[var(--control-touch-target)] gap-[var(--space-2)] mb-[var(--space-3)]">
                             {activeFolder && !searching && (
                                 <>
                                     <Button
@@ -386,7 +386,7 @@ export function LibraryAppsView({
                                             className="icon-md"
                                         />
                                     </Button>
-                                    <h2>
+                                    <h2 className="m-0 text-[var(--foreground)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
                                         {showAppLabels
                                             ? activeFolder.group.name
                                             : "文件夹"}
@@ -404,7 +404,10 @@ export function LibraryAppsView({
                         </div>
                     )}
                     {managing && library.iconProgress && (
-                        <p role="status" className="library-apps-notice">
+                        <p
+                            role="status"
+                            className="library-apps-notice m-0 mb-[var(--space-3)] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
+                        >
                             {library.iconProgress}
                         </p>
                     )}
@@ -413,7 +416,7 @@ export function LibraryAppsView({
                             <>
                                 {matchedFolders.length > 0 && (
                                     <section aria-label="文件夹">
-                                        <h3 className="library-apps-group-heading">
+                                        <h3 className="library-apps-group-heading m-0 mt-[var(--space-4)] mb-[var(--space-2)] text-[var(--muted)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
                                             文件夹
                                         </h3>
                                         <LibraryLauncherGrid
@@ -427,10 +430,10 @@ export function LibraryAppsView({
                                 )}
                                 {matchedApps.length > 0 && (
                                     <section aria-label="应用">
-                                        <h3 className="library-apps-group-heading">
+                                        <h3 className="library-apps-group-heading m-0 mt-[var(--space-4)] mb-[var(--space-2)] text-[var(--muted)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
                                             应用
                                         </h3>
-                                        <div className="library-apps-results">
+                                        <div className="library-apps-results flex flex-col gap-[var(--space-1)]">
                                             {matchedApps.map((app) => {
                                                 const hostname =
                                                     new URL(app.url).hostname;
@@ -440,7 +443,7 @@ export function LibraryAppsView({
                                                     )?.name ?? null;
                                                 return (
                                                     <div
-                                                        className="library-apps-result"
+                                                        className="library-apps-result flex items-center min-w-0 gap-[var(--space-1)]"
                                                         key={app.id}
                                                         data-app-id={app.id}
                                                     >
@@ -457,14 +460,14 @@ export function LibraryAppsView({
                                                                 app={app}
                                                                 className="library-apps-result-glyph"
                                                             />
-                                                            <span className="library-apps-result-text">
+                                                            <span className="library-apps-result-text flex flex-1 flex-col min-w-0 gap-[var(--space-1)]">
                                                                 {showAppLabels &&
                                                                     (
-                                                                        <span>
+                                                                        <span className="truncate">
                                                                             {app.name}
                                                                         </span>
                                                                     )}
-                                                                <span className="library-apps-result-context">
+                                                                <span className="library-apps-result-context truncate text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-normal">
                                                                     {hostname}
                                                                     {showAppLabels &&
                                                                         folderName &&

@@ -1,21 +1,120 @@
 .system-illustration {
-    --illustration-width: 192px;
     --illustration-compass-deg: 165deg;
     --illustration-lens-x: 0px;
     --illustration-lens-y: 0px;
     --illustration-critter-x: 0px;
     --illustration-critter-y: 0px;
-    display: block;
-    width: var(--illustration-width);
-    height: auto;
-    flex-shrink: 0;
     color: var(--foreground);
-    user-select: none;
-    pointer-events: auto;
     -webkit-tap-highlight-color: transparent;
-    overflow: visible;
     transition: opacity var(--motion-fast) var(--ease-standard);
     animation: ill-enter 240ms var(--ease-out-expo) 1 backwards;
+    &.system-illustration--utility {
+        margin-bottom: var(--space-4);
+    }
+    &[data-interactive="click"] {
+        cursor: pointer;
+    }
+    & :is(.ill-nib-group, .ill-page-curl, .ill-ink-ripple, .ill-literati-seal, .ill-sprout-group, .ill-astrolabe-ring, .ill-bowl-group, .ill-sparkle, .ill-compass-needle, .ill-key-pendulum, .ill-kintsugi-sprout) {
+        transform-origin: 0px 0px;
+    }
+    & :is(.ill-overprint, .ill-nib-group, .ill-page-curl, .ill-bowl-group, .ill-compass-needle, .ill-kintsugi-sprout) {
+        transition: transform var(--motion-base) var(--ease-out-expo);
+    }
+    & :is(.ill-sprout-group, .ill-astrolabe-ring, .ill-key-pendulum) {
+        transition: transform var(--motion-panel) var(--ease-out-expo);
+    }
+    & .ill-ink-ripple {
+        opacity: 0;
+        transform: scale(0.35);
+    }
+    &[data-pulse="active"] .ill-ink-ripple {
+        animation: ill-ink-ripple 620ms var(--ease-out-expo) forwards;
+    }
+    & .ill-literati-seal {
+        opacity: 0;
+        transform: scale(1.4) rotate(-8deg);
+        transition: opacity var(--motion-base) var(--ease-standard),
+            transform var(--motion-panel) var(--ease-out-expo);
+    }
+    &[data-sealed="true"] .ill-literati-seal {
+        opacity: 1;
+        transform: scale(1) rotate(-3deg);
+    }
+    & .ill-sparkle {
+        opacity: 0;
+        transform: scale(0.4);
+    }
+    &:hover .ill-kintsugi-sprout {
+        transform: translate(0px, -1.2px) rotate(-4deg);
+    }
+    &[data-pulse="active"] .ill-kintsugi-sprout {
+        animation: ill-sprout-sway 620ms var(--ease-out-expo);
+    }
+    &[data-illustration="empty-documents"]:hover {
+        & .ill-nib-group {
+            transform: translate(0px, 1.8px) rotate(-3deg);
+        }
+        & .ill-page-curl {
+            transform: translate(-0.8px, -1.2px) rotate(-2.5deg);
+        }
+    }
+    &[data-illustration="empty-apps"] {
+        &:hover .ill-sprout-group {
+            transform: rotate(-6deg) scale(1.04);
+        }
+        &[data-pulse="active"] .ill-sprout-group {
+            animation: ill-sprout-sway 640ms var(--ease-out-expo);
+        }
+    }
+    &[data-illustration="empty-ask"] {
+        &:hover .ill-astrolabe-ring {
+            transform: rotate(18deg);
+        }
+        &[data-pulse="active"] .ill-astrolabe-ring {
+            transform: rotate(42deg);
+        }
+        & .ill-prism-ray {
+            transition: opacity var(--motion-base) var(--ease-standard);
+        }
+        &:is(:hover, [data-pulse="active"]) .ill-prism-ray {
+            opacity: 1;
+        }
+    }
+    &[data-illustration="empty-trash"] {
+        &:hover .ill-bowl-group {
+            transform: rotate(-2.5deg);
+        }
+        &[data-pulse="active"] {
+            & .ill-bowl-group {
+                animation: ill-bowl-wobble 680ms var(--ease-out-expo);
+            }
+            & .ill-sparkle {
+                animation: ill-sparkle-pop 640ms var(--ease-standard) forwards;
+            }
+        }
+    }
+    &[data-illustration="no-results"] {
+        & :is(.ill-loupe-group, .ill-critter-group) {
+            transition: transform var(--motion-fast) var(--ease-standard);
+        }
+        & .ill-loupe-group {
+            transform: translate(var(--illustration-lens-x), var(--illustration-lens-y));
+        }
+        & .ill-critter-group {
+            transform: translate(var(--illustration-critter-x), var(--illustration-critter-y));
+        }
+    }
+    &[data-illustration="not-found"] .ill-compass-needle {
+        transform: rotate(var(--illustration-compass-deg));
+    }
+    &[data-illustration="auth-required"] {
+        &:hover .ill-key-pendulum {
+            transform: rotate(-8deg);
+        }
+        &[data-pulse="active"] .ill-key-pendulum {
+            animation: ill-key-swing 720ms var(--ease-out-expo);
+        }
+    }
 }
 
 @keyframes ill-enter {
@@ -27,156 +126,6 @@
         opacity: 1;
         transform: translateY(0);
     }
-}
-
-.system-illustration[data-size="sm"] {
-    --illustration-width: 140px;
-}
-
-.system-illustration[data-size="md"] {
-    --illustration-width: 192px;
-}
-
-.system-illustration[data-size="lg"] {
-    --illustration-width: 232px;
-}
-
-.system-illustration--utility {
-    margin-bottom: var(--space-4);
-}
-
-.system-illustration[data-interactive="click"] {
-    cursor: pointer;
-}
-
-/* --- Shared transform-origin & motion curves --- */
-.system-illustration :is(.ill-nib-group, .ill-page-curl, .ill-ink-ripple, .ill-literati-seal, .ill-sprout-group, .ill-astrolabe-ring, .ill-bowl-group, .ill-sparkle, .ill-compass-needle, .ill-key-pendulum, .ill-kintsugi-sprout) {
-    transform-origin: 0px 0px;
-}
-
-.system-illustration :is(.ill-overprint, .ill-nib-group, .ill-page-curl, .ill-bowl-group, .ill-compass-needle, .ill-kintsugi-sprout) {
-    transition: transform var(--motion-base) var(--ease-out-expo);
-}
-
-.system-illustration :is(.ill-sprout-group, .ill-astrolabe-ring, .ill-key-pendulum) {
-    transition: transform var(--motion-panel) var(--ease-out-expo);
-}
-
-.system-illustration[data-illustration="no-results"] :is(.ill-loupe-group, .ill-critter-group) {
-    transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-/* --- empty-documents: nib dip, page curl, ink ripple, literati seal --- */
-.system-illustration[data-illustration="empty-documents"]:hover .ill-nib-group {
-    transform: translate(0px, 1.8px) rotate(-3deg);
-}
-
-.system-illustration[data-illustration="empty-documents"]:hover .ill-page-curl {
-    transform: translate(-0.8px, -1.2px) rotate(-2.5deg);
-}
-
-.system-illustration .ill-ink-ripple {
-    opacity: 0;
-    transform: scale(0.35);
-}
-
-.system-illustration[data-pulse="active"] .ill-ink-ripple {
-    animation: ill-ink-ripple 620ms var(--ease-out-expo) forwards;
-}
-
-.system-illustration .ill-literati-seal {
-    opacity: 0;
-    transform: scale(1.4) rotate(-8deg);
-    transition:
-        opacity var(--motion-base) var(--ease-standard),
-        transform var(--motion-panel) var(--ease-out-expo);
-}
-
-.system-illustration[data-sealed="true"] .ill-literati-seal {
-    opacity: 1;
-    transform: scale(1) rotate(-3deg);
-}
-
-/* --- empty-apps: sprout sway --- */
-.system-illustration[data-illustration="empty-apps"]:hover .ill-sprout-group {
-    transform: rotate(-6deg) scale(1.04);
-}
-
-.system-illustration[data-illustration="empty-apps"][data-pulse="active"] .ill-sprout-group {
-    animation: ill-sprout-sway 640ms var(--ease-out-expo);
-}
-
-/* --- empty-ask: astrolabe ring rotation & refracted glow --- */
-.system-illustration[data-illustration="empty-ask"]:hover .ill-astrolabe-ring {
-    transform: rotate(18deg);
-}
-
-.system-illustration[data-illustration="empty-ask"][data-pulse="active"] .ill-astrolabe-ring {
-    transform: rotate(42deg);
-}
-
-.system-illustration[data-illustration="empty-ask"] .ill-prism-ray {
-    transition: opacity var(--motion-base) var(--ease-standard);
-}
-
-.system-illustration[data-illustration="empty-ask"]:is(:hover, [data-pulse="active"]) .ill-prism-ray {
-    opacity: 1;
-}
-
-/* --- empty-trash: ceramic bowl tumbler wobble & clean sparkle --- */
-.system-illustration[data-illustration="empty-trash"]:hover .ill-bowl-group {
-    transform: rotate(-2.5deg);
-}
-
-.system-illustration[data-illustration="empty-trash"][data-pulse="active"] .ill-bowl-group {
-    animation: ill-bowl-wobble 680ms var(--ease-out-expo);
-}
-
-.system-illustration .ill-sparkle {
-    opacity: 0;
-    transform: scale(0.4);
-}
-
-.system-illustration[data-illustration="empty-trash"][data-pulse="active"] .ill-sparkle {
-    animation: ill-sparkle-pop 640ms var(--ease-standard) forwards;
-}
-
-/* --- no-results: parallax loupe & peeking critter --- */
-.system-illustration[data-illustration="no-results"] .ill-loupe-group {
-    transform: translate(
-        var(--illustration-lens-x),
-        var(--illustration-lens-y)
-    );
-}
-
-.system-illustration[data-illustration="no-results"] .ill-critter-group {
-    transform: translate(
-        var(--illustration-critter-x),
-        var(--illustration-critter-y)
-    );
-}
-
-/* --- not-found: real-time homing compass needle --- */
-.system-illustration[data-illustration="not-found"] .ill-compass-needle {
-    transform: rotate(var(--illustration-compass-deg));
-}
-
-/* --- auth-required: swinging brass key --- */
-.system-illustration[data-illustration="auth-required"]:hover .ill-key-pendulum {
-    transform: rotate(-8deg);
-}
-
-.system-illustration[data-illustration="auth-required"][data-pulse="active"] .ill-key-pendulum {
-    animation: ill-key-swing 720ms var(--ease-out-expo);
-}
-
-/* --- load-error / auth-or-error: kintsugi shimmer & sprout --- */
-.system-illustration:hover .ill-kintsugi-sprout {
-    transform: translate(0px, -1.2px) rotate(-4deg);
-}
-
-.system-illustration[data-pulse="active"] .ill-kintsugi-sprout {
-    animation: ill-sprout-sway 620ms var(--ease-out-expo);
 }
 
 @keyframes ill-ink-ripple {
@@ -191,8 +140,7 @@
 }
 
 @keyframes ill-sprout-sway {
-    0%,
-    100% {
+    0%, 100% {
         transform: rotate(0deg) scale(1);
     }
     30% {
@@ -204,8 +152,7 @@
 }
 
 @keyframes ill-bowl-wobble {
-    0%,
-    100% {
+    0%, 100% {
         transform: rotate(0deg);
     }
     25% {
@@ -235,8 +182,7 @@
 }
 
 @keyframes ill-key-swing {
-    0%,
-    100% {
+    0%, 100% {
         transform: rotate(0deg);
     }
     25% {
@@ -258,10 +204,9 @@
 @media (forced-colors: active) {
     .system-illustration {
         color: CanvasText;
-    }
-
-    .system-illustration .ill-overprint {
-        display: none;
+        & .ill-overprint {
+            display: none;
+        }
     }
 }
 
@@ -271,12 +216,9 @@
         transition: none !important;
         animation: none !important;
     }
-
-    .system-illustration[data-illustration="no-results"] .ill-loupe-group,
-    .system-illustration[data-illustration="no-results"] .ill-critter-group {
+    .system-illustration[data-illustration="no-results"] :is(.ill-loupe-group, .ill-critter-group) {
         transform: none !important;
     }
-
     .system-illustration[data-illustration="not-found"] .ill-compass-needle {
         transform: rotate(165deg) !important;
     }

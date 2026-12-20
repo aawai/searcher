@@ -4,28 +4,183 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
+    & .ProseMirror {
+        outline: none;
+        color: var(--foreground);
+    }
+    &[data-mode="continuous"] {
+        &[data-scroll-owner="viewport"] {
+            overflow: hidden auto;
+            max-height: 100%;
+            background: var(--surface-solid);
+            padding: var(--space-card-padding);
+        }
+        &[data-scroll-owner="outer"] {
+            overflow: visible;
+            max-height: none;
+            background: transparent;
+            padding: 0;
+        }
+        & img {
+            max-width: 100%;
+            height: auto;
+        }
+        & :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node, .milkdown-pagebreak-separator) {
+            color: var(--muted);
+            font-size: var(--font-metadata-size);
+            line-height: var(--font-metadata-line-height);
+        }
+        & :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {
+            user-select: none;
+            margin-block: var(--space-row-gap);
+            padding: var(--space-control-gap);
+            text-align: center;
+            border-block: 1px dashed var(--border);
+            background: var(--surface-soft);
+        }
+        & .milkdown-pagebreak-separator {
+            display: inline-block;
+        }
+    }
+    &[data-mode="page"] {
+        position: relative;
+        display: block;
+        flex: none;
+        box-sizing: border-box;
+        min-width: 0;
+        max-width: none;
+        min-height: 0;
+        max-height: none;
+        overflow: visible;
+        background: transparent;
+        padding: 0;
+        animation: pagination-mode-enter var(--motion-base) var(--ease-out-expo);
+        &[data-scroll-owner="viewport"] {
+            overflow: hidden auto;
+            max-height: 100%;
+            background: var(--surface-document-desk);
+        }
+        & .pagination-root {
+            position: relative;
+            z-index: var(--elevation-local-1);
+            flex: none;
+            width: var(--page-width);
+            max-width: none;
+            min-height: var(--page-height);
+            height: auto;
+            margin: 0 auto;
+        }
+        & .ProseMirror {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            min-height: var(--page-height);
+            height: auto;
+            max-height: none;
+            margin: 0;
+            font-size: var(--font-body-size);
+            line-height: var(--font-prose-line-height);
+            font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
+            padding: var(--page-margin-top) var(--page-margin-right) var(--page-margin-bottom) var(--page-margin-left);
+            & > * {
+                box-sizing: border-box;
+            }
+            & :is(h1, h2, h3) {
+                font-family: var(--font-serif);
+                letter-spacing: var(--tracking-heading);
+            }
+            & table {
+                break-inside: auto;
+                width: 100%;
+                table-layout: fixed;
+                border-collapse: collapse;
+                display: table;
+                overflow: visible;
+                font-variant-numeric: tabular-nums;
+                border-block: 1.5px solid var(--foreground);
+                border-inline: 0;
+            }
+            & :is(th, td) {
+                white-space: normal;
+                overflow-wrap: break-word;
+                vertical-align: top;
+                border: 0;
+            }
+            & th {
+                background-color: transparent;
+                border-bottom: 1px solid var(--border);
+                font-size: var(--font-metadata-size);
+                font-weight: var(--font-label-weight);
+                color: var(--muted);
+            }
+        }
+        & :is(h1, h2, h3, h4, h5, h6) {
+            break-after: avoid;
+        }
+        & :is(h1, h2, h3, h4, h5, h6, p, li, blockquote, tr, img) {
+            break-inside: avoid;
+        }
+        & pre {
+            break-inside: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            overflow: visible;
+        }
+        & .document-table-wrap::before,
+        & .document-table-wrap::after {
+            display: none;
+        }
+        & .document-table-scroll {
+            overflow: visible;
+        }
+        & img {
+            max-width: var(--page-content-width);
+            max-height: var(--page-content-height);
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            display: block;
+        }
+        & .pagination-gap {
+            display: block;
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 0;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            line-height: 0 !important;
+            overflow: hidden;
+            pointer-events: none;
+            user-select: none;
+            flex: none;
+        }
+        & .pagination-gap-row {
+            display: table-row;
+            height: 0;
+            & > td {
+                height: 0;
+                padding: 0;
+                border: 0;
+            }
+        }
+        & :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {
+            display: block;
+            box-sizing: border-box;
+            width: 100%;
+            height: 0;
+            min-height: 0;
+            max-height: 0;
+            line-height: 0;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            overflow: hidden;
+            visibility: hidden;
+            pointer-events: none;
+        }
+    }
 }
-
-.pagination-viewport[data-mode="continuous"][data-scroll-owner="viewport"] {
-    overflow: hidden auto;
-    max-height: 100%;
-    background: var(--surface-solid);
-    padding: var(--space-card-padding);
-}
-
-.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"],
-.document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="continuous"][data-scroll-owner="outer"] {
-    overflow: visible;
-    max-height: none;
-    background: transparent;
-    padding: 0;
-}
-
-.pagination-viewport .ProseMirror {
-    outline: none;
-    color: var(--foreground);
-}
-
 @keyframes pagination-mode-enter {
     from {
         opacity: 0.88;
@@ -34,52 +189,41 @@
         opacity: 1;
     }
 }
-
 .document-editor-scroll-area {
     transition: background-color var(--motion-base) var(--ease-standard),
         box-shadow var(--motion-base) var(--ease-standard);
+    & .document-editor-readable-wrapper.pagination-viewport {
+        &[data-mode="continuous"][data-scroll-owner="outer"] {
+            overflow: visible;
+            max-height: none;
+            background: transparent;
+            padding: 0;
+        }
+        &[data-mode="page"][data-scroll-owner="outer"] {
+            align-self: stretch;
+            width: 100%;
+            max-width: none;
+            min-width: 0;
+            min-height: 0;
+            max-height: none;
+            height: auto;
+            margin: 0;
+        }
+    }
+    &:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
+        min-height: 0;
+        overflow: hidden auto;
+        scrollbar-gutter: stable;
+        background: var(--surface-document-desk);
+        box-shadow: var(--shadow-document-desk-top);
+        @container (max-width: 819px) {
+            padding-inline: var(--space-2-5);
+        }
+        @media (max-width: 767px) {
+            padding-inline: var(--space-2);
+        }
+    }
 }
-
-.pagination-viewport[data-mode="page"] {
-    position: relative;
-    display: block;
-    flex: none;
-    box-sizing: border-box;
-    min-width: 0;
-    max-width: none;
-    min-height: 0;
-    max-height: none;
-    overflow: visible;
-    background: transparent;
-    padding: 0;
-    animation: pagination-mode-enter var(--motion-base) var(--ease-out-expo);
-}
-
-.pagination-viewport[data-mode="page"][data-scroll-owner="viewport"] {
-    overflow: hidden auto;
-    max-height: 100%;
-    background: var(--surface-document-desk);
-}
-
-.document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
-    min-height: 0;
-    overflow: hidden auto;
-    scrollbar-gutter: stable;
-    background: var(--surface-document-desk);
-    box-shadow: var(--shadow-document-desk-top);
-}
-
-.document-editor-scroll-area .document-editor-readable-wrapper.pagination-viewport[data-mode="page"][data-scroll-owner="outer"] {
-    align-self: stretch;
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-    min-height: 0;
-    max-height: none;
-    height: auto;
-    margin: 0;
-}
-
 .pagination-sheets {
     position: absolute;
     z-index: var(--elevation-local-0);
@@ -90,7 +234,6 @@
     pointer-events: none;
     user-select: none;
 }
-
 .pagination-sheet {
     position: absolute;
     inset-inline: 0;
@@ -102,220 +245,38 @@
     border-radius: var(--space-half);
     box-shadow: var(--shadow-document-paper);
     pointer-events: none;
-}
-
-.pagination-sheet::after {
-    content: attr(data-pagination-page);
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: max(var(--space-1), calc(var(--page-margin-bottom) * 0.42));
-    text-align: center;
-    font-family: var(--font-mono);
-    font-size: var(--font-metadata-size);
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink-faint);
-    pointer-events: none;
-    user-select: none;
-}
-
-[data-contrast="more"] .pagination-sheet {
-    border: 1px solid var(--border);
-}
-
-.pagination-viewport[data-mode="page"] .pagination-root {
-    position: relative;
-    z-index: var(--elevation-local-1);
-    flex: none;
-    width: var(--page-width);
-    max-width: none;
-    min-height: var(--page-height);
-    height: auto;
-    margin: 0 auto;
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    min-height: var(--page-height);
-    height: auto;
-    max-height: none;
-    margin: 0;
-    font-size: var(--font-body-size);
-    line-height: var(--font-prose-line-height);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
-    padding: var(--page-margin-top) var(--page-margin-right)
-        var(--page-margin-bottom) var(--page-margin-left);
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror > * {
-    box-sizing: border-box;
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror :is(h1, h2, h3) {
-    font-family: var(--font-serif);
-    letter-spacing: var(--tracking-heading);
-}
-
-.pagination-viewport[data-mode="page"] :is(h1, h2, h3, h4, h5, h6) {
-    break-after: avoid;
-}
-
-.pagination-viewport[data-mode="page"] :is(h1, h2, h3, h4, h5, h6, p, li, blockquote, tr, img) {
-    break-inside: avoid;
-}
-
-.pagination-viewport[data-mode="page"] pre {
-    break-inside: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    overflow: visible;
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror table {
-    break-inside: auto;
-    width: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
-    display: table;
-    overflow: visible;
-    font-variant-numeric: tabular-nums;
-    border-top: 1.5px solid var(--foreground);
-    border-bottom: 1.5px solid var(--foreground);
-    border-inline: 0;
-}
-
-.pagination-viewport[data-mode="page"] .document-table-wrap::before,
-.pagination-viewport[data-mode="page"] .document-table-wrap::after {
-    display: none;
-}
-
-.pagination-viewport[data-mode="page"] .document-table-scroll {
-    overflow: visible;
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror :is(th, td) {
-    white-space: normal;
-    overflow-wrap: break-word;
-    vertical-align: top;
-    border: 0;
-}
-
-.pagination-viewport[data-mode="page"] .ProseMirror th {
-    background-color: transparent;
-    border-bottom: 1px solid var(--border);
-    font-size: var(--font-metadata-size);
-    font-weight: var(--font-label-weight);
-    color: var(--muted);
-}
-
-.pagination-viewport[data-mode="page"] img {
-    max-width: var(--page-content-width);
-    max-height: var(--page-content-height);
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    display: block;
-}
-
-.pagination-viewport[data-mode="continuous"] img {
-    max-width: 100%;
-    height: auto;
-}
-
-.pagination-viewport[data-mode="page"] .pagination-gap {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 0;
-    margin: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    line-height: 0 !important;
-    overflow: hidden;
-    pointer-events: none;
-    user-select: none;
-    flex: none;
-}
-
-.pagination-viewport[data-mode="page"] .pagination-gap-row {
-    display: table-row;
-    height: 0;
-}
-
-.pagination-viewport[data-mode="page"] .pagination-gap-row > td {
-    height: 0;
-    padding: 0;
-    border: 0;
-}
-
-.pagination-viewport[data-mode="continuous"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node, .milkdown-pagebreak-separator) {
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-
-.pagination-viewport[data-mode="continuous"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {
-    user-select: none;
-    margin-block: var(--space-row-gap);
-    padding: var(--space-control-gap);
-    text-align: center;
-    border-block: 1px dashed var(--border);
-    background: var(--surface-soft);
-}
-
-.pagination-viewport[data-mode="continuous"] .milkdown-pagebreak-separator {
-    display: inline-block;
-}
-
-.pagination-viewport[data-mode="page"] :is(.milkdown-pagebreak, .document-pagebreak-node, .pagebreak-node) {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    height: 0;
-    min-height: 0;
-    max-height: 0;
-    line-height: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    overflow: hidden;
-    visibility: hidden;
-    pointer-events: none;
-}
-
-@container (max-width: 819px) {
-    .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
-        padding-inline: var(--space-2-5);
+    &::after {
+        content: attr(data-pagination-page);
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: max(var(--space-1), calc(var(--page-margin-bottom) * 0.42));
+        text-align: center;
+        font-family: var(--font-mono);
+        font-size: var(--font-metadata-size);
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink-faint);
+        pointer-events: none;
+        user-select: none;
+    }
+    [data-contrast="more"] & {
+        border: 1px solid var(--border);
+    }
+    @media (forced-colors: active) {
+        border: 1px solid CanvasText;
+    }
+    @media print {
+        &::after {
+            display: none;
+            content: none;
+        }
     }
 }
-
-@media (max-width: 767px) {
-    .document-editor-scroll-area:has(.pagination-viewport[data-mode="page"][data-scroll-owner="outer"]) {
-        padding-inline: var(--space-2);
-    }
-}
-
 @media (prefers-reduced-motion: reduce) {
     .document-editor-scroll-area {
         transition: none;
     }
-
     .pagination-viewport[data-mode="page"] {
         animation: none;
-    }
-}
-
-@media (forced-colors: active) {
-    .pagination-sheet {
-        border: 1px solid CanvasText;
-    }
-}
-
-@media print {
-    .pagination-sheet::after {
-        display: none;
-        content: none;
     }
 }

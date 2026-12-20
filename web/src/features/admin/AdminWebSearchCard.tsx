@@ -379,7 +379,7 @@ export function AdminWebSearchCard({
                 icon={<Globe size="1.05em" />}
                 iconTone="accent"
             >
-                <div className="admin-ops-card-body">
+                <div className="admin-ops-card-body flex flex-col min-w-0">
                     <AdminOpsRow
                         title="启用外置搜索"
                         labelFor="admin-web-search-enabled"
@@ -387,7 +387,7 @@ export function AdminWebSearchCard({
                             ? "当前由环境变量 SEARXNG_URL 提供"
                             : undefined}
                     >
-                        <div className="admin-ops-row-control">
+                        <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                             <Switch
                                 id="admin-web-search-enabled"
                                 aria-label="启用外置搜索"
@@ -403,7 +403,7 @@ export function AdminWebSearchCard({
                         title="优先策略"
                         description="原生联网与外置搜索同时可用时的默认通道"
                     >
-                        <div className="admin-ops-row-control">
+                        <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                             <RadioGroup
                                 variant="segmented"
                                 aria-label="联网搜索优先策略"
@@ -430,7 +430,7 @@ export function AdminWebSearchCard({
                         title="搜索服务"
                         description={summarizeConfiguredService(config)}
                     >
-                        <div className="admin-ops-row-control">
+                        <div className="admin-ops-row-control flex items-center justify-end flex-wrap gap-2 min-w-0">
                             {hasConfiguredService && (
                                 <Button
                                     type="button"
@@ -468,7 +468,7 @@ export function AdminWebSearchCard({
                     </AdminOpsRow>
 
                     {(cardError || cardTestResult) && (
-                        <div className="admin-web-search-inline-banner">
+                        <div className="admin-web-search-inline-banner px-5 pb-4">
                             {cardError && (
                                 <StatusBanner tone="error" density="compact">
                                     {cardError}
@@ -507,7 +507,7 @@ export function AdminWebSearchCard({
                                 <RadioGroup
                                     variant="segmented"
                                     aria-label="选择搜索源"
-                                    className="admin-web-search-dialog-tabs"
+                                    className="admin-web-search-dialog-tabs w-full flex-wrap"
                                     disabled={dialogBusy}
                                     value={providerType}
                                     onValueChange={(next) => {
@@ -529,11 +529,11 @@ export function AdminWebSearchCard({
                                                     render={
                                                         <RadioGroupItem
                                                             value={t}
-                                                            className="admin-web-search-dialog-tab"
+                                                            className="admin-web-search-dialog-tab flex-auto justify-center gap-1"
                                                         >
                                                             {isActiveLive && (
                                                                 <span
-                                                                    className="admin-web-search-active-dot"
+                                                                    className="admin-web-search-active-dot rounded-[var(--radius-pill)] shrink-0"
                                                                     aria-hidden="true"
                                                                 />
                                                             )}
@@ -631,8 +631,8 @@ export function AdminWebSearchCard({
                             )}
                         </FormFields>
 
-                        <DialogFooter className="admin-web-search-dialog-footer">
-                            <div className="admin-web-search-dialog-footer-left">
+                        <DialogFooter className="admin-web-search-dialog-footer justify-between">
+                            <div className="admin-web-search-dialog-footer-left flex items-center gap-2">
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -667,7 +667,7 @@ export function AdminWebSearchCard({
                                     </Button>
                                 )}
                             </div>
-                            <div className="admin-web-search-dialog-footer-right">
+                            <div className="admin-web-search-dialog-footer-right flex items-center gap-2">
                                 <Button
                                     type="button"
                                     variant="outline"

@@ -65,7 +65,7 @@ export function WebSearchSettingsSection({
 
     const row = (
         <SettingsRow title="外置搜索服务" description={description}>
-            <div className="ai-web-search-status-actions">
+            <div className="ai-web-search-status-actions inline-flex items-center gap-2">
                 <Badge variant={configured ? "default" : "secondary"}>
                     {!capabilities
                         ? "加载中"

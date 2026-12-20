@@ -1,173 +1,45 @@
-/* ==========================================================================
-   Apps Domain Stylesheet - Canonical styles for AppForm and LogoCandidatePicker.
-   The form is grouped lists (SettingsGroup / SettingsRow, semantic.css); this
-   file owns only the dialog frame and the icon group's own content.
-   ========================================================================== */
-
-:root {
-    --app-dialog-preview-icon-size: 44px;
-    --app-form-dialog-max-height: 720px;
-}
-@media (min-width: 768px) {
-    :root {
-        --app-dialog-preview-icon-size: 48px;
+.app-dialog-url-status {
+    &[data-tone="success"] {
+        color: var(--success);
+    }
+    &[data-tone="danger"] {
+        color: var(--danger);
     }
 }
-
-/* App Form 内容：由 Workspace 承担标题与关闭导航 */
-.app-dialog-form,
-.app-panel-form-container {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-}
-
-.app-dialog-form {
-    overflow: hidden;
-}
-
-.app-dialog-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: var(--space-row-gap) var(--space-5) var(--space-5);
-}
-
-.app-dialog-form-error {
-    margin: 0 0 var(--space-4);
-}
-
-/* URL fetch feedback on the URL row's second line. The line is always present
-   (an idle hint before any fetch) and as tall as the inline retry button, so
-   feedback arriving while the user moves to "保存" never shifts the footer. */
-.app-dialog-url-status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-inline-gap);
-    min-height: var(--control-compact-height);
-}
-
-.app-dialog-url-status[data-tone="success"] {
-    color: var(--success);
-}
-
-.app-dialog-url-status[data-tone="danger"] {
-    color: var(--danger);
-}
-
 .app-dialog-preview-icon {
-    --launcher-icon: var(--app-dialog-preview-icon-size);
+    --launcher-icon: 44px;
     --radius-launcher-icon: calc(var(--launcher-icon) * var(--radius-launcher-ratio));
-    flex: none;
 }
-
+@media (min-width: 768px) {
+    .app-dialog-preview-icon {
+        --launcher-icon: 48px;
+    }
+}
 .app-upload-dropzone {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    width: 100%;
-    padding: var(--space-3);
-    border: 1px dashed var(--field-border);
-    border-radius: var(--control-radius);
-    background: var(--surface-soft);
-    cursor: pointer;
-    text-align: center;
     transition: background var(--motion-fast) var(--ease-standard);
+    &:focus-within {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
 }
-
-.app-upload-input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    cursor: pointer;
-}
-.app-upload-dropzone:focus-within {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-.app-upload-icon {
-    color: var(--muted);
-}
-
-.app-upload-text {
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
-    color: var(--foreground);
-}
-
-.app-upload-hint {
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    color: var(--muted);
-}
-
-.app-input-with-button {
-    display: flex;
-    gap: var(--space-control-gap);
-    align-items: center;
-    width: 100%;
-}
-
-.app-input-with-button input {
-    flex: 1;
-    margin: 0;
-}
-
-.app-ai-loading {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-inline-gap);
-    color: var(--muted);
-}
-
-.app-ai-ref-thumb {
-    width: 28px;
-    height: 28px;
-    border-radius: calc(var(--radius-sm) * 0.8);
-    object-fit: cover;
-    flex-shrink: 0;
-    box-shadow: var(--shadow-glyph-edge);
-}
-
-.app-ai-settings-link {
-    color: var(--accent);
-    text-decoration: none;
-}
-
 .app-ai-prompt-textarea {
-    width: 100%;
     min-height: 132px;
-    font-family: var(--font-mono);
     font-size: var(--font-metadata-size);
-    line-height: var(--font-body-line-height);
 }
-
 [data-slot="radio-group"].app-ai-candidates-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: var(--space-control-gap);
     width: 100%;
+    &[data-count="1"] {
+        grid-template-columns: minmax(0, 180px);
+        justify-content: center;
+    }
+    &[data-count="2"] {
+        grid-template-columns: repeat(2, minmax(0, 180px));
+        justify-content: center;
+    }
 }
-
-[data-slot="radio-group"].app-ai-candidates-grid[data-count="1"] {
-    grid-template-columns: minmax(0, 180px);
-    justify-content: center;
-}
-
-[data-slot="radio-group"].app-ai-candidates-grid[data-count="2"] {
-    grid-template-columns: repeat(2, minmax(0, 180px));
-    justify-content: center;
-}
-
 [data-slot="radio"].app-ai-candidate-card {
     display: flex;
     flex-direction: column;
@@ -180,149 +52,60 @@
     white-space: normal;
     cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard);
+    & > .radio-circle {
+        display: none;
+    }
+    &:is(.is-selected, [data-checked]) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+    &.is-selected .app-ai-candidate-radio-dot {
+        border-color: var(--accent);
+        background: var(--accent);
+    }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
 }
-
-[data-slot="radio"].app-ai-candidate-card > .radio-circle {
-    display: none;
-}
-
 @media (hover: hover) {
-    .app-upload-dropzone:hover,
-    [data-slot="radio"].app-ai-candidate-card:hover {
-        background: color-mix(in srgb, var(--surface-soft) 92%,
-            var(--foreground));
+    :is(.app-upload-dropzone, [data-slot="radio"].app-ai-candidate-card):hover {
+        background: color-mix(in srgb, var(--surface-soft) 92%, var(--foreground));
     }
     .app-ai-settings-link:hover {
         text-decoration: underline;
     }
 }
-
-[data-slot="radio"].app-ai-candidate-card.is-selected,
-[data-slot="radio"].app-ai-candidate-card[data-checked] {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-}
-[data-slot="radio"].app-ai-candidate-card:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
-.app-ai-candidate-img-box {
-    width: 100%;
-    aspect-ratio: 1;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    /* Concentric with the card: --radius minus its --space-control-gap (8). */
-    border-radius: calc(var(--radius) - 8px);
-    background: var(--surface-soft);
-}
-
-.app-ai-candidate-img-box img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-}
-
-.app-ai-candidate-footer {
-    display: flex;
-    align-items: center;
-    gap: var(--space-inline-gap);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-    font-weight: var(--font-label-weight);
-    color: var(--foreground);
-}
-
-.app-ai-candidate-radio-dot {
-    width: var(--icon-sm);
-    height: var(--icon-sm);
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-control);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--accent-foreground);
-    background: transparent;
-}
-
-.app-ai-candidate-card.is-selected .app-ai-candidate-radio-dot {
-    border-color: var(--accent);
-    background: var(--accent);
-}
-
 @media (forced-colors: active) {
-    [data-slot="radio"].app-ai-candidate-card.is-selected,
-    [data-slot="radio"].app-ai-candidate-card[data-checked] {
-        outline: 2px solid Highlight;
-    }
-    .app-ai-candidate-card.is-selected .app-ai-candidate-radio-dot,
-    [data-slot="radio"].app-ai-candidate-card[data-checked] .app-ai-candidate-radio-dot {
-        forced-color-adjust: none;
-        border-color: Highlight;
-        background: Highlight;
-        color: HighlightText;
-    }
-    [data-slot="radio"].app-ai-candidate-card[data-checked]:focus-visible {
-        outline-color: CanvasText;
+    [data-slot="radio"].app-ai-candidate-card {
+        &:is(.is-selected, [data-checked]) {
+            outline: 2px solid Highlight;
+            & .app-ai-candidate-radio-dot {
+                forced-color-adjust: none;
+                border-color: Highlight;
+                background: Highlight;
+                color: HighlightText;
+            }
+        }
+        &[data-checked]:focus-visible {
+            outline-color: CanvasText;
+        }
     }
 }
-
-/* The footer shares the dialog's grouped canvas: a hairline, no band. */
-.app-dialog-footer {
-    padding: var(--space-3) var(--space-5)
-        max(var(--space-3), env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border);
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-control-gap);
-    flex-shrink: 0;
-}
-
 @media (max-width: 639px) {
     [data-slot="radio-group"].app-ai-candidates-grid {
         grid-template-columns: repeat(2, 1fr);
     }
 }
-
 @media (pointer: coarse) {
     .app-dialog-url-status {
         min-height: var(--control-touch-target);
     }
-    .app-upload-dropzone,
-    .app-ai-candidate-card {
+    :is(.app-upload-dropzone, .app-ai-candidate-card) {
         min-width: var(--control-touch-target);
         min-height: var(--control-touch-target);
     }
 }
-
-/* Home add / edit dialog: a title, then the form's own scrolling body and
-   footer, on the grouped canvas (DialogPopup surface="grouped"). The height
-   follows the content up to the cap. The top edge stays where a capped panel
-   would start, so expanding the icon group or switching its source grows the
-   panel downwards and never moves the rows above it. */
 .dialog-panel.app-form-dialog {
-    --app-form-dialog-top: max(var(--space-4), calc((100dvh - var(--app-form-dialog-max-height)) / 2));
-    top: var(--app-form-dialog-top);
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    width: min(calc(100vw - var(--space-6)), var(--dialog-width-lg));
-    max-height: calc(100dvh - 2 * var(--app-form-dialog-top));
     padding: 0;
-    overflow: hidden;
-}
-.dialog-panel.app-form-dialog[data-starting-style],
-.dialog-panel.app-form-dialog[data-ending-style] {
-    transform: translate(-50%, var(--space-2));
-}
-@media (prefers-reduced-motion: reduce) {
-    .dialog-panel.app-form-dialog[data-starting-style],
-    .dialog-panel.app-form-dialog[data-ending-style] {
-        transform: translateX(-50%);
-    }
-}
-.app-form-dialog-title {
-    flex: none;
-    padding: var(--space-4) var(--space-5) var(--space-2);
 }

@@ -151,17 +151,17 @@ export function ProviderModelsSection({
         return (
             <div
                 key={model.id}
-                className="ai-model-row"
+                className="ai-model-row relative flex flex-row items-center justify-between gap-3 px-[var(--space-card-padding)] py-2 min-w-0"
                 data-pending={modelPending || undefined}
                 data-inactive={!usable || providerDisabled || undefined}
             >
-                <div className="ai-model-identity">
-                    <div className="ai-model-title-line">
-                        <span className="ai-model-name">
+                <div className="ai-model-identity flex flex-col gap-px flex-auto min-w-0">
+                    <div className="ai-model-title-line flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
+                        <span className="ai-model-name font-medium text-[var(--foreground)] [overflow-wrap:anywhere]">
                             {model.displayName}
                         </span>
                         {model.displayName !== model.modelId && (
-                            <span className="ai-model-subid">
+                            <span className="ai-model-subid font-mono text-[var(--muted)] [overflow-wrap:anywhere]">
                                 {model.modelId}
                             </span>
                         )}
@@ -178,14 +178,14 @@ export function ProviderModelsSection({
                         )}
                     </div>
                     {metaParts.length > 0 && (
-                        <div className="ai-model-meta" title={reasoning.title}>
+                        <div className="ai-model-meta text-[var(--muted)] tabular-nums [overflow-wrap:anywhere]" title={reasoning.title}>
                             {metaParts.join(" · ")}
                         </div>
                     )}
                 </div>
 
                 {manageable && (
-                    <div className="ai-model-actions">
+                    <div className="ai-model-actions inline-flex items-center gap-1.5 shrink-0">
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -286,7 +286,7 @@ export function ProviderModelsSection({
                                         />
                                         {hasManualConfig && (
                                             <span
-                                                className="ai-model-config-dot"
+                                                className="ai-model-config-dot absolute top-1 right-1 w-[5px] h-[5px] rounded-[var(--radius-pill)] bg-[var(--accent)] pointer-events-none"
                                                 aria-hidden="true"
                                             />
                                         )}
@@ -319,40 +319,40 @@ export function ProviderModelsSection({
             onOpenChange={() => onToggleCollapse(provider.id)}
             render={
                 <section
-                    className="ai-provider-section"
+                    className="ai-provider-section flex flex-col min-w-0"
                     data-disabled={providerDisabled || undefined}
                 />
             }
         >
             <SettingsCard className="ai-provider-card">
                 <header
-                    className="ai-provider-header"
+                    className="ai-provider-header flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5 bg-[var(--surface-ink-1)] min-w-0"
                     data-collapsed={collapsed || undefined}
                 >
-                    <CollapsibleTrigger className="ai-provider-collapse-btn">
-                        <span className="ai-provider-chevron-wrap">
+                    <CollapsibleTrigger className="ai-provider-collapse-btn flex items-start gap-2 flex-auto min-w-0 px-1.5 py-1 border-0 rounded-[var(--control-radius)] bg-transparent text-[var(--foreground)] text-start cursor-pointer">
+                        <span className="ai-provider-chevron-wrap inline-flex items-center justify-center shrink-0">
                             {collapsed
                                 ? (
                                     <ChevronRight
                                         size="1em"
-                                        className="icon-sm ai-provider-chevron"
+                                        className="icon-sm ai-provider-chevron text-[var(--muted)]"
                                         aria-hidden="true"
                                     />
                                 )
                                 : (
                                     <ChevronDown
                                         size="1em"
-                                        className="icon-sm ai-provider-chevron"
+                                        className="icon-sm ai-provider-chevron text-[var(--muted)]"
                                         aria-hidden="true"
                                     />
                                 )}
                         </span>
-                        <span className="ai-provider-header-copy">
-                            <span className="ai-provider-title-row">
-                                <h3 className="ai-provider-title">
+                        <span className="ai-provider-header-copy flex flex-col gap-[var(--space-half)] flex-auto min-w-0">
+                            <span className="ai-provider-title-row flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
+                                <h3 className="ai-provider-title m-0 font-semibold text-[var(--foreground)] [overflow-wrap:anywhere]">
                                     {provider.name}
                                 </h3>
-                                <span className="ai-provider-badges">
+                                <span className="ai-provider-badges inline-flex items-center flex-wrap gap-1">
                                     <Badge variant="secondary">
                                         {provider.scope === "system"
                                             ? "系统共享"
@@ -364,20 +364,20 @@ export function ProviderModelsSection({
                                         </Badge>
                                     )}
                                 </span>
-                                <span className="ai-provider-count">
+                                <span className="ai-provider-count text-[var(--muted)] tabular-nums whitespace-nowrap">
                                     {providerDisabled
                                         ? `${usableCount} / ${providerModels.length} 已选`
                                         : `${usableCount} / ${providerModels.length} 可用`}
                                 </span>
                             </span>
-                            <span className="ai-provider-meta">
+                            <span className="ai-provider-meta text-[var(--muted)] tabular-nums truncate">
                                 {`${provider.baseUrl} · Key ${provider.apiKeyMasked}`}
                             </span>
                         </span>
                     </CollapsibleTrigger>
 
                     {manageable && (
-                        <div className="ai-provider-header-actions">
+                        <div className="ai-provider-header-actions inline-flex items-center gap-2 shrink-0">
                             <Switch
                                 aria-label={`启用服务商 ${provider.name}`}
                                 checked={provider.enabled}
@@ -391,7 +391,7 @@ export function ProviderModelsSection({
                                     className={buttonVariants({
                                         variant: "ghost",
                                         size: "icon",
-                                        className: "ai-provider-menu-btn",
+                                        className: "ai-provider-menu-btn shrink-0",
                                     })}
                                     aria-label={`服务商操作：${provider.name}`}
                                     disabled={working || isBatchBusy}
@@ -476,9 +476,9 @@ export function ProviderModelsSection({
                     data-provider-disabled={providerDisabled || undefined}
                 >
                     {showToolbar && (
-                        <div className="ai-model-toolbar">
+                        <div className="ai-model-toolbar flex items-center flex-wrap gap-2 px-[var(--space-card-padding)] py-2 bg-[var(--surface)]">
                             <SearchField
-                                wrapperClassName="ai-model-search"
+                                wrapperClassName="ai-model-search flex-[1_1_180px] min-w-0"
                                 value={filterValue}
                                 onValueChange={(value) =>
                                     onFilterChange(provider.id, value)}
@@ -487,7 +487,7 @@ export function ProviderModelsSection({
                                 clearLabel={`清除 ${provider.name} 的筛选`}
                             />
                             {manageable && (
-                                <div className="ai-model-batch-actions">
+                                <div className="ai-model-batch-actions inline-flex items-center flex-wrap gap-1 shrink-0">
                                     <Button
                                         type="button"
                                         variant="outline"
@@ -546,7 +546,7 @@ export function ProviderModelsSection({
                         )
                         : filteredModels.length === 0
                         ? (
-                            <div className="ai-empty-row">
+                            <div className="ai-empty-row flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-3 text-[var(--muted)]">
                                 <span>无匹配模型</span>
                                 <Button
                                     type="button"

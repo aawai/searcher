@@ -304,7 +304,7 @@ export function EditorBlockHandle({
                     ref={handleRef}
                     type="button"
                     draggable
-                    className="editor-block-handle"
+                    className="editor-block-handle inline-flex h-[24px] w-[22px] cursor-grab items-center justify-center rounded-[var(--radius-inline-code)] border-0 bg-transparent p-0 text-[var(--muted)]"
                     style={{
                         top: `${hovered.top}px`,
                         left: `${hovered.left}px`,
@@ -325,7 +325,7 @@ export function EditorBlockHandle({
             {hovered && menuOpen && (
                 <div
                     ref={menuRef}
-                    className="editor-block-menu"
+                    className="editor-block-menu flex min-w-[156px] flex-col gap-[2px] rounded bg-[var(--surface-l3)] p-1"
                     role="menu"
                     aria-label="块操作菜单"
                     style={{
@@ -337,7 +337,7 @@ export function EditorBlockHandle({
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--foreground)]"
                         onClick={() =>
                             runAction((v, i) =>
                                 insertParagraphNearBlock(v, i, "before")
@@ -353,7 +353,7 @@ export function EditorBlockHandle({
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--foreground)]"
                         onClick={() =>
                             runAction((v, i) =>
                                 insertParagraphNearBlock(v, i, "after")
@@ -369,7 +369,7 @@ export function EditorBlockHandle({
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--foreground)]"
                         disabled={hovered.index <= 0}
                         onClick={() =>
                             runAction((v, i) =>
@@ -386,7 +386,7 @@ export function EditorBlockHandle({
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--foreground)]"
                         disabled={hovered.index >= hovered.blockCount - 1}
                         onClick={() =>
                             runAction((v, i) =>
@@ -403,7 +403,7 @@ export function EditorBlockHandle({
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--foreground)]"
                         onClick={() =>
                             runAction((v, i) => duplicateTopLevelBlock(v, i))}
                     >
@@ -415,13 +415,13 @@ export function EditorBlockHandle({
                         <span>复制块</span>
                     </button>
                     <div
-                        className="editor-block-menu__separator"
+                        className="mx-1 my-[3px] h-px bg-[var(--border-subtle)]"
                         role="separator"
                     />
                     <button
                         type="button"
                         role="menuitem"
-                        className="editor-block-menu__item editor-block-menu__item--danger"
+                        className="editor-block-menu__item flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-inline-code)] border-0 bg-transparent px-2 py-[6px] text-left text-[length:var(--font-metadata-size)] text-[var(--danger)]"
                         onClick={() =>
                             runAction((v, i) => deleteTopLevelBlock(v, i))}
                     >
@@ -436,7 +436,7 @@ export function EditorBlockHandle({
             )}
             {dropIndicator && (
                 <div
-                    className="editor-block-drop-indicator"
+                    className="editor-block-drop-indicator pointer-events-none h-[2px] rounded-full bg-[var(--accent)]"
                     aria-hidden="true"
                     style={{
                         top: `${dropIndicator.top}px`,

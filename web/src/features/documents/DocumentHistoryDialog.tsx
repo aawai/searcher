@@ -105,7 +105,7 @@ export function DocumentHistoryDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="document-history-dialog">
+            <DialogContent className="document-history-dialog flex flex-col gap-[var(--space-4)] overflow-hidden">
                 <DialogHeader>
                     <DialogTitle>历史版本</DialogTitle>
                 </DialogHeader>
@@ -114,8 +114,8 @@ export function DocumentHistoryDialog({
                         {error}
                     </StatusBanner>
                 )}
-                <div className="document-history-body">
-                    <div className="document-history-list-pane">
+                <div className="document-history-body flex min-h-0 flex-1 flex-col gap-[var(--space-4)]">
+                    <div className="document-history-list-pane flex min-h-0 flex-col gap-2">
                         {loading
                             ? (
                                 <LoadingState density="compact">
@@ -123,10 +123,10 @@ export function DocumentHistoryDialog({
                                 </LoadingState>
                             )
                             : (
-                                <div className="document-history-versions">
+                                <div className="document-history-versions -m-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
                                     {versions.length === 0
                                         ? (
-                                            <p className="document-history-empty">
+                                            <p className="m-0 py-[var(--space-4)] text-center text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                                                 暂无版本
                                             </p>
                                         )
@@ -141,21 +141,21 @@ export function DocumentHistoryDialog({
                                                         ? "outline"
                                                         : "ghost"}
                                                     aria-pressed={selected}
-                                                    className="document-history-version"
+                                                    className="document-history-version flex-col items-stretch justify-center gap-0 py-2 text-start"
                                                     onClick={() =>
                                                         setSelectedVersion(ver)}
                                                 >
-                                                    <span className="document-history-version-head">
+                                                    <span className="flex items-center justify-between gap-2 tabular-nums">
                                                         <span>
                                                             #{ver.version}
                                                         </span>
-                                                        <span className="document-history-reason">
+                                                        <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-normal text-[var(--muted)]">
                                                             {REASON_LABELS[
                                                                 ver.reason
                                                             ] ?? ver.reason}
                                                         </span>
                                                     </span>
-                                                    <span className="document-history-date">
+                                                    <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-normal text-[var(--muted)] tabular-nums">
                                                         {new Date(ver.createdAt)
                                                             .toLocaleString(
                                                                 "zh-CN",
@@ -177,13 +177,13 @@ export function DocumentHistoryDialog({
                             )}
                     </div>
                     {selectedVersion && (
-                        <div className="document-history-preview">
-                            <div className="document-history-preview-head">
-                                <div className="document-history-preview-titles">
-                                    <h4 className="document-history-preview-title">
+                        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                            <div className="flex items-start justify-between gap-[var(--space-3)]">
+                                <div className="flex min-w-0 flex-col">
+                                    <h4 className="m-0 wrap-anywhere text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
                                         {selectedVersion.title || "无标题笔记"}
                                     </h4>
-                                    <span className="document-history-preview-meta">
+                                    <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                                         #{selectedVersion.version} ·{" "}
                                         {new Date(selectedVersion.createdAt)
                                             .toLocaleString("zh-CN")}
@@ -200,8 +200,8 @@ export function DocumentHistoryDialog({
                                     {restoring ? "恢复中…" : "恢复"}
                                 </Button>
                             </div>
-                            <div className="document-history-content">
-                                <pre className="document-history-pre">
+                            <div className="min-h-0 flex-1 overflow-y-auto rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]">
+                                <pre className="m-0 font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] wrap-anywhere whitespace-pre-wrap text-[var(--foreground)]">
                                     {selectedVersion.body || "无正文"}
                                 </pre>
                             </div>

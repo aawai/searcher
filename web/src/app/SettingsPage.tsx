@@ -188,7 +188,7 @@ function Choices<T extends string>({
 }) {
     const input = control === "select"
         ? (
-            <div className="settings-choice-select">
+            <div className="settings-choice-select flex justify-end max-w-full">
                 <Select
                     items={values.map(([id, label]) => ({ value: id, label }))}
                     value={value as T}
@@ -274,7 +274,7 @@ function NavSettingsRow({
         <SettingsRow
             title={badge
                 ? (
-                    <span className="settings-row-title-inline">
+                    <span className="settings-row-title-inline inline-flex items-center gap-1.5">
                         <span>{title}</span>
                         <Badge variant="secondary">{badge}</Badge>
                     </span>
@@ -1219,7 +1219,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                 <SettingsRow
                                                     key={id}
                                                     title={
-                                                        <span className="settings-dock-system-label">
+                                                        <span className="settings-dock-system-label inline-flex items-center gap-3 [&_svg]:text-[var(--muted)]">
                                                             <Icon
                                                                 size="1em"
                                                                 className="icon-md"
@@ -1262,7 +1262,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                             className="settings-row--vertical"
                         >
                             <div
-                                className="settings-preset-grid"
+                                className="settings-preset-grid grid gap-2.5 w-full"
                                 role="group"
                                 aria-label="氛围预设"
                             >
@@ -1274,7 +1274,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                         <button
                                             key={preset.id}
                                             type="button"
-                                            className="settings-preset-card"
+                                            className="settings-preset-card flex items-center gap-2.5 min-w-0 px-3 py-2.5 rounded-[var(--radius)] text-left"
                                             data-appearance-preset={preset.id}
                                             aria-pressed={active}
                                             onClick={(event) => {
@@ -1308,7 +1308,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                             }}
                                         >
                                             <span
-                                                className="settings-preset-swatch"
+                                                className="settings-preset-swatch relative shrink-0 w-7 h-7 rounded-[var(--control-radius)]"
                                                 aria-hidden="true"
                                                 style={{
                                                     "--preset-canvas": preset
@@ -1319,13 +1319,13 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                                         .swatchSecondary,
                                                 } as React.CSSProperties}
                                             >
-                                                <span className="settings-preset-swatch__dot" />
+                                                <span className="settings-preset-swatch__dot absolute end-[5px] bottom-[5px] w-2 h-2 rounded-full" />
                                             </span>
-                                            <span className="settings-preset-meta">
-                                                <span className="settings-preset-label">
+                                            <span className="settings-preset-meta flex flex-col gap-px min-w-0">
+                                                <span className="settings-preset-label font-semibold truncate">
                                                     {preset.label}
                                                 </span>
-                                                <span className="settings-preset-subtitle">
+                                                <span className="settings-preset-subtitle text-[var(--muted)] truncate">
                                                     {preset.subtitle}
                                                 </span>
                                             </span>
@@ -1334,7 +1334,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 })}
                             </div>
                             {activePresetWallpaperSlot && (
-                                <div className="settings-preset-wallpaper-note">
+                                <div className="settings-preset-wallpaper-note flex items-center gap-2 mt-2 text-[var(--muted)]">
                                     <span>当前保留自定义壁纸</span>
                                     <Button
                                         type="button"
@@ -1482,7 +1482,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 />
                                 <SettingsRow title="标签图标">
                                     <RadioGroup
-                                        className="settings-tab-icon-cards"
+                                        className="settings-tab-icon-cards inline-grid gap-2 max-w-full"
                                         value={appearance.tabIcon}
                                         onValueChange={(next) =>
                                             set("tabIcon", next as TabIcon)}
@@ -1490,27 +1490,27 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                     >
                                         <RadioGroupItem
                                             value="editorial"
-                                            className="settings-tab-icon-card"
+                                            className="settings-tab-icon-card inline-flex items-center justify-center gap-2 px-3 py-1"
                                         >
                                             <img
                                                 src="/icons/favicon-editorial.svg"
                                                 alt=""
                                                 width={16}
                                                 height={16}
-                                                className="settings-tab-icon-card__img"
+                                                className="settings-tab-icon-card__img block w-4 h-4 shrink-0"
                                             />
                                             <span>刊头 s.</span>
                                         </RadioGroupItem>
                                         <RadioGroupItem
                                             value="keycap"
-                                            className="settings-tab-icon-card"
+                                            className="settings-tab-icon-card inline-flex items-center justify-center gap-2 px-3 py-1"
                                         >
                                             <img
                                                 src="/icons/favicon-keycap.svg"
                                                 alt=""
                                                 width={16}
                                                 height={16}
-                                                className="settings-tab-icon-card__img"
+                                                className="settings-tab-icon-card__img block w-4 h-4 shrink-0"
                                             />
                                             <span>键帽 /</span>
                                         </RadioGroupItem>
@@ -1767,21 +1767,21 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             {tab === "data" && (
                 <>
                     <div
-                        className="settings-sync-strip"
+                        className="settings-sync-strip flex items-start gap-2.5 px-[var(--space-card-padding)] py-3 mb-5 rounded-[var(--radius)]"
                         data-settings-status={user ? "synced" : "guest"}
                         data-synced={Boolean(user) || undefined}
                     >
                         <span
-                            className="settings-sync-strip__dot"
+                            className="settings-sync-strip__dot w-2 h-2 mt-1.5 rounded-[var(--radius-pill)] shrink-0"
                             aria-hidden="true"
                         />
-                        <div className="settings-sync-strip__copy">
-                            <div className="settings-sync-strip__title">
+                        <div className="settings-sync-strip__copy flex flex-col gap-[var(--space-half)] min-w-0">
+                            <div className="settings-sync-strip__title font-medium text-[var(--foreground)]">
                                 {user
                                     ? `已开启云端同步 · ${user.displayName}`
                                     : "本地访客模式"}
                             </div>
-                            <div className="settings-sync-strip__desc">
+                            <div className="settings-sync-strip__desc text-[var(--muted)]">
                                 {user
                                     ? "数据跨设备同步，任务栏位置仅存本机。"
                                     : "仅存本机，登录后可跨设备同步。"}

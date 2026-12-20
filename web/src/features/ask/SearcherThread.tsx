@@ -38,13 +38,13 @@ export interface SearcherThreadProps extends SearcherComposerProps {
 function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
     return (
         <div
-            className={`ask-thinking-indicator${
-                empty ? " ask-thinking-indicator--empty" : ""
+            className={`ask-thinking-indicator inline-flex items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]${
+                empty ? " ask-thinking-indicator--empty mb-2 px-2" : ""
             }`}
             aria-hidden={empty ? "true" : undefined}
         >
             <span
-                className="ask-thinking-indicator__pulse"
+                className="ask-thinking-indicator__pulse h-[7px] w-[7px] shrink-0 rounded-[var(--radius-pill)] bg-[var(--muted)]"
                 aria-hidden="true"
             />
             <span>连接中…</span>
@@ -239,7 +239,7 @@ export function SearcherThread({
     return (
         <ThreadPrimitive.Root
             ref={threadRef}
-            className="ask-thread"
+            className="ask-thread relative flex min-h-0 flex-1 flex-col overflow-hidden"
             data-has-map={hasConversationMap ? "true" : undefined}
         >
             <div
@@ -252,23 +252,23 @@ export function SearcherThread({
             </div>
             {/* Empty state: welcome & composer centered together */}
             <ThreadPrimitive.Empty>
-                <div className="ask-empty-layout">
-                    <div className="ask-empty-centered-unit">
-                        <div className="ask-empty-hero">
+                <div className="ask-empty-layout flex h-full min-h-0 flex-col overflow-y-auto px-4 py-[var(--space-7)]">
+                    <div className="ask-empty-centered-unit m-auto flex w-full shrink-0 flex-col items-center gap-5">
+                        <div className="ask-empty-hero flex flex-col items-center gap-3 text-center">
                             <Illustration
                                 name="empty-ask"
                                 size="sm"
                                 className="ask-empty-hero__illustration"
                             />
                             {modelsLoaded && !selectedModelId && (
-                                <h2 className="ask-empty-hero__title">
+                                <h2 className="ask-empty-hero__title m-0 font-serif text-[length:var(--font-page-title-size)] leading-[var(--font-page-title-line-height)] font-semibold tracking-[-0.025em]">
                                     请先配置模型
                                 </h2>
                             )}
                             {modelsLoaded && !selectedModelId && (
                                 <Button
                                     variant="default"
-                                    className="ask-empty-hero__cta"
+                                    className="ask-empty-hero__cta mt-1"
                                     render={<Link to={routes.settings("ai")} />}
                                 >
                                     前往 AI 设置
@@ -277,7 +277,7 @@ export function SearcherThread({
                         </div>
 
                         {selectedModelId && (
-                            <div className="ask-empty-composer-wrap">
+                            <div className="ask-empty-composer-wrap w-full">
                                 {isAwaitingMeta && (
                                     <ConnectingIndicator empty />
                                 )}
@@ -292,7 +292,7 @@ export function SearcherThread({
             <ThreadPrimitive.If empty={false}>
                 <ThreadPrimitive.Viewport
                     ref={viewportRef}
-                    className="ask-thread__viewport"
+                    className="ask-thread__viewport relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
                     turnAnchor="top"
                     topAnchorMessageClamp={{
                         tallerThan: "10em",
@@ -301,7 +301,7 @@ export function SearcherThread({
                     scrollToBottomOnInitialize
                 >
                     <div
-                        className="ask-thread__messages-inner"
+                        className="ask-thread__messages-inner mx-auto flex flex-col gap-4"
                         data-shared-target={handoffConversationId
                             ? ASK_HANDOFF_BODY_NAME
                             : undefined}
@@ -316,7 +316,7 @@ export function SearcherThread({
                         />
                         {isAwaitingMeta && (
                             <div
-                                className="ask-assistant-msg-container"
+                                className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"
                                 aria-hidden="true"
                             >
                                 <ConnectingIndicator />
@@ -334,7 +334,7 @@ export function SearcherThread({
                     />
                 )}
 
-                <div className="ask-thread__dock">
+                <div className="ask-thread__dock pointer-events-none relative shrink-0">
                     <ThreadPrimitive.ScrollToBottom asChild>
                         <Button
                             variant="outline"
@@ -344,7 +344,7 @@ export function SearcherThread({
                         >
                             {isStreaming && (
                                 <span
-                                    className="ask-jump-latest__pulse"
+                                    className="ask-jump-latest__pulse h-1.5 w-1.5 shrink-0 rounded-[var(--radius-pill)] bg-[var(--accent)]"
                                     aria-hidden="true"
                                 />
                             )}
@@ -353,7 +353,9 @@ export function SearcherThread({
                         </Button>
                     </ThreadPrimitive.ScrollToBottom>
                     <div className="ask-thread__dock-gradient" />
-                    <div className="ask-thread__dock-inner">{dockComposer}</div>
+                    <div className="ask-thread__dock-inner pointer-events-auto relative">
+                        {dockComposer}
+                    </div>
                 </div>
             </ThreadPrimitive.If>
         </ThreadPrimitive.Root>

@@ -299,12 +299,12 @@ export function MastheadSections({
 
     const tasksSection = (tasksModel.total > 0 ||
         (notes.length > 0 && onQuickAddTask)) && (
-        <section className="home-masthead__section" aria-label="待办">
-            <div className="home-masthead__section-head">
+        <section className="home-masthead__section mt-[var(--space-6)]" aria-label="待办">
+            <div className="home-masthead__section-head flex items-baseline gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                 <span className="home-masthead__section-title">待办</span>
                 {tasksModel.total > 0 && (
                     <span
-                        className="home-masthead__section-count"
+                        className="home-masthead__section-count tracking-normal text-[var(--muted)] font-medium tabular-nums"
                         data-cleared-pulse={tasksClearedPulse
                             ? "true"
                             : undefined}
@@ -313,7 +313,7 @@ export function MastheadSections({
                     >
                         <span
                             key={tasksClearedPulse ? "cleared" : "ratio"}
-                            className="home-masthead__section-count-value"
+                            className="home-masthead__section-count-value inline-block"
                         >
                             {tasksClearedPulse
                                 ? `今日已清零 · ${tasksModel.done} / ${tasksModel.total}`
@@ -324,7 +324,7 @@ export function MastheadSections({
             </div>
             {tasksModel.total > 0 && (
                 <ul
-                    className="home-masthead__tasks"
+                    className="home-masthead__tasks m-0 mt-[var(--space-2)] p-0 list-none"
                     data-masthead-tasks=""
                     aria-label="待办"
                 >
@@ -333,7 +333,7 @@ export function MastheadSections({
                         return (
                             <li
                                 key={task.key}
-                                className="home-masthead__task"
+                                className="home-masthead__task flex items-start gap-[var(--space-3)] py-[var(--space-1)]"
                                 data-note-id={task.noteId}
                                 data-task-index={task.index}
                                 data-checked={task.checked ? "true" : undefined}
@@ -341,7 +341,7 @@ export function MastheadSections({
                                     ? "true"
                                     : undefined}
                             >
-                                <span className="home-masthead__task-check-hit">
+                                <span className="home-masthead__task-check-hit inline-flex items-center justify-center shrink-0 min-h-[var(--font-body-line-height)]">
                                     <Checkbox
                                         checked={task.checked}
                                         disabled={isOptimistic}
@@ -370,16 +370,16 @@ export function MastheadSections({
                                         }}
                                     />
                                 </span>
-                                <span className="home-masthead__task-body">
-                                    <span className="home-masthead__task-text">
-                                        <span className="home-masthead__task-label">
+                                <span className="home-masthead__task-body flex flex-1 flex-col min-w-0 gap-[var(--space-half)]">
+                                    <span className="home-masthead__task-text min-w-0 truncate">
+                                        <span className="home-masthead__task-label relative inline-block max-w-full overflow-hidden text-ellipsis align-bottom">
                                             {task.text}
                                         </span>
                                     </span>
                                     <span
                                         className={hideTaskSourceVisually
-                                            ? "home-masthead__task-source sr-only"
-                                            : "home-masthead__task-source"}
+                                            ? "home-masthead__task-source max-w-full truncate font-normal text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] sr-only"
+                                            : "home-masthead__task-source max-w-full truncate font-normal text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"}
                                     >
                                         {task.noteTitle}
                                     </span>
@@ -390,15 +390,15 @@ export function MastheadSections({
                 </ul>
             )}
             {onQuickAddTask && targetTodoNote && (
-                <div className="home-masthead__quick-todo">
+                <div className="home-masthead__quick-todo flex items-center gap-[var(--space-2)] mt-[var(--space-2)] pb-[var(--space-1)]">
                     <Plus
                         size="1em"
-                        className="icon-sm home-masthead__quick-todo-icon"
+                        className="icon-sm home-masthead__quick-todo-icon shrink-0 text-[var(--muted)] opacity-[0.72]"
                         aria-hidden="true"
                     />
                     <input
                         type="text"
-                        className="home-masthead__quick-todo-input"
+                        className="home-masthead__quick-todo-input flex-1 min-w-0 p-0 border-0 bg-transparent text-[var(--foreground)] font-[inherit] outline-none"
                         value={quickTodoText}
                         placeholder="添加待办…"
                         aria-label="快速添加待办"
@@ -424,7 +424,7 @@ export function MastheadSections({
                 </div>
             )}
             {quickTodoError && (
-                <div className="home-masthead__quick-todo-error" role="alert">
+                <div className="home-masthead__quick-todo-error flex items-center gap-[var(--space-2)] mt-[var(--space-1)] text-[var(--danger)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]" role="alert">
                     <span>{quickTodoError.message}</span>
                     {quickTodoError.conflict && targetTodoNote && (
                         <Button
@@ -445,11 +445,11 @@ export function MastheadSections({
 
     const notesSection = notes.length > 0 && (
         <section
-            className="home-masthead__section"
+            className="home-masthead__section mt-[var(--space-6)]"
             aria-label="固定笔记"
             {...focusContainer}
         >
-            <div className="home-masthead__section-head">
+            <div className="home-masthead__section-head flex items-baseline gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                 <span className="home-masthead__section-title">固定笔记</span>
             </div>
             <DndContext
@@ -463,7 +463,7 @@ export function MastheadSections({
                     strategy={verticalListSortingStrategy}
                 >
                     <ol
-                        className="home-masthead__entries"
+                        className="home-masthead__entries m-0 mt-[var(--space-1)] p-0 list-none"
                         aria-label="固定笔记"
                     >
                         {notes.map((note, index) => (
@@ -608,7 +608,7 @@ function SortableMastheadEntry({
     const entryMenu = (
         <DropdownMenu>
             <DropdownMenuTrigger
-                className="home-masthead__entry-menu-btn"
+                className="home-masthead__entry-menu-btn ui-focus-ring inline-flex items-center justify-center p-0 border-0 rounded-[var(--control-radius)] bg-transparent text-[var(--muted)] cursor-pointer"
                 data-masthead-action="menu"
                 aria-label="更多操作"
             >
@@ -690,7 +690,7 @@ function SortableMastheadEntry({
                 {...listeners}
                 role="button"
                 tabIndex={0}
-                className="home-masthead__entry"
+                className="home-masthead__entry ui-focus-ring relative grid grid-cols-[30px_1fr] -mx-3 rounded-[var(--control-radius)] cursor-pointer"
                 data-note-id={note.id}
                 data-kind={summary.kind}
                 data-untitled={isUntitled ? "true" : undefined}
@@ -699,16 +699,16 @@ function SortableMastheadEntry({
                 onKeyDown={handleKeyDown}
                 onKeyUp={handleKeyUp}
             >
-                <span className="home-masthead__entry-no" aria-hidden="true">
+                <span className="home-masthead__entry-no pt-[var(--space-1)] text-[length:var(--font-metadata-size)] leading-5 font-medium tabular-nums" aria-hidden="true">
                     {orderNumber}
                 </span>
-                <div className="home-masthead__entry-body">
-                    <div className="home-masthead__entry-head">
-                        <h4 className="home-masthead__entry-title">
+                <div className="home-masthead__entry-body min-w-0">
+                    <div className="home-masthead__entry-head relative pr-[var(--control-compact-height)]">
+                        <h4 className="home-masthead__entry-title m-0 min-w-0 flex-1 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-[var(--space-1)] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">
                             {note.displayTitle}
                         </h4>
                         <div
-                            className="home-masthead__entry-actions"
+                            className="home-masthead__entry-actions absolute end-0"
                             onPointerDown={(e) => e.stopPropagation()}
                         >
                             {entryMenu}
@@ -716,12 +716,12 @@ function SortableMastheadEntry({
                     </div>
 
                     {summaryContent && (
-                        <p className="home-masthead__entry-summary">
+                        <p className="home-masthead__entry-summary m-0 mt-[5px] text-[length:var(--font-body-size)] leading-[1.56] line-clamp-2">
                             {summaryContent}
                         </p>
                     )}
 
-                    <div className="home-masthead__entry-meta">
+                    <div className="home-masthead__entry-meta mt-1.5 flex items-center gap-[var(--space-3)] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                         {relativeTime && (
                             <time
                                 className="home-masthead__entry-time"
@@ -735,7 +735,7 @@ function SortableMastheadEntry({
                             <Button
                                 type="button"
                                 variant="link"
-                                className="home-masthead__copy-btn touch-target"
+                                className="home-masthead__copy-btn ui-focus-ring touch-target"
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
                                     e.stopPropagation();

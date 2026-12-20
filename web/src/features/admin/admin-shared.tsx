@@ -114,8 +114,8 @@ export function AdminPill({
     children: ReactNode;
 }) {
     return (
-        <span className="admin-pill" data-tone={tone} role={role}>
-            {dot && <span className="admin-pill-dot" aria-hidden="true" />}
+        <span className="admin-pill inline-flex items-center font-medium whitespace-nowrap shrink-0" data-tone={tone} role={role}>
+            {dot && <span className="admin-pill-dot w-1.5 h-1.5 rounded-[var(--radius-pill)] bg-current shrink-0" aria-hidden="true" />}
             {children}
         </span>
     );
@@ -127,7 +127,7 @@ export function UserRolePill({ isAdmin }: { isAdmin: boolean }) {
             <AdminPill tone="accent">
                 <Shield
                     size="1em"
-                    className="admin-pill-icon"
+                    className="admin-pill-icon shrink-0"
                     aria-hidden="true"
                 />
                 管理员
@@ -154,7 +154,7 @@ export function UserStatusPills({
             </>
         );
     return wrapped
-        ? <span className="admin-status-group">{content}</span>
+        ? <span className="admin-status-group inline-flex flex-wrap items-center gap-1">{content}</span>
         : content;
 }
 
@@ -229,9 +229,9 @@ export function InspectorRow({
     children: ReactNode;
 }) {
     return (
-        <div className="admin-inspector-row">
-            <dt>{label}</dt>
-            <dd className={valueClassName}>{children}</dd>
+        <div className="admin-inspector-row grid items-center gap-3 px-3 py-2">
+            <dt className="m-0 min-w-0 [overflow-wrap:anywhere] text-[var(--muted)] font-medium">{label}</dt>
+            <dd className={valueClassName ? `m-0 min-w-0 [overflow-wrap:anywhere] text-[var(--foreground)] ${valueClassName}` : "m-0 min-w-0 [overflow-wrap:anywhere] text-[var(--foreground)]"}>{children}</dd>
         </div>
     );
 }
@@ -259,14 +259,14 @@ export function AdminListStateCard({
 }) {
     if (!initialized && loading) {
         return (
-            <div className="admin-surface admin-ua-state-card">
+            <div className="admin-surface ui-surface-card admin-ua-state-card min-w-0 overflow-hidden">
                 <LoadingState>{loadingLabel}</LoadingState>
             </div>
         );
     }
     if (error && empty) {
         return (
-            <div className="admin-surface admin-ua-state-card">
+            <div className="admin-surface ui-surface-card admin-ua-state-card min-w-0 overflow-hidden">
                 <EmptyState
                     illustration="load-error"
                     title={errorTitle}
@@ -284,7 +284,7 @@ export function AdminListStateCard({
         );
     }
     return (
-        <div className="admin-surface admin-ua-state-card">
+        <div className="admin-surface ui-surface-card admin-ua-state-card min-w-0 overflow-hidden">
             <EmptyState
                 illustration="no-results"
                 title={emptyTitle}
@@ -316,27 +316,27 @@ export function AdminOpsCard({
     return (
         <section
             className={className
-                ? `admin-surface admin-ops-card ${className}`
-                : "admin-surface admin-ops-card"}
+                ? `admin-surface ui-surface-card admin-ops-card flex flex-col min-w-0 ${className}`
+                : "admin-surface ui-surface-card admin-ops-card flex flex-col min-w-0"}
             aria-labelledby={headingId}
         >
-            <header className="admin-ops-card-head">
-                <div className="admin-ops-card-head-main">
+            <header className="admin-ops-card-head flex items-start justify-between gap-3 px-5 py-4 min-w-0">
+                <div className="admin-ops-card-head-main flex items-start gap-3 flex-1 min-w-0">
                     {icon && (
                         <span
-                            className="admin-ops-icon-chip"
+                            className="admin-ops-icon-chip inline-flex items-center justify-center shrink-0"
                             data-tone={iconTone}
                             aria-hidden="true"
                         >
                             {icon}
                         </span>
                     )}
-                    <div className="admin-ops-card-titles">
-                        <h3 id={headingId} className="admin-ops-card-title">
+                    <div className="admin-ops-card-titles flex flex-col gap-[var(--space-half)] min-w-0">
+                        <h3 id={headingId} className="admin-ops-card-title m-0 font-semibold text-[var(--foreground)]">
                             {title}
                         </h3>
                         {description && (
-                            <p className="admin-ops-card-desc">{description}</p>
+                            <p className="admin-ops-card-desc m-0 text-[var(--muted)]">{description}</p>
                         )}
                     </div>
                 </div>
@@ -363,22 +363,22 @@ export function AdminOpsRow({
     return (
         <div
             className={vertical
-                ? "admin-ops-row admin-ops-row--vertical"
-                : "admin-ops-row"}
+                ? "admin-ops-row admin-ops-row--vertical flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-5 py-4 min-w-0"
+                : "admin-ops-row flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-5 py-4 min-w-0"}
         >
-            <div className="admin-ops-row-label">
+            <div className="admin-ops-row-label flex flex-col gap-[var(--space-half)] min-w-0">
                 {labelFor
                     ? (
                         <label
                             htmlFor={labelFor}
-                            className="admin-ops-row-title"
+                            className="admin-ops-row-title inline-flex items-center gap-2 font-medium text-[var(--foreground)]"
                         >
                             {title}
                         </label>
                     )
-                    : <span className="admin-ops-row-title">{title}</span>}
+                    : <span className="admin-ops-row-title inline-flex items-center gap-2 font-medium text-[var(--foreground)]">{title}</span>}
                 {description && (
-                    <span className="admin-ops-row-desc">{description}</span>
+                    <span className="admin-ops-row-desc text-[var(--muted)]">{description}</span>
                 )}
             </div>
             {children}

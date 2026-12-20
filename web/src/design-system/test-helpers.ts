@@ -15,12 +15,20 @@ export function declarationsFrom(
     selector: string,
 ): Map<string, string> {
     const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "");
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const blocks = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g");
+    const blocks = /(?:^|\n)([^\s@{}][^{}]*?)\s*\{([^}]*)\}/g;
+    const normalizedTarget = selector.replace(/\s+/g, " ").trim();
     const result = new Map<string, string>();
     for (const block of stripped.matchAll(blocks)) {
+        const normalizedHeader = block[1].replace(/\s+/g, " ").trim();
+        const selectors = block[1].split(",").map((part) => part.trim());
+        if (
+            normalizedHeader !== normalizedTarget &&
+            !selectors.includes(selector)
+        ) {
+            continue;
+        }
         for (
-            const declaration of block[1].matchAll(
+            const declaration of block[2].matchAll(
                 /(?:^|\n)\s*((?:--)?[\w-]+)\s*:\s*([^;]+);/g,
             )
         ) {

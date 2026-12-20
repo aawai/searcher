@@ -41,7 +41,7 @@ export function ModelSelector(
             <DropdownMenuContent
                 align={align}
                 sideOffset={9}
-                className="model-menu"
+                className="max-h-[360px] overflow-y-auto"
                 aria-label="可用模型"
             >
                 <DropdownMenuRadioGroup
@@ -55,10 +55,10 @@ export function ModelSelector(
                             value={model.id}
                             closeOnClick
                         >
-                            <span className="model-option-label">
+                            <span className="flex-1 min-w-0 truncate">
                                 {model.label}
                             </span>
-                            <span className="model-option-provider">
+                            <span className="shrink-0 text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                 {model.provider}
                             </span>
                         </DropdownMenuRadioItem>

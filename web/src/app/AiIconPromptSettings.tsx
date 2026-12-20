@@ -80,17 +80,17 @@ function PromptTemplateRow({
             className="settings-row--vertical"
             description={`${value.length}/${ICON_PROMPT_MAX_LENGTH}`}
         >
-            <div className="ai-icon-template-field">
+            <div className="ai-icon-template-field flex flex-col gap-2 w-full">
                 <Textarea
                     id={id}
-                    className="ai-icon-template-textarea"
+                    className="ai-icon-template-textarea w-full font-mono"
                     rows={6}
                     maxLength={ICON_PROMPT_MAX_LENGTH}
                     value={value}
                     disabled={disabled}
                     onChange={(e) => onChange(e.target.value)}
                 />
-                <div className="ai-icon-template-actions">
+                <div className="ai-icon-template-actions flex justify-end">
                     <Button
                         type="button"
                         variant="ghost"
@@ -322,7 +322,7 @@ export function AiIconPromptSettings({
 
                     <div
                         id="ai-icon-prompt-settings-panel"
-                        className="ai-icon-settings-dialog-body"
+                        className="ai-icon-settings-dialog-body flex flex-col gap-5 min-w-0 overflow-y-auto pe-1"
                     >
                         <SettingsGroup
                             title="默认参数与模板"

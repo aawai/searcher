@@ -7,33 +7,31 @@
     cursor: col-resize;
     touch-action: none;
     outline: none;
-}
-.pane-resize-handle::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 0;
-    width: var(--space-half);
-}
-@media (hover: hover) {
-    .pane-resize-handle:hover::after {
-        background: var(--border);
+    &::after {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: var(--space-half);
     }
-}
-.pane-resize-handle:focus-visible::after {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
-@media (forced-colors: active) {
-    .pane-resize-handle:hover::after {
-        background: CanvasText;
+    &:focus-visible::after {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
     }
-    .pane-resize-handle:focus-visible::after {
-        outline-color: Highlight;
+    @media (hover: hover) {
+        &:hover::after {
+            background: var(--border);
+        }
     }
-}
-@media (pointer: coarse) {
-    .pane-resize-handle {
+    @media (forced-colors: active) {
+        &:hover::after {
+            background: CanvasText;
+        }
+        &:focus-visible::after {
+            outline-color: Highlight;
+        }
+    }
+    @media (pointer: coarse) {
         flex-basis: var(--control-touch-target);
         width: var(--control-touch-target);
         margin-inline-end: calc(-1 * var(--control-touch-target));

@@ -70,7 +70,7 @@ export function EditorLinkPopover({
 
     return createPortal(
         <div
-            className="editor-floating-bar editor-link-popover"
+            className="editor-floating-bar editor-link-popover flex items-center gap-[2px] rounded bg-[var(--surface-l3)] p-1 text-[var(--foreground)]"
             role="dialog"
             aria-label={mode === "edit" ? "编辑链接" : "链接操作"}
             style={{ top: `${localPos.top}px`, left: `${localPos.left}px` }}
@@ -85,7 +85,7 @@ export function EditorLinkPopover({
             {mode === "preview"
                 ? (
                     <div
-                        className="editor-link-popover__preview"
+                        className="flex items-center gap-1"
                         onPointerDown={(e) => e.preventDefault()}
                     >
                         {safeExternalHref
@@ -94,7 +94,7 @@ export function EditorLinkPopover({
                                     href={safeExternalHref}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="editor-link-popover__url"
+                                    className="inline-flex max-w-[200px] items-center gap-1 px-[6px] text-[length:var(--font-metadata-size)] text-[var(--accent)] no-underline hover:underline"
                                     title={href}
                                 >
                                     <ExternalLink
@@ -102,30 +102,30 @@ export function EditorLinkPopover({
                                         className="icon-xs"
                                         aria-hidden="true"
                                     />
-                                    <span className="editor-link-popover__url-text">
+                                    <span className="truncate">
                                         {href}
                                     </span>
                                 </a>
                             )
                             : (
                                 <span
-                                    className="editor-link-popover__url"
+                                    className="inline-flex max-w-[200px] items-center gap-1 px-[6px] text-[length:var(--font-metadata-size)] text-[var(--accent)]"
                                     title={href}
                                 >
-                                    <span className="editor-link-popover__url-text">
+                                    <span className="truncate">
                                         {href}
                                     </span>
                                 </span>
                             )}
                         <span
-                            className="editor-floating-bar__divider"
+                            className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
                             aria-hidden="true"
                         />
                         <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="editor-floating-bar__btn"
+                            className="editor-floating-bar__btn h-[28px] w-[28px] p-0"
                             aria-label="复制链接"
                             title={copied ? "已复制" : "复制链接"}
                             onClick={() => void handleCopy()}
@@ -180,7 +180,7 @@ export function EditorLinkPopover({
                 )
                 : (
                     <form
-                        className="editor-link-popover__form"
+                        className="flex items-center gap-1"
                         onSubmit={(e) => {
                             e.preventDefault();
                             const trimmed = draft.trim();
@@ -196,13 +196,13 @@ export function EditorLinkPopover({
                             onChange={(e) => setDraft(e.target.value)}
                             placeholder="https://example.com"
                             aria-label="链接地址"
-                            className="editor-link-popover__input"
+                            className="h-[28px] w-[210px] text-[length:var(--font-metadata-size)]"
                         />
                         <Button
                             type="submit"
                             variant="default"
                             size="sm"
-                            className="editor-link-popover__save"
+                            className="h-[28px] px-[10px] text-[length:var(--font-metadata-size)]"
                         >
                             确定
                         </Button>

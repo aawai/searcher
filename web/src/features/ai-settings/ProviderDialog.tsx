@@ -131,7 +131,7 @@ export function ProviderDialog({
                         {editing ? "编辑服务商" : "添加服务商"}
                     </DialogTitle>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="ai-provider-form">
+                <form onSubmit={handleSubmit} className="ai-provider-form grid gap-4">
                     <FormFields>
                         <FormField label="名称" labelFor="ai-provider-name">
                             <Input
@@ -231,11 +231,11 @@ export function ProviderDialog({
                             />
                         </FormField>
                         {editing && (
-                            <div className="ai-provider-enable-row">
-                                <div className="ai-provider-enable-copy">
+                            <div className="ai-provider-enable-row flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--control-radius)] bg-[var(--surface-soft)]">
+                                <div className="ai-provider-enable-copy flex flex-col gap-[var(--space-half)] min-w-0">
                                     <label
                                         htmlFor="ai-provider-enabled-switch"
-                                        className="ai-provider-enable-label"
+                                        className="ai-provider-enable-label font-medium text-[var(--foreground)] cursor-pointer"
                                     >
                                         启用服务商
                                     </label>

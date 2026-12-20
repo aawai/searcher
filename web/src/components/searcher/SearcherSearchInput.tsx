@@ -678,7 +678,10 @@ export function SearcherSearchInput(
                         className="search-form"
                         onSubmit={handleSubmit}
                     >
-                        <div className="search-frame" ref={frameRef}>
+                        <div
+                            className="search-frame relative flex items-center w-full h-[var(--search-height)] gap-0 py-[var(--space-search-inset-block)] px-[var(--space-search-inset-inline)] rounded-[var(--search-radius)]"
+                            ref={frameRef}
+                        >
                             <EngineSelector
                                 engine={engine}
                                 onEngineChange={onEngineChange}
@@ -693,6 +696,7 @@ export function SearcherSearchInput(
                                 ref={field}
                                 id="search-query"
                                 name="q"
+                                className="flex-1 min-w-0 h-full border-0 outline-none bg-transparent text-[var(--foreground)] caret-[var(--accent)] py-0 ps-[var(--space-1)] pe-[var(--space-2)] text-[length:var(--font-search-input-size)] leading-[var(--font-title-line-height)]"
                                 autoComplete="off"
                                 enterKeyHint="search"
                                 autoCorrect="off"
@@ -748,7 +752,7 @@ export function SearcherSearchInput(
                             <Tooltip>
                                 <TooltipTrigger
                                     render={
-                                        <span className="search-submit-tooltip" />
+                                        <span className="inline-flex shrink-0" />
                                     }
                                 >
                                     <Button
@@ -769,7 +773,7 @@ export function SearcherSearchInput(
                             {captureSweepKey > 0 && (
                                 <span
                                     key={captureSweepKey}
-                                    className="search-frame__capture-sweep"
+                                    className="search-frame__capture-sweep absolute left-[var(--search-radius)] right-[var(--search-radius)] bottom-0 h-[1.5px] rounded-[var(--radius-pill)] pointer-events-none origin-left"
                                     aria-hidden="true"
                                     onAnimationEnd={() => {
                                         if (
@@ -808,7 +812,7 @@ export function SearcherSearchInput(
                     side="bottom"
                     align="start"
                     sideOffset={DEFAULT_SUGGESTIONS_GAP}
-                    className="search-suggestions"
+                    className="search-suggestions m-0 border border-[var(--border)] w-[var(--anchor-width,100%)] max-h-[min(360px,var(--available-height,360px))] overflow-y-auto p-1 rounded-[var(--shape-suggestions-radius)] z-[var(--elevation-suggestions)]"
                     onPointerMoveCapture={() => {
                         lastHighlightSourceRef.current = "pointer";
                     }}
@@ -847,7 +851,7 @@ export function SearcherSearchInput(
                             />
                             {visible.onlineUnavailable && (
                                 <p
-                                    className="search-suggestions-status"
+                                    className="m-0 py-2 px-3 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     data-omnibox-status="online-unavailable"
                                     role="status"
                                 >
@@ -856,34 +860,32 @@ export function SearcherSearchInput(
                             )}
                             {visible.captureAction && (
                                 <div
-                                    className={`search-suggestions-capture${
-                                        visible.groups.length > 0 ||
+                                    className={visible.groups.length > 0 ||
                                             visible.onlineUnavailable
-                                            ? " has-divider"
-                                            : ""
-                                    }`}
+                                        ? "mt-1 pt-1 border-t border-[var(--border)]"
+                                        : undefined}
                                 >
                                     <button
                                         type="button"
                                         tabIndex={-1}
-                                        className="suggestion-capture-btn"
+                                        className="suggestion-capture-btn w-full min-h-[var(--control-height)] flex items-center justify-between gap-3 px-3 border-0 rounded-[var(--shape-suggestions-inner-radius)] bg-transparent text-[var(--muted)] text-left cursor-pointer"
                                         disabled={disabled}
                                         onPointerDown={(event) =>
                                             event.preventDefault()}
                                         onClick={() => void capture()}
                                     >
-                                        <span className="suggestion-capture-main">
+                                        <span className="inline-flex items-center gap-2 min-w-0 flex-1">
                                             <NotebookPen
                                                 size="1em"
                                                 className="icon-sm suggestion-icon"
                                                 aria-hidden="true"
                                             />
-                                            <span className="suggestion-capture-text">
+                                            <span className="truncate">
                                                 {`记为笔记：${visible.captureAction.query}`}
                                             </span>
                                         </span>
                                         <kbd
-                                            className="suggestion-capture-kbd"
+                                            className="inline-flex items-center justify-center shrink-0 py-[var(--space-half)] px-[var(--space-1-5)] rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-soft)] text-[var(--muted)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-none"
                                             aria-hidden="true"
                                         >
                                             ⇧↵

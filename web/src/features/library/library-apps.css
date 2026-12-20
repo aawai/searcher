@@ -1,84 +1,15 @@
-.library-apps {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    height: 100%;
-    gap: var(--space-3);
-}
-.library-apps-controls {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
 .library-apps-controls > :first-child {
     flex: 1;
     min-width: 0;
 }
-/* The workspace body already insets content; the header, search row and grid
-   share that content box. */
-.library-apps-scroll {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding-bottom: var(--space-5);
-}
 .library-apps-scroll > .empty-state {
     margin-block: auto;
-}
-.library-apps-section-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    min-height: var(--control-touch-target);
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
 }
 .library-apps-managing-bar {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     margin-inline-start: auto;
-}
-.library-apps-managing-text,
-.library-apps-notice,
-.library-apps-result-context {
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
-    line-height: var(--font-metadata-line-height);
-}
-.library-apps-managing-text {
-    font-weight: var(--font-label-weight);
-}
-.library-apps-notice {
-    margin: 0 0 var(--space-3);
-}
-.library-apps-section-heading h2,
-.library-apps-group-heading {
-    margin: 0;
-    color: var(--foreground);
-    font-size: var(--font-body-size);
-    line-height: var(--font-body-line-height);
-    font-weight: var(--font-label-weight);
-}
-.library-apps-group-heading {
-    margin-block: var(--space-4) var(--space-2);
-    color: var(--muted);
-}
-.library-apps-results {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-}
-.library-apps-result {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: var(--space-1);
 }
 .library-apps .library-apps-result-open {
     flex: 1;
@@ -96,19 +27,4 @@
     --radius-launcher-icon: calc(var(--space-8) * var(--radius-launcher-ratio));
     border-radius: var(--radius-launcher-icon);
     font-size: var(--font-body-size);
-}
-.library-apps-result-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    gap: var(--space-1);
-}
-.library-apps-result-text > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.library-apps-result-context {
-    font-weight: var(--font-body-weight);
 }

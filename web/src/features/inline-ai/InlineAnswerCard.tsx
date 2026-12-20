@@ -162,7 +162,7 @@ export function InlineAnswerCard(
     return (
         <section
             ref={presence.ref}
-            className="inline-ai-card"
+            className="inline-ai-card mt-2 flex w-full flex-col overflow-hidden"
             data-inline-ai-card=""
             aria-label="AI 回答"
             aria-busy={!settled}
@@ -177,15 +177,21 @@ export function InlineAnswerCard(
                     ? "复制失败，请手动选中复制"
                     : STATUS_LABEL[shown.status]}
             </p>
-            <div ref={handoffRef} className="inline-ai-handoff">
-                <header className="inline-ai-header">
-                    <p className="inline-ai-question" title={shown.question}>
+            <div
+                ref={handoffRef}
+                className="inline-ai-handoff flex min-h-0 flex-1 flex-col"
+            >
+                <header className="inline-ai-header flex shrink-0 items-center justify-between gap-2 py-2 pr-2.5 pl-4">
+                    <p
+                        className="inline-ai-question m-0 min-w-0 flex-1 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]"
+                        title={shown.question}
+                    >
                         {shown.question}
                     </p>
-                    <div className="inline-ai-header-end">
+                    <div className="inline-ai-header-end inline-flex shrink-0 items-center gap-1.5">
                         {!settled && (
                             <span
-                                className="inline-ai-status-dot"
+                                className="inline-ai-status-dot h-1.5 w-1.5 rounded-full bg-[var(--muted)]"
                                 aria-hidden="true"
                             />
                         )}
@@ -209,19 +215,25 @@ export function InlineAnswerCard(
                         </Tooltip>
                     </div>
                 </header>
-                <div ref={contentRef} className="inline-ai-content">
-                    <div ref={contentInnerRef} className="inline-ai-content-stage">
+                <div
+                    ref={contentRef}
+                    className="inline-ai-content min-h-0 max-h-[min(48dvh,360px)] flex-1 overflow-y-auto px-4 py-3"
+                >
+                    <div
+                        ref={contentInnerRef}
+                        className="inline-ai-content-stage flex flex-col gap-3"
+                    >
                         <div className="inline-ai-body">
                             {shown.status === "pending"
                                 ? (
-                                    <p className="inline-ai-pending">
+                                    <p className="inline-ai-pending m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                                         {STATUS_LABEL.pending}…
                                     </p>
                                 )
                                 : (
                                     <Suspense
                                         fallback={
-                                            <p className="inline-ai-pending">
+                                            <p className="inline-ai-pending m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                                                 {shown.answer}
                                             </p>
                                         }
@@ -231,27 +243,27 @@ export function InlineAnswerCard(
                                 )}
                             {shown.status === "failed" && (
                                 <p
-                                    className="inline-ai-notice is-failed"
+                                    className="inline-ai-notice is-failed mt-2 mb-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
                                     role="alert"
                                 >
                                     {shown.failureReason}
                                 </p>
                             )}
                             {shown.status === "interrupted" && (
-                                <p className="inline-ai-notice">
+                                <p className="inline-ai-notice mt-2 mb-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                     回答已中断，展开后可继续。
                                 </p>
                             )}
                         </div>
                         {shown.sources.length > 0 && (
                             <section
-                                className="inline-ai-sources"
+                                className="inline-ai-sources pt-2"
                                 aria-label="参考来源"
                             >
-                                <h2 className="inline-ai-sources-title">
+                                <h2 className="inline-ai-sources-title m-0 mb-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                     来源
                                 </h2>
-                                <ul>
+                                <ul className="m-0 list-none p-0">
                                     {shown.sources.map((source) => (
                                         <li
                                             key={source.type === "document"
@@ -269,10 +281,10 @@ export function InlineAnswerCard(
                                                                 source.documentId,
                                                             )}
                                                     >
-                                                        <span className="inline-ai-source-kind">
+                                                        <span className="inline-ai-source-kind shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                                             笔记
                                                         </span>
-                                                        <span className="inline-ai-source-title">
+                                                        <span className="inline-ai-source-title min-w-0 flex-1 truncate">
                                                             {source.title}
                                                         </span>
                                                     </Button>
@@ -289,10 +301,10 @@ export function InlineAnswerCard(
                                                             />
                                                         }
                                                     >
-                                                        <span className="inline-ai-source-kind">
+                                                        <span className="inline-ai-source-kind shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                                             网页
                                                         </span>
-                                                        <span className="inline-ai-source-title">
+                                                        <span className="inline-ai-source-title min-w-0 flex-1 truncate">
                                                             {source.title ||
                                                                 source.url}
                                                         </span>
@@ -310,8 +322,8 @@ export function InlineAnswerCard(
                     </div>
                 </div>
             </div>
-            <footer className="inline-ai-footer">
-                <div className="inline-ai-actions">
+            <footer className="inline-ai-footer flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-3 py-2">
+                <div className="inline-ai-actions flex flex-wrap items-center gap-1">
                     <Button
                         type="button"
                         variant="ghost"

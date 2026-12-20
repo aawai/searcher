@@ -44,9 +44,11 @@ function ConfirmRow({
     children: ReactNode;
 }) {
     return (
-        <div className="app-ai-confirm-item">
-            <span className="app-ai-confirm-label">{label}</span>
-            <span className={cn("app-ai-confirm-value", valueClassName)}>
+        <div className="flex items-baseline gap-2 break-words">
+            <span className="shrink-0 w-[68px] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                {label}
+            </span>
+            <span className={cn("flex-1 min-w-0", valueClassName)}>
                 {children}
             </span>
         </div>
@@ -69,7 +71,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
     if (session.loadingModels) {
         return (
             <SettingsRow title="">
-                <span className="app-ai-loading">
+                <span className="inline-flex items-center gap-[var(--space-inline-gap)] text-[var(--muted)]">
                     <Loader2 size="1em" className="icon-sm animate-spin" />
                     <span>加载模型…</span>
                 </span>
@@ -127,7 +129,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                         alt=""
                         width={28}
                         height={28}
-                        className="app-ai-ref-thumb"
+                        className="w-7 h-7 rounded-[calc(var(--radius-sm)*0.8)] object-cover shrink-0 shadow-[var(--shadow-glyph-edge)]"
                     />
                     <Switch
                         id="ai-use-reference-icon"
@@ -165,7 +167,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                 description={
                     <Link
                         to={routes.settings("ai")}
-                        className="app-ai-settings-link"
+                        className="app-ai-settings-link text-[var(--accent)] no-underline"
                         onClick={session.onClose}
                     >
                         管理风格与模板
@@ -297,7 +299,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     <Textarea
                         id="ai-custom-prompt"
                         aria-label="自定义提示词"
-                        className="app-ai-prompt-textarea"
+                        className="app-ai-prompt-textarea w-full font-[family-name:var(--font-mono)] leading-[var(--font-body-line-height)]"
                         placeholder="输入提示词"
                         rows={7}
                         maxLength={ICON_PROMPT_MAX_LENGTH}
@@ -380,17 +382,18 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                         index + 1
                                     } 个 AI 图标`}
                                 >
-                                    <div className="app-ai-candidate-img-box">
+                                    <div className="w-full aspect-square grid place-items-center overflow-hidden rounded-[calc(var(--radius)-8px)] bg-[var(--surface-soft)]">
                                         <img
                                             src={candidate.dataUrl}
                                             alt=""
                                             width={128}
                                             height={128}
+                                            className="w-full h-full object-contain"
                                         />
                                     </div>
-                                    <div className="app-ai-candidate-footer">
+                                    <div className="flex items-center gap-[var(--space-inline-gap)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]">
                                         <span
-                                            className="app-ai-candidate-radio-dot"
+                                            className="app-ai-candidate-radio-dot w-[var(--icon-sm)] h-[var(--icon-sm)] rounded-[var(--radius-pill)] border border-[var(--border-control)] inline-flex items-center justify-center text-[var(--accent-foreground)] bg-transparent"
                                             aria-hidden="true"
                                         >
                                             {isSelected && (
@@ -421,7 +424,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     else closeConfirm();
                 }}
             >
-                <DialogContent className="app-ai-confirm-dialog">
+                <DialogContent className="grid-rows-[auto_minmax(0,1fr)_auto]">
                     {confirmSnapshot && (
                         <>
                             <DialogHeader>
@@ -430,10 +433,10 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     将发送至服务商，可能产生费用。
                                 </DialogDescription>
                             </DialogHeader>
-                            <div className="app-ai-confirm-body">
+                            <div className="flex flex-col gap-2 min-h-0 overflow-y-auto py-1 text-[length:var(--font-body-size)] text-[var(--foreground)]">
                                 <ConfirmRow
                                     label="服务商"
-                                    valueClassName="app-ai-confirm-value--emphasis"
+                                    valueClassName="font-medium"
                                 >
                                     {confirmSnapshot.providerName}（
                                     {confirmSnapshot.baseUrl}）
@@ -444,7 +447,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 </ConfirmRow>
                                 <ConfirmRow
                                     label="模式"
-                                    valueClassName="app-ai-confirm-ref-row"
+                                    valueClassName="inline-flex items-center gap-2"
                                 >
                                     {confirmSnapshot.referenceIcon && (
                                         <img
@@ -453,7 +456,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                             alt=""
                                             width={20}
                                             height={20}
-                                            className="app-ai-ref-thumb"
+                                            className="w-7 h-7 rounded-[calc(var(--radius-sm)*0.8)] object-cover shrink-0 shadow-[var(--shadow-glyph-edge)]"
                                         />
                                     )}
                                     <span>
@@ -475,7 +478,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 </ConfirmRow>
                                 <ConfirmRow
                                     label="名称"
-                                    valueClassName="app-ai-confirm-value--emphasis"
+                                    valueClassName="font-medium"
                                 >
                                     {confirmSnapshot.siteName}
                                 </ConfirmRow>
@@ -484,11 +487,11 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                         {confirmSnapshot.siteDomain}
                                     </ConfirmRow>
                                 )}
-                                <div className="app-ai-confirm-prompt-box">
-                                    <div className="app-ai-confirm-prompt-title">
+                                <div className="mt-1 pt-2 border-t border-[var(--border)] flex flex-col gap-1">
+                                    <div className="text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                                         提示词
                                     </div>
-                                    <pre className="app-ai-confirm-prompt-pre">
+                                    <pre className="m-0 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--foreground)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
                                         {confirmSnapshot.finalPrompt}
                                     </pre>
                                 </div>

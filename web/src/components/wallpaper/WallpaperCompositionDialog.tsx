@@ -211,14 +211,22 @@ export function WallpaperCompositionDialog({
         showCoverBand = false,
     ) => (
         <div
-            className={`wallpaper-composition-preview-card wallpaper-composition-preview-card--${variant}`}
+            className={`wallpaper-composition-preview-card wallpaper-composition-preview-card--${variant} flex flex-col gap-2 ${
+                variant === "desktop"
+                    ? "flex-1 min-w-0"
+                    : "w-full md:w-[200px] md:shrink-0"
+            }`}
         >
-            <div className="wallpaper-composition-preview-card__header">
+            <div className="wallpaper-composition-preview-card__header flex items-center gap-2 font-medium">
                 {icon}
                 <span>{label}</span>
             </div>
             <div
-                className={`wallpaper-preview-container wallpaper-preview-container--${variant}`}
+                className={`wallpaper-preview-container wallpaper-preview-container--${variant} ui-focus-ring relative isolate overflow-hidden rounded-[var(--control-radius)] cursor-crosshair select-none touch-none ${
+                    variant === "desktop"
+                        ? "aspect-video w-full"
+                        : "aspect-[9/19.5] h-[var(--wallpaper-preview-mobile-height)] max-w-full self-center"
+                }`}
                 data-testid={`wallpaper-preview-${variant}`}
                 tabIndex={0}
                 role="slider"
@@ -238,20 +246,20 @@ export function WallpaperCompositionDialog({
                 />
                 {showCoverBand && (
                     <div
-                        className="wallpaper-cover-band"
+                        className="wallpaper-cover-band absolute top-[34%] bottom-[12%] inset-x-[28%] rounded-[var(--radius-lg)] pointer-events-none"
                         data-testid="wallpaper-cover-band"
                         aria-hidden="true"
                     />
                 )}
                 <div
                     ref={positionMarker}
-                    className="wallpaper-focal-marker"
+                    className="wallpaper-focal-marker absolute flex items-center justify-center -translate-x-1/2 -translate-y-1/2 pointer-events-none"
                     data-testid={showCoverBand
                         ? "wallpaper-focal-marker"
                         : undefined}
                 >
-                    <div className="wallpaper-focal-marker__ring" />
-                    <div className="wallpaper-focal-marker__dot" />
+                    <div className="wallpaper-focal-marker__ring w-[var(--wallpaper-focal-marker-size)] h-[var(--wallpaper-focal-marker-size)] rounded-full" />
+                    <div className="wallpaper-focal-marker__dot absolute w-[var(--wallpaper-focal-marker-dot-size)] h-[var(--wallpaper-focal-marker-dot-size)] rounded-full" />
                 </div>
             </div>
         </div>
@@ -267,7 +275,7 @@ export function WallpaperCompositionDialog({
                     <DialogTitle>调整构图</DialogTitle>
                 </DialogHeader>
 
-                <div className="wallpaper-composition-toolbar">
+                <div className="wallpaper-composition-toolbar ui-toolbar mb-3">
                     <Button
                         type="button"
                         variant="outline"
@@ -282,13 +290,13 @@ export function WallpaperCompositionDialog({
 
                 <p
                     id={focalHintId}
-                    className="wallpaper-composition-hint"
+                    className="wallpaper-composition-hint m-0 mb-3"
                     data-testid="wallpaper-focal-hint"
                 >
                     标记区域为搜索框与应用位置，建议避开主体。
                 </p>
 
-                <div className="wallpaper-composition-previews">
+                <div className="wallpaper-composition-previews flex flex-col md:flex-row md:items-start gap-4 mb-4">
                     {renderPreviewCard(
                         "desktop",
                         <Monitor size="1em" className="icon-md" />,

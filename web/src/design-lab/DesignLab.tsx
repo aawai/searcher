@@ -110,11 +110,11 @@ const FIELD_STATES = [
 
 function FieldStates({ surface }: { surface: string }) {
     return (
-        <div className="design-lab-field-states">
+        <div className="design-lab-field-states grid gap-3 w-full">
             {FIELD_STATES.map(({ state, label }) => (
                 <label
                     key={state}
-                    className="design-lab-field-state"
+                    className="design-lab-field-state grid gap-1 text-[var(--muted)]"
                     data-state={state}
                 >
                     <span>{label}</span>
@@ -170,7 +170,7 @@ export function DesignLab() {
     }, [theme, accent]);
 
     return (
-        <PageShell archetype="workbench" className="design-lab-page">
+        <PageShell archetype="workbench" className="design-lab-page flex flex-col gap-6 min-w-0">
             <PageHeader title="设计实验室" />
             <Section title="交互原型">
                 <Link to="/design-lab/omnibox">统一输入框</Link>
@@ -193,12 +193,12 @@ export function DesignLab() {
                             {anchor}dvh{anchor === 36 ? "（现行）" : ""}
                         </p>
                         <div
-                            className="design-lab-composition-scroll"
+                            className="design-lab-composition-scroll w-full overflow-x-auto"
                             role="region"
                             aria-label={`首页锚点 ${anchor}dvh 构图预览`}
                             tabIndex={0}
                         >
-                            <div className="design-lab-composition-viewport">
+                            <div className="design-lab-composition-viewport overflow-hidden">
                                 <iframe
                                     title={`首页锚点 ${anchor}dvh`}
                                     src="/"
@@ -217,11 +217,11 @@ export function DesignLab() {
             </Section>
 
             <Section title="颜色">
-                <div className="design-lab-swatches">
+                <div className="design-lab-swatches grid gap-3">
                     {COLOR_ROLES.map(([label, token]) => (
-                        <div className="design-lab-swatch" key={token}>
+                        <div className="design-lab-swatch flex flex-col gap-2" key={token}>
                             <span
-                                className="design-lab-swatch-chip"
+                                className="design-lab-swatch-chip block"
                                 data-token={token}
                                 aria-hidden="true"
                             />
@@ -232,20 +232,20 @@ export function DesignLab() {
             </Section>
 
             <Section title="字号">
-                <div className="design-lab-type">
-                    <p className="design-lab-type-page">页面标题 22</p>
-                    <p className="design-lab-type-title">标题 16</p>
+                <div className="design-lab-type flex flex-col gap-2 text-[var(--foreground)] [&_p]:m-0">
+                    <p className="design-lab-type-page font-semibold">页面标题 22</p>
+                    <p className="design-lab-type-title font-semibold">标题 16</p>
                     <p className="design-lab-type-body">正文 14</p>
                     <p className="design-lab-type-metadata">辅助 12</p>
                 </div>
             </Section>
 
             <Section title="圆角">
-                <div className="design-lab-radii">
+                <div className="design-lab-radii flex flex-wrap gap-4">
                     {RADII.map(([label, token]) => (
-                        <div className="design-lab-radius" key={token}>
+                        <div className="design-lab-radius flex flex-col items-start gap-2" key={token}>
                             <span
-                                className="design-lab-radius-chip"
+                                className="design-lab-radius-chip block"
                                 data-token={token}
                                 aria-hidden="true"
                             />
@@ -257,19 +257,19 @@ export function DesignLab() {
 
             <Section title="材质">
                 <div
-                    className="design-lab-wallpaper"
+                    className="design-lab-wallpaper grid gap-3 p-4"
                     data-testid="design-lab-glass-fixture"
                 >
                     {GLASS_TIERS.map(([tier, label]) => (
                         <div
-                            className="design-lab-glass-tier"
+                            className="design-lab-glass-tier flex flex-col gap-3"
                             data-glass={tier}
                             key={tier}
                         >
-                            <div className="design-lab-material">
+                            <div className="design-lab-material flex items-center justify-center text-[var(--foreground)]">
                                 <span>{label} · 常规</span>
                             </div>
-                            <div className="design-lab-material design-lab-material-thick">
+                            <div className="design-lab-material design-lab-material-thick flex items-center justify-center text-[var(--foreground)]">
                                 <span>{label} · 厚</span>
                             </div>
                         </div>
@@ -278,7 +278,7 @@ export function DesignLab() {
             </Section>
 
             <Section title="按钮">
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Button variant="default">主操作</Button>
                     <Button>安全默认（省略 variant）</Button>
                     <Button variant="outline">次要</Button>
@@ -295,7 +295,7 @@ export function DesignLab() {
                     危险按钮在普通页面使用 10% 浅红底色、24%
                     红描边与危险文字色，仅在确认对话框内使用实心危险色填充。
                 </p>
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Button size="sm">小号</Button>
                     <Button size="sm" variant="outline">小号次要</Button>
                     <Button size="icon" variant="ghost" aria-label="更多">
@@ -309,7 +309,7 @@ export function DesignLab() {
                     细边框独立字段在白色对话框、分组列表与画布三类容器上的五态；悬停与聚焦为静态示意，其余为真实状态。
                 </p>
                 <div
-                    className="design-lab-field-surface"
+                    className="design-lab-field-surface p-4 rounded-[var(--radius)]"
                     data-surface="dialog"
                 >
                     <FieldStates surface="对话框" />
@@ -329,12 +329,12 @@ export function DesignLab() {
                     </SettingsRow>
                 </SettingsGroup>
                 <div
-                    className="design-lab-field-surface"
+                    className="design-lab-field-surface p-4 rounded-[var(--radius)]"
                     data-surface="canvas"
                 >
                     <FieldStates surface="画布" />
                 </div>
-                <div className="design-lab-form">
+                <div className="design-lab-form grid gap-3">
                     <Input
                         variant="search"
                         aria-label="搜索"
@@ -368,7 +368,7 @@ export function DesignLab() {
             </Section>
 
             <Section title="选择与切换">
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <RadioGroup
                         variant="segmented"
                         aria-label="视图"
@@ -395,7 +395,7 @@ export function DesignLab() {
                         />
                     </div>
                 </div>
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <RadioGroup
                         variant="swatch"
                         aria-label="强调色"
@@ -410,7 +410,7 @@ export function DesignLab() {
                                 aria-label={item.label}
                             >
                                 <span
-                                    className="design-lab-swatch-dot"
+                                    className="design-lab-swatch-dot block w-4 h-4 rounded-[var(--radius-pill)] bg-[var(--accent)]"
                                     data-accent={item.id}
                                     aria-hidden="true"
                                 />
@@ -434,7 +434,7 @@ export function DesignLab() {
                         <p className="design-lab-type-body">同步内容</p>
                     </TabsContent>
                 </Tabs>
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Badge>默认</Badge>
                     <Badge variant="secondary">次要</Badge>
                     <Badge variant="destructive">危险</Badge>
@@ -442,7 +442,7 @@ export function DesignLab() {
             </Section>
 
             <Section title="浮层">
-                <div className="design-lab-row">
+                <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Dialog>
                         <DialogTrigger render={<Button variant="outline" />}>
                             对话框

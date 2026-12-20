@@ -40,7 +40,7 @@ function ConversationMapList({
     return (
         <div
             ref={listRef}
-            className="ask-map-list"
+            className="ask-map-list flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain"
             role="listbox"
             aria-label="对话轮次列表"
             onKeyDown={onKeyDown}
@@ -56,7 +56,7 @@ function ConversationMapList({
                         role="option"
                         aria-selected={isActive}
                         data-turn-id={turn.userMessageId}
-                        className={`ask-map-item${
+                        className={`ask-map-item flex w-full cursor-pointer items-center gap-2 rounded-[var(--control-radius)] border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--foreground)]${
                             isActive ? " is-active" : ""
                         }${isFailed ? " is-failed" : ""}${
                             isInterrupted ? " is-interrupted" : ""
@@ -64,15 +64,15 @@ function ConversationMapList({
                         onClick={() => onSelectTurn(turn.userMessageId)}
                         title={turn.preview}
                     >
-                        <span className="ask-map-item__index">
+                        <span className="ask-map-item__index shrink-0 font-medium text-[var(--muted)] tabular-nums">
                             {formatTurnNumber(turn.index)}
                         </span>
-                        <span className="ask-map-item__text">
+                        <span className="ask-map-item__text min-w-0 flex-1 truncate">
                             {turn.preview}
                         </span>
                         {turn.branchCount > 1 && (
                             <span
-                                className="ask-map-item__badge"
+                                className="ask-map-item__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-[5px] text-[0.6875rem] text-[var(--muted)] tabular-nums"
                                 aria-label={`第 ${turn.branchIndex} 个分支，共 ${turn.branchCount} 个`}
                             >
                                 {turn.branchIndex}/{turn.branchCount}
@@ -287,7 +287,7 @@ export function ConversationMapRail({
             onFocus={handleFocus}
             onBlur={handleBlur}
         >
-            <div className="ask-map-rail__ticks">
+            <div className="ask-map-rail__ticks flex max-h-full flex-col items-end gap-0.5 overflow-y-auto">
                 {turns.map((turn) => {
                     const isActive = turn.userMessageId === activeTurnId;
                     const isFailed = turn.status === "failed";
@@ -295,7 +295,7 @@ export function ConversationMapRail({
                         <button
                             key={turn.userMessageId}
                             type="button"
-                            className={`ask-map-rail__tick${
+                            className={`ask-map-rail__tick flex h-2.5 w-6 cursor-pointer items-center justify-end rounded-[var(--radius-sm)] border-0 bg-transparent px-0.5${
                                 isActive ? " is-active" : ""
                             }${isFailed ? " is-failed" : ""}`}
                             aria-label={isActive && !open
@@ -305,7 +305,7 @@ export function ConversationMapRail({
                             onClick={() => handleTickClick(turn.userMessageId)}
                         >
                             <span
-                                className="ask-map-rail__bar"
+                                className="ask-map-rail__bar block h-0.5 w-2 rounded-[var(--radius-pill)]"
                                 aria-hidden="true"
                             />
                         </button>
@@ -315,13 +315,15 @@ export function ConversationMapRail({
 
             {open && (
                 <div
-                    className="ask-map-popover"
+                    className="ask-map-popover flex flex-col rounded-[var(--radius-lg)] p-2"
                     role="region"
                     aria-label="会话地图目录"
                 >
-                    <div className="ask-map-popover__head">
-                        <span className="ask-map-popover__title">会话地图</span>
-                        <span className="ask-map-popover__count">
+                    <div className="ask-map-popover__head mb-1 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2 pt-1 pb-1.5">
+                        <span className="ask-map-popover__title text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-semibold text-[var(--foreground)]">
+                            会话地图
+                        </span>
+                        <span className="ask-map-popover__count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                             {turns.length} 轮
                         </span>
                     </div>
@@ -381,12 +383,14 @@ export function ConversationMapHeaderButton({
             <PopoverContent
                 align="end"
                 sideOffset={6}
-                className="ask-map-header-popover"
+                className="ask-map-header-popover flex flex-col p-2"
                 aria-label="会话地图"
             >
-                <div className="ask-map-popover__head">
-                    <span className="ask-map-popover__title">会话地图</span>
-                    <span className="ask-map-popover__count">
+                <div className="ask-map-popover__head mb-1 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2 pt-1 pb-1.5">
+                    <span className="ask-map-popover__title text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-semibold text-[var(--foreground)]">
+                        会话地图
+                    </span>
+                    <span className="ask-map-popover__count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                         {turns.length} 轮
                     </span>
                 </div>

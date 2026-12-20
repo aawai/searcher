@@ -545,12 +545,12 @@ export function HomeMasthead({
             ? openTaskCount
             : 0;
     const peekTasks = peekTaskCount > 0 && (
-        <span className="home-masthead__peek-tasks" aria-hidden="true">
+        <span className="home-masthead__peek-tasks text-[var(--accent)]" aria-hidden="true">
             {peekTaskCount} 待办
         </span>
     );
     const peekSeparator = peekTasks && (
-        <span className="home-masthead__time-sep" aria-hidden="true">
+        <span className="home-masthead__time-sep mx-[var(--space-1)] text-[var(--muted)]" aria-hidden="true">
             ·
         </span>
     );
@@ -561,7 +561,7 @@ export function HomeMasthead({
             type="button"
             variant="ghost"
             size="icon"
-            className="home-masthead__side-collapse"
+            className="home-masthead__side-collapse ui-focus-ring"
             aria-label="收起今日概览"
             aria-expanded="true"
             onClick={() => toggleSideCollapsed(true)}
@@ -572,24 +572,24 @@ export function HomeMasthead({
 
     const clockElement = hasHeader && (
         <time
-            className="home-masthead__clock"
+            className="home-masthead__clock grid grid-cols-[auto_1fr] gap-x-[var(--space-4)] items-end min-w-0"
             dateTime={calmDateTimeAttribute(now, showTime)}
         >
             {showDate
                 ? (
                     <>
-                        <span className="home-masthead__day">
+                        <span className="home-masthead__day font-normal tracking-[-0.05em] tabular-nums">
                             {dateParts.day}
                         </span>
-                        <span className="home-masthead__date-side">
-                            <span className="home-masthead__weekday">
+                        <span className="home-masthead__date-side flex flex-col gap-[var(--space-1)] pb-[var(--space-2)]">
+                            <span className="home-masthead__weekday font-normal text-[var(--muted)] tracking-[0.16em] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                 {dateParts.weekday}
                             </span>
-                            <span className="home-masthead__month">
+                            <span className="home-masthead__month font-medium">
                                 {dateParts.month}
                             </span>
                             {(showTime || peekTasks) && (
-                                <span className="home-masthead__time">
+                                <span className="home-masthead__time font-medium tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                     {showTime && dateParts.time}
                                     {showTime && peekSeparator}
                                     {peekTasks}
@@ -599,7 +599,7 @@ export function HomeMasthead({
                     </>
                 )
                 : (
-                    <span className="home-masthead__time home-masthead__time--solo">
+                    <span className="home-masthead__time home-masthead__time--solo font-medium tabular-nums">
                         {dateParts.time}
                         {peekSeparator}
                         {peekTasks}
@@ -610,15 +610,15 @@ export function HomeMasthead({
 
     const continueNav = continueList.length > 0
         ? (
-            <nav className="home-masthead__continue" aria-label="继续">
+            <nav className="home-masthead__continue flex min-w-0 items-baseline" aria-label="继续">
                 {continueList.map((entry) => {
                     const isConv = entry.kind === "conversation";
                     const inner = (
                         <>
-                            <span className="home-masthead__continue-verb">
+                            <span className="home-masthead__continue-verb shrink-0">
                                 {isConv ? "继续对话" : "继续编辑"}
                             </span>{" "}
-                            <span className="home-masthead__continue-title">
+                            <span className="home-masthead__continue-title min-w-0 truncate text-[var(--foreground)] font-medium">
                                 {entry.title}
                             </span>
                         </>
@@ -627,7 +627,7 @@ export function HomeMasthead({
                         ? (
                             <Link
                                 key={`conversation:${entry.id}`}
-                                className="home-masthead__continue-item touch-target"
+                                className="home-masthead__continue-item ui-focus-ring touch-target"
                                 to={routes.askConversation(entry.id)}
                                 viewTransition
                                 onClick={(event) =>
@@ -643,7 +643,7 @@ export function HomeMasthead({
                                 key={`document:${entry.id}`}
                                 type="button"
                                 variant="link"
-                                className="home-masthead__continue-item touch-target"
+                                className="home-masthead__continue-item ui-focus-ring touch-target"
                                 onClick={(event) =>
                                     onOpenDocument(
                                         entry.id,
@@ -663,7 +663,7 @@ export function HomeMasthead({
     const bodyContent = (
         <>
             {clockElement && (
-                <header className="home-masthead__header">
+                <header className="home-masthead__header m-0 flex items-start justify-between gap-[var(--space-3)]">
                     {clockElement}
                     {sideCollapseButton}
                 </header>
@@ -671,7 +671,7 @@ export function HomeMasthead({
 
             {showDek && (
                 <div className="home-masthead__dek">
-                    <div className="home-masthead__dek-row">
+                    <div className="home-masthead__dek-row flex items-baseline justify-between gap-[var(--space-2)] pt-[var(--space-3)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                         {continueNav}
                         {!hasHeader && sideCollapseButton}
                     </div>
@@ -701,7 +701,7 @@ export function HomeMasthead({
     const scrollArea = (
         <div
             ref={scrollRef}
-            className="home-masthead__scroll"
+            className="home-masthead__scroll flex-[0_1_auto] min-h-0 overflow-x-hidden overflow-y-auto"
             data-overflow-bottom={overflowBottom ? "true" : undefined}
             onScroll={updateOverflow}
         >
@@ -715,7 +715,7 @@ export function HomeMasthead({
         <Button
             type="button"
             variant="link"
-            className="home-masthead__all-notes touch-target"
+            className="home-masthead__all-notes ui-focus-ring touch-target"
             onClick={(event) => onOpenNotes(event.currentTarget)}
         >
             全部笔记 →
@@ -764,7 +764,7 @@ export function HomeMasthead({
                 <button
                     ref={sideStampRef}
                     type="button"
-                    className="home-masthead__stamp"
+                    className="home-masthead__stamp ui-focus-ring fixed z-[var(--elevation-canvas)] isolate inline-flex items-center gap-2.5 w-fit max-w-[var(--layout-masthead-stamp-max)] border-0 bg-transparent shadow-none text-[var(--foreground)] text-left overflow-visible cursor-pointer"
                     data-ink-polarity={sideInkPolarity}
                     aria-expanded="false"
                     aria-label={stamp.ariaLabel}
@@ -773,7 +773,7 @@ export function HomeMasthead({
                     onClick={() => toggleSideCollapsed(false)}
                 >
                     <span
-                        className="home-masthead__stamp-primary"
+                        className="home-masthead__stamp-primary shrink-0 tabular-nums"
                         data-kind="fallback"
                         aria-hidden="true"
                     >
@@ -781,21 +781,21 @@ export function HomeMasthead({
                     </span>
                     {(stamp.tasksLabel || stamp.notesLabel) && (
                         <span
-                            className="home-masthead__stamp-sub"
+                            className="home-masthead__stamp-sub inline-flex items-baseline gap-1.5 leading-[1.25] whitespace-nowrap"
                             aria-hidden="true"
                         >
                             {stamp.tasksLabel && (
-                                <span className="home-masthead__stamp-tasks">
+                                <span className="home-masthead__stamp-tasks shrink-0 tabular-nums font-medium text-[var(--accent)] text-[length:var(--font-metadata-size)]">
                                     {stamp.tasksLabel}
                                 </span>
                             )}
                             {stamp.tasksLabel && stamp.notesLabel && (
-                                <span className="home-masthead__stamp-sep">
+                                <span className="home-masthead__stamp-sep shrink-0 text-[var(--muted)] opacity-45">
                                     ·
                                 </span>
                             )}
                             {stamp.notesLabel && (
-                                <span className="home-masthead__stamp-notes">
+                                <span className="home-masthead__stamp-notes shrink-0 tabular-nums text-[var(--muted)] text-[length:var(--font-metadata-size)]">
                                     {stamp.notesLabel}
                                 </span>
                             )}
@@ -803,7 +803,7 @@ export function HomeMasthead({
                     )}
                     <ChevronDown
                         size={14}
-                        className="home-masthead__stamp-chevron"
+                        className="home-masthead__stamp-chevron shrink-0 ml-0.5 text-[var(--muted)]"
                         aria-hidden="true"
                     />
                 </button>
@@ -812,7 +812,7 @@ export function HomeMasthead({
                 <div
                     ref={sideColumnRef}
                     tabIndex={-1}
-                    className="home-masthead__column"
+                    className="home-masthead__column fixed z-[var(--elevation-canvas)] flex flex-col text-[var(--foreground)]"
                     data-ink-polarity={sideInkPolarity}
                     data-animate={sideMotion
                         ? (effectiveSideCollapsed
@@ -825,17 +825,17 @@ export function HomeMasthead({
                         ? (
                             <div
                                 ref={scrollRef}
-                                className="home-masthead__scroll"
+                                className="home-masthead__scroll flex-[0_1_auto] min-h-0 overflow-x-hidden overflow-y-auto"
                             >
                                 <div
                                     ref={contentRef}
                                     className="home-masthead__content"
                                 >
-                                    <header className="home-masthead__header">
+                                    <header className="home-masthead__header m-0 flex items-start justify-between gap-[var(--space-3)]">
                                         <button
                                             ref={sideStampRef}
                                             type="button"
-                                            className="home-masthead__stamp-header"
+                                            className="home-masthead__stamp-header flex items-start justify-between gap-[var(--space-3)] w-full p-0 border-0 rounded-[var(--control-radius)] bg-transparent text-inherit font-[inherit] text-left cursor-pointer"
                                             aria-expanded="false"
                                             aria-label={stamp.ariaLabel}
                                             onClick={() =>
@@ -843,7 +843,7 @@ export function HomeMasthead({
                                         >
                                             {clockElement}
                                             <span
-                                                className="home-masthead__stamp-toggle"
+                                                className="home-masthead__stamp-toggle inline-flex items-center justify-center shrink-0"
                                                 aria-hidden="true"
                                             >
                                                 <ChevronDown
@@ -860,7 +860,7 @@ export function HomeMasthead({
                             <>
                                 {scrollArea}
                                 {allNotesButton && (
-                                    <footer className="home-masthead__footer">
+                                    <footer className="home-masthead__footer shrink-0 flex items-center justify-between">
                                         {allNotesButton}
                                     </footer>
                                 )}
@@ -916,7 +916,7 @@ export function HomeMasthead({
         >
             <div
                 ref={sheetRef}
-                className="home-masthead__column home-masthead__sheet"
+                className="home-masthead__column home-masthead__sheet fixed z-[var(--elevation-canvas)] flex flex-col text-[var(--foreground)]"
                 data-open={!effectiveCollapsed ? "true" : "false"}
                 data-ink-polarity={narrowPeekPolarity}
                 inert={effectiveCollapsed}
@@ -930,13 +930,13 @@ export function HomeMasthead({
             >
                 {scrollArea}
                 {!isGuest && (
-                    <div className="home-masthead__sheet-bar">
+                    <div className="home-masthead__sheet-bar shrink-0 flex items-center justify-between gap-[var(--space-3)] pt-[var(--space-4)]">
                         {allNotesButton}
                         <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="home-masthead__collapse"
+                            className="home-masthead__collapse ui-focus-ring"
                             aria-expanded={!effectiveCollapsed}
                             aria-label="收起今日概览"
                             onClick={() => {
@@ -959,7 +959,7 @@ export function HomeMasthead({
                     ref={peekRef}
                     type="button"
                     variant="content"
-                    className="home-masthead__peek"
+                    className="home-masthead__peek ui-focus-ring"
                     aria-expanded="false"
                     aria-label={peekLabel}
                     onClick={() => setCollapsed(false)}

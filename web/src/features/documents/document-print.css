@@ -1,10 +1,8 @@
 .document-print-root {
     display: none;
 }
-
 @media print {
-    html:has(.document-print-root[data-print-active]),
-    body:has(.document-print-root[data-print-active]),
+    :is(html, body):has(.document-print-root[data-print-active]),
     .document-print-root[data-print-active] {
         margin: 0;
         padding: 0;
@@ -13,8 +11,7 @@
         background: var(--surface-document-print);
         color: var(--foreground-document-print);
     }
-    html:has(.document-print-root[data-print-active]),
-    body:has(.document-print-root[data-print-active]) {
+    :is(html, body):has(.document-print-root[data-print-active]) {
         min-height: 0;
         overflow: visible;
         print-color-adjust: exact;
@@ -42,90 +39,90 @@
         letter-spacing: var(--tracking-display);
         margin: 0;
     }
-    .document-print-body :is(h1, h2, h3, h4, h5, h6) {
-        break-after: avoid;
-        margin-block: var(--space-4) var(--space-2);
-    }
-    .document-print-body :is(h1, h2, h3) {
-        font-family: var(--font-serif);
-        letter-spacing: var(--tracking-heading);
-    }
-    .document-print-body h1 {
-        font-size: var(--font-markdown-title-size);
-    }
-    .document-print-body h2 {
-        font-size: var(--font-markdown-section-size);
-    }
-    .document-print-body :is(h3, h4, h5, h6) {
-        font-size: var(--font-markdown-subsection-size);
-    }
-    .document-print-body p {
-        margin-block: var(--space-2);
-    }
-    .document-print-body table {
-        width: 100%;
-        display: table;
-        border-collapse: collapse;
-        break-inside: auto;
-        font-variant-numeric: tabular-nums;
-        border-top: 1.5px solid var(--foreground-document-print);
-        border-bottom: 1.5px solid var(--foreground-document-print);
-    }
-    .document-print-body :is(th, td) {
-        border: 0;
-        padding: var(--space-2) var(--space-3);
-        text-align: left;
-        overflow-wrap: break-word;
-        vertical-align: top;
-    }
-    .document-print-body th {
-        border-bottom: 1px solid var(--border-document-print);
-        font-size: var(--font-metadata-size);
-        font-weight: var(--font-label-weight);
-    }
-    .document-print-body :is(tr, img) {
-        break-inside: avoid;
-    }
-    .document-print-body img {
-        max-width: 100%;
-        max-height: var(--page-content-height);
-        height: auto;
-        object-fit: contain;
-    }
-    .document-print-body img:not([width]) {
-        width: auto;
-    }
-    .document-print-body .is-editor-empty::before,
-    .document-print-body .is-empty-node::before {
-        display: none;
-        content: none;
-    }
-    .document-print-body pre {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        overflow: visible;
-        break-inside: auto;
-        font-family: var(--font-mono);
-        padding: var(--space-2) var(--space-3);
-        background: var(--surface-document-print-soft);
-        border: 1px solid var(--border-document-print);
-        border-radius: var(--radius-sm);
-    }
-    .document-print-body code {
-        font-family: var(--font-mono);
-        font-size: var(--font-inline-code-size);
-    }
-    .document-print-body :is(ul, ol, blockquote) {
-        padding-inline-start: var(--space-6);
-    }
-    .document-print-body ul {
-        list-style-type: disc;
-    }
-    .document-print-body ol {
-        list-style-type: decimal;
-    }
-    .document-print-body li[data-item-type="task"] {
-        list-style: none;
+    .document-print-body {
+        & :is(h1, h2, h3, h4, h5, h6) {
+            break-after: avoid;
+            margin-block: var(--space-4) var(--space-2);
+        }
+        & :is(h1, h2, h3) {
+            font-family: var(--font-serif);
+            letter-spacing: var(--tracking-heading);
+        }
+        & h1 {
+            font-size: var(--font-markdown-title-size);
+        }
+        & h2 {
+            font-size: var(--font-markdown-section-size);
+        }
+        & :is(h3, h4, h5, h6) {
+            font-size: var(--font-markdown-subsection-size);
+        }
+        & p {
+            margin-block: var(--space-2);
+        }
+        & table {
+            width: 100%;
+            display: table;
+            border-collapse: collapse;
+            break-inside: auto;
+            font-variant-numeric: tabular-nums;
+            border-block: 1.5px solid var(--foreground-document-print);
+        }
+        & :is(th, td) {
+            border: 0;
+            padding: var(--space-2) var(--space-3);
+            text-align: left;
+            overflow-wrap: break-word;
+            vertical-align: top;
+        }
+        & th {
+            border-bottom: 1px solid var(--border-document-print);
+            font-size: var(--font-metadata-size);
+            font-weight: var(--font-label-weight);
+        }
+        & :is(tr, img) {
+            break-inside: avoid;
+        }
+        & img {
+            max-width: 100%;
+            max-height: var(--page-content-height);
+            height: auto;
+            object-fit: contain;
+            &:not([width]) {
+                width: auto;
+            }
+        }
+        & :is(.is-editor-empty, .is-empty-node)::before {
+            display: none;
+            content: none;
+        }
+        & pre {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            overflow: visible;
+            break-inside: auto;
+            font-family: var(--font-mono);
+            padding: var(--space-2) var(--space-3);
+            background: var(--surface-document-print-soft);
+            border: 1px solid var(--border-document-print);
+            border-radius: var(--radius-sm);
+        }
+        & code {
+            font-family: var(--font-mono);
+            font-size: var(--font-inline-code-size);
+        }
+        & :is(ul, ol, blockquote) {
+            padding-inline-start: var(--space-6);
+        }
+        & ul {
+            list-style-type: disc;
+        }
+        & ol {
+            list-style-type: decimal;
+        }
+        & li[data-item-type="task"] {
+            list-style: none;
+        }
     }
     .document-print-pagebreak {
         break-before: page;

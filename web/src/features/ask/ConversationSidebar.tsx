@@ -132,24 +132,26 @@ function ConversationSidebarItem({
             }}
         >
             <ContextMenuTrigger
-                className={`ask-sidebar__item ${isSelected ? "is-active" : ""}`}
+                className={`ask-sidebar__item ${
+                    isSelected ? "is-active " : ""
+                }relative flex items-center rounded-[var(--control-radius)]`}
                 data-menu-open={menuOpen ? "true" : undefined}
             >
                 <Button
                     type="button"
                     variant="content"
-                    className="ask-sidebar__item-title"
+                    className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
                     onClick={onSelect}
                     aria-current={isSelected ? "page" : undefined}
                     title={item.title}
                 >
-                    <span className="ask-sidebar__item-text">
+                    <span className="ask-sidebar__item-text min-w-0 truncate">
                         {titleSegments.map((segment, idx) =>
                             segment.match
                                 ? (
                                     <mark
                                         key={idx}
-                                        className="ask-sidebar__highlight"
+                                        className="ask-sidebar__highlight rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]"
                                     >
                                         {segment.text}
                                     </mark>
@@ -172,7 +174,7 @@ function ConversationSidebarItem({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="ask-sidebar__item-menu-btn"
+                                className="ask-sidebar__item-menu-btn mr-1 shrink-0 text-[var(--muted)]"
                                 aria-label={`操作 ${item.title}`}
                                 onContextMenu={(e) => e.stopPropagation()}
                             />
@@ -227,13 +229,13 @@ export function ConversationSidebar({
     );
 
     const renderContent = (isSheet: boolean) => (
-        <div className="ask-sidebar__content">
-            <div className="ask-sidebar__top">
-                <div className="ask-sidebar__top-row">
+        <div className="ask-sidebar__content flex h-full min-h-0 min-w-0 flex-col gap-3 p-3">
+            <div className="ask-sidebar__top flex shrink-0 flex-col gap-2">
+                <div className="ask-sidebar__top-row flex min-w-0 items-center gap-1">
                     <Button
                         variant="outline"
                         data-ask-action="new"
-                        className="ask-sidebar__new-btn"
+                        className="ask-sidebar__new-btn min-w-0 flex-1 font-medium"
                         onClick={() => {
                             onNewConversation();
                             onDrawerOpenChange(false);
@@ -250,7 +252,7 @@ export function ConversationSidebar({
                                         type="button"
                                         variant="ghost"
                                         size="icon"
-                                        className="ask-sidebar__collapse-btn"
+                                        className="ask-sidebar__collapse-btn shrink-0 text-[var(--muted)]"
                                         onClick={onCollapse}
                                         aria-label="收起历史侧栏"
                                     />
@@ -278,7 +280,7 @@ export function ConversationSidebar({
             </div>
 
             <div
-                className="ask-sidebar__list"
+                className="ask-sidebar__list flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-1 pb-3"
                 role="navigation"
                 aria-label="历史对话列表"
             >
@@ -287,11 +289,14 @@ export function ConversationSidebar({
                         const items = grouped[group];
                         if (!items?.length) return null;
                         return (
-                            <div key={group} className="ask-sidebar__group">
-                                <h3 className="ask-sidebar__group-title">
+                            <div
+                                key={group}
+                                className="ask-sidebar__group flex flex-col gap-1"
+                            >
+                                <h3 className="ask-sidebar__group-title m-0 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                     {group}
                                 </h3>
-                                <div className="ask-sidebar__group-items">
+                                <div className="ask-sidebar__group-items flex flex-col gap-0.5">
                                     {items.map((item) => (
                                         <ConversationSidebarItem
                                             key={item.id}
@@ -319,7 +324,7 @@ export function ConversationSidebar({
 
                 {filtered.length === 0 &&
                     (historyLoaded || filter.trim() !== "") && (
-                    <div className="ask-sidebar__empty">
+                    <div className="ask-sidebar__empty px-3 py-6 text-center text-[var(--muted)]">
                         {filter ? "无匹配对话" : "暂无对话"}
                     </div>
                 )}
@@ -329,7 +334,10 @@ export function ConversationSidebar({
 
     return (
         <>
-            <aside className="ask-sidebar" aria-label="历史对话">
+            <aside
+                className="ask-sidebar flex h-full w-[var(--layout-ask-sidebar)] shrink-0 flex-col bg-[var(--surface-grouped-canvas)]"
+                aria-label="历史对话"
+            >
                 {renderContent(false)}
             </aside>
 
@@ -349,7 +357,7 @@ export function ConversationSidebar({
                             <X size="1em" className="icon-md" />
                         </SheetClose>
                     </SheetHeader>
-                    <div className="ask-history-sheet__inner">
+                    <div className="ask-history-sheet__inner flex min-h-0 flex-1 flex-col px-4 pb-4">
                         {renderContent(true)}
                     </div>
                 </SheetContent>

@@ -1,48 +1,33 @@
 /* Home search and app plate share the Material elevation. */
-.home,
-.hero {
+.home {
     width: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-}
-
-.home {
     flex: 1;
     min-height: 0;
-    padding-block-end: calc(
-        max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) +
-        env(safe-area-inset-bottom, 0px)
-    );
+    padding-block-end: calc(max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) + env(safe-area-inset-bottom, 0px));
 }
-
 .hero {
     padding: var(--space-home-hero-inset) var(--space-4) 0;
     transition: opacity var(--motion-base) var(--ease-standard);
 }
-
 .app-shell[data-home="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
     opacity: 0.12;
 }
-
 @media (max-width: 767px) {
     .hero {
         --hero-rest-inset: var(--home-hero-inset-zen);
-        --hero-engaged-shift: min(
-            0px,
-            calc(var(--home-hero-inset-engaged) - var(--hero-rest-inset))
-        );
+        --hero-engaged-shift: min(0px, calc(var(--home-hero-inset-engaged) - var(--hero-rest-inset)));
         padding-block-start: var(--hero-rest-inset);
         transform: translate3d(0, 0, 0);
         transition: transform var(--motion-panel) var(--ease-out-expo),
             opacity var(--motion-base) var(--ease-standard);
-    }
-
-    .hero:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
-        transform: translate3d(0, var(--hero-engaged-shift), 0);
+        &:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
+            transform: translate3d(0, var(--hero-engaged-shift), 0);
+        }
     }
 }
-
 @media (prefers-reduced-motion: reduce) {
     .hero {
         transition: opacity var(--motion-fast) linear;

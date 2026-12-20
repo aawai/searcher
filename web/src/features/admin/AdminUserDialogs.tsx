@@ -69,17 +69,17 @@ function AdminProtectedNotice({
     otherText: string;
 }) {
     return (
-        <div className="admin-protected-notice">
+        <div className="admin-protected-notice flex items-start gap-3 p-3 rounded-[var(--control-radius)] bg-[var(--surface-soft)] text-[var(--foreground)]">
             <Lock
                 size="1em"
-                className="icon-md admin-protected-notice-icon"
+                className="icon-md admin-protected-notice-icon mt-[var(--space-half)] shrink-0 text-[var(--muted)]"
                 aria-hidden="true"
             />
-            <div className="admin-protected-notice-body">
+            <div className="admin-protected-notice-body flex flex-col gap-2 min-w-0 [&_p]:m-0 [&_p]:text-[var(--muted)]">
                 {isSelf ? <p>{selfText}</p> : (
                     <>
                         <p>{otherText}</p>
-                        <code className="admin-cli-snippet">
+                        <code className="admin-cli-snippet block px-3 py-2 rounded-[var(--radius-sm)] text-[var(--foreground)] overflow-x-auto select-all">
                             deno task admin:reset -- {username}
                         </code>
                     </>
@@ -595,17 +595,17 @@ export function UserDetailDialog({
                     <DialogTitle>用户详情</DialogTitle>
                 </DialogHeader>
                 {activeUser && (
-                    <div className="admin-inspector-body">
-                        <div className="admin-inspector-hero">
+                    <div className="admin-inspector-body flex flex-col gap-4 min-w-0">
+                        <div className="admin-inspector-hero flex items-center gap-4 p-3 rounded-[var(--radius)] bg-[var(--surface-soft)] min-w-0">
                             <span
-                                className="admin-user-avatar admin-user-avatar--lg"
+                                className="admin-user-avatar admin-user-avatar--lg inline-flex items-center justify-center shrink-0 rounded-[var(--radius-pill)] font-semibold overflow-hidden select-none"
                                 aria-hidden="true"
                             >
                                 <UserAvatar user={activeUser} />
                             </span>
-                            <div className="admin-inspector-identity">
-                                <div className="admin-inspector-name-row">
-                                    <span className="admin-inspector-name">
+                            <div className="admin-inspector-identity flex flex-col gap-1 min-w-0">
+                                <div className="admin-inspector-name-row flex flex-wrap items-center gap-2 min-w-0">
+                                    <span className="admin-inspector-name font-semibold text-[var(--foreground)] [overflow-wrap:anywhere]">
                                         {activeUser.displayName ||
                                             activeUser.username}
                                     </span>
@@ -615,10 +615,10 @@ export function UserDetailDialog({
                                         </AdminPill>
                                     )}
                                 </div>
-                                <span className="admin-inspector-handle">
+                                <span className="admin-inspector-handle text-[var(--muted)] [overflow-wrap:anywhere]">
                                     @{activeUser.username}
                                 </span>
-                                <div className="admin-status-group">
+                                <div className="admin-status-group inline-flex flex-wrap items-center gap-1">
                                     <UserRolePill isAdmin={isAdmin} />
                                     <UserStatusPills
                                         user={activeUser}
@@ -628,12 +628,12 @@ export function UserDetailDialog({
                             </div>
                         </div>
 
-                        <dl className="admin-inspector-list">
+                        <dl className="admin-inspector-list flex flex-col m-0 rounded-[var(--control-radius)] overflow-hidden">
                             <InspectorRow
                                 label="用户 ID"
-                                valueClassName="admin-inspector-copy-cell"
+                                valueClassName="admin-inspector-copy-cell flex items-center justify-between gap-2 min-w-0"
                             >
-                                <code className="admin-mono-value">
+                                <code className="admin-mono-value text-[var(--foreground)] [overflow-wrap:anywhere] min-w-0">
                                     {activeUser.id}
                                 </code>
                                 <CopyButton
@@ -645,21 +645,21 @@ export function UserDetailDialog({
                             {copyError && (
                                 <p
                                     role="alert"
-                                    className="admin-inline-alert"
+                                    className="admin-inline-alert m-0 px-3 py-1 text-[var(--danger)]"
                                 >
                                     复制失败，请手动复制
                                 </p>
                             )}
                             <InspectorRow label="邮箱">
                                 {activeUser.email ?? (
-                                    <span className="admin-ua-muted">
+                                    <span className="text-[var(--muted)]">
                                         未设置
                                     </span>
                                 )}
                             </InspectorRow>
                             <InspectorRow
                                 label="创建时间"
-                                valueClassName="admin-tabular"
+                                valueClassName="tabular-nums"
                             >
                                 {formatAdminTime(activeUser.createdAt, "full")}
                             </InspectorRow>
@@ -676,9 +676,9 @@ export function UserDetailDialog({
                     </div>
                 )}
 
-                <DialogFooter className="admin-inspector-footer">
+                <DialogFooter className="admin-inspector-footer flex flex-wrap items-center justify-between gap-2">
                     {activeUser && !isAdmin && (
-                        <div className="admin-inspector-actions">
+                        <div className="admin-inspector-actions flex flex-wrap items-center gap-1">
                             <Button
                                 type="button"
                                 variant="outline"
@@ -723,7 +723,7 @@ export function UserDetailDialog({
                             </Button>
                         </div>
                     )}
-                    <div className="admin-inspector-close-group">
+                    <div className="admin-inspector-close-group flex items-center gap-2 ms-auto">
                         {isSelf && <AccountSecurityLinkButton size="sm" />}
                         <Button
                             type="button"

@@ -168,7 +168,7 @@ function AlertRow(p: {
         <StatusBanner tone="error" density="compact">
             {p.actionLabel && p.onAction
                 ? (
-                    <div className="documents-status-row">
+                    <div className="flex w-full min-w-0 items-center justify-between gap-2">
                         <span>{p.message}</span>
                         <Button
                             variant="outline"
@@ -227,14 +227,14 @@ function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
         <>
             {item.isFavorite && (
                 <Star
-                    className="icon-sm documents-favorite-icon"
+                    className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
                     data-favorite=""
                     aria-hidden="true"
                 />
             )}
             {item.isHomeFixed && (
                 <Pin
-                    className="icon-sm documents-pin-icon"
+                    className="icon-sm documents-pin-icon flex-none text-[var(--muted)] opacity-45"
                     data-pinned=""
                     aria-hidden="true"
                 />
@@ -263,9 +263,12 @@ function DocumentSummaryRow(p: {
         })
         : "";
     return (
-        <article className="documents-summary-row" data-document-id={item.id}>
-            <div className="documents-summary-header">
-                <h4 className="documents-summary-title">
+        <article
+            className="documents-summary-row flex min-w-0 flex-col gap-1 px-[var(--space-3)] py-[var(--space-2)]"
+            data-document-id={item.id}
+        >
+            <div className="flex min-w-0 items-center gap-[var(--space-control-gap)]">
+                <h4 className="m-0 min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
                     <Button
                         variant="ghost"
                         className="documents-summary-open"
@@ -274,7 +277,7 @@ function DocumentSummaryRow(p: {
                         aria-label={`打开笔记：${item.displayTitle}`}
                         aria-current={p.selected ? "page" : undefined}
                     >
-                        <span className="documents-summary-title-text">
+                        <span className="documents-summary-title-text min-w-0 truncate">
                             {item.displayTitle}
                         </span>
                         <NoteMarkers item={item} />
@@ -288,18 +291,20 @@ function DocumentSummaryRow(p: {
                     onChanged={p.onChanged}
                 />
             </div>
-            <div className="documents-summary-line">
+            <div className="documents-summary-line flex min-w-0 items-baseline gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                 {item.notebookName && (
-                    <span className="documents-summary-notebook">
+                    <span className="max-w-[35%] flex-none truncate">
                         {item.notebookName}
                     </span>
                 )}
                 {snippet && (
-                    <span className="documents-summary-snippet">{snippet}</span>
+                    <span className="min-w-0 flex-auto truncate">
+                        {snippet}
+                    </span>
                 )}
                 {formattedDate && (
                     <time
-                        className="documents-summary-date"
+                        className="documents-summary-date ms-auto flex-none ps-2 tabular-nums"
                         dateTime={new Date(ts).toISOString()}
                     >
                         {formattedDate}
@@ -960,10 +965,10 @@ export function DocumentsSidebar({
                         }}
                     >
                         <Icon
-                            className="icon-sm documents-tree-chevron"
+                            className="icon-sm flex-none text-[var(--muted)]"
                             aria-hidden="true"
                         />
-                        <span className="documents-tree-label">
+                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
                             {notebook.name}
                         </span>
                     </NotesTreeRow>
@@ -1008,7 +1013,7 @@ export function DocumentsSidebar({
             case "more":
                 return (
                     <NotesTreeRow key={entry.id} entry={entry} label="加载更多">
-                        <span className="documents-tree-more">
+                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                             {entry.loading
                                 ? "加载中…"
                                 : entry.error
@@ -1024,7 +1029,7 @@ export function DocumentsSidebar({
                         entry={entry}
                         label={entry.text}
                     >
-                        <span className="documents-tree-status">
+                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                             {entry.text}
                         </span>
                     </NotesTreeRow>
@@ -1044,7 +1049,10 @@ export function DocumentsSidebar({
         : ["笔记列表", "笔记本"];
 
     const listView = (
-        <section className="documents-list" aria-labelledby={listHeadingId}>
+        <section
+            className="flex min-w-0 flex-col gap-[var(--space-row-gap)]"
+            aria-labelledby={listHeadingId}
+        >
             <h3 id={listHeadingId} className="sr-only">{listLabel}</h3>
             {listLoading && (
                 <LoadingState density="compact">加载中…</LoadingState>
@@ -1083,7 +1091,7 @@ export function DocumentsSidebar({
                     )
             )}
             {list.items.length > 0 && (
-                <div className="documents-workspace-list">
+                <div className="documents-workspace-list flex w-full min-w-0 flex-col gap-1">
                     {list.items.map((item) => (
                         <DocumentSummaryRow
                             key={item.id}
@@ -1109,7 +1117,7 @@ export function DocumentsSidebar({
                 <LoadingState density="compact">加载中…</LoadingState>
             )}
             {!list.loading && !list.loadingMore && list.nextCursor && (
-                <div className="documents-workspace-more">
+                <div className="flex justify-center pt-2">
                     <Button
                         variant="outline"
                         size="sm"
@@ -1125,12 +1133,12 @@ export function DocumentsSidebar({
 
     return (
         <div
-            className="workspace-root documents-workspace"
+            className="workspace-root documents-workspace box-border flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden pt-[var(--space-3)]"
             data-workspace-content="documents"
             data-sidebar-mode={treeMode ? "tree" : "list"}
         >
-            <div className="documents-sidebar-header">
-                <div className="documents-list-toolbar">
+            <div className="documents-sidebar-header flex w-full min-w-0 flex-none items-center gap-[var(--space-1-5)] px-[var(--space-3)]">
+                <div className="min-w-0 flex-1">
                     <WorkspaceSearch
                         ariaLabel="搜索笔记"
                         placeholder="搜索笔记"
@@ -1139,19 +1147,21 @@ export function DocumentsSidebar({
                     />
                 </div>
                 {onCollapse && (
-                    <SidebarIconButton
-                        buttonRef={collapseRef}
-                        label="笔记侧栏"
-                        tooltip="收起侧栏"
-                        icon={<PanelLeftClose className="icon-md" />}
-                        expanded
-                        controls="notes-sidebar"
-                        onClick={onCollapse}
-                    />
+                    <div className="flex-none">
+                        <SidebarIconButton
+                            buttonRef={collapseRef}
+                            label="笔记侧栏"
+                            tooltip="收起侧栏"
+                            icon={<PanelLeftClose className="icon-md" />}
+                            expanded
+                            controls="notes-sidebar"
+                            onClick={onCollapse}
+                        />
+                    </div>
                 )}
             </div>
             {(notebookError || moveError || actionError) && (
-                <div className="documents-sidebar-alerts">
+                <div className="documents-sidebar-alerts flex min-w-0 flex-none flex-col gap-2 px-[var(--space-3)]">
                     {notebookError && (
                         <AlertRow
                             message={notebookError}
@@ -1171,7 +1181,7 @@ export function DocumentsSidebar({
             )}
             <div
                 ref={fixedEntriesRef}
-                className="documents-fixed-entries"
+                className="documents-fixed-entries sliding-indicator flex min-w-0 flex-none flex-col gap-1 px-[var(--space-3)]"
                 role="group"
                 aria-label="快捷视图"
             >
@@ -1196,7 +1206,7 @@ export function DocumentsSidebar({
             </div>
             {tags.length > 0 && (
                 <div
-                    className="documents-tags-section"
+                    className="documents-tags-section flex min-w-0 flex-none flex-wrap gap-1 overflow-y-auto px-[var(--space-3)]"
                     role="group"
                     aria-label="标签筛选"
                 >
@@ -1206,25 +1216,28 @@ export function DocumentsSidebar({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="documents-tag-chip"
+                            className="documents-tag-chip inline-flex h-auto max-w-full items-center gap-1"
                             aria-pressed={!isSearching &&
                                 scope.type === "tag" &&
                                 scope.tag === item.tag}
                             onClick={() => showTag(item.tag)}
                         >
-                            <span className="documents-tag-name">
+                            <span className="truncate">
                                 #{item.tag}
                             </span>
-                            <span className="documents-tag-count">
+                            <span className="flex-none tabular-nums opacity-72">
                                 {item.count}
                             </span>
                         </Button>
                     ))}
                 </div>
             )}
-            <section className="documents-notebook-area" aria-label="笔记本">
-                <div className="documents-notebooks-row">
-                    <HeadingTag className="documents-notebooks-heading">
+            <section
+                className="documents-notebook-area flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden pt-2"
+                aria-label="笔记本"
+            >
+                <div className="documents-notebooks-row flex min-w-0 flex-none items-center gap-0 px-[var(--space-3)]">
+                    <HeadingTag className="documents-notebooks-heading m-0 min-w-0 flex-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                         <Button
                             variant="ghost"
                             data-notes-view="tree"
@@ -1266,7 +1279,7 @@ export function DocumentsSidebar({
                             ops.createNotebook(newNotebookParent ?? "")}
                     />
                 </div>
-                <div className="documents-sidebar-scroll">
+                <div className="documents-sidebar-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain px-[var(--space-3)] pb-2">
                     {treeMode
                         ? (
                             <div ref={treeRoot}>
@@ -1314,7 +1327,7 @@ export function DocumentsSidebar({
                         : listView}
                 </div>
             </section>
-            <div className="documents-sidebar-footer">
+            <div className="documents-sidebar-footer flex-none px-[var(--space-3)] py-2">
                 <Button
                     variant="ghost"
                     className="documents-entry"
@@ -1362,8 +1375,13 @@ function TreeNoteRow(p: {
             )}
             after={actions.dialogs}
         >
-            <span className="documents-tree-chevron-slot" aria-hidden="true" />
-            <span className="documents-tree-label">{item.displayTitle}</span>
+            <span
+                className="documents-tree-chevron-slot flex-none"
+                aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
+                {item.displayTitle}
+            </span>
             <NoteMarkers item={item} />
         </NotesTreeRow>
     );

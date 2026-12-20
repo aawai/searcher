@@ -90,7 +90,7 @@ export function FolderNameDialog({
                     </DialogTitle>
                     <form
                         onSubmit={handleSubmit}
-                        className="launcher-folder-dialog-form"
+                        className="launcher-folder-dialog-form flex flex-col gap-[var(--space-4)] mt-[var(--space-3)]"
                     >
                         <FormField
                             label="名称"

@@ -242,7 +242,7 @@ export function ConversationWorkspace({
                 )}
         >
             <section
-                className="ask-workspace"
+                className="ask-workspace relative flex h-full min-w-0 flex-1 flex-col"
                 aria-label="对话工作区"
                 data-shared-target={ASK_SHARED_TARGET}
             >

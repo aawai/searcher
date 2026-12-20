@@ -2084,19 +2084,19 @@ export function DocumentEditor({
     // 16. Initial Loading & Fatal Error state
     if (!isNewSession && !snapshot.document) {
         return (
-            <div className="document-editor-container document-editor-state">
+            <div className="document-editor-container document-editor-state relative isolate box-border flex h-full min-h-0 w-full flex-col items-center justify-center overflow-hidden bg-transparent px-[var(--space-4)] py-[var(--space-7)] text-[var(--foreground)]">
                 {leading && (
                     <header
                         key="editor-header"
-                        className="document-editor-header document-editor-header--bare"
+                        className="document-editor-header document-editor-header--bare flex items-center gap-[var(--space-control-gap)]"
                     >
                         {leading}
                     </header>
                 )}
                 {snapshot.error
                     ? (
-                        <div className="document-editor-state-body">
-                            <p className="document-load-error">
+                        <div className="flex max-w-[360px] flex-col items-center gap-[var(--space-3)] text-center">
+                            <p className="m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--danger)]">
                                 {snapshot.error}
                             </p>
                             <Button
@@ -2144,7 +2144,7 @@ export function DocumentEditor({
     return (
         <div
             ref={editorContainerRef}
-            className="document-editor-container"
+            className="document-editor-container relative isolate box-border flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent text-[var(--foreground)]"
             style={{
                 "--document-outline-width": `${effectiveOutlineWidth}px`,
             } as CSSProperties}
@@ -2161,7 +2161,7 @@ export function DocumentEditor({
             />
 
             {snapshot.draft && (
-                <div className="document-draft-offer-banner" role="alert">
+                <div className="document-draft-offer-banner flex shrink-0 items-center justify-between gap-[var(--space-3)] bg-[var(--warning-soft)] px-[var(--space-4)] py-2 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)]" role="alert">
                     <span>
                         有未同步草稿（
                         {new Date(snapshot.draft.updatedAt).toLocaleString(
@@ -2169,7 +2169,7 @@ export function DocumentEditor({
                         )}
                         ）
                     </span>
-                    <div className="document-draft-offer-actions">
+                    <div className="flex shrink-0 items-center gap-[var(--space-control-gap)]">
                         <Button
                             type="button"
                             size="sm"
@@ -2228,9 +2228,12 @@ export function DocumentEditor({
                 />
             )}
 
-            <header key="editor-header" className="document-editor-header">
+            <header
+                key="editor-header"
+                className="document-editor-header flex shrink-0 flex-row flex-wrap items-center gap-[var(--space-control-gap)] bg-transparent"
+            >
                 {leading}
-                <div className="document-title-wrapper">
+                <div className="document-title-wrapper min-w-0 max-w-[var(--editor-readable-width)]">
                     <input
                         ref={setTitleInput}
                         type="text"
@@ -2261,8 +2264,8 @@ export function DocumentEditor({
                         }}
                     />
                 </div>
-                <div className="document-editor-header-main">
-                    <div className="document-editor-header-actions">
+                <div className="document-editor-header-main flex min-w-0 items-center gap-[var(--space-control-gap)]">
+                    <div className="document-editor-header-actions flex flex-wrap items-center gap-[var(--space-control-gap)]">
                         {!showToolbar && (
                             <EditorIconButton
                                 buttonRef={formatButtonRef}
@@ -2400,7 +2403,7 @@ export function DocumentEditor({
                         </DropdownMenu>
                         {copied && (
                             <span
-                                className="document-copy-status"
+                                className="whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                 role="status"
                             >
                                 已复制
@@ -2413,7 +2416,7 @@ export function DocumentEditor({
             {showToolbar && (
                 <div
                     ref={toolbarContainerRef}
-                    className="document-toolbar-container"
+                    className="document-toolbar-container z-[var(--elevation-local-5)] flex shrink-0 items-start bg-[var(--surface)]"
                 >
                     <DocumentToolbar
                         disabled={viewMode === "source" || isUploading ||
@@ -2460,9 +2463,9 @@ export function DocumentEditor({
                 </div>
             )}
 
-            <div className="document-editor-content-layout">
+            <div className="document-editor-content-layout relative flex min-h-[var(--editor-min-content-height)] flex-1 overflow-hidden">
                 <div
-                    className="document-editor-scroll-area"
+                    className="document-editor-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth"
                     tabIndex={0}
                     role="region"
                     aria-label="笔记内容"
@@ -2477,7 +2480,7 @@ export function DocumentEditor({
                 >
                     <div
                         ref={paginationViewportRef}
-                        className="document-editor-readable-wrapper"
+                        className="document-editor-readable-wrapper mx-auto flex min-h-full w-full max-w-[var(--editor-readable-width)] flex-1 flex-col"
                         tabIndex={viewMode === "page" ? 0 : undefined}
                         role={viewMode === "page" ? "region" : undefined}
                         aria-label={viewMode === "page"
@@ -2486,8 +2489,8 @@ export function DocumentEditor({
                     >
                         <div
                             ref={editorRootRef}
-                            className={`document-continuous-editor ${
-                                richMode ? "block" : "hidden"
+                            className={`document-continuous-editor min-h-0 flex-1 cursor-text flex-col ${
+                                richMode ? "flex" : "hidden"
                             }`}
                             onMouseUp={updateSelectionTrigger}
                             onKeyUp={updateSelectionTrigger}
@@ -2511,10 +2514,10 @@ export function DocumentEditor({
                             }}
                         />
                         {viewMode === "source" && (
-                            <div className="document-source-editor">
+                            <div className="flex min-h-[400px] w-full flex-1 flex-col">
                                 <Textarea
                                     ref={sourceTextareaRef}
-                                    className="document-source-textarea"
+                                    className="document-source-textarea box-border min-h-[400px] w-full flex-1 resize-y rounded-[var(--multiline-radius)] bg-[var(--surface-soft)] p-[var(--space-4)] font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--foreground)]"
                                     data-notes-field="source"
                                     placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"
@@ -2578,7 +2581,7 @@ export function DocumentEditor({
                 )}
             </div>
 
-            <div className="document-editor-status-bar">
+            <div className="document-editor-status-bar relative z-[var(--elevation-local-10)] flex shrink-0 items-center justify-between gap-[var(--space-control-gap)] bg-[var(--surface-l3)] px-[var(--space-4)] py-2">
                 <DocumentModeSwitch
                     mode={viewMode}
                     pageDisabled={snapshot.loading}
@@ -2589,11 +2592,11 @@ export function DocumentEditor({
                         editorHandleRef.current?.view.dom ?? null}
                     onChange={handleViewChange}
                 />
-                <div className="document-metadata-bar">
+                <div className="document-metadata-bar flex min-h-[var(--control-compact-height)] min-w-0 items-center gap-[var(--space-3)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums select-none">
                     <span>{`${analysis.wordCount} 字`}</span>
                     {viewMode === "page" && <span>{pageCount} 页</span>}
                     <span
-                        className="document-save-status"
+                        className="document-save-status inline-flex items-center gap-1 whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium select-none"
                         data-status={snapshot.saveStatus}
                         role="status"
                     >
@@ -2772,7 +2775,7 @@ export function DocumentEditor({
             />
             <div
                 ref={setOverlayHost}
-                className="document-editor-overlay-host"
+                className="document-editor-overlay-host pointer-events-none absolute inset-0 overflow-hidden"
             >
                 {aiSelectionBox && (
                     <div

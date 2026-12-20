@@ -87,7 +87,10 @@ export function WorkspaceFormDialog(p: WorkspaceFormDialogProps) {
     return (
         <Dialog open={p.open} onOpenChange={p.onOpenChange}>
             <DialogContent>
-                <form className="documents-dialog-form" onSubmit={p.onSubmit}>
+                <form
+                    className="documents-dialog-form grid gap-[var(--space-4)]"
+                    onSubmit={p.onSubmit}
+                >
                     <DialogHeader>
                         <DialogTitle>{p.title}</DialogTitle>
                         {p.description && (

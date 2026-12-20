@@ -385,7 +385,7 @@ function SortableSystemItem({
     return (
         <SortableDockItem
             sortableId={`system:${id}`}
-            className="dock-item dock-item--system"
+            className="dock-item dock-item--system ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
             tooltipText={tooltipText}
             tooltipSide={tooltipSide}
             buttonProps={{
@@ -402,7 +402,7 @@ function SortableSystemItem({
             }}
         >
             <MenuIcon icon={icon} className="icon-lg" strokeWidth={1.75} />
-            <span className="dock-item-label">{label}</span>
+            <span className="sr-only">{label}</span>
         </SortableDockItem>
     );
 }
@@ -421,7 +421,7 @@ function SortableAppItem({
     return (
         <SortableDockItem
             sortableId={`app:${app.id}`}
-            className="dock-item dock-item--app"
+            className="dock-item dock-item--app ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
             tooltipText={app.name}
             tooltipSide={tooltipSide}
             buttonProps={{
@@ -431,8 +431,8 @@ function SortableAppItem({
                 onContextMenu,
             }}
         >
-            <WebAppGlyph app={app} className="dock-glyph" />
-            <span className="dock-item-label">{app.name}</span>
+            <WebAppGlyph app={app} variant="dock" className="dock-glyph" />
+            <span className="sr-only">{app.name}</span>
         </SortableDockItem>
     );
 }
@@ -1252,7 +1252,7 @@ export function WorkspaceDock(
         <button
             ref={ballPresence.ref}
             type="button"
-            className="dock-ball"
+            className="dock-ball ui-focus-ring fixed flex items-center justify-center border-0 rounded-[var(--radius-pill)] cursor-pointer pointer-events-auto select-none touch-none w-[var(--dock-ball-size)] h-[var(--dock-ball-size)] min-w-[var(--control-touch-target)] min-h-[var(--control-touch-target)]"
             data-dock-action="expand"
             data-ball-side={layout.ballSide}
             data-dragging={ballDragState?.isDragging ? "true" : undefined}
@@ -1352,7 +1352,12 @@ export function WorkspaceDock(
         : "b";
 
     const dockSystemGroup = visibleSystemIds.length > 0 && (
-        <div ref={systemGroupRef} className="dock-group dock-group--system">
+        <div
+            ref={systemGroupRef}
+            className={`dock-group dock-group--system flex items-center gap-1 box-border shrink-0 ${
+                vertical ? "flex-col" : "flex-row"
+            }`}
+        >
             <SortableContext
                 items={visibleSystemIds.map((id) =>
                     `system:${id}`
@@ -1384,7 +1389,16 @@ export function WorkspaceDock(
     );
 
     const dockAppsGroup = pinnedApps.length > 0 && (
-        <div ref={appsGroupRef} className="dock-group dock-group--apps">
+        <div
+            ref={appsGroupRef}
+            className={`dock-group dock-group--apps flex items-center gap-1 box-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-md:flex-[0_1_auto] max-md:min-w-[var(--dock-item-size)] max-md:max-w-none ${
+                vertical
+                    ? "flex-col min-w-0 shrink overflow-x-hidden overflow-y-auto max-h-[min(45vh,400px)] max-w-none"
+                    : effectiveEdge === "top"
+                    ? "flex-row flex-[0_1_auto] min-w-[var(--dock-item-size)] overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
+                    : "flex-row min-w-0 shrink overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
+            }`}
+        >
             <SortableContext
                 items={pinnedApps.map((a) =>
                     `app:${a.id}`
@@ -1429,7 +1443,11 @@ export function WorkspaceDock(
 
     const dockAside = (
         <aside
-            className="dock-container"
+            className={`dock-container fixed box-border pointer-events-none ${
+                vertical
+                    ? "top-1/2 -translate-y-1/2"
+                    : "left-1/2 -translate-x-1/2"
+            }`}
             data-edge={effectiveEdge}
             data-auto-hide={effectiveAutoHide ? "true" : undefined}
             data-auto-hidden={effectiveAutoHide && autoHidden
@@ -1461,13 +1479,29 @@ export function WorkspaceDock(
         >
             {effectiveAutoHide && (
                 <div
-                    className="dock-edge-trigger"
+                    className={`dock-edge-trigger absolute flex items-center justify-center pointer-events-none ${
+                        vertical
+                            ? "top-1/2 -translate-y-1/2 w-[14px] h-[min(44vh,220px)]"
+                            : "left-1/2 -translate-x-1/2 h-[14px] w-[min(44vw,240px)]"
+                    } ${
+                        effectiveEdge === "right"
+                            ? "right-0"
+                            : effectiveEdge === "left"
+                            ? "left-0"
+                            : effectiveEdge === "top"
+                            ? "top-0"
+                            : "bottom-0"
+                    }`}
                     data-visible={autoHidden ? "true" : undefined}
                     onPointerEnter={revealDock}
                     onClick={revealDock}
                     aria-hidden="true"
                 >
-                    <span className="dock-peek-handle" />
+                    <span
+                        className={`dock-peek-handle block rounded-full ${
+                            vertical ? "w-[3px] h-12" : "w-12 h-[3px]"
+                        }`}
+                    />
                 </div>
             )}
             <DndContext
@@ -1492,7 +1526,11 @@ export function WorkspaceDock(
             >
                 <nav
                     ref={barPresence.ref}
-                    className="dock-bar"
+                    className={`dock-bar flex items-center gap-1 p-1 box-border pointer-events-auto select-none rounded-[var(--shape-dock-radius)] max-w-full ${
+                        vertical
+                            ? "flex-col md:w-[var(--dock-size)]"
+                            : "flex-row md:h-[var(--dock-size)]"
+                    }`}
                     data-ending-style={barPresence.ending ? "" : undefined}
                     aria-label="任务栏"
                     onContextMenu={handleBarContextMenu}
@@ -1562,7 +1600,12 @@ export function WorkspaceDock(
                 >
                     {dockSystemGroup}
                     {hasDivider && (isMobile
-                        ? <div className="dock-divider" aria-hidden="true" />
+                        ? (
+                            <div
+                                className="dock-divider shrink-0 rounded-full w-px h-[18px] mx-1"
+                                aria-hidden="true"
+                            />
+                        )
                         : (
                             <Tooltip>
                                 <TooltipTrigger
@@ -1570,7 +1613,11 @@ export function WorkspaceDock(
                                         <button
                                             ref={optionsRef}
                                             type="button"
-                                            className="dock-divider dock-divider--interactive"
+                                            className={`dock-divider dock-divider--interactive ui-focus-ring relative flex items-center justify-center p-0 m-0 border-0 bg-transparent cursor-pointer shrink-0 ${
+                                                vertical
+                                                    ? "h-[10px] w-7"
+                                                    : "w-[10px] h-7"
+                                            }`}
                                             aria-label="任务栏选项"
                                             aria-haspopup="menu"
                                             aria-expanded={optionsMenuOpen}
@@ -1619,7 +1666,7 @@ export function WorkspaceDock(
                         <button
                             ref={optionsRef}
                             type="button"
-                            className="dock-item dock-item--action"
+                            className="dock-item dock-item--action ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border shrink-0 w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
                             aria-label="任务栏选项"
                             aria-haspopup="menu"
                             aria-expanded={optionsMenuOpen}
@@ -1642,7 +1689,7 @@ export function WorkspaceDock(
                                 render={
                                     <button
                                         type="button"
-                                        className="dock-item dock-item--error"
+                                        className="dock-item dock-item--error ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
                                         role="alert"
                                         aria-label={`任务栏同步错误：${error}，重试`}
                                         onClick={() => void refreshApps()}
@@ -1678,19 +1725,19 @@ export function WorkspaceDock(
                 side={menuSide}
                 align="center"
                 sideOffset={12}
-                className="dock-options-menu dock-control-popover"
+                className="dock-options-menu dock-control-popover overflow-y-auto"
             >
                 {!isMobile && (
                     <>
                         <div
-                            className="dock-control-section"
+                            className="flex flex-col gap-2 px-1 pt-1 pb-2"
                             onClick={(e) => e.stopPropagation()}
                         >
-                            <div className="dock-control-heading">
+                            <div className="flex items-center justify-between px-1 font-medium text-[var(--muted)] text-[length:var(--font-metadata-size)]/[var(--font-metadata-line-height)]">
                                 <span>位置</span>
                             </div>
                             <div
-                                className="dock-edge-grid"
+                                className="dock-edge-grid grid grid-cols-4 gap-[3px] p-[3px]"
                                 role="group"
                                 aria-label="停靠位置"
                             >
@@ -1700,7 +1747,7 @@ export function WorkspaceDock(
                                     <button
                                         key={edge}
                                         type="button"
-                                        className="dock-edge-btn"
+                                        className="dock-edge-btn flex items-center justify-center h-8 p-0 border-0 bg-transparent cursor-pointer"
                                         data-active={layout.edge === edge
                                             ? "true"
                                             : undefined}
@@ -1718,9 +1765,12 @@ export function WorkspaceDock(
                                     </button>
                                 ))}
                             </div>
-                            <div className="dock-control-row">
-                                <span className="dock-control-row-label">
-                                    <MenuIcon icon={EyeOff} />
+                            <div className="flex items-center justify-between gap-2 min-h-8 px-1">
+                                <span className="inline-flex items-center gap-2 text-[var(--foreground)] text-[length:var(--font-body-size)]">
+                                    <MenuIcon
+                                        icon={EyeOff}
+                                        className="icon-sm text-[var(--muted)]"
+                                    />
                                     自动隐藏
                                 </span>
                                 <Switch
@@ -1754,10 +1804,10 @@ export function WorkspaceDock(
                     }}
                 >
                     <MenuIcon icon={Settings2} />
-                    <span className="dock-menu-item-text">管理</span>
+                    <span className="flex-1">管理</span>
                     <MenuIcon
                         icon={ChevronRight}
-                        className="icon-sm dock-menu-item-trailing"
+                        className="icon-sm ms-auto text-[var(--muted)] opacity-70"
                     />
                 </DropdownMenuItem>
                 {appsOverflowing && pinnedApps.length > 0 && (
@@ -1772,9 +1822,10 @@ export function WorkspaceDock(
                                     >
                                         <WebAppGlyph
                                             app={app}
+                                            variant="dock"
                                             className="dock-glyph"
                                         />
-                                        <span className="dock-overflow-name">
+                                        <span className="truncate">
                                             {app.name}
                                         </span>
                                     </DropdownMenuSubTrigger>
@@ -1833,10 +1884,11 @@ export function WorkspaceDock(
                 data-dock-item-menu
             >
                 {itemMenu.touch && (
-                    <div className="menu-label dock-item-menu-label">
+                    <div className="menu-label flex items-center gap-2">
                         {menuApp && (
                             <WebAppGlyph
                                 app={menuApp}
+                                variant="dock"
                                 className="dock-glyph"
                             />
                         )}

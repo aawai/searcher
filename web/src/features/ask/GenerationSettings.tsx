@@ -94,17 +94,17 @@ export function GenerationSettings({
     }
 
     return (
-        <section className="ask-composer__section ask-generation-settings">
+        <section className="ask-composer__section ask-generation-settings flex flex-col gap-2 pt-3">
             <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="ask-generation-settings__toggle"
+                className="ask-generation-settings__toggle w-full justify-between px-2"
                 aria-expanded={open}
                 aria-controls="ask-generation-settings-body"
                 onClick={() => setOpen((prev) => !prev)}
             >
-                <span className="ask-generation-settings__toggle-label">
+                <span className="ask-generation-settings__toggle-label inline-flex items-center gap-2 font-medium">
                     <Settings2
                         size="1em"
                         className="icon-sm"
@@ -112,14 +112,14 @@ export function GenerationSettings({
                     />
                     <span>生成参数</span>
                     {isCustomized && (
-                        <span className="ask-generation-settings__status">
+                        <span className="ask-generation-settings__status text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--accent)]">
                             已自定义
                         </span>
                     )}
                 </span>
                 <ChevronDown
                     size="1em"
-                    className={`icon-sm ask-generation-settings__chevron${
+                    className={`icon-sm ask-generation-settings__chevron text-[var(--muted)]${
                         open ? " is-open" : ""
                     }`}
                     aria-hidden="true"
@@ -131,10 +131,10 @@ export function GenerationSettings({
                     id="ask-generation-settings-body"
                     role="region"
                     aria-label="生成参数设置"
-                    className="ask-generation-settings__body"
+                    className="ask-generation-settings__body flex flex-col gap-3 pt-1"
                 >
                     {isCustomized && (
-                        <div className="ask-generation-settings__head">
+                        <div className="ask-generation-settings__head flex items-center justify-between gap-2">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -149,16 +149,16 @@ export function GenerationSettings({
 
                     {isStrict
                         ? (
-                            <p className="ask-generation-settings__note">
+                            <p className="ask-generation-settings__note m-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                 此模型不支持调整 Temperature 与 Top P
                             </p>
                         )
                         : (
                             <>
-                                <div className="ask-generation-settings__field">
-                                    <div className="ask-generation-settings__label">
+                                <div className="ask-generation-settings__field flex flex-col gap-2">
+                                    <div className="ask-generation-settings__label flex items-baseline justify-between gap-2">
                                         <span>Temperature</span>
-                                        <span className="ask-generation-settings__value">
+                                        <span className="ask-generation-settings__value text-[var(--muted)] tabular-nums">
                                             {temperature.toFixed(2)}
                                         </span>
                                     </div>
@@ -180,10 +180,10 @@ export function GenerationSettings({
                                     />
                                 </div>
 
-                                <div className="ask-generation-settings__field">
-                                    <div className="ask-generation-settings__label">
+                                <div className="ask-generation-settings__field flex flex-col gap-2">
+                                    <div className="ask-generation-settings__label flex items-baseline justify-between gap-2">
                                         <span>Top P</span>
-                                        <span className="ask-generation-settings__value">
+                                        <span className="ask-generation-settings__value text-[var(--muted)] tabular-nums">
                                             {topP.toFixed(2)}
                                         </span>
                                     </div>
@@ -204,10 +204,10 @@ export function GenerationSettings({
                             </>
                         )}
 
-                    <div className="ask-generation-settings__field">
-                        <div className="ask-generation-settings__label">
+                    <div className="ask-generation-settings__field flex flex-col gap-2">
+                        <div className="ask-generation-settings__label flex items-baseline justify-between gap-2">
                             <span>Max Tokens</span>
-                            <span className="ask-generation-settings__value">
+                            <span className="ask-generation-settings__value text-[var(--muted)] tabular-nums">
                                 {maxTokens}
                             </span>
                         </div>
@@ -225,7 +225,7 @@ export function GenerationSettings({
                     </div>
 
                     {(onSaveDefault || onResetDefault) && (
-                        <div className="ask-generation-settings__footer">
+                        <div className="ask-generation-settings__footer flex flex-wrap items-center gap-2">
                             {onResetDefault && isDefault && (
                                 <Button
                                     type="button"
@@ -245,7 +245,7 @@ export function GenerationSettings({
                                     size="sm"
                                     disabled={saving}
                                     onClick={handleSaveAsDefault}
-                                    className="ask-generation-settings__save"
+                                    className="ask-generation-settings__save ml-auto"
                                 >
                                     {savedNotice
                                         ? "已设为默认"
@@ -255,7 +255,7 @@ export function GenerationSettings({
                                 </Button>
                             )}
                             {actionError && (
-                                <p className="ask-generation-settings__error">
+                                <p className="ask-generation-settings__error m-0 basis-full text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]">
                                     {actionError}
                                 </p>
                             )}

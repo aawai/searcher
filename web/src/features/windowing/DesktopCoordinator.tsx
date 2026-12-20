@@ -763,7 +763,7 @@ function ActiveDesktopStage(
                         ? (
                             <div
                                 ref={mounts[`${id}:content`]}
-                                className="window-frame__slot"
+                                className="window-frame__slot flex h-full min-h-0 flex-col"
                             />
                         )
                         : (
