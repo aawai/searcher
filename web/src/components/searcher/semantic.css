@@ -1188,11 +1188,9 @@
     .local-navigation a {
         min-height: var(--control-touch-target);
     }
-    :is(
-        .search-field > .cn-input.search-field-input,
-        .secret-field > .cn-input.secret-field-input,
-        .settings-row:not(.settings-row--vertical) .settings-row-control .secret-field > .cn-input:not([data-field="standalone"])
-    ) {
+    .search-field > .cn-input.search-field-input,
+    .secret-field > .cn-input.secret-field-input,
+    .settings-row:not(.settings-row--vertical) .settings-row-control .secret-field > .cn-input:not([data-field="standalone"]) {
         padding-inline-end: var(--control-touch-target);
     }
     :is(.search-field-clear, .secret-field-toggle) {

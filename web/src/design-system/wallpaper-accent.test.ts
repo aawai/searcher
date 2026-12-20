@@ -489,6 +489,9 @@ Deno.test("resolveMastheadBackdrop & classifyMastheadBackdrop: classifies polari
     > = [
         // Mid-tone grey -> textured.
         ["light", 0.65, 0.04, "textured"],
+        // Bright textured/striped wallpaper -> never drops into cushion-free clean.
+        ["light", 0.78, 0.10, "textured"],
+        ["light", 0.76, 0.24, "contrast"],
         // Busy high-clutter texture -> contrast.
         ["dark", 0.52, 0.26, "contrast"],
         ["light", 0.60, 0.25, "contrast"],

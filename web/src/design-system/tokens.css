@@ -457,7 +457,8 @@
     --glass-edge-ring: rgb(255 255 255 / 0.07);
     --glass-edge-bottom: rgb(0 0 0 / 0.50);
     --glyph-edge: rgb(255 255 255 / 0.12);
-    --surface-document-desk: #0A0B0F;
+    --surface-document-desk: #08090C;
+    --surface-document-paper: #1B1C24;
     --syntax-keyword: #e08cd6;
     --syntax-string: #6ee7b7;
     --syntax-number: #7dd3fc;
@@ -505,7 +506,7 @@
     --shadow-switch-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
     --shadow-button-subtle: none;
     --shadow-document-desk-top: inset 0 8px 14px -8px rgb(0 0 0 / 0.55);
-    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 14px 36px -10px rgb(0 0 0 / 0.68);
+    --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.09), 0 16px 40px -10px rgb(0 0 0 / 0.78);
     --shadow-kbd: inset 0 -1px 0 rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1px rgb(0 0 0 / 0.3);
     --material-solid: var(--material-dark-base);
     --glass-sheen-peak: 8%;

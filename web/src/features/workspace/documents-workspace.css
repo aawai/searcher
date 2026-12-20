@@ -66,8 +66,9 @@
     :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {
         & > .documents-sidebar:not([hidden]) {
             --documents-sidebar-bg: transparent;
-            --vibrancy-sidebar-bg: var(--material-vibrancy);
-            --vibrancy-sidebar-filter: var(--material-thick-filter);
+            --vibrancy-sidebar-bg: transparent;
+            --vibrancy-sidebar-filter: none;
+            border-inline-end-color: transparent;
         }
         & > .documents-editor-pane {
             background: var(--surface-l3);
@@ -316,7 +317,7 @@
     }
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-    :is([data-slot="button"].documents-summary-open, :is([data-slot="button"], [data-slot="menu-trigger"]).documents-row-action, [data-slot="button"].documents-tree-action, [data-slot="button"].documents-entry, .documents-tree-row) {
+    [data-slot="button"].documents-summary-open, :is([data-slot="button"], [data-slot="menu-trigger"]).documents-row-action, [data-slot="button"].documents-tree-action, [data-slot="button"].documents-entry, .documents-tree-row {
         min-height: var(--control-compact-height);
     }
     :is([data-slot="button"], [data-slot="menu-trigger"]).documents-row-action,

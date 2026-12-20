@@ -57,7 +57,7 @@ Deno.test("iconFallback emits domain-stable CSS custom properties without inline
     ) {
         seen.add(iconFallback(url)["--icon-fallback-bg"]);
     }
-    assert(seen.size >= 4, `expected distinct hues, got ${seen.size}`);
+    assert(seen.size >= 6, `expected distinct hues, got ${seen.size}`);
 
     const [lightBgStr, darkBgStr] = parseLightDark(a["--icon-fallback-bg"]);
     const [lightFgStr, darkFgStr] = parseLightDark(a["--icon-fallback-fg"]);

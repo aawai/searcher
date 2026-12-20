@@ -92,7 +92,7 @@
             & table {
                 break-inside: auto;
                 width: 100%;
-                table-layout: fixed;
+                table-layout: auto;
                 border-collapse: collapse;
                 display: table;
                 overflow: visible;

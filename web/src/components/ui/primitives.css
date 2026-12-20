@@ -309,6 +309,9 @@
         transform: translateX(14px);
     }
 }
+[data-theme="dark"]:not([data-contrast="more"]) .switch:not([data-checked]) .switch-thumb {
+    background: color-mix(in srgb, var(--switch-thumb) 76%, var(--surface-solid));
+}
 .switch-thumb {
     pointer-events: none;
     display: block;

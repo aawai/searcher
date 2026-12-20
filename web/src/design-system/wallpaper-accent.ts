@@ -444,18 +444,24 @@ export function resolveMastheadBackdrop(input: {
         lightness: band.lightness,
     });
     if (polarity === "light") {
-        if (band.lightness >= 0.74 && band.spread <= 0.14) {
+        if (band.lightness >= 0.74 && band.spread <= 0.07) {
             return { polarity, tone: "clean" };
         }
-        if (band.spread > 0.22 && band.lightness < 0.68) {
+        if (
+            band.spread > 0.22 ||
+            (band.spread > 0.18 && band.lightness < 0.72)
+        ) {
             return { polarity, tone: "contrast" };
         }
         return { polarity, tone: "textured" };
     }
-    if (band.lightness <= 0.34 && band.spread <= 0.14) {
+    if (band.lightness <= 0.34 && band.spread <= 0.07) {
         return { polarity, tone: "clean" };
     }
-    if (band.spread > 0.22 && band.lightness > 0.40) {
+    if (
+        band.spread > 0.22 ||
+        (band.spread > 0.18 && band.lightness > 0.36)
+    ) {
         return { polarity, tone: "contrast" };
     }
     return { polarity, tone: "textured" };

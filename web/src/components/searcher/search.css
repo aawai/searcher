@@ -314,7 +314,7 @@
             inset 0 -1px 0 var(--glass-edge-bottom),
             var(--shadow-l2);
     }
-    :is(.search-engine, .search-frame [data-slot="button"].search-submit):hover {
+    .search-engine:hover, .search-frame [data-slot="button"].search-submit:hover {
         background: var(--surface-highlight);
     }
     :is(.search-frame:hover .search-engine, .search-engine:hover) :is(.engine-icon, .engine-mark) {

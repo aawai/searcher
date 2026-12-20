@@ -102,8 +102,9 @@
         }
         & .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])) .settings-layout[data-host-window="true"]:not([data-host-narrow="true"]) {
             & .settings-nav {
-                --vibrancy-sidebar-bg: var(--material-thick);
-                --vibrancy-sidebar-filter: var(--material-thick-filter);
+                --vibrancy-sidebar-bg: transparent;
+                --vibrancy-sidebar-filter: none;
+                border-inline-end-color: transparent;
             }
             & .settings-panel {
                 background: var(--surface-grouped-canvas);

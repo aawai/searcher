@@ -134,7 +134,8 @@
 }
 /* Toolbar */
 .document-toolbar-container {
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-l3);
     & > .document-editor-toolbar {
         flex: 1;
         min-width: 0;

@@ -125,11 +125,13 @@
                 font-size: var(--font-body-size);
                 line-height: var(--font-body-line-height);
             }
-            & :is(.ask-header__drawer-toggle, .ask-header__new-btn, .ask-header__icon-btn) {
-                width: var(--window-title-button-size);
-                min-width: var(--window-title-button-size);
-                height: var(--window-title-button-size);
-                min-height: var(--window-title-button-size);
+            @media (hover: hover) and (pointer: fine) {
+                & :is(.ask-header__drawer-toggle, .ask-header__new-btn, .ask-header__icon-btn) {
+                    width: var(--window-title-button-size);
+                    min-width: var(--window-title-button-size);
+                    height: var(--window-title-button-size);
+                    min-height: var(--window-title-button-size);
+                }
             }
         }
     }
@@ -200,6 +202,7 @@
     outline-offset: calc(-1 * var(--space-half));
 }
 .window-frame__operation {
+    background: var(--surface-titlebar);
     border-bottom: var(--space-hairline) solid var(--border);
     & > span {
         flex: 1 1 auto;
@@ -230,42 +233,25 @@
             .window-frame[data-window-id="ai"]:not(:has([data-window-fullscreen])):has(.ask-page-shell:not([data-host-narrow="true"]):not([data-sidebar-collapsed="true"])),
             .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])):has(.settings-layout[data-host-window="true"]:not([data-host-narrow="true"]))
         ) {
-            background: transparent;
+            background: linear-gradient(to right, transparent var(--window-vibrancy-sidebar-width), var(--window-vibrancy-right-titlebar-bg) var(--window-vibrancy-sidebar-width));
+            &::before {
+                content: "";
+                position: absolute;
+                inset-block: 0;
+                inset-inline-start: 0;
+                width: var(--window-vibrancy-sidebar-width);
+                box-sizing: border-box;
+                border-radius: calc(var(--radius-lg) - 1px) 0 0 calc(var(--radius-lg) - 1px);
+                background: var(--material-thick-sheen), var(--window-vibrancy-sidebar-bg);
+                -webkit-backdrop-filter: var(--material-thick-filter);
+                backdrop-filter: var(--material-thick-filter);
+                border-inline-end: var(--space-hairline) solid var(--border);
+                box-shadow: inset 0 1px 0 var(--glass-edge-top);
+                pointer-events: none;
+                z-index: -1;
+            }
             & .window-frame__titlebar {
-                position: relative;
-                z-index: 0;
-                overflow: hidden;
                 background: transparent;
-                & > :not(.window-frame__toolbar),
-                & > .window-frame__toolbar > * {
-                    position: relative;
-                    z-index: 1;
-                }
-                &::before {
-                    content: "";
-                    position: absolute;
-                    inset-block: 0;
-                    inset-inline-start: 0;
-                    width: var(--window-vibrancy-sidebar-width);
-                    box-sizing: border-box;
-                    background: var(--material-thick-sheen), var(--window-vibrancy-sidebar-bg);
-                    -webkit-backdrop-filter: var(--material-thick-filter);
-                    backdrop-filter: var(--material-thick-filter);
-                    border-inline-end: var(--space-hairline) solid var(--border);
-                    box-shadow: inset 0 1px 0 var(--glass-edge-top);
-                    pointer-events: none;
-                    z-index: 0;
-                }
-                &::after {
-                    content: "";
-                    position: absolute;
-                    inset-block: 0;
-                    inset-inline-start: var(--window-vibrancy-sidebar-width);
-                    inset-inline-end: 0;
-                    background: var(--window-vibrancy-right-titlebar-bg);
-                    pointer-events: none;
-                    z-index: 0;
-                }
             }
         }
     }

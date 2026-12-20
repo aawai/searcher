@@ -11,18 +11,16 @@ export type IconFallbackStyle = CSSProperties & {
  * distinct visual anchors across both light and dark themes.
  */
 export const ICON_FALLBACK_HUES: readonly number[] = [
-    15,
-    32,
-    48,
-    152,
+    18,
+    40,
+    62,
+    148,
     178,
-    202,
-    224,
-    248,
-    272,
-    305,
-    336,
-    352,
+    206,
+    232,
+    260,
+    298,
+    342,
 ];
 
 /**
@@ -41,6 +39,12 @@ export function iconFallback(url: string): IconFallbackStyle {
     for (const char of domain) {
         hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
     }
+    // Standard Murmur3 fmix32 finalizer so common TLDs distribute evenly.
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 0x85ebca6b);
+    hash ^= hash >>> 13;
+    hash = Math.imul(hash, 0xc2b2ae35);
+    hash ^= hash >>> 16;
     const hue = ICON_FALLBACK_HUES[(hash >>> 0) % ICON_FALLBACK_HUES.length];
     return {
         "--icon-fallback-bg":
