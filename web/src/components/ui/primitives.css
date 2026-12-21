@@ -7,11 +7,17 @@
     inherits: false;
     initial-value: 0px;
 }
-:where(.switch, .button, .radio-item, [data-slot="checkbox"], .touch-target)::after {
+:where(.switch, .button, .radio-item, [data-slot="checkbox"], [data-slot="tabs-tab"], .touch-target) {
+    position: relative;
+}
+:where(.switch, .button, .radio-item, [data-slot="checkbox"], [data-slot="tabs-tab"], .touch-target)::after {
     --touch-target-size: inherit;
     content: "";
     position: absolute;
     inset: calc((100% - var(--touch-target-size)) / 2);
+}
+[data-hit-axis="y"]::after {
+    inset-inline: 0;
 }
 
 /* ==========================================================================
@@ -396,7 +402,7 @@
         & .radio-item {
             position: relative;
             z-index: 1;
-            min-width: var(--control-touch-target);
+            min-width: var(--control-height);
             min-height: calc(var(--control-height) - var(--space-1));
             justify-content: center;
             text-align: center;
@@ -448,6 +454,9 @@
             }
             &:focus-visible {
                 outline-offset: 0;
+            }
+            &::after {
+                inset-inline: 0;
             }
         }
     }
@@ -608,8 +617,8 @@
     }
     .button.button--content {
         display: block;
-        min-height: var(--control-touch-target);
-        min-width: var(--control-touch-target);
+        min-height: var(--control-height);
+        min-width: var(--control-height);
         padding: 0;
         border: 0;
         border-radius: 0;
@@ -786,11 +795,13 @@
             background-color var(--motion-fast) var(--ease-standard);
     }
     :is(.cn-input, [data-slot="native-select"], [data-slot="select-trigger"]) {
-        height: var(--control-input-height);
+        min-height: var(--control-input-height);
+        height: auto;
+        line-height: var(--font-body-line-height);
         border-radius: var(--shape-field-radius);
     }
     .cn-input {
-        padding: 0 var(--space-3);
+        padding: var(--space-1) var(--space-3);
         &[data-variant="search"] {
             border-color: transparent;
             background: var(--surface-highlight);
@@ -808,11 +819,12 @@
         line-height: var(--font-body-line-height);
     }
     [data-slot="native-select"] {
-        padding: 0 var(--space-7) 0 var(--space-3);
+        padding: var(--space-1) var(--space-7) var(--space-1) var(--space-3);
         appearance: none;
         &[data-size="sm"] {
-            height: var(--control-compact-height);
-            padding: 0 var(--space-6) 0 var(--space-2);
+            min-height: var(--control-compact-height);
+            height: auto;
+            padding: 1px var(--space-6) 1px var(--space-2);
         }
     }
     [data-slot="select-trigger"] {
@@ -820,13 +832,14 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--space-2);
-        padding: 0 var(--space-2) 0 var(--space-3);
+        padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
         text-align: start;
         cursor: default;
         user-select: none;
         &[data-size="sm"] {
-            height: var(--control-compact-height);
-            padding: 0 var(--space-2);
+            min-height: var(--control-compact-height);
+            height: auto;
+            padding: 1px var(--space-2);
         }
     }
 }
@@ -946,6 +959,9 @@
     box-shadow: none;
 }
 [data-slot="tabs-tab"] {
+    &::after {
+        inset-inline: 0;
+    }
     &[data-selected] {
         background: var(--surface-control-thumb);
         color: var(--foreground);
@@ -1273,33 +1289,39 @@
 
 /* Pointer, viewport, contrast & forced-colors adaptations */
 @media (pointer: coarse) {
-    :where(.switch, .button:not(.button--sm, .button--link, .button--content), [data-slot="radio-group"][data-variant="segmented"] .radio-item, .touch-target) {
-        position: relative;
-        --touch-target-size: var(--control-touch-target);
+    :where(
+        .switch,
+        .button:not(.button--content),
+        [data-slot="tabs-tab"],
+        [data-slot="radio-group"]:is([data-variant="segmented"], [data-variant="swatch"]) .radio-item,
+        .touch-target
+    ) {
+        --touch-target-size: var(--touch-hit-size);
     }
     [data-slot="checkbox"] {
-        --touch-target-size: var(--control-touch-target);
+        --touch-target-size: var(--touch-hit-size);
     }
-    :is(.ui-nav-item, .radio-item, .button--link, .menu-item, .cn-input, [data-slot="native-select"], [data-slot="select-trigger"]) {
-        min-height: var(--control-touch-target);
+    .menu-item {
+        min-height: var(--row-min-height);
     }
-    :is(.button--sm, [data-slot="tabs-tab"]) {
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-    }
-    .button--sm.button--icon {
-        width: var(--control-touch-target);
+    :where(.radio-item):not(
+        [data-slot="radio-group"][data-variant="segmented"] .radio-item,
+        [data-slot="radio-group"][data-variant="swatch"] .radio-item
+    ) {
+        min-height: var(--control-height);
     }
     [data-slot="radio-group"][data-variant="swatch"] {
-        gap: 0;
+        gap: var(--space-1);
         & .radio-item {
-            width: var(--control-touch-target);
-            min-height: var(--control-touch-target);
-            height: var(--control-touch-target);
+            width: 32px;
+            min-height: 32px;
+            height: 32px;
         }
     }
-    :is(.cn-input, .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"]) {
-        font-size: var(--font-input-touch-size);
+    @supports (-webkit-touch-callout: none) {
+        :is(.cn-input, .cn-textarea, [data-slot="native-select"]) {
+            font-size: var(--font-input-touch-size);
+        }
     }
 }
 
@@ -1695,7 +1717,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    min-height: var(--control-touch-target);
+    min-height: var(--row-min-height);
     padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
     border-bottom: var(--space-hairline) solid var(--border-subtle);
 }

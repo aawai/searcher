@@ -10,6 +10,7 @@ import {
     openE2eHarness,
     registerUser,
 } from "./helpers/production-app.ts";
+import { hitSize } from "./helpers/touch-target.ts";
 
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => document.activeElement === el);
@@ -487,16 +488,29 @@ Deno.test("production search shortcuts respect editable focus and submit command
                         const target of [
                             mobile.locator(".search-engine"),
                             submitBtn,
-                            mobile.getByRole("option").first(),
                         ]
                     ) {
+                        const hit = await hitSize(target);
+                        assert(
+                            hit.width >= 44 && hit.height >= 44,
+                            `hit=${JSON.stringify(hit)}`,
+                        );
                         const box = await target.boundingBox();
-                        assert(box && box.width >= 44 && box.height >= 44);
+                        assert(
+                            box && box.y >= frame.y + 3 &&
+                                box.y + box.height <=
+                                    frame.y + frame.height - 3,
+                            `expected >=3px vertical breathing room inside frame: box=${
+                                JSON.stringify(box)
+                            } frame=${JSON.stringify(frame)}`,
+                        );
                     }
-                    const submit = await submitBtn.boundingBox();
+                    const optionBox = await mobile.getByRole("option").first()
+                        .boundingBox();
                     assert(
-                        submit && submit.y >= frame.y &&
-                            submit.y + submit.height <= frame.y + frame.height,
+                        optionBox && optionBox.height >= 38 &&
+                            optionBox.height <= 42,
+                        `option height=${optionBox?.height}`,
                     );
                     await assertNoHorizontalOverflow(mobile, "touch search");
                 },

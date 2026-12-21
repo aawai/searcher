@@ -1293,64 +1293,103 @@
     }
 }
 @media (pointer: coarse) {
-    :is(.ask-composer__textarea, .ask-inline-search__input) {
-        font-size: var(--font-input-touch-size);
+    @supports (-webkit-touch-callout: none) {
+        :is(.ask-composer__textarea, .ask-inline-search__input) {
+            font-size: var(--font-input-touch-size);
+        }
     }
     :is(
         .ask-header,
-        .ask-composer__tool-chip,
-        .ask-composer__tool-option,
-        .ask-sidebar__item [data-slot="button"].ask-sidebar__item-title,
+        .ask-sidebar__item [data-slot="button"].ask-sidebar__item-title
+    ) {
+        min-height: var(--row-min-height);
+    }
+    .ask-composer__tool-option {
+        min-height: var(--control-height);
+    }
+    .ask-composer__tool-chip {
+        position: relative;
+        min-height: var(--control-compact-height);
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset-block: calc((100% - var(--touch-target-size)) / 2);
+            inset-inline: 0;
+        }
+    }
+    :is(
         [data-slot="button"].ask-message-retry,
         [data-slot="button"].ask-inline-search__cancel-btn,
         [data-slot="button"].ask-inline-search__mobile-list-btn
     ) {
-        min-height: var(--control-touch-target);
+        min-height: var(--control-height);
+        --touch-target-size: var(--touch-hit-size);
     }
     .ask-composer-surface .model-trigger {
-        height: var(--control-touch-target);
-        min-height: var(--control-touch-target);
+        position: relative;
+        height: var(--control-height);
+        min-height: var(--control-height);
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
     }
-    .ask-header [data-slot="button"].ask-header__drawer-toggle {
-        width: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-        height: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-    }
+    .ask-header [data-slot="button"].ask-header__drawer-toggle,
     :is(
         :is([data-slot="button"], [data-slot="popover-trigger"]).ask-composer__icon-btn,
         [data-slot="button"].ask-composer__send-btn,
+        :is([data-slot="button"], [data-slot="menu-trigger"]).ask-header__icon-btn,
+        [data-slot="button"].ask-inline-search__mobile-nav-btn
+    ) {
+        position: relative;
+        width: var(--control-height);
+        min-width: var(--control-height);
+        height: var(--control-height);
+        min-height: var(--control-height);
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
+    }
+    :is(
         [data-slot="button"].ask-composer__attachment-remove,
         [data-slot="button"].ask-composer__attachment-error-close,
         [data-slot="button"].ask-action-icon-btn,
         [data-slot="button"].ask-branch-pager__btn,
-        :is([data-slot="button"], [data-slot="menu-trigger"]).ask-header__icon-btn,
-        [data-slot="button"].ask-inline-search__clear-btn,
-        [data-slot="button"].ask-inline-search__mobile-nav-btn
+        [data-slot="button"].ask-inline-search__clear-btn
     ) {
-        width: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-        height: var(--control-touch-target);
-        min-height: var(--control-touch-target);
+        width: 32px;
+        min-width: 32px;
+        height: 32px;
+        min-height: 32px;
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            inset-inline: 0;
+        }
     }
     .ask-sidebar__item :is([data-slot="button"], [data-slot="menu-trigger"]).ask-sidebar__item-menu-btn {
-        position: static;
+        position: relative;
         transform: none;
         opacity: 1;
         pointer-events: auto;
-        width: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-        height: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-    }
-    .ask-user-footer {
-        margin-top: 2px;
-        min-height: 34px;
-        [data-slot="button"].ask-action-icon-btn {
-            width: 34px;
-            min-width: 34px;
-            height: 34px;
-            min-height: 34px;
+        width: 32px;
+        min-width: 32px;
+        height: 32px;
+        min-height: 32px;
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
         }
     }
     .ask-user-actions {

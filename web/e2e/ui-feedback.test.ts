@@ -8,6 +8,7 @@ import {
     openE2eHarness,
     registerUser,
 } from "./helpers/production-app.ts";
+import { hitSize } from "./helpers/touch-target.ts";
 
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => el === document.activeElement);
@@ -1172,6 +1173,136 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
             assertEquals(geometry!.paddingBottom >= 10, true);
             assertEquals(geometry!.dayBottom <= geometry!.scrollBottom + 1, true);
             assertEquals(geometry!.dayBottom <= geometry!.sheetBottom + 1, true);
+        },
+    );
+
+    await t.step(
+        "mobile density and accessibility invariants across settings and apps",
+        async () => {
+            const { page: touchPage, context: touchContext } = await harness
+                .newPage({
+                    colorScheme: "light",
+                    hasTouch: true,
+                    viewport: { width: 390, height: 844 },
+                });
+            await authenticateContext(touchContext, app, user);
+            await visit("/settings/general", touchPage);
+            const selectTrigger = touchPage.locator(
+                '[data-slot="select-trigger"]',
+            ).first();
+            await selectTrigger.waitFor({ state: "visible" });
+            const segmented = touchPage.locator(
+                '[data-slot="radio-group"][data-variant="segmented"]',
+            ).first();
+            const detailsToggle = touchPage.locator(
+                '[data-testid="home-masthead-details-toggle"]',
+            );
+
+            const selectBox = await selectTrigger.boundingBox();
+            const selectFont = await selectTrigger.evaluate((el) =>
+                getComputedStyle(el).fontSize
+            );
+            const segmentedBox = await segmented.boundingBox();
+            const detailsBox = await detailsToggle.boundingBox();
+            const detailsHit = await hitSize(detailsToggle);
+
+            assert(
+                selectBox && selectBox.height <= 38,
+                `SelectTrigger height ${selectBox?.height}`,
+            );
+            assertEquals(selectFont, "14px");
+            assert(
+                segmentedBox && selectBox &&
+                    Math.abs(selectBox.height - segmentedBox.height) <= 4,
+                `SelectTrigger=${selectBox?.height} vs Segmented=${segmentedBox?.height}`,
+            );
+            assert(
+                detailsBox && selectBox &&
+                    detailsBox.height < selectBox.height &&
+                    detailsHit.height >= 44,
+                `button--sm box=${JSON.stringify(detailsBox)} hit=${
+                    JSON.stringify(detailsHit)
+                } select=${selectBox?.height}`,
+            );
+
+            // Check positioning context for touch-target controls
+            const nonStatic = await detailsToggle.evaluate((el) =>
+                getComputedStyle(el).position !== "static"
+            );
+            assertEquals(nonStatic, true);
+
+            // WCAG 1.4.4: 150% root font-size does not clip SelectTrigger or Input
+            await touchPage.evaluate(() => {
+                document.documentElement.style.fontSize = "150%";
+            });
+            const selectScaled = await selectTrigger.evaluate((el) => ({
+                height: el.getBoundingClientRect().height,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+            }));
+            assert(
+                selectScaled.height > (selectBox?.height ?? 0) &&
+                    selectScaled.scrollHeight <= selectScaled.clientHeight + 1,
+                `SelectTrigger clipped at 150%: ${
+                    JSON.stringify(selectScaled)
+                }`,
+            );
+            await touchPage.evaluate(() => {
+                document.documentElement.style.fontSize = "";
+            });
+
+            // Open Select menu and verify vertical menu item height >= 38px
+            await selectTrigger.click();
+            const menuItem = touchPage.locator('[data-slot="select-item"]')
+                .first();
+            await menuItem.waitFor({ state: "visible" });
+            const menuItemBox = await menuItem.boundingBox();
+            assert(
+                menuItemBox && menuItemBox.height >= 38,
+                `menu item height ${menuItemBox?.height}`,
+            );
+            await touchPage.keyboard.press("Escape");
+
+            // Apps window: search input and more button align in height and stay compact
+            await touchPage.goto(origin + "/?view=apps");
+            await touchPage.locator('[data-library-view="apps"]').waitFor({
+                state: "visible",
+            });
+            const appsSearch = touchPage.locator(
+                '.library-apps-controls .cn-input[data-variant="search"]',
+            );
+            const appsMore = touchPage.locator('[data-apps-action="more"]');
+            await appsSearch.waitFor({ state: "visible" });
+            const searchBox = await appsSearch.boundingBox();
+            const moreBox = await appsMore.boundingBox();
+            assert(
+                searchBox && moreBox &&
+                    searchBox.height <= 38 &&
+                    Math.abs(searchBox.height - moreBox.height) <= 1,
+                `apps search=${searchBox?.height} vs more=${moreBox?.height}`,
+            );
+            const appsOverflow = await touchPage.evaluate(() =>
+                document.documentElement.scrollWidth >
+                    document.documentElement.clientWidth
+            );
+            assertEquals(appsOverflow, false);
+
+            // WCAG 1.4.4 on Input at 150%
+            await touchPage.evaluate(() => {
+                document.documentElement.style.fontSize = "150%";
+            });
+            const inputScaled = await appsSearch.evaluate((el) => ({
+                height: el.getBoundingClientRect().height,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+            }));
+            assert(
+                inputScaled.height > (searchBox?.height ?? 0) &&
+                    inputScaled.scrollHeight <= inputScaled.clientHeight + 1,
+                `apps search input clipped at 150%: ${
+                    JSON.stringify(inputScaled)
+                }`,
+            );
         },
     );
 });

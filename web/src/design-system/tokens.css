@@ -238,13 +238,14 @@
     --radius-inline-code: var(--radius-sm);
     --radius-dock-glyph: calc(var(--dock-glyph-size) * var(--radius-launcher-ratio));
 
-    /* Sizes: desktop precision density (touch expands on pointer: coarse). */
+    /* Sizes: desktop precision density (touch expands subtly on pointer: coarse;
+       --touch-hit-size is ONLY for invisible ::after hit areas or whitelisted large touch surfaces). */
     --topbar-height: 52px;
     --search-height: 50px;
     --control-height: 32px;
     --control-input-height: 32px;
     --control-compact-height: 26px;
-    --control-touch-target: 44px;
+    --touch-hit-size: 44px;
     --row-min-height: 40px;
     --launcher-touch-cell-size: 88px;
     --icon-sm: 14px;
@@ -1222,6 +1223,11 @@
 
 /* Responsive layout adjustments. */
 @media (pointer: coarse) {
+    :root {
+        --control-compact-height: 30px;
+        --control-height: 36px;
+        --control-input-height: 36px;
+    }
     :root:not([data-shape="pill"]),
     [data-shape="rounded"] {
         --dock-size: 56px;

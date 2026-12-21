@@ -1,10 +1,12 @@
 /**
  * Searcher UI Guard - Lightweight Hygiene Checks
  *
- * Enforces 3 bug-prevention hygiene rules:
+ * Enforces 5 bug-prevention & mobile-density hygiene rules:
  * - undefined-css-token: Prevents referencing undefined CSS custom properties (CSS files, TSX style/className, and Tailwind arbitrary var()).
  * - native-destructive-confirm: Prevents calling native confirm() / alert() / prompt() in UI code.
  * - native-form-control: Prevents raw <input type="checkbox|radio|range"> outside UI primitives/markdown.
+ * - touch-hit-visual-bloat: Prevents using --touch-hit-size (or legacy --control-touch-target) directly for box-model sizing outside allowlist files.
+ * - touch-font-on-non-input: Prevents applying --font-input-touch-size to non-text-input controls such as SelectTrigger or buttons.
  */
 
 import ts from "typescript";
@@ -16,7 +18,9 @@ import { join } from "@std/path/join";
 export type OwnershipRuleId =
     | "undefined-css-token"
     | "native-destructive-confirm"
-    | "native-form-control";
+    | "native-form-control"
+    | "touch-hit-visual-bloat"
+    | "touch-font-on-non-input";
 
 export interface OwnershipViolation {
     rule: OwnershipRuleId;
@@ -376,6 +380,236 @@ export function checkNativeFormControl(
     return violations;
 }
 
+const TOUCH_HIT_WHITELIST = new Set([
+    "web/src/features/dock/WorkspaceDock.tsx",
+    "web/src/components/searcher/pane-resize-handle.css",
+    "web/src/components/searcher/launcher.css",
+]);
+
+function isTouchHitWhitelisted(file: string): boolean {
+    const norm = file.replaceAll("\\", "/");
+    for (const allowed of TOUCH_HIT_WHITELIST) {
+        if (norm === allowed || norm.endsWith(`/${allowed}`)) return true;
+    }
+    return false;
+}
+
+/**
+ * Rule: touch-hit-visual-bloat
+ *
+ * Forbids applying --touch-hit-size (or legacy --control-touch-target) directly
+ * to box-model sizing properties (height, min-height, width, min-width, padding*, flex-basis)
+ * outside explicit large-touch-surface allowlist files.
+ */
+export function checkTouchHitVisualBloat(
+    cssFiles: { file: string; content: string }[],
+    tsxFiles: { file: string; content: string }[] = [],
+): OwnershipViolation[] {
+    const violations: OwnershipViolation[] = [];
+    const cssDeclRegex =
+        /(?:^|[;{\s])(min-height|height|min-width|width|padding(?:-[a-z-]+)?|flex-basis)\s*:\s*([^;{}]*var\(\s*--(?:touch-hit-size|control-touch-target)\b[^;{}]*)/gi;
+    const twClassRegex =
+        /\b(?:min-h|h|min-w|w|p|px|py|pt|pb|pl|pr|ps|pe|basis)-\[[^\]]*var\(\s*--(?:touch-hit-size|control-touch-target)\b[^\]]*\]/g;
+    const inlineStyleRegex =
+        /(?:minHeight|height|minWidth|width|padding[A-Za-z]*|flexBasis)\s*:\s*["'`][^"'`]*var\(\s*--(?:touch-hit-size|control-touch-target)\b[^"'`]*["'`]/g;
+
+    for (const { file, content } of cssFiles) {
+        const normPath = file.replaceAll("\\", "/");
+        if (isTouchHitWhitelisted(normPath)) continue;
+        const clean = stripCssComments(content);
+        let match: RegExpExecArray | null;
+        cssDeclRegex.lastIndex = 0;
+        while ((match = cssDeclRegex.exec(clean)) !== null) {
+            const matchOffset = match.index +
+                match[0].indexOf(match[1]);
+            const preLines = clean.slice(0, matchOffset).split("\n");
+            const line = preLines.length;
+            const column = preLines[preLines.length - 1].length + 1;
+            violations.push({
+                rule: "touch-hit-visual-bloat",
+                file: normPath,
+                line,
+                column,
+                message:
+                    "Do not use --touch-hit-size for visual box-model sizing; use --control-height / --control-compact-height / --row-min-height, and assign --touch-hit-size only to --touch-target-size (::after hit area).",
+                snippet: `${match[1]}: ${match[2].trim()}`,
+            });
+        }
+    }
+
+    for (const { file, content } of tsxFiles) {
+        const normPath = file.replaceAll("\\", "/");
+        if (isTouchHitWhitelisted(normPath) || isTestFile(normPath)) continue;
+        const source = ts.createSourceFile(
+            file,
+            content,
+            ts.ScriptTarget.Latest,
+            true,
+            ts.ScriptKind.TSX,
+        );
+        const visitTsx = (
+            node: ts.Node,
+            attrContext: "style" | "className" | null,
+        ): void => {
+            if (ts.isJsxAttribute(node) && node.initializer) {
+                const attrName = node.name.getText(source);
+                if (attrName === "className" || attrName === "style") {
+                    visitTsx(node.initializer, attrName);
+                    return;
+                }
+            }
+
+            if (
+                ts.isStringLiteralLike(node) ||
+                ts.isTemplateHead(node) ||
+                ts.isTemplateMiddle(node) ||
+                ts.isTemplateTail(node)
+            ) {
+                const text = node.text;
+                if (attrContext === "style") {
+                    let match: RegExpExecArray | null;
+                    inlineStyleRegex.lastIndex = 0;
+                    while ((match = inlineStyleRegex.exec(text)) !== null) {
+                        const { line, character } = source
+                            .getLineAndCharacterOfPosition(
+                                node.getStart(source) + match.index,
+                            );
+                        violations.push({
+                            rule: "touch-hit-visual-bloat",
+                            file: normPath,
+                            line: line + 1,
+                            column: character + 1,
+                            message:
+                                "Do not use --touch-hit-size in inline style sizing; use --control-height / --control-compact-height / --row-min-height.",
+                            snippet: match[0],
+                        });
+                    }
+                    return;
+                }
+                let match: RegExpExecArray | null;
+                twClassRegex.lastIndex = 0;
+                while ((match = twClassRegex.exec(text)) !== null) {
+                    const { line, character } = source
+                        .getLineAndCharacterOfPosition(
+                            node.getStart(source) + match.index,
+                        );
+                    violations.push({
+                        rule: "touch-hit-visual-bloat",
+                        file: normPath,
+                        line: line + 1,
+                        column: character + 1,
+                        message:
+                            "Do not use --touch-hit-size in box-model Tailwind utilities; use --control-height / --control-compact-height / --row-min-height.",
+                        snippet: match[0],
+                    });
+                }
+                return;
+            }
+
+            if (
+                attrContext === "style" &&
+                ts.isPropertyAssignment(node) &&
+                ts.isStringLiteralLike(node.initializer)
+            ) {
+                const pairText = node.getText(source);
+                let match: RegExpExecArray | null;
+                inlineStyleRegex.lastIndex = 0;
+                while ((match = inlineStyleRegex.exec(pairText)) !== null) {
+                    const { line, character } = source
+                        .getLineAndCharacterOfPosition(
+                            node.getStart(source) + match.index,
+                        );
+                    violations.push({
+                        rule: "touch-hit-visual-bloat",
+                        file: normPath,
+                        line: line + 1,
+                        column: character + 1,
+                        message:
+                            "Do not use --touch-hit-size in inline style sizing; use --control-height / --control-compact-height / --row-min-height.",
+                        snippet: match[0],
+                    });
+                }
+                return;
+            }
+
+            ts.forEachChild(node, (child) => visitTsx(child, attrContext));
+        };
+        visitTsx(source, null);
+    }
+
+    return violations;
+}
+
+const NON_INPUT_SELECTOR_PATTERN =
+    /\[data-slot=["']select-trigger["']\]|\.select-trigger\b|\[role=["']button["']\]|(^|[\s,:>(])\.?button\b/;
+
+/**
+ * Rule: touch-font-on-non-input
+ *
+ * Prevents applying --font-input-touch-size (16px iOS focus-zoom guard) to
+ * non-text-input controls such as SelectTrigger or buttons.
+ */
+export function checkTouchFontOnNonInput(
+    cssFiles: { file: string; content: string }[],
+): OwnershipViolation[] {
+    const violations: OwnershipViolation[] = [];
+    for (const { file, content } of cssFiles) {
+        const normPath = file.replaceAll("\\", "/");
+        const clean = stripCssComments(content);
+        const selectorStack: string[] = [];
+        let buffer = "";
+        let i = 0;
+        let line = 1;
+        let col = 1;
+
+        const checkDecl = (raw: string) => {
+            const decl = raw.trim();
+            if (
+                decl.includes("var(--font-input-touch-size)") &&
+                selectorStack.some((sel) =>
+                    !sel.startsWith("@") &&
+                    NON_INPUT_SELECTOR_PATTERN.test(sel)
+                )
+            ) {
+                violations.push({
+                    rule: "touch-font-on-non-input",
+                    file: normPath,
+                    line,
+                    column: Math.max(1, col - decl.length),
+                    message:
+                        "Do not apply --font-input-touch-size to non-text-input controls (e.g. SelectTrigger or buttons); only native text inputs zoom on iOS focus.",
+                    snippet: decl,
+                });
+            }
+        };
+
+        while (i < clean.length) {
+            const ch = clean[i];
+            if (ch === "{") {
+                selectorStack.push(buffer.trim());
+                buffer = "";
+            } else if (ch === "}") {
+                checkDecl(buffer);
+                selectorStack.pop();
+                buffer = "";
+            } else if (ch === ";") {
+                checkDecl(buffer);
+                buffer = "";
+            } else {
+                buffer += ch;
+            }
+            if (ch === "\n") {
+                line++;
+                col = 1;
+            } else {
+                col++;
+            }
+            i++;
+        }
+    }
+    return violations;
+}
+
 export async function scanOwnership(
     targetDir: string,
     baseDir = targetDir,
@@ -443,6 +677,9 @@ export async function scanOwnership(
         );
     }
 
+    violations.push(...checkTouchHitVisualBloat(cssFiles, tsxFiles));
+    violations.push(...checkTouchFontOnNonInput(cssFiles));
+
     violations.sort((a, b) => {
         const fileCmp = a.file.localeCompare(b.file);
         if (fileCmp !== 0) return fileCmp;
@@ -454,6 +691,8 @@ export async function scanOwnership(
         "undefined-css-token": [],
         "native-destructive-confirm": [],
         "native-form-control": [],
+        "touch-hit-visual-bloat": [],
+        "touch-font-on-non-input": [],
     };
 
     for (const v of violations) {
@@ -488,6 +727,16 @@ export function formatOwnershipReport(result: OwnershipCheckResult): string {
     lines.push(
         `  native-form-control:        ${
             result.byRule["native-form-control"].length
+        }`,
+    );
+    lines.push(
+        `  touch-hit-visual-bloat:     ${
+            result.byRule["touch-hit-visual-bloat"].length
+        }`,
+    );
+    lines.push(
+        `  touch-font-on-non-input:    ${
+            result.byRule["touch-font-on-non-input"].length
         }`,
     );
     lines.push("------------------------------------------------------------");

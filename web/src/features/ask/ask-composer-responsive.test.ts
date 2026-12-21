@@ -75,7 +75,7 @@ Deno.test("ask-workspace.css: @media (pointer: coarse) does not inflate specific
         coarseBlock.includes(
             '.ask-header [data-slot="button"].ask-header__drawer-toggle',
         ),
-        "Drawer toggle must remain sized to --control-touch-target in pointer: coarse",
+        "Drawer toggle must remain sized to --control-height with --touch-hit-size hit area in pointer: coarse",
     );
 });
 

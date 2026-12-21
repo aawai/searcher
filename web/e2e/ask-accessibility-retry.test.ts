@@ -12,6 +12,7 @@ import {
     loginAndVisit,
     openE2eHarness,
 } from "./helpers/production-app.ts";
+import { hitSize } from "./helpers/touch-target.ts";
 
 interface AskDocumentCitation {
     type: "document";
@@ -349,10 +350,16 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
                 ).count(),
                 0,
             );
-            // Window title-bar targets are covered by touch-targets.test.ts.
-            const history = await page.locator('[data-ask-action="history"]')
-                .boundingBox();
-            assert(history && history.width >= 44 && history.height >= 44);
+            const historyBtn = page.locator('[data-ask-action="history"]');
+            const historyBox = await historyBtn.boundingBox();
+            const historyHit = await hitSize(historyBtn);
+            assert(
+                historyBox && historyBox.height <= 38 &&
+                    historyHit.width >= 44 && historyHit.height >= 44,
+                `history button box=${JSON.stringify(historyBox)} hit=${
+                    JSON.stringify(historyHit)
+                }`,
+            );
 
             const toolbarFits = await page.locator(".ask-composer__toolbar")
                 .evaluate((toolbar) => {
@@ -446,11 +453,14 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             const retryButton = failedMessage.locator(
                 '[data-ask-action="retry"]',
             );
-            assertEquals(
-                await retryButton.evaluate((b) =>
-                    b.getBoundingClientRect().height >= 44
-                ),
-                true,
+            const retryBox = await retryButton.boundingBox();
+            const retryHit = await hitSize(retryButton);
+            assert(
+                retryBox && retryBox.height <= 38 &&
+                    retryHit.width >= 44 && retryHit.height >= 44,
+                `retry button box=${JSON.stringify(retryBox)} hit=${
+                    JSON.stringify(retryHit)
+                }`,
             );
             await waitLiveStatus(page, "回答生成失败", "includes");
             await retryButton.click();

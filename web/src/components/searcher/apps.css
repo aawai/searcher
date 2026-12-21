@@ -97,15 +97,6 @@
         grid-template-columns: repeat(2, 1fr);
     }
 }
-@media (pointer: coarse) {
-    .app-dialog-url-status {
-        min-height: var(--control-touch-target);
-    }
-    :is(.app-upload-dropzone, .app-ai-candidate-card) {
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-    }
-}
 .dialog-panel.app-form-dialog {
     padding: 0;
 }

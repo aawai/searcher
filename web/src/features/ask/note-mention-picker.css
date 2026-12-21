@@ -60,7 +60,7 @@
 
 @media (pointer: coarse) {
     .ask-composer__note-chip {
-        min-height: var(--control-touch-target);
+        min-height: var(--control-compact-height);
     }
     .ask-composer__note-chip-remove {
         width: 28px;

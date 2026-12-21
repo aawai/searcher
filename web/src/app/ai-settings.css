@@ -139,16 +139,17 @@
 }
 @media (pointer: coarse) {
     .ai-provider-collapse-btn {
-        min-height: var(--control-touch-target);
+        min-height: var(--control-height);
     }
     .search-field.ai-model-search {
         > .cn-input.search-field-input {
+            min-height: var(--control-input-height);
             height: auto;
-            min-height: var(--control-touch-target);
         }
         > .search-field-clear {
-            width: var(--control-touch-target);
-            height: var(--control-touch-target);
+            width: calc(var(--control-input-height) - 2 * var(--space-1));
+            height: calc(var(--control-input-height) - 2 * var(--space-1));
+            --touch-target-size: var(--touch-hit-size);
         }
     }
 }

@@ -271,8 +271,8 @@
             position: static;
         }
         & .launcher-folder-background {
-            min-width: var(--control-touch-target);
-            min-height: var(--control-touch-target);
+            min-width: var(--touch-hit-size);
+            min-height: var(--touch-hit-size);
         }
     }
 }

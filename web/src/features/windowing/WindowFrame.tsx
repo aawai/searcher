@@ -968,7 +968,7 @@ export function WindowFrame(
                 <header
                     ref={titlebar}
                     tabIndex={-1}
-                    className="window-frame__titlebar flex min-h-[var(--control-touch-target)] flex-none cursor-move items-center select-none"
+                    className="window-frame__titlebar flex min-h-[var(--row-min-height)] flex-none cursor-move items-center select-none"
                     data-focus-origin={restoredFocus ? "restore" : undefined}
                     onBlur={() => setRestoredFocus(false)}
                     onKeyDown={() => setRestoredFocus(false)}
