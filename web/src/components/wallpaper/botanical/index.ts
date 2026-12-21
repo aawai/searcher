@@ -56,6 +56,7 @@ export {
 } from "./palette.ts";
 export {
     BOTANICAL_ARCHETYPE_NAMES,
+    BOTANICAL_MAX_CANVAS_PIXELS,
     createBotanicalRuntimeState,
     evalBranchBendBasis,
     evalGustEnvelope,
@@ -67,6 +68,7 @@ export {
     isCompactBotanicalViewport,
     nextBotanicalWakeDelayMs,
     resolveBotanicalArchetype,
+    resolveBotanicalCanvasDpr,
     resolveBotanicalSpecies,
     resolveBotanicalViewport,
     resolveBranchSpringParams,

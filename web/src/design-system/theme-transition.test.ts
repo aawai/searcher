@@ -298,3 +298,66 @@ Deno.test("runThemeIrisTransition: keeps data-theme-switching through iris sweep
         "sync",
     ]);
 });
+
+Deno.test("runThemeIrisTransition: staggers data-theme-switching teardown via afterFrame and invalidates stale callbacks", async () => {
+    const { root, rootClass, attrs } = createRootMock();
+    const pendingReleases: Array<() => void> = [];
+    let endCount = 0;
+
+    const ready1 = Promise.withResolvers<void>();
+    const fin1 = Promise.withResolvers<void>();
+    const ready2 = Promise.withResolvers<void>();
+    const fin2 = Promise.withResolvers<void>();
+    let count = 0;
+
+    const env: ThemeTransitionEnv = {
+        root,
+        reducedMotion: false,
+        viewportWidth: 3840,
+        viewportHeight: 2160,
+        startViewTransition: (update) => {
+            count++;
+            update();
+            return count === 1
+                ? { ready: ready1.promise, finished: fin1.promise }
+                : { ready: ready2.promise, finished: fin2.promise };
+        },
+        animateRoot: () => {},
+        dispatchSync: () => {},
+        dispatchEnd: () => endCount++,
+        afterFrame: (fn) => pendingReleases.push(fn),
+        flush: (fn) => fn(),
+    };
+
+    // First transition finishes: iris class clears immediately, switching attr waits for afterFrame.
+    const p1 = runThemeIrisTransition(null, () => {}, env);
+    ready1.resolve();
+    fin1.resolve();
+    const r1 = await p1;
+    assertEquals(r1, "crossfade");
+    assertEquals(rootClass.contains(THEME_IRIS_CLASS), false);
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assertEquals(endCount, 0);
+    assertEquals(pendingReleases.length, 1);
+
+    // Start a second transition before the first afterFrame fires.
+    const p2 = runThemeIrisTransition(null, () => {}, env);
+    pendingReleases[0]();
+    // Stale callback must not clear the active second transition's state.
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assertEquals(rootClass.contains(THEME_IRIS_CLASS), true);
+    assertEquals(endCount, 0);
+
+    ready2.resolve();
+    fin2.resolve();
+    const r2 = await p2;
+    assertEquals(r2, "crossfade");
+    assertEquals(rootClass.contains(THEME_IRIS_CLASS), false);
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), true);
+    assertEquals(endCount, 0);
+    assertEquals(pendingReleases.length, 2);
+
+    pendingReleases[1]();
+    assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
+    assertEquals(endCount, 1);
+});

@@ -222,7 +222,13 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
 }
 
 /** The top bar's settings entry toggles the guest settings window when already open. */
-function SettingsTopbarLink({ active }: { active: boolean }) {
+function SettingsTopbarLink({
+    active,
+    desktopActive,
+}: {
+    active: boolean;
+    desktopActive: boolean;
+}) {
     const windowManager = useWindowManager();
     const settingsOpen = windowManager?.activeId === "settings";
     return (
@@ -231,7 +237,7 @@ function SettingsTopbarLink({ active }: { active: boolean }) {
                 render={
                     <Link
                         to={routes.settings()}
-                        viewTransition
+                        viewTransition={!desktopActive}
                         data-topbar-action="settings"
                         className={active
                             ? "topbar-link topbar-link--active"
@@ -276,11 +282,13 @@ function SettingsTopbarLink({ active }: { active: boolean }) {
 function TopbarUserMenu({
     user,
     resolvedScheme,
+    desktopActive,
     logoutBusy,
     onRequestLogout,
 }: {
     user: NonNullable<ReturnType<typeof useAppState>["user"]>;
     resolvedScheme: "light" | "dark";
+    desktopActive: boolean;
     logoutBusy: boolean;
     onRequestLogout: () => Promise<void>;
 }) {
@@ -322,9 +330,10 @@ function TopbarUserMenu({
                     data-user-menu-item="settings"
                     onClick={(event) => {
                         recordMenuOrigin("settings", event.currentTarget);
-                        navigate(routes.settings(), {
-                            viewTransition: true,
-                        });
+                        navigate(
+                            routes.settings(),
+                            desktopActive ? undefined : { viewTransition: true },
+                        );
                     }}
                 >
                     <Settings
@@ -338,9 +347,10 @@ function TopbarUserMenu({
                     data-user-menu-item="account"
                     onClick={(event) => {
                         recordMenuOrigin("settings", event.currentTarget);
-                        navigate(routes.account, {
-                            viewTransition: true,
-                        });
+                        navigate(
+                            routes.account,
+                            desktopActive ? undefined : { viewTransition: true },
+                        );
                     }}
                 >
                     <UserRound
@@ -354,9 +364,10 @@ function TopbarUserMenu({
                     data-user-menu-item="trash"
                     onClick={(event) => {
                         recordMenuOrigin("trash", event.currentTarget);
-                        navigate(routes.trash, {
-                            viewTransition: true,
-                        });
+                        navigate(
+                            routes.trash,
+                            desktopActive ? undefined : { viewTransition: true },
+                        );
                     }}
                 >
                     <Trash2
@@ -610,7 +621,10 @@ function Layout() {
                                 void setAppearance(patch)}
                         />
                         {!desktopTopbar && (
-                            <SettingsTopbarLink active={isSettingsPage} />
+                            <SettingsTopbarLink
+                                active={isSettingsPage}
+                                desktopActive={hasVisibleDesktop}
+                            />
                         )}
                         {(user || !isAuthPage) && (
                             <Separator
@@ -623,6 +637,7 @@ function Layout() {
                                 <TopbarUserMenu
                                     user={user}
                                     resolvedScheme={resolvedScheme}
+                                    desktopActive={hasVisibleDesktop}
                                     logoutBusy={logoutBusy}
                                     onRequestLogout={requestLogout}
                                 />
