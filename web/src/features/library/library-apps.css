@@ -15,6 +15,10 @@
     border-color: var(--ring);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 22%, transparent);
 }
+[data-contrast="more"] .library-apps-controls .search-field > .cn-input.search-field-input:not(:focus-visible, [aria-invalid="true"]) {
+    border-color: var(--field-border);
+    box-shadow: none;
+}
 .library-apps-scroll {
     container-type: inline-size;
     container-name: apps-library;
