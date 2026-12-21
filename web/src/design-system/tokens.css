@@ -56,8 +56,8 @@
     --surface-code-well: #F4F5F8;
     --surface-scrim: rgb(15 23 42 / 0.24);
     --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.06), 0 8px 24px -8px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.04);
-    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.04);
-    --shadow-l3: var(--shadow-surface-top-edge), 0 22px 52px -14px rgb(15 23 42 / 0.13), 0 4px 12px -4px rgb(15 23 42 / 0.05);
+    --shadow-l2-framed: 0 0 0 0.5px rgb(15 23 42 / 0.07), 0 2px 6px -1px rgb(15 23 42 / 0.05), 0 10px 26px -10px rgb(15 23 42 / 0.09);
+    --shadow-l3: 0 0 0 0.5px rgb(15 23 42 / 0.08), 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 26px 64px -16px rgb(15 23 42 / 0.17);
     --opacity-disabled: 0.48;
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
     --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
@@ -278,23 +278,29 @@
     --window-titlebar-height: 36px;
     --window-island-inset: var(--space-1-5);
     --window-island-radius: calc(var(--radius-lg) - 1px - var(--window-island-inset));
-    --window-shell-solid-bg: #F4F5F8;
-    --window-shell-inactive-bg: #EFF1F5;
-    --window-shell-inner-edge: inset 0 0 0 1px rgb(255 255 255 / 0.82), inset 0 1px 0 rgb(255 255 255 / 0.96);
-    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.40);
-    --window-island-border: rgb(15 23 42 / 0.065);
-    --window-island-shadow: 0 1px 2px rgb(15 23 42 / 0.045), 0 0 0 0.5px rgb(15 23 42 / 0.025);
+    --window-shell-tint-mix: 1.4%;
+    --window-shell-inactive-tint-mix: 0.6%;
+    --window-shell-solid-tint-mix: 1.2%;
+    --window-shell-tint-base: #FFFFFF;
+    --window-shell-inactive-tint-base: #F6F7FA;
+    --window-shell-solid-tint-base: #F6F7FA;
+    --window-shell-inactive-bg: #F1F2F6;
+    --window-shell-inactive-glass-fill: 89%;
+    --window-shell-inner-edge: inset 0 1px 0 rgb(255 255 255 / 0.98), inset 0 0 0 1px rgb(255 255 255 / 0.65);
+    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.72), inset 0 0 0 1px rgb(255 255 255 / 0.34);
+    --window-island-border: rgb(15 23 42 / 0.055);
+    --window-island-shadow: 0 1px 3px rgb(15 23 42 / 0.045), 0 0 0 0.5px rgb(15 23 42 / 0.03);
     --window-island-shadow-inactive: none;
     --window-island-grouped-bg: #F8F9FB;
     --window-sidebar-item-ink: color-mix(in srgb, var(--foreground) 78%, var(--muted));
-    --window-sidebar-field-bg: rgb(15 23 42 / 0.042);
-    --window-sidebar-field-bg-hover: rgb(15 23 42 / 0.06);
-    --window-sidebar-field-shadow: inset 0 1px 1px rgb(15 23 42 / 0.025);
+    --window-sidebar-field-bg: rgb(255 255 255 / 0.56);
+    --window-sidebar-field-bg-hover: rgb(255 255 255 / 0.78);
+    --window-sidebar-field-border: rgb(15 23 42 / 0.065);
+    --window-sidebar-field-shadow: inset 0 1px 1px rgb(15 23 42 / 0.02);
     --window-sidebar-secondary-bg: rgb(255 255 255 / 0.68);
     --window-sidebar-secondary-border: rgb(15 23 42 / 0.075);
-    --window-sidebar-active-bg: #FFFFFF;
-    --window-sidebar-active-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 0 0 0.5px rgb(15 23 42 / 0.065);
-    --window-sidebar-active-shadow-inactive: 0 0 0 0.5px rgb(15 23 42 / 0.06);
+    --window-sidebar-active-bg: rgb(255 255 255 / 0.96);
+    --window-sidebar-active-shadow-inactive: 0 1px 2px rgb(15 23 42 / 0.04), 0 0 0 0.5px rgb(15 23 42 / 0.06);
 
     /* Motion: crisp, restrained, answers user actions only. */
     --motion-fast: 110ms;
@@ -454,22 +460,27 @@
     --surface-l3: var(--surface-solid);
     --surface-titlebar: #121318;
     --surface-soft: #22232B;
-    --window-shell-solid-bg: var(--background);
+    --window-shell-tint-mix: 2.4%;
+    --window-shell-inactive-tint-mix: 1%;
+    --window-shell-solid-tint-mix: 0%;
+    --window-shell-tint-base: #0E1017;
+    --window-shell-inactive-tint-base: #101219;
+    --window-shell-solid-tint-base: #0B0C10;
     --window-shell-inactive-bg: #0E0F14;
-    --window-shell-inner-edge: inset 0 0 0 1px rgb(255 255 255 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.11);
-    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.05);
+    --window-shell-inactive-glass-fill: 92%;
+    --window-shell-inner-edge: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 0 0 1px rgb(255 255 255 / 0.065);
+    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.06);
     --window-island-border: rgb(255 255 255 / 0.085);
     --window-island-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 3px rgb(0 0 0 / 0.34);
     --window-island-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.03);
     --window-island-grouped-bg: #101116;
     --window-sidebar-item-ink: color-mix(in srgb, var(--foreground) 82%, var(--muted));
-    --window-sidebar-field-bg: rgb(255 255 255 / 0.06);
+    --window-sidebar-field-bg: rgb(255 255 255 / 0.055);
     --window-sidebar-field-bg-hover: rgb(255 255 255 / 0.085);
+    --window-sidebar-field-border: rgb(255 255 255 / 0.08);
     --window-sidebar-field-shadow: none;
     --window-sidebar-secondary-bg: rgb(255 255 255 / 0.055);
     --window-sidebar-secondary-border: rgb(255 255 255 / 0.09);
-    --window-sidebar-active-bg: rgb(255 255 255 / 0.095);
-    --window-sidebar-active-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.28);
     --window-sidebar-active-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.05);
     --surface-highlight: rgb(255 255 255 / 0.09);
     --surface-control-thumb: #30323D;
@@ -663,6 +674,12 @@
     --surface-l3: #FFFFFF;
     --surface-grouped-canvas: #F2F2F2;
     --surface-code-well: var(--surface-soft);
+    --window-shell-tint-mix: 0%;
+    --window-shell-inactive-tint-mix: 0%;
+    --window-shell-solid-tint-mix: 0%;
+    --window-shell-tint-base: var(--surface-soft);
+    --window-shell-inactive-tint-base: var(--surface-soft);
+    --window-shell-solid-tint-base: var(--surface-soft);
     --window-shell-solid-bg: var(--surface-soft);
     --window-shell-inactive-bg: var(--window-shell-solid-bg);
     --window-shell-inner-edge: none;
@@ -674,12 +691,14 @@
     --window-sidebar-item-ink: var(--foreground);
     --window-sidebar-field-bg: var(--surface-solid);
     --window-sidebar-field-bg-hover: var(--surface-solid);
+    --window-sidebar-field-border: var(--field-border);
     --window-sidebar-field-shadow: none;
     --window-sidebar-secondary-bg: var(--surface-solid);
     --window-sidebar-secondary-border: var(--border);
     --window-sidebar-active-bg: var(--accent-soft);
     --window-sidebar-active-shadow: none;
     --window-sidebar-active-shadow-inactive: none;
+    --window-sidebar-active-ink: var(--foreground);
     --muted: #3D3D40;
     --ink-faint: var(--muted);
     --surface-ink-1: #FFFFFF;
@@ -750,6 +769,9 @@
     --switch-thumb: #FFFFFF;
     --surface-l3: #000000;
     --surface-grouped-canvas: #141414;
+    --window-shell-tint-base: #000000;
+    --window-shell-inactive-tint-base: #000000;
+    --window-shell-solid-tint-base: #000000;
     --window-shell-solid-bg: #000000;
     --window-shell-inactive-bg: #000000;
     --window-island-grouped-bg: var(--surface-grouped-canvas);
@@ -846,6 +868,12 @@
     --glass-regular-dark: 56%;
     --glass-thick-light: 88%;
     --glass-thick-dark: 88%;
+    --window-shell-glass-light: 72%;
+    --window-shell-glass-dark: 76%;
+    --window-shell-filter-light: blur(30px) saturate(1.85);
+    --window-shell-filter-dark: blur(30px) saturate(1.5);
+    --window-shell-inactive-filter-light: blur(22px) saturate(1.35);
+    --window-shell-inactive-filter-dark: blur(22px) saturate(1.2);
     --glass-regular-filter-light: blur(18px) saturate(1.6);
     --glass-regular-filter-dark: blur(18px) saturate(1.35);
     --material-regular-sheen-scale: 0.30;
@@ -866,6 +894,12 @@
     --glass-regular-dark: 100%;
     --glass-thick-light: 100%;
     --glass-thick-dark: 100%;
+    --window-shell-glass-light: 100%;
+    --window-shell-glass-dark: 100%;
+    --window-shell-filter-light: none;
+    --window-shell-filter-dark: none;
+    --window-shell-inactive-filter-light: none;
+    --window-shell-inactive-filter-dark: none;
     --glass-regular-filter-light: none;
     --glass-regular-filter-dark: none;
     --material-regular-sheen-scale: 0;
@@ -885,13 +919,26 @@
     --masthead-icon-shadow: none;
 }
 :root[data-glass="off"]:not([data-theme="dark"]):not([data-contrast="more"]) {
+    --window-sidebar-field-bg: #FFFFFF;
+    --window-sidebar-field-bg-hover: #FFFFFF;
+    --window-sidebar-field-border: rgb(15 23 42 / 0.09);
     --window-sidebar-secondary-bg: rgb(255 255 255 / 0.86);
+}
+[data-theme="dark"][data-glass="off"]:not([data-contrast="more"]) {
+    --window-sidebar-field-bg: rgb(255 255 255 / 0.08);
+    --window-sidebar-field-bg-hover: rgb(255 255 255 / 0.11);
 }
 [data-glass="soft"] {
     --glass-regular-light: 76%;
     --glass-regular-dark: 78%;
     --glass-thick-light: 92%;
     --glass-thick-dark: 92%;
+    --window-shell-glass-light: 84%;
+    --window-shell-glass-dark: 86%;
+    --window-shell-filter-light: blur(34px) saturate(1.45);
+    --window-shell-filter-dark: blur(34px) saturate(1.3);
+    --window-shell-inactive-filter-light: blur(26px) saturate(1.2);
+    --window-shell-inactive-filter-dark: blur(26px) saturate(1.15);
     --glass-regular-filter-light: blur(26px) saturate(1.35);
     --glass-regular-filter-dark: blur(26px) saturate(1.2);
     --material-regular-sheen-scale: 0.25;
@@ -912,6 +959,12 @@
     --glass-regular-dark: 20%;
     --glass-thick-light: 87%;
     --glass-thick-dark: 87%;
+    --window-shell-glass-light: 60%;
+    --window-shell-glass-dark: 66%;
+    --window-shell-filter-light: blur(18px) saturate(1.95);
+    --window-shell-filter-dark: blur(18px) saturate(1.65);
+    --window-shell-inactive-filter-light: blur(14px) saturate(1.4);
+    --window-shell-inactive-filter-dark: blur(14px) saturate(1.25);
     --glass-regular-filter-light: blur(8px) saturate(1.75);
     --glass-regular-filter-dark: blur(8px) saturate(1.55);
     --material-regular-sheen-scale: 0.15;
@@ -933,6 +986,9 @@
 [data-glass] {
     --glass-fill-regular: var(--glass-regular-light);
     --glass-fill-thick: var(--glass-thick-light);
+    --window-shell-glass-fill: var(--window-shell-glass-light);
+    --window-shell-glass-filter: var(--window-shell-filter-light);
+    --window-shell-inactive-glass-filter: var(--window-shell-inactive-filter-light);
     --material-regular-filter: var(--glass-regular-filter-light);
     --masthead-cushion-textured-peak: var(--masthead-cushion-textured-light);
     --masthead-cushion-contrast-peak: var(--masthead-cushion-contrast-light);
@@ -941,18 +997,28 @@
 [data-theme="dark"] [data-glass] {
     --glass-fill-regular: var(--glass-regular-dark);
     --glass-fill-thick: var(--glass-thick-dark);
+    --window-shell-glass-fill: var(--window-shell-glass-dark);
+    --window-shell-glass-filter: var(--window-shell-filter-dark);
+    --window-shell-inactive-glass-filter: var(--window-shell-inactive-filter-dark);
     --material-regular-filter: var(--glass-regular-filter-dark);
     --masthead-cushion-textured-peak: var(--masthead-cushion-textured-dark);
     --masthead-cushion-contrast-peak: var(--masthead-cushion-contrast-dark);
 }
 :root,
 [data-theme],
+[data-accent],
+[data-contrast],
 [data-glass] {
+    --window-shell-solid-bg: color-mix(in oklab, var(--accent) var(--window-shell-solid-tint-mix), var(--window-shell-solid-tint-base));
+    --window-shell-glass-base: color-mix(in oklab, var(--accent) var(--window-shell-tint-mix), var(--window-shell-tint-base));
+    --window-shell-inactive-glass-base: color-mix(in oklab, var(--accent) var(--window-shell-inactive-tint-mix), var(--window-shell-inactive-tint-base));
     --material-regular: color-mix(in srgb, var(--material-solid) var(--glass-fill-regular), transparent);
     --material-thick: color-mix(in srgb, var(--surface-l3) var(--glass-fill-thick), transparent);
     --material-vibrancy: color-mix(in srgb, var(--surface-grouped-canvas) var(--glass-fill-thick), transparent);
-    --window-shell-glass-bg: color-mix(in srgb, var(--window-shell-solid-bg) var(--glass-fill-thick), transparent);
-    --window-shell-inactive-glass-bg: color-mix(in srgb, var(--window-shell-inactive-bg) 95%, transparent);
+    --window-shell-glass-bg: color-mix(in srgb, var(--window-shell-glass-base) var(--window-shell-glass-fill), transparent);
+    --window-shell-inactive-glass-bg: color-mix(in srgb, var(--window-shell-inactive-glass-base) var(--window-shell-inactive-glass-fill), transparent);
+    --window-sidebar-active-shadow: 0 2px 6px -1px color-mix(in oklab, var(--accent) 8%, rgb(15 23 42 / 0.08)), 0 0 0 0.5px color-mix(in oklab, var(--accent) 14%, rgb(15 23 42 / 0.08));
+    --window-sidebar-active-ink: color-mix(in oklab, var(--accent) 16%, var(--foreground));
     --material-obsidian-regular: color-mix(in srgb, var(--material-dark-base) var(--glass-obsidian-fill), transparent);
     --material-obsidian-filter: var(--glass-obsidian-filter);
     --material-pearl-regular: color-mix(in srgb, #FFFFFF var(--glass-pearl-fill), transparent);
@@ -976,6 +1042,24 @@
     --wallpaper-text-halo: 0 1px 3px rgb(0 0 0 / 0.65), 0 2px 10px rgb(0 0 0 / 0.45);
     --canvas-derived-mix: var(--canvas-derived-dark);
     --canvas-derived: color-mix(in srgb, var(--background) var(--canvas-derived-mix), transparent);
+}
+[data-theme="dark"]:not([data-contrast="more"]),
+[data-theme="dark"]:not([data-contrast="more"]) [data-accent] {
+    --window-sidebar-active-bg: color-mix(in oklab, var(--accent) 9%, rgb(255 255 255 / 0.08));
+    --window-sidebar-active-shadow: inset 0 1px 0 rgb(255 255 255 / 0.11), 0 0 0 0.5px color-mix(in oklab, var(--accent) 20%, rgb(255 255 255 / 0.10)), 0 2px 6px rgb(0 0 0 / 0.36);
+    --window-sidebar-active-ink: var(--foreground);
+}
+[data-contrast="more"],
+[data-contrast="more"] [data-theme],
+[data-contrast="more"] [data-accent] {
+    --window-shell-solid-bg: var(--surface-soft);
+    --window-sidebar-active-bg: var(--accent-soft);
+    --window-sidebar-active-shadow: none;
+    --window-sidebar-active-ink: var(--foreground);
+}
+[data-theme="dark"][data-contrast="more"],
+[data-theme="dark"][data-contrast="more"] [data-accent] {
+    --window-shell-solid-bg: #000000;
 }
 
 :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-surface[data-scene-side="left"] {
@@ -1031,6 +1115,10 @@
     [data-theme="dark"] [data-glass] {
         --glass-fill-regular: 100%;
         --glass-fill-thick: 100%;
+        --window-shell-glass-fill: 100%;
+        --window-shell-inactive-glass-fill: 100%;
+        --window-shell-glass-filter: none;
+        --window-shell-inactive-glass-filter: none;
         --material-regular-sheen-scale: 0;
         --material-thick-sheen-scale: 0;
         --material-regular-filter: none;
@@ -1053,6 +1141,10 @@
     [data-theme="dark"] [data-glass] {
         --glass-fill-regular: 100%;
         --glass-fill-thick: 100%;
+        --window-shell-glass-fill: 100%;
+        --window-shell-inactive-glass-fill: 100%;
+        --window-shell-glass-filter: none;
+        --window-shell-inactive-glass-filter: none;
         --material-regular-sheen-scale: 0;
         --material-thick-sheen-scale: 0;
         --material-regular-filter: none;
@@ -1079,6 +1171,10 @@
 [data-contrast="more"] [data-glass] {
     --glass-fill-regular: 100%;
     --glass-fill-thick: 100%;
+    --window-shell-glass-fill: 100%;
+    --window-shell-inactive-glass-fill: 100%;
+    --window-shell-glass-filter: none;
+    --window-shell-inactive-glass-filter: none;
     --material-regular-sheen-scale: 0;
     --material-thick-sheen-scale: 0;
     --material-regular-filter: none;

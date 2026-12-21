@@ -99,6 +99,8 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
         regularDark: number;
         thickLight: number;
         thickDark: number;
+        windowShellLight: number;
+        windowShellDark: number;
         blurLight: number;
         blurDark: number;
         topWhiteLightPct: number;
@@ -113,6 +115,12 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
             const regularDark = parsePercentage(d.get("--glass-regular-dark")!);
             const thickLight = parsePercentage(d.get("--glass-thick-light")!);
             const thickDark = parsePercentage(d.get("--glass-thick-dark")!);
+            const windowShellLight = parsePercentage(
+                d.get("--window-shell-glass-light")!,
+            );
+            const windowShellDark = parsePercentage(
+                d.get("--window-shell-glass-dark")!,
+            );
             const sheenScale = Number(d.get("--material-regular-sheen-scale")!);
             const blurLight = parseBlurPx(
                 d.get("--glass-regular-filter-light")!,
@@ -129,6 +137,8 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
                     regularDark,
                     thickLight,
                     thickDark,
+                    windowShellLight,
+                    windowShellDark,
                     blurLight,
                     blurDark,
                     topWhiteLightPct,
@@ -156,7 +166,25 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
                 hi.topWhiteLightPct.toFixed(1)
             }%) and ${loName} (${lo.topWhiteLightPct.toFixed(1)}%)`,
         );
+        assert(
+            hi.windowShellLight > lo.windowShellLight,
+            `expected ${hiName} window shell light fill (${hi.windowShellLight}%) > ${loName} (${lo.windowShellLight}%)`,
+        );
+        assert(
+            hi.windowShellDark > lo.windowShellDark,
+            `expected ${hiName} window shell dark fill (${hi.windowShellDark}%) > ${loName} (${lo.windowShellDark}%)`,
+        );
     }
+
+    assert(
+        tiers.off.windowShellLight === 100 &&
+            tiers.off.windowShellDark === 100,
+        "window shell glass off tier must be 100% opaque",
+    );
+    assert(
+        tiers.clear.windowShellLight >= 60 && tiers.clear.windowShellDark >= 60,
+        "window shell glass clear tier must stay >=60% opaque",
+    );
 
     assert(tiers.clear.regularLight <= 20);
     assert(tiers.clear.regularDark <= 25);

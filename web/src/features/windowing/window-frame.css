@@ -239,11 +239,11 @@
 }
 @media (min-width: 768px) {
     .window-frame[data-window-id="trash"]:not([data-host-narrow="true"]) .window-frame__content {
-        margin: 0 var(--window-island-inset) var(--window-island-inset);
-        background: var(--window-island-grouped-bg);
-        border: var(--space-hairline) solid var(--window-island-border);
-        border-radius: var(--window-island-radius);
-        box-shadow: var(--window-island-shadow);
+        margin: 0;
+        background: transparent;
+        border: 0;
+        border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+        box-shadow: none;
     }
 }
 .window-frame[data-window-id="trash"][data-host-narrow="true"] .window-frame__content {
@@ -273,14 +273,16 @@
             box-sizing: border-box;
             border-radius: calc(var(--radius-lg) - 1px);
             background: var(--window-shell-glass-bg);
-            -webkit-backdrop-filter: var(--material-thick-filter);
-            backdrop-filter: var(--material-thick-filter);
+            -webkit-backdrop-filter: var(--window-shell-glass-filter);
+            backdrop-filter: var(--window-shell-glass-filter);
             box-shadow: var(--window-shell-inner-edge);
             pointer-events: none;
             z-index: -1;
         }
         &[data-active="false"]::before {
             background: var(--window-shell-inactive-glass-bg);
+            -webkit-backdrop-filter: var(--window-shell-inactive-glass-filter);
+            backdrop-filter: var(--window-shell-inactive-glass-filter);
             box-shadow: var(--window-shell-inner-edge-inactive);
         }
         &:is([data-origin-motion="true"], [data-ending-style])::before {
@@ -291,6 +293,9 @@
         &[data-active="false"]:is([data-origin-motion="true"], [data-ending-style])::before {
             background: var(--window-shell-inactive-bg);
         }
+    }
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .window-frame:not(:has([data-window-fullscreen])) {
+        border-color: rgb(15 23 42 / 0.09);
     }
 }
 @media (forced-colors: none) {
@@ -305,11 +310,23 @@
             opacity: 1;
         }
     }
+    @media (hover: hover) {
+        :root:not([data-contrast="more"]) .window-frame .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]) {
+            opacity: 0.58;
+        }
+        :root:not([data-contrast="more"]) .window-frame[data-active="false"] .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]) {
+            opacity: 0.42;
+        }
+        :root:not([data-contrast="more"]) .window-frame .window-frame__titlebar:hover .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]),
+        :root:not([data-contrast="more"]) .window-frame .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]):is(:hover, :focus-visible, :active, [data-open]) {
+            opacity: 1;
+        }
+    }
     [data-contrast="more"] .window-frame {
         border-color: var(--border-control);
     }
     [data-theme="dark"]:not([data-contrast="more"]) .window-frame {
-        border-color: rgb(255 255 255 / 0.11);
+        border-color: rgb(255 255 255 / 0.12);
         &[data-active="false"] {
             border-color: rgb(255 255 255 / 0.07);
         }
@@ -321,11 +338,6 @@
         &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after {
             background: CanvasText;
         }
-    }
-}
-@media (forced-colors: active) and (min-width: 768px) {
-    .window-frame[data-window-id="trash"]:not([data-host-narrow="true"]) .window-frame__content {
-        border-color: CanvasText;
     }
 }
 @media (prefers-reduced-motion: reduce) {

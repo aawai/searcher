@@ -153,6 +153,11 @@
         box-shadow: var(--window-sidebar-active-shadow);
         color: var(--foreground);
     }
+    @media (forced-colors: none) {
+        & :is(.documents-tree-row[data-selected], .documents-summary-row:has([aria-current="page"])) {
+            color: var(--window-sidebar-active-ink);
+        }
+    }
     & [data-slot="button"].documents-entry[aria-pressed="true"] > svg:first-child {
         color: var(--accent);
     }
