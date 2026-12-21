@@ -446,7 +446,9 @@ Deno.test("production navigation contracts", async (t) => {
                 false,
             );
             assertEquals(
-                await page.locator('.top-actions [data-topbar-action="settings"]')
+                await page.locator(
+                    '.top-actions [data-topbar-action="settings"]',
+                )
                     .count(),
                 0,
                 "signed-in desktops keep only theme and identity in the top bar",

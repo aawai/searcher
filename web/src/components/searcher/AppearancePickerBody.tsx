@@ -1,10 +1,4 @@
-import {
-    type RefObject,
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
     ChevronRight,
@@ -201,7 +195,10 @@ export default function AppearancePickerBody({
         <>
             <PopoverTitle className="sr-only">外观</PopoverTitle>
             <div ref={bodyOuterRef} className="appearance-picker-body">
-                <div ref={bodyInnerRef} className="appearance-picker-body-inner">
+                <div
+                    ref={bodyInnerRef}
+                    className="appearance-picker-body-inner"
+                >
                     <section className="appearance-picker-section">
                         <p
                             className="appearance-picker-heading"
@@ -216,16 +213,15 @@ export default function AppearancePickerBody({
                                 value={activeModeValue}
                                 onValueChange={(next) => {
                                     returnToSystemRef.current = false;
-                                    const nextTheme: ThemeId =
-                                        next === "system"
-                                            ? "system"
-                                            : next === "dark"
-                                            ? (highContrast
-                                                ? "high-contrast-dark"
-                                                : "dark")
-                                            : (highContrast
-                                                ? "high-contrast-light"
-                                                : "light");
+                                    const nextTheme: ThemeId = next === "system"
+                                        ? "system"
+                                        : next === "dark"
+                                        ? (highContrast
+                                            ? "high-contrast-dark"
+                                            : "dark")
+                                        : (highContrast
+                                            ? "high-contrast-light"
+                                            : "light");
                                     const origin = modeOriginRef.current ??
                                         (document.activeElement instanceof
                                                 HTMLElement

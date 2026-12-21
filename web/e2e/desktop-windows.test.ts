@@ -80,7 +80,12 @@ async function waitForFrame(page: Page, id: string, expected: RectBox) {
 }
 
 type WindowPresetAction = "left" | "right" | "center" | "default";
-type WindowOpAction = "move" | "resize-n" | "resize-s" | "resize-w" | "resize-e";
+type WindowOpAction =
+    | "move"
+    | "resize-n"
+    | "resize-s"
+    | "resize-w"
+    | "resize-e";
 
 async function choosePreset(
     page: Page,
@@ -98,7 +103,9 @@ async function choosePreset(
     }
     if (waitClosed) {
         await page.waitForFunction(() =>
-            !document.querySelector('[data-window-id="settings"] [data-window-menu]')
+            !document.querySelector(
+                '[data-window-id="settings"] [data-window-menu]',
+            )
                 ?.getAttribute("aria-expanded")?.includes("true")
         );
     }
@@ -282,7 +289,9 @@ Deno.test("desktop windows contracts", async (t) => {
                         characterData: true,
                     });
                 });
-                await settings.locator('[data-nav="settings"] a[href="/account"]')
+                await settings.locator(
+                    '[data-nav="settings"] a[href="/account"]',
+                )
                     .click();
                 await settings.locator(".account-device-list").waitFor();
                 // Closing the settings window must keep its section during exit
@@ -477,7 +486,8 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.keyboard.press("ArrowRight");
                 assertEquals(await isFocused(swatches.nth(4)), true);
 
-                await frame.locator("[data-appearance-advanced-toggle]").click();
+                await frame.locator("[data-appearance-advanced-toggle]")
+                    .click();
                 const advancedSection = frame.locator(
                     "#settings-appearance-advanced-options",
                 );
@@ -584,8 +594,8 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForFunction(() =>
                     document.activeElement?.hasAttribute("data-window-menu") &&
                     document.activeElement?.closest(
-                        '[data-window-id="settings"]',
-                    ) !== null
+                            '[data-window-id="settings"]',
+                        ) !== null
                 );
                 await page.locator(
                     '[data-window-id="settings"] + .window-frame__status',
@@ -658,7 +668,9 @@ Deno.test("desktop windows contracts", async (t) => {
                         1,
                     );
                     assertEquals(
-                        await settings.locator('[data-window-action="minimize"]')
+                        await settings.locator(
+                            '[data-window-action="minimize"]',
+                        )
                             .count(),
                         0,
                     );
@@ -1149,7 +1161,10 @@ Deno.test("desktop windows contracts", async (t) => {
                 });
                 await chooseWindowPreset(settings, "settings", "right");
 
-                assertEquals(await settings.getAttribute("data-active"), "true");
+                assertEquals(
+                    await settings.getAttribute("data-active"),
+                    "true",
+                );
                 assertEquals(await notes.getAttribute("data-active"), "false");
                 assert(
                     (await zIndexOf(settings)) > (await zIndexOf(notes)),
@@ -1161,7 +1176,9 @@ Deno.test("desktop windows contracts", async (t) => {
                     position: { x: 32, y: 32 },
                 });
                 await page.waitForURL(`${origin}/?view=notes`);
-                await page.locator('[data-window-id="notes"][data-active="true"]')
+                await page.locator(
+                    '[data-window-id="notes"][data-active="true"]',
+                )
                     .waitFor();
                 assertEquals(
                     await settings.getAttribute("data-active"),
@@ -1207,7 +1224,9 @@ Deno.test("desktop windows contracts", async (t) => {
                     position: { x: 32, y: 32 },
                 });
                 await page.waitForURL(`${origin}/?view=apps`);
-                await page.locator('[data-window-id="apps"][data-active="true"]')
+                await page.locator(
+                    '[data-window-id="apps"][data-active="true"]',
+                )
                     .waitFor();
                 assertEquals(
                     await settings.getAttribute("data-active"),
@@ -1227,7 +1246,10 @@ Deno.test("desktop windows contracts", async (t) => {
                 await apps.locator('[data-window-action="minimize"]').click();
                 await apps.waitFor({ state: "hidden" });
                 assertEquals(new URL(page.url()).pathname, "/settings");
-                assertEquals(await settings.getAttribute("data-active"), "true");
+                assertEquals(
+                    await settings.getAttribute("data-active"),
+                    "true",
+                );
             }),
     );
 
@@ -1340,7 +1362,11 @@ Deno.test("desktop windows contracts", async (t) => {
                                             image.height,
                                         ).data;
                                         let maxDiff = -Infinity;
-                                        for (let i = 0; i < data.length; i += 4) {
+                                        for (
+                                            let i = 0;
+                                            i < data.length;
+                                            i += 4
+                                        ) {
                                             const diff = data[i] - data[i + 2];
                                             if (diff > maxDiff) maxDiff = diff;
                                         }

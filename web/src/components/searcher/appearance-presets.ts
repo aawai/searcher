@@ -23,7 +23,9 @@ export interface AppearancePreset {
     readonly id: AppearancePresetId;
     readonly label: string;
     readonly subtitle: string;
-    readonly swatches: Readonly<Record<"light" | "dark", AppearancePresetSwatch>>;
+    readonly swatches: Readonly<
+        Record<"light" | "dark", AppearancePresetSwatch>
+    >;
     readonly fields: AppearancePresetFields;
 }
 

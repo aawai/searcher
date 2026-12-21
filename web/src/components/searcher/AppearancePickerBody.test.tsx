@@ -12,19 +12,21 @@ import { Popover, PopoverContent } from "../ui/popover.tsx";
 import { computeDockAlignOffset } from "./AppearancePicker.tsx";
 import AppearancePickerBody from "./AppearancePickerBody.tsx";
 
-function renderPicker(overrides?: Partial<{
-    theme: ThemeId;
-    resolvedScheme: "light" | "dark";
-    accent: AccentPreference;
-    botanicalScene: BotanicalSpecies | null;
-    wallpaper: string;
-    darkWallpaperMode: DarkWallpaperMode;
-    darkWallpaper: string;
-    onThemeChange: (next: ThemeId) => void;
-    onAccentChange: (next: AccentPreference) => void;
-    onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
-    onDarkWallpaperModeChange: (next: DarkWallpaperMode) => void;
-}>) {
+function renderPicker(
+    overrides?: Partial<{
+        theme: ThemeId;
+        resolvedScheme: "light" | "dark";
+        accent: AccentPreference;
+        botanicalScene: BotanicalSpecies | null;
+        wallpaper: string;
+        darkWallpaperMode: DarkWallpaperMode;
+        darkWallpaper: string;
+        onThemeChange: (next: ThemeId) => void;
+        onAccentChange: (next: AccentPreference) => void;
+        onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
+        onDarkWallpaperModeChange: (next: DarkWallpaperMode) => void;
+    }>,
+) {
     return (
         <MemoryRouter>
             <EscapeLayerProvider>
@@ -166,7 +168,10 @@ Deno.test("AppearancePickerBody renders mode, 7 accents with fallback title, bot
             const moreLink = document.body.querySelector<HTMLAnchorElement>(
                 ".appearance-picker-more",
             );
-            assertEquals(moreLink?.getAttribute("href"), "/settings/appearance");
+            assertEquals(
+                moreLink?.getAttribute("href"),
+                "/settings/appearance",
+            );
         })
     );
 });
