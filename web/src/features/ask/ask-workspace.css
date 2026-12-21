@@ -64,9 +64,22 @@
 [data-slot="button"].ask-sidebar__new-btn {
     min-height: var(--control-input-height);
     border-radius: var(--shape-field-radius);
-    background: var(--window-sidebar-secondary-bg);
-    border: var(--space-hairline) solid var(--window-sidebar-secondary-border);
+    background: var(--surface-solid);
+    border: var(--space-hairline) solid var(--border-control);
     color: var(--foreground);
+    font-weight: var(--font-label-weight);
+}
+@media (forced-colors: none) {
+    :root:not([data-contrast="more"]) [data-slot="button"].ask-sidebar__new-btn {
+        background: color-mix(in oklab, var(--accent) 8.5%, rgb(255 255 255 / 0.58));
+        border-color: color-mix(in oklab, var(--accent) 18%, transparent);
+        color: color-mix(in oklab, var(--accent) 90%, var(--foreground));
+    }
+    [data-theme="dark"]:not([data-contrast="more"]) [data-slot="button"].ask-sidebar__new-btn {
+        background: color-mix(in oklab, var(--accent) 14%, rgb(255 255 255 / 0.04));
+        border-color: color-mix(in oklab, var(--accent) 26%, transparent);
+        color: color-mix(in oklab, var(--accent) 88%, var(--foreground));
+    }
 }
 .ask-sidebar__item {
     transition: background var(--motion-fast) var(--ease-standard);
@@ -93,6 +106,11 @@
         [data-slot="button"].ask-sidebar__item-title {
             color: var(--foreground);
             font-weight: var(--font-title-weight);
+        }
+        @media (forced-colors: none) {
+            [data-slot="button"].ask-sidebar__item-title {
+                color: var(--window-sidebar-active-ink);
+            }
         }
     }
     &[data-menu-open="true"]:not(.is-active) {
@@ -1072,6 +1090,17 @@
     [data-slot="button"].ask-sidebar__new-btn:hover {
         background: var(--surface-l3);
         box-shadow: var(--shadow-button-subtle);
+    }
+    @media (forced-colors: none) {
+        :root:not([data-contrast="more"]) [data-slot="button"].ask-sidebar__new-btn:hover {
+            background: color-mix(in oklab, var(--accent) 13%, rgb(255 255 255 / 0.78));
+            border-color: color-mix(in oklab, var(--accent) 28%, transparent);
+            box-shadow: var(--shadow-button-subtle);
+        }
+        [data-theme="dark"]:not([data-contrast="more"]) [data-slot="button"].ask-sidebar__new-btn:hover {
+            background: color-mix(in oklab, var(--accent) 20%, rgb(255 255 255 / 0.07));
+            border-color: color-mix(in oklab, var(--accent) 36%, transparent);
+        }
     }
     .ask-sidebar__item:not(.is-active):hover {
         background: var(--surface-hover);

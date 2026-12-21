@@ -1329,17 +1329,20 @@ Deno.test("desktop windows contracts", async (t) => {
                                 { id: probeId, winId, top: seamY - 1 },
                             );
 
-                            const readMaxRedBleed = async (clipX: number) => {
-                                const strip = await page.screenshot({
-                                    clip: {
-                                        x: clipX,
-                                        y: seamY - 3,
-                                        width: 120,
-                                        height: 6,
-                                    },
-                                });
-                                return await page.evaluate(
-                                    async (base64) => {
+                            // Capture the full viewport once (no clip) because
+                            // Chromium's clipped screenshot bypasses the
+                            // backdrop-filter blur pass on the layer below.
+                            const viewportShot = await page.screenshot();
+                            const readMaxRedBleeds = (
+                                clips: Array<{
+                                    x: number;
+                                    y: number;
+                                    width: number;
+                                    height: number;
+                                }>,
+                            ) =>
+                                page.evaluate(
+                                    async ({ base64, clips }) => {
                                         const bytes = Uint8Array.from(
                                             atob(base64),
                                             (c) => c.charCodeAt(0),
@@ -1355,37 +1358,54 @@ Deno.test("desktop windows contracts", async (t) => {
                                         );
                                         const ctx = canvas.getContext("2d")!;
                                         ctx.drawImage(image, 0, 0);
-                                        const data = ctx.getImageData(
-                                            0,
-                                            0,
-                                            image.width,
-                                            image.height,
-                                        ).data;
-                                        let maxDiff = -Infinity;
-                                        for (
-                                            let i = 0;
-                                            i < data.length;
-                                            i += 4
-                                        ) {
-                                            const diff = data[i] - data[i + 2];
-                                            if (diff > maxDiff) maxDiff = diff;
-                                        }
-                                        return maxDiff;
+                                        const scale = image.width /
+                                            globalThis.innerWidth;
+                                        return clips.map((clip) => {
+                                            const data = ctx.getImageData(
+                                                Math.round(clip.x * scale),
+                                                Math.round(clip.y * scale),
+                                                Math.round(clip.width * scale),
+                                                Math.round(clip.height * scale),
+                                            ).data;
+                                            let maxDiff = -Infinity;
+                                            for (
+                                                let i = 0;
+                                                i < data.length;
+                                                i += 4
+                                            ) {
+                                                const diff = data[i] -
+                                                    data[i + 2];
+                                                if (diff > maxDiff) {
+                                                    maxDiff = diff;
+                                                }
+                                            }
+                                            return maxDiff;
+                                        });
                                     },
-                                    strip.toString("base64"),
+                                    {
+                                        base64: viewportShot.toString("base64"),
+                                        clips,
+                                    },
                                 );
-                            };
 
-                            const rightRedBleed = await readMaxRedBleed(
-                                Math.floor(titleBox.x + 280),
-                            );
+                            const [rightRedBleed, leftRedBleed] =
+                                await readMaxRedBleeds([
+                                    {
+                                        x: Math.floor(titleBox.x + 280),
+                                        y: seamY - 3,
+                                        width: 120,
+                                        height: 6,
+                                    },
+                                    {
+                                        x: Math.floor(titleBox.x + 40),
+                                        y: seamY - 3,
+                                        width: 120,
+                                        height: 6,
+                                    },
+                                ]);
                             assert(
                                 rightRedBleed < 35,
                                 `expected blurred continuous vibrancy across ${winId} right titlebar seam at 1.5x, got max(r - b) = ${rightRedBleed}`,
-                            );
-
-                            const leftRedBleed = await readMaxRedBleed(
-                                Math.floor(titleBox.x + 40),
                             );
                             assert(
                                 leftRedBleed < 35,
@@ -1447,16 +1467,17 @@ Deno.test("desktop windows contracts", async (t) => {
             withUser("dw_step_16", "/", async (page) => {
                 type WindowIslandSpec = {
                     id: "settings" | "ai" | "notes" | "apps" | "trash";
+                    kind: "dual-pane-island" | "single-pane-glass";
                     ready: string;
                     island: string;
                     sidebar?: string;
                     firstSidebarControl?: string;
-                    symmetricLeft?: boolean;
                 };
 
                 const specs: readonly WindowIslandSpec[] = [
                     {
                         id: "settings",
+                        kind: "dual-pane-island",
                         ready: ".settings-layout",
                         island: ".settings-panel",
                         sidebar: ".settings-nav",
@@ -1464,6 +1485,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     },
                     {
                         id: "ai",
+                        kind: "dual-pane-island",
                         ready: ".ask-page-shell",
                         island: ".ask-workspace",
                         sidebar: ".ask-sidebar",
@@ -1471,6 +1493,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     },
                     {
                         id: "notes",
+                        kind: "dual-pane-island",
                         ready: ".documents-layout",
                         island: ".documents-editor-pane",
                         sidebar: ".documents-sidebar",
@@ -1478,15 +1501,15 @@ Deno.test("desktop windows contracts", async (t) => {
                     },
                     {
                         id: "apps",
+                        kind: "single-pane-glass",
                         ready: ".workspace-body",
                         island: ".workspace-body",
-                        symmetricLeft: true,
                     },
                     {
                         id: "trash",
+                        kind: "single-pane-glass",
                         ready: ".trash-page",
                         island: ".window-frame__content",
-                        symmetricLeft: true,
                     },
                 ];
 
@@ -1543,6 +1566,7 @@ Deno.test("desktop windows contracts", async (t) => {
                             borderBottomRightRadius: parseFloat(
                                 islandStyle.borderBottomRightRadius,
                             ),
+                            backgroundColor: islandStyle.backgroundColor,
                             marginRight: islandStyle.marginRight,
                             marginBottom: islandStyle.marginBottom,
                             sidebarBorderEnd: sidebar
@@ -1574,25 +1598,48 @@ Deno.test("desktop windows contracts", async (t) => {
                         spec.sidebar,
                         spec.firstSidebarControl,
                     );
-                    assert(
-                        metrics.borderTopLeftRadius > 0 &&
-                            metrics.borderBottomRightRadius > 0,
-                        `${spec.id} island radius should be > 0, got ${
-                            JSON.stringify(metrics)
-                        }`,
-                    );
-                    assert(
-                        metrics.rightInset >= 5 && metrics.rightInset <= 7,
-                        `${spec.id} island right inset expected 5..7px, got ${metrics.rightInset}`,
-                    );
-                    assert(
-                        metrics.bottomInset >= 5 && metrics.bottomInset <= 7,
-                        `${spec.id} island bottom inset expected 5..7px, got ${metrics.bottomInset}`,
-                    );
-                    if (spec.symmetricLeft) {
+                    if (spec.kind === "single-pane-glass") {
+                        assertEquals(
+                            metrics.leftInset,
+                            0,
+                            `${spec.id} single-pane glass left inset`,
+                        );
+                        assertEquals(
+                            metrics.rightInset,
+                            0,
+                            `${spec.id} single-pane glass right inset`,
+                        );
+                        assertEquals(
+                            metrics.bottomInset,
+                            0,
+                            `${spec.id} single-pane glass bottom inset`,
+                        );
+                        assertEquals(
+                            metrics.borderTopLeftRadius,
+                            0,
+                            `${spec.id} single-pane glass borderTopLeftRadius`,
+                        );
+                        assertEquals(
+                            metrics.backgroundColor,
+                            "rgba(0, 0, 0, 0)",
+                            `${spec.id} single-pane glass background should be transparent`,
+                        );
+                    } else {
                         assert(
-                            metrics.leftInset >= 5 && metrics.leftInset <= 7,
-                            `${spec.id} island left inset expected 5..7px, got ${metrics.leftInset}`,
+                            metrics.borderTopLeftRadius > 0 &&
+                                metrics.borderBottomRightRadius > 0,
+                            `${spec.id} island radius should be > 0, got ${
+                                JSON.stringify(metrics)
+                            }`,
+                        );
+                        assert(
+                            metrics.rightInset >= 5 && metrics.rightInset <= 7,
+                            `${spec.id} island right inset expected 5..7px, got ${metrics.rightInset}`,
+                        );
+                        assert(
+                            metrics.bottomInset >= 5 &&
+                                metrics.bottomInset <= 7,
+                            `${spec.id} island bottom inset expected 5..7px, got ${metrics.bottomInset}`,
                         );
                     }
                     if (spec.sidebar) {
@@ -1636,6 +1683,10 @@ Deno.test("desktop windows contracts", async (t) => {
                     await settleAnimations(page, `[data-window-id="${id}"]`);
                     const input = frame.locator(inputSel).first();
                     await input.waitFor({ state: "visible" });
+                    await settleAnimations(
+                        page,
+                        `[data-window-id="${id}"] ${inputSel}`,
+                    );
                     return await frame.evaluate(
                         (el, args) => {
                             const inp = el.querySelector<HTMLInputElement>(
@@ -1711,6 +1762,11 @@ Deno.test("desktop windows contracts", async (t) => {
                     notesSearch.backgroundColor,
                     "AI and Notes sidebar search inputs should share computed backgroundColor",
                 );
+                assertEquals(
+                    appsSearch.backgroundColor,
+                    notesSearch.backgroundColor,
+                    "Apps search input should share computed glass well backgroundColor with Notes",
+                );
                 assert(
                     notesSearch.backgroundColor !== "rgba(0, 0, 0, 0)" &&
                         notesSearch.backgroundColor !== "transparent",
@@ -1728,10 +1784,19 @@ Deno.test("desktop windows contracts", async (t) => {
                     "ai",
                     '.ask-sidebar__search input[data-variant="search"]',
                 );
+                const appsSearchGlassOff = await readSearchMetrics(
+                    "apps",
+                    '.library-apps-controls input[data-variant="search"]',
+                );
                 assertEquals(
                     aiSearchGlassOff.backgroundColor,
                     notesSearchGlassOff.backgroundColor,
                     "AI and Notes sidebar search bg should match under data-glass=off",
+                );
+                assertEquals(
+                    appsSearchGlassOff.backgroundColor,
+                    notesSearchGlassOff.backgroundColor,
+                    "Apps and Notes search bg should match under data-glass=off",
                 );
                 assert(
                     notesSearchGlassOff.backgroundColor !==
@@ -1743,6 +1808,35 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.evaluate(() => {
                     document.documentElement.dataset.glass = "regular";
                 });
+                // Active window titlebar action opacity must remain stronger than inactive window actions.
+                await page.mouse.move(10, 10);
+                const actionOpacities = await page.evaluate(() => {
+                    const activeBtn = document.querySelector<HTMLElement>(
+                        '[data-window-id="apps"] .window-frame__actions .window-frame__button',
+                    );
+                    const inactiveBtn = document.querySelector<HTMLElement>(
+                        '[data-window-id="notes"] .window-frame__actions .window-frame__button',
+                    );
+                    return {
+                        activeState: activeBtn?.closest(".window-frame")
+                            ?.getAttribute("data-active"),
+                        inactiveState: inactiveBtn?.closest(".window-frame")
+                            ?.getAttribute("data-active"),
+                        activeOpacity: activeBtn
+                            ? parseFloat(getComputedStyle(activeBtn).opacity)
+                            : NaN,
+                        inactiveOpacity: inactiveBtn
+                            ? parseFloat(getComputedStyle(inactiveBtn).opacity)
+                            : NaN,
+                    };
+                });
+                assertEquals(actionOpacities.activeState, "true");
+                assertEquals(actionOpacities.inactiveState, "false");
+                assert(
+                    actionOpacities.inactiveOpacity <
+                        actionOpacities.activeOpacity,
+                    `expected inactive titlebar action opacity (${actionOpacities.inactiveOpacity}) < active (${actionOpacities.activeOpacity})`,
+                );
 
                 // Titlebar leading sidebar toggle stability for notes and ai.
                 const verifyToggleStability = async (
