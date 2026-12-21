@@ -64,8 +64,8 @@
 [data-slot="button"].ask-sidebar__new-btn {
     min-height: var(--control-input-height);
     border-radius: var(--shape-field-radius);
-    background: var(--surface-l3);
-    border: var(--space-hairline) solid var(--border);
+    background: var(--window-sidebar-secondary-bg);
+    border: var(--space-hairline) solid var(--window-sidebar-secondary-border);
     color: var(--foreground);
 }
 .ask-sidebar__item {
@@ -79,6 +79,7 @@
         min-height: var(--control-height);
         padding: 0 var(--space-2);
         border-radius: inherit;
+        color: var(--window-sidebar-item-ink);
         text-align: left;
     }
     .ask-sidebar__item-text {
@@ -87,8 +88,10 @@
         width: 100%;
     }
     &.is-active {
-        background: var(--accent-soft);
+        background: var(--window-sidebar-active-bg);
+        box-shadow: var(--window-sidebar-active-shadow);
         [data-slot="button"].ask-sidebar__item-title {
+            color: var(--foreground);
             font-weight: var(--font-title-weight);
         }
     }
@@ -364,7 +367,7 @@
     &[data-empty="true"] {
         background: var(--surface-soft);
         color: color-mix(in srgb, var(--muted) 82%, transparent);
-        box-shadow: none;
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
     }
 }
 [data-slot="button"].ask-composer__stop-btn {
@@ -546,12 +549,14 @@
     border-radius: var(--radius-lg);
     background: var(--surface-soft);
     color: var(--foreground);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
     overflow-wrap: anywhere;
     &.is-editing {
         width: 100%;
         max-width: 100%;
         padding: 0;
         background: transparent;
+        box-shadow: none;
     }
 }
 .ask-user-text-wrap.is-collapsed {
@@ -1065,9 +1070,16 @@
 /* Hover states */
 @media (hover: hover) {
     [data-slot="button"].ask-sidebar__new-btn:hover {
-        background: color-mix(in srgb, var(--foreground) 4%, var(--surface-l3));
+        background: var(--surface-l3);
+        box-shadow: var(--shadow-button-subtle);
     }
-    .ask-sidebar__item:hover, .ask-inline-search__results [data-slot="button"].ask-search-result:not(.is-active):hover, .ask-map-item:not(.is-active):hover {
+    .ask-sidebar__item:not(.is-active):hover {
+        background: var(--surface-hover);
+        [data-slot="button"].ask-sidebar__item-title {
+            color: var(--foreground);
+        }
+    }
+    .ask-inline-search__results [data-slot="button"].ask-search-result:not(.is-active):hover, .ask-map-item:not(.is-active):hover {
         background: var(--surface-hover);
     }
     [data-slot="button"].ask-header__title:hover .ask-header__title-edit-icon {

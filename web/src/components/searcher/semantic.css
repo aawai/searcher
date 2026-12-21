@@ -647,13 +647,15 @@
     }
 }
 .botanical-choice-preview {
+    --botanical-preview-bg: var(--surface-code-well);
     border-radius: var(--radius-sm);
     background: radial-gradient(
             circle at 76% 74%,
             color-mix(in srgb, var(--botanical-pigment) 14%, transparent),
             transparent 72%
         ),
-        var(--surface-soft);
+        var(--botanical-preview-bg);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
     transition: box-shadow var(--motion-fast) var(--ease-standard),
         background var(--motion-fast) var(--ease-standard);
 }
@@ -663,7 +665,10 @@
             color-mix(in srgb, var(--botanical-pigment) 22%, transparent),
             transparent 74%
         ),
-        var(--surface-soft);
+        var(--botanical-preview-bg);
+}
+[data-theme="dark"]:not([data-contrast="more"]) .botanical-choice-preview {
+    --botanical-preview-bg: var(--surface-soft);
 }
 .botanical-choice-caption {
     white-space: nowrap;
@@ -674,6 +679,7 @@
 }
 [data-contrast="more"] .botanical-choice-preview {
     background: var(--surface);
+    box-shadow: none;
 }
 
 /* Appearance picker swatches, mode, dark wallpaper strategy, wallpapers & link */

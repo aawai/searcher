@@ -91,7 +91,8 @@
 .settings-nav {
     position: sticky;
     top: var(--space-section);
-    --indicator-bg: var(--accent-soft);
+    --indicator-bg: var(--window-sidebar-active-bg);
+    --indicator-shadow: var(--window-sidebar-active-shadow);
     --indicator-radius: var(--control-radius);
 }
 @media (min-width: 768px) {
@@ -110,13 +111,19 @@
             height: auto;
             align-self: stretch;
             margin: 0 var(--window-island-inset) var(--window-island-inset) 0;
-            background: var(--surface-grouped-canvas);
+            background: var(--window-island-grouped-bg);
             border: var(--space-hairline) solid var(--window-island-border);
             border-radius: var(--window-island-radius);
             box-shadow: var(--window-island-shadow);
             overflow: hidden;
         }
+        & .settings-panel-header {
+            background: var(--window-island-grouped-bg);
+        }
     }
+}
+:root:not([data-theme="dark"]):not([data-contrast="more"]) .settings-panel .settings-card.card {
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.045);
 }
 .window-frame[data-window-id="settings"][data-host-narrow="true"] .window-frame__content {
     background: var(--surface-grouped-canvas);
@@ -149,6 +156,16 @@
     }
     &[aria-current="page"] > svg:first-child {
         color: var(--accent);
+    }
+}
+@media (forced-colors: none) {
+    .settings-layout:not([data-host-narrow="true"]) .settings-nav-item {
+        color: var(--window-sidebar-item-ink);
+        &[aria-current="page"] {
+            background: var(--window-sidebar-active-bg);
+            box-shadow: var(--window-sidebar-active-shadow);
+            color: var(--foreground);
+        }
     }
 }
 :is(.settings-nav-item, .wallpaper-card__main):focus-visible {
@@ -215,8 +232,10 @@
     line-height: var(--font-body-line-height);
 }
 @media (hover: hover) {
-    .settings-nav-item:hover {
+    .settings-layout:not([data-host-narrow="true"]) .settings-nav-item:not([aria-current="page"]):hover,
+    .settings-layout[data-host-narrow="true"] .settings-nav-item:hover {
         background: var(--surface-hover);
+        color: var(--foreground);
     }
     .settings-row:not(.settings-row--vertical) .settings-row-control .settings-choice-select [data-slot="select-trigger"]:not([data-field="standalone"]):hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
         border-color: var(--field-border-hover);
@@ -226,6 +245,7 @@
 @media (forced-colors: none) {
     :root:not([data-contrast="more"]) .settings-layout:not([data-host-narrow="true"]) .settings-nav[data-indicator-ready="true"] .settings-nav-item[aria-current="page"] {
         background: transparent;
+        box-shadow: none;
     }
     [data-contrast="more"] .settings-layout:not([data-host-narrow="true"]) {
         & .settings-nav::before {
@@ -339,6 +359,7 @@
         font-weight: var(--font-body-weight);
         &[aria-current="page"] {
             background: transparent;
+            box-shadow: none;
             > svg:first-child {
                 color: var(--muted);
             }

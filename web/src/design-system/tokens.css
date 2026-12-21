@@ -13,8 +13,8 @@
     --surface: #FFFFFF;
     --surface-solid: #FFFFFF;
     --surface-titlebar: #FAFAFB;
-    --surface-soft: #ECECEF;
-    --surface-highlight: rgb(0 0 0 / 0.065);
+    --surface-soft: #F1F2F5;
+    --surface-highlight: rgb(15 23 42 / 0.052);
     --surface-control-thumb: #FFFFFF;
     /* Switch thumb is always pure white for crisp macOS-grade readability. */
     --switch-thumb: #FFFFFF;
@@ -53,11 +53,11 @@
     --surface-edge-width: 1px;
     --surface-edge-top: transparent;
     --surface-grouped-canvas: #F4F4F6;
-    --surface-code-well: #ECECEF;
-    --surface-scrim: rgb(0 0 0 / 0.34);
-    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.065), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.06);
-    --shadow-l3: var(--shadow-surface-top-edge), 0 20px 48px -12px rgb(15 23 42 / 0.20), 0 4px 12px -4px rgb(15 23 42 / 0.07);
+    --surface-code-well: #F4F5F8;
+    --surface-scrim: rgb(15 23 42 / 0.24);
+    --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.06), 0 8px 24px -8px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.04);
+    --shadow-l2-framed: var(--shadow-surface-top-edge), 0 8px 24px -8px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.04);
+    --shadow-l3: var(--shadow-surface-top-edge), 0 22px 52px -14px rgb(15 23 42 / 0.13), 0 4px 12px -4px rgb(15 23 42 / 0.05);
     --opacity-disabled: 0.48;
     --shadow-control-thumb: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.08);
     --shadow-switch-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.06);
@@ -77,10 +77,10 @@
     --glass-sheen-bottom-peak: 10%;
 
     /* Documents paper and achromatic print. */
-    --surface-document-desk: #EAECEF;
+    --surface-document-desk: #F1F2F5;
     --surface-document-paper: var(--surface-solid);
     --space-document-page-gap: var(--space-7);
-    --shadow-document-desk-top: inset 0 6px 10px -8px rgb(15 23 42 / 0.14);
+    --shadow-document-desk-top: inset 0 4px 8px -7px rgb(15 23 42 / 0.08);
     --shadow-document-paper: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.06), 0 10px 28px -8px rgb(15 23 42 / 0.12);
     --shadow-kbd: inset 0 -1px 0 rgb(15 23 42 / 0.14), 0 1px 1px rgb(15 23 42 / 0.06);
     --surface-document-print: #ffffff;
@@ -277,10 +277,23 @@
     --window-titlebar-height: 36px;
     --window-island-inset: var(--space-1-5);
     --window-island-radius: calc(var(--radius-lg) - 1px - var(--window-island-inset));
-    --window-shell-solid-bg: var(--surface-soft);
-    --window-island-border: rgb(15 23 42 / 0.08);
-    --window-island-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 0 0 0.5px rgb(15 23 42 / 0.03);
+    --window-shell-solid-bg: #F4F5F8;
+    --window-shell-inactive-bg: #EFF1F5;
+    --window-shell-inner-edge: inset 0 0 0 1px rgb(255 255 255 / 0.82), inset 0 1px 0 rgb(255 255 255 / 0.96);
+    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.40);
+    --window-island-border: rgb(15 23 42 / 0.065);
+    --window-island-shadow: 0 1px 2px rgb(15 23 42 / 0.045), 0 0 0 0.5px rgb(15 23 42 / 0.025);
     --window-island-shadow-inactive: none;
+    --window-island-grouped-bg: #F8F9FB;
+    --window-sidebar-item-ink: color-mix(in srgb, var(--foreground) 78%, var(--muted));
+    --window-sidebar-field-bg: rgb(15 23 42 / 0.042);
+    --window-sidebar-field-bg-hover: rgb(15 23 42 / 0.06);
+    --window-sidebar-field-shadow: inset 0 1px 1px rgb(15 23 42 / 0.025);
+    --window-sidebar-secondary-bg: rgb(255 255 255 / 0.68);
+    --window-sidebar-secondary-border: rgb(15 23 42 / 0.075);
+    --window-sidebar-active-bg: #FFFFFF;
+    --window-sidebar-active-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 0 0 0.5px rgb(15 23 42 / 0.065);
+    --window-sidebar-active-shadow-inactive: 0 0 0 0.5px rgb(15 23 42 / 0.06);
 
     /* Motion: crisp, restrained, answers user actions only. */
     --motion-fast: 110ms;
@@ -441,9 +454,22 @@
     --surface-titlebar: #121318;
     --surface-soft: #22232B;
     --window-shell-solid-bg: var(--background);
+    --window-shell-inactive-bg: #0E0F14;
+    --window-shell-inner-edge: inset 0 0 0 1px rgb(255 255 255 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.11);
+    --window-shell-inner-edge-inactive: inset 0 1px 0 rgb(255 255 255 / 0.05);
     --window-island-border: rgb(255 255 255 / 0.085);
     --window-island-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 3px rgb(0 0 0 / 0.34);
     --window-island-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.03);
+    --window-island-grouped-bg: #101116;
+    --window-sidebar-item-ink: color-mix(in srgb, var(--foreground) 82%, var(--muted));
+    --window-sidebar-field-bg: rgb(255 255 255 / 0.06);
+    --window-sidebar-field-bg-hover: rgb(255 255 255 / 0.085);
+    --window-sidebar-field-shadow: none;
+    --window-sidebar-secondary-bg: rgb(255 255 255 / 0.055);
+    --window-sidebar-secondary-border: rgb(255 255 255 / 0.09);
+    --window-sidebar-active-bg: rgb(255 255 255 / 0.095);
+    --window-sidebar-active-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.28);
+    --window-sidebar-active-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.05);
     --surface-highlight: rgb(255 255 255 / 0.09);
     --surface-control-thumb: #30323D;
     --muted: #9D9DA8;
@@ -463,7 +489,7 @@
     --surface-edge-top: rgb(255 255 255 / 0.09);
     --surface-grouped-canvas: #101116;
     --surface-code-well: #0E0F14;
-    --surface-scrim: rgb(0 0 0 / 0.56);
+    --surface-scrim: rgb(0 0 0 / 0.52);
     --glass-edge-top: rgb(255 255 255 / 0.12);
     --glass-edge-ring: rgb(255 255 255 / 0.07);
     --glass-edge-bottom: rgb(0 0 0 / 0.50);
@@ -637,9 +663,22 @@
     --surface-grouped-canvas: #F2F2F2;
     --surface-code-well: var(--surface-soft);
     --window-shell-solid-bg: var(--surface-soft);
+    --window-shell-inactive-bg: var(--window-shell-solid-bg);
+    --window-shell-inner-edge: none;
+    --window-shell-inner-edge-inactive: none;
     --window-island-border: var(--border-control);
     --window-island-shadow: none;
     --window-island-shadow-inactive: none;
+    --window-island-grouped-bg: var(--surface-grouped-canvas);
+    --window-sidebar-item-ink: var(--foreground);
+    --window-sidebar-field-bg: var(--surface-solid);
+    --window-sidebar-field-bg-hover: var(--surface-solid);
+    --window-sidebar-field-shadow: none;
+    --window-sidebar-secondary-bg: var(--surface-solid);
+    --window-sidebar-secondary-border: var(--border);
+    --window-sidebar-active-bg: var(--accent-soft);
+    --window-sidebar-active-shadow: none;
+    --window-sidebar-active-shadow-inactive: none;
     --muted: #3D3D40;
     --ink-faint: var(--muted);
     --surface-ink-1: #FFFFFF;
@@ -711,6 +750,8 @@
     --surface-l3: #000000;
     --surface-grouped-canvas: #141414;
     --window-shell-solid-bg: #000000;
+    --window-shell-inactive-bg: #000000;
+    --window-island-grouped-bg: var(--surface-grouped-canvas);
     --muted: #C7C7CC;
     --surface-ink-1: #000000;
     --border: #8E8E93;
@@ -842,6 +883,9 @@
     --masthead-cushion-contrast-dark: 0%;
     --masthead-icon-shadow: none;
 }
+:root[data-glass="off"]:not([data-theme="dark"]):not([data-contrast="more"]) {
+    --window-sidebar-secondary-bg: rgb(255 255 255 / 0.86);
+}
 [data-glass="soft"] {
     --glass-regular-light: 76%;
     --glass-regular-dark: 78%;
@@ -865,8 +909,8 @@
 [data-glass="clear"] {
     --glass-regular-light: 16%;
     --glass-regular-dark: 20%;
-    --glass-thick-light: 90%;
-    --glass-thick-dark: 88%;
+    --glass-thick-light: 87%;
+    --glass-thick-dark: 87%;
     --glass-regular-filter-light: blur(8px) saturate(1.75);
     --glass-regular-filter-dark: blur(8px) saturate(1.55);
     --material-regular-sheen-scale: 0.15;
@@ -907,6 +951,7 @@
     --material-thick: color-mix(in srgb, var(--surface-l3) var(--glass-fill-thick), transparent);
     --material-vibrancy: color-mix(in srgb, var(--surface-grouped-canvas) var(--glass-fill-thick), transparent);
     --window-shell-glass-bg: color-mix(in srgb, var(--window-shell-solid-bg) var(--glass-fill-thick), transparent);
+    --window-shell-inactive-glass-bg: color-mix(in srgb, var(--window-shell-inactive-bg) 95%, transparent);
     --material-obsidian-regular: color-mix(in srgb, var(--material-dark-base) var(--glass-obsidian-fill), transparent);
     --material-obsidian-filter: var(--glass-obsidian-filter);
     --material-pearl-regular: color-mix(in srgb, #FFFFFF var(--glass-pearl-fill), transparent);
