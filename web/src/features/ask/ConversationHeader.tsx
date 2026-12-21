@@ -46,6 +46,7 @@ interface ConversationHeaderProps {
     activeTurnId?: string | null;
     onSelectTurn?: (userMessageId: string) => void;
     sidebarCollapsed?: boolean;
+    hideDesktopSidebarToggle?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
@@ -69,10 +70,12 @@ interface ConversationHeaderProps {
 
 export function AskHeaderNavControls({
     sidebarCollapsed,
+    hideDesktopSidebarToggle = false,
     onExpandSidebar,
     onOpenDrawer,
 }: {
     sidebarCollapsed?: boolean;
+    hideDesktopSidebarToggle?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
@@ -90,7 +93,8 @@ export function AskHeaderNavControls({
                 <Menu size="1em" className="icon-md" aria-hidden="true" />
             </Button>
 
-            {sidebarCollapsed && onExpandSidebar && (
+            {!hideDesktopSidebarToggle && sidebarCollapsed &&
+                onExpandSidebar && (
                 <Tooltip>
                     <TooltipTrigger
                         render={
@@ -124,6 +128,7 @@ export function ConversationHeader({
     activeTurnId = null,
     onSelectTurn,
     sidebarCollapsed = false,
+    hideDesktopSidebarToggle = false,
     onExpandSidebar,
     onNewConversation,
     onOpenDrawer,
@@ -226,6 +231,9 @@ export function ConversationHeader({
     const mergedIntoTitlebar = Boolean(
         mergeIntoTitlebar && windowToolbar && !searchOpen,
     );
+    const hasLeftChrome = (!hideDesktopSidebarToggle && sidebarCollapsed) ||
+        (sidebarCollapsed && (canStartNew || Boolean(conversation))) ||
+        isTemporary;
     const headerNode = (
         <header
             className={`${
@@ -234,15 +242,14 @@ export function ConversationHeader({
                     : "ask-header"
             } relative flex shrink-0 items-center justify-between gap-3`}
             data-sidebar-collapsed={sidebarCollapsed ? "true" : undefined}
-            data-has-left-chrome={sidebarCollapsed || isTemporary
-                ? "true"
-                : undefined}
+            data-has-left-chrome={hasLeftChrome ? "true" : undefined}
             data-search-open={searchOpen ? "true" : undefined}
             aria-label="对话标题与操作"
         >
             <div className="ask-header__left flex min-w-0 items-center gap-2">
                 <AskHeaderNavControls
                     sidebarCollapsed={sidebarCollapsed}
+                    hideDesktopSidebarToggle={hideDesktopSidebarToggle}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
                 />

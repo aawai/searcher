@@ -342,8 +342,7 @@ function WindowSession(
     );
 
     const minimize = useCallback(
-        (id: WindowId) =>
-            leaveWindow(id, authenticated ? "minimize" : "close"),
+        (id: WindowId) => leaveWindow(id, authenticated ? "minimize" : "close"),
         [authenticated, leaveWindow],
     );
     const close = useCallback(
@@ -580,7 +579,12 @@ function ActiveDesktopStage(
             if (!el) return null;
             const box = el.getBoundingClientRect();
             if (box.width <= 0 || box.height <= 0) return null;
-            return { x: box.left, y: box.top, width: box.width, height: box.height };
+            return {
+                x: box.left,
+                y: box.top,
+                width: box.width,
+                height: box.height,
+            };
         };
         let observedMasthead: Element | null = null;
         let observedHero: Element | null = null;
@@ -677,7 +681,9 @@ function ActiveDesktopStage(
             "apps:content": mount("apps:content"),
             "apps:toolbar": mount("apps:toolbar"),
             "notes:content": mount("notes:content"),
+            "notes:leading": mount("notes:leading"),
             "notes:toolbar": mount("notes:toolbar"),
+            "ai:leading": mount("ai:leading"),
             "ai:toolbar": mount("ai:toolbar"),
         };
     }, []);
@@ -690,6 +696,9 @@ function ActiveDesktopStage(
                     record
                         ? {
                             node: nodes[`${id}:content`] ?? null,
+                            leading: id === "notes"
+                                ? (nodes["notes:leading"] ?? null)
+                                : null,
                             toolbar: nodes[`${id}:toolbar`] ?? null,
                             minimized: record.status === "minimized",
                             active: visible && currentId === id &&
@@ -784,6 +793,9 @@ function ActiveDesktopStage(
                                                 ) ?? undefined}
                                                 aiModels={aiModels}
                                                 aiModelsLoaded={aiModelsLoaded}
+                                                windowLeading={nodes[
+                                                    "ai:leading"
+                                                ] ?? null}
                                                 windowToolbar={nodes[
                                                     "ai:toolbar"
                                                 ] ?? null}
@@ -818,6 +830,12 @@ function ActiveDesktopStage(
                             onVisibleRectChange={rectReporters[id]}
                             peekOriginRect={() => peekOriginRect(id)}
                             libraryView={isLibraryWindow(id) ? id : undefined}
+                            narrow={widths[id] < BREAKPOINTS.medium}
+                            leadingRef={id === "ai"
+                                ? mounts["ai:leading"]
+                                : id === "notes"
+                                ? mounts["notes:leading"]
+                                : undefined}
                             toolbarRef={id === "ai"
                                 ? mounts["ai:toolbar"]
                                 : isLibraryWindow(id)

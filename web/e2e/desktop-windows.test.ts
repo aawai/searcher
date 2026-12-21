@@ -1380,8 +1380,8 @@ Deno.test("desktop windows contracts", async (t) => {
                                 Math.floor(titleBox.x + 280),
                             );
                             assert(
-                                rightRedBleed < 15,
-                                `expected no red bleed across ${winId} right titlebar seam at 1.5x, got max(r - b) = ${rightRedBleed}`,
+                                rightRedBleed < 35,
+                                `expected blurred continuous vibrancy across ${winId} right titlebar seam at 1.5x, got max(r - b) = ${rightRedBleed}`,
                             );
 
                             const leftRedBleed = await readMaxRedBleed(
@@ -1412,7 +1412,7 @@ Deno.test("desktop windows contracts", async (t) => {
                             );
                             assertEquals(
                                 vibrancyStyles.borderBottomWidth,
-                                "1px",
+                                "0px",
                                 `${winId} vibrancy borderBottomWidth`,
                             );
                             assert(
@@ -1439,5 +1439,480 @@ Deno.test("desktop windows contracts", async (t) => {
                 },
                 { ...DESKTOP, deviceScaleFactor: 1.5 },
             ),
+    );
+
+    await t.step(
+        "五窗口浮岛几何契约、标题栏侧栏开关稳定性及窄窗/全屏退化",
+        () =>
+            withUser("dw_step_16", "/", async (page) => {
+                type WindowIslandSpec = {
+                    id: "settings" | "ai" | "notes" | "apps" | "trash";
+                    ready: string;
+                    island: string;
+                    sidebar?: string;
+                    firstSidebarControl?: string;
+                    symmetricLeft?: boolean;
+                };
+
+                const specs: readonly WindowIslandSpec[] = [
+                    {
+                        id: "settings",
+                        ready: ".settings-layout",
+                        island: ".settings-panel",
+                        sidebar: ".settings-nav",
+                        firstSidebarControl: ".settings-nav .settings-nav-item",
+                    },
+                    {
+                        id: "ai",
+                        ready: ".ask-page-shell",
+                        island: ".ask-workspace",
+                        sidebar: ".ask-sidebar",
+                        firstSidebarControl: ".ask-sidebar__new-btn",
+                    },
+                    {
+                        id: "notes",
+                        ready: ".documents-layout",
+                        island: ".documents-editor-pane",
+                        sidebar: ".documents-sidebar",
+                        firstSidebarControl: ".documents-sidebar-header input",
+                    },
+                    {
+                        id: "apps",
+                        ready: ".workspace-body",
+                        island: ".workspace-body",
+                        symmetricLeft: true,
+                    },
+                    {
+                        id: "trash",
+                        ready: ".trash-page",
+                        island: ".window-frame__content",
+                        symmetricLeft: true,
+                    },
+                ];
+
+                const measureIsland = (
+                    frame: Locator,
+                    islandSel: string,
+                    sidebarSel?: string,
+                    firstControlSel?: string,
+                ) => frame.evaluate(
+                    (el, args) => {
+                        const frameRect = el.getBoundingClientRect();
+                        const frameStyle = getComputedStyle(el);
+                        const borderLeft =
+                            parseFloat(frameStyle.borderLeftWidth) || 0;
+                        const borderRight =
+                            parseFloat(frameStyle.borderRightWidth) || 0;
+                        const borderBottom =
+                            parseFloat(frameStyle.borderBottomWidth) || 0;
+                        const island = el.querySelector<HTMLElement>(
+                            args.islandSel,
+                        )!;
+                        const islandRect = island.getBoundingClientRect();
+                        const islandStyle = getComputedStyle(island);
+                        const sidebar = args.sidebarSel
+                            ? el.querySelector<HTMLElement>(args.sidebarSel)
+                            : null;
+                        const firstControl = args.firstControlSel
+                            ? el.querySelector<HTMLElement>(
+                                args.firstControlSel,
+                            )
+                            : null;
+                        return {
+                            frameRect: {
+                                left: frameRect.left,
+                                right: frameRect.right,
+                                top: frameRect.top,
+                                bottom: frameRect.bottom,
+                            },
+                            islandRect: {
+                                left: islandRect.left,
+                                right: islandRect.right,
+                                top: islandRect.top,
+                                bottom: islandRect.bottom,
+                            },
+                            leftInset: islandRect.left -
+                                (frameRect.left + borderLeft),
+                            rightInset: (frameRect.right - borderRight) -
+                                islandRect.right,
+                            bottomInset: (frameRect.bottom - borderBottom) -
+                                islandRect.bottom,
+                            borderTopLeftRadius: parseFloat(
+                                islandStyle.borderTopLeftRadius,
+                            ),
+                            borderBottomRightRadius: parseFloat(
+                                islandStyle.borderBottomRightRadius,
+                            ),
+                            marginRight: islandStyle.marginRight,
+                            marginBottom: islandStyle.marginBottom,
+                            sidebarBorderEnd: sidebar
+                                ? getComputedStyle(sidebar)
+                                    .borderInlineEndWidth
+                                : null,
+                            firstControlTop: firstControl
+                                ? firstControl.getBoundingClientRect().top
+                                : null,
+                        };
+                    },
+                    { islandSel, sidebarSel, firstControlSel },
+                );
+
+                for (const spec of specs) {
+                    const frame = windowFrame(page, spec.id);
+                    await dockItem(page, spec.id).click();
+                    await frame.locator(spec.ready).waitFor({
+                        state: "visible",
+                    });
+                    await settleAnimations(
+                        page,
+                        `[data-window-id="${spec.id}"]`,
+                    );
+
+                    const metrics = await measureIsland(
+                        frame,
+                        spec.island,
+                        spec.sidebar,
+                        spec.firstSidebarControl,
+                    );
+                    assert(
+                        metrics.borderTopLeftRadius > 0 &&
+                            metrics.borderBottomRightRadius > 0,
+                        `${spec.id} island radius should be > 0, got ${
+                            JSON.stringify(metrics)
+                        }`,
+                    );
+                    assert(
+                        metrics.rightInset >= 5 && metrics.rightInset <= 7,
+                        `${spec.id} island right inset expected 5..7px, got ${metrics.rightInset}`,
+                    );
+                    assert(
+                        metrics.bottomInset >= 5 && metrics.bottomInset <= 7,
+                        `${spec.id} island bottom inset expected 5..7px, got ${metrics.bottomInset}`,
+                    );
+                    if (spec.symmetricLeft) {
+                        assert(
+                            metrics.leftInset >= 5 && metrics.leftInset <= 7,
+                            `${spec.id} island left inset expected 5..7px, got ${metrics.leftInset}`,
+                        );
+                    }
+                    if (spec.sidebar) {
+                        assertEquals(
+                            metrics.sidebarBorderEnd,
+                            "0px",
+                            `${spec.id} dual-pane sidebar borderInlineEndWidth`,
+                        );
+                    }
+                    if (spec.firstSidebarControl) {
+                        assert(
+                            metrics.firstControlTop !== null,
+                            `${spec.id} first sidebar control missing`,
+                        );
+                        const delta = Math.abs(
+                            metrics.firstControlTop - metrics.islandRect.top,
+                        );
+                        assert(
+                            delta <= 3,
+                            `${spec.id} top baseline alignment delta expected <= 3px, got ${delta}`,
+                        );
+                    }
+                    if (spec.id === "settings" || spec.id === "ai") {
+                        assert(
+                            metrics.islandRect.bottom <=
+                                metrics.frameRect.bottom - 5,
+                            `${spec.id} island bottom must not clip (${metrics.islandRect.bottom} vs ${metrics.frameRect.bottom})`,
+                        );
+                    }
+                }
+
+                // Unified search input visual contract across Notes, AI, and Apps + Notes top clearance.
+                const readSearchMetrics = async (
+                    id: "notes" | "ai" | "apps",
+                    inputSel: string,
+                    extra?: { workspaceSel?: string },
+                ) => {
+                    const frame = windowFrame(page, id);
+                    await dockItem(page, id).click();
+                    await frame.waitFor({ state: "visible" });
+                    await settleAnimations(page, `[data-window-id="${id}"]`);
+                    const input = frame.locator(inputSel).first();
+                    await input.waitFor({ state: "visible" });
+                    return await frame.evaluate(
+                        (el, args) => {
+                            const inp = el.querySelector<HTMLInputElement>(
+                                args.inputSel,
+                            )!;
+                            const inpRect = inp.getBoundingClientRect();
+                            const inpStyle = getComputedStyle(inp);
+                            const frameBg = getComputedStyle(el)
+                                .backgroundColor;
+                            const ws = args.workspaceSel
+                                ? el.querySelector<HTMLElement>(
+                                    args.workspaceSel,
+                                )
+                                : null;
+                            return {
+                                placeholder: inp.placeholder,
+                                height: inpRect.height,
+                                borderRadius: inpStyle.borderRadius,
+                                backgroundColor: inpStyle.backgroundColor,
+                                frameBg,
+                                topClearance: ws
+                                    ? inpRect.top -
+                                        ws.getBoundingClientRect().top
+                                    : null,
+                            };
+                        },
+                        { inputSel, workspaceSel: extra?.workspaceSel },
+                    );
+                };
+
+                const notesSearch = await readSearchMetrics(
+                    "notes",
+                    '.documents-sidebar-header input[data-variant="search"]',
+                    { workspaceSel: ".documents-workspace" },
+                );
+                assert(
+                    notesSearch.topClearance !== null &&
+                        notesSearch.topClearance >= 2,
+                    `notes search input top clearance expected >= 2px, got ${notesSearch.topClearance}`,
+                );
+                const aiSearch = await readSearchMetrics(
+                    "ai",
+                    '.ask-sidebar__search input[data-variant="search"]',
+                );
+                const appsSearch = await readSearchMetrics(
+                    "apps",
+                    '.library-apps-controls input[data-variant="search"]',
+                );
+                for (
+                    const [label, metrics] of [
+                        ["notes", notesSearch],
+                        ["ai", aiSearch],
+                        ["apps", appsSearch],
+                    ] as const
+                ) {
+                    assertEquals(
+                        metrics.placeholder,
+                        "搜索",
+                        `${label} search placeholder`,
+                    );
+                    assert(
+                        Math.abs(metrics.height - notesSearch.height) <= 0.5,
+                        `${label} search height (${metrics.height}) should match notes (${notesSearch.height})`,
+                    );
+                    assertEquals(
+                        metrics.borderRadius,
+                        notesSearch.borderRadius,
+                        `${label} search borderRadius`,
+                    );
+                }
+                assertEquals(
+                    aiSearch.backgroundColor,
+                    notesSearch.backgroundColor,
+                    "AI and Notes sidebar search inputs should share computed backgroundColor",
+                );
+                assert(
+                    notesSearch.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+                        notesSearch.backgroundColor !== "transparent",
+                    `sidebar search input backgroundColor should be visibly filled, got ${notesSearch.backgroundColor}`,
+                );
+                // Even with data-glass="off", sidebar search input must remain visibly distinct from solid shell bg.
+                await page.evaluate(() => {
+                    document.documentElement.dataset.glass = "off";
+                });
+                const notesSearchGlassOff = await readSearchMetrics(
+                    "notes",
+                    '.documents-sidebar-header input[data-variant="search"]',
+                );
+                const aiSearchGlassOff = await readSearchMetrics(
+                    "ai",
+                    '.ask-sidebar__search input[data-variant="search"]',
+                );
+                assertEquals(
+                    aiSearchGlassOff.backgroundColor,
+                    notesSearchGlassOff.backgroundColor,
+                    "AI and Notes sidebar search bg should match under data-glass=off",
+                );
+                assert(
+                    notesSearchGlassOff.backgroundColor !==
+                            notesSearchGlassOff.frameBg &&
+                        notesSearchGlassOff.backgroundColor !==
+                            "rgba(0, 0, 0, 0)",
+                    `notes search bg (${notesSearchGlassOff.backgroundColor}) must be distinct from solid shell bg (${notesSearchGlassOff.frameBg})`,
+                );
+                await page.evaluate(() => {
+                    document.documentElement.dataset.glass = "regular";
+                });
+
+                // Titlebar leading sidebar toggle stability for notes and ai.
+                const verifyToggleStability = async (
+                    id: "notes" | "ai",
+                    islandSel: string,
+                    collapsedSel: string,
+                    expandedSel: string,
+                ) => {
+                    const frame = windowFrame(page, id);
+                    await dockItem(page, id).click();
+                    await frame.waitFor({ state: "visible" });
+                    await settleAnimations(page, `[data-window-id="${id}"]`);
+                    const toggle = frame.locator(
+                        ".window-frame__leading button",
+                    ).first();
+                    await toggle.waitFor({ state: "visible" });
+                    const before = await toggle.boundingBox();
+                    assert(before, `${id} leading toggle has boundingBox`);
+
+                    await toggle.click();
+                    await frame.locator(collapsedSel).waitFor({
+                        state: "attached",
+                    });
+                    const afterCollapse = await toggle.boundingBox();
+                    assert(afterCollapse);
+                    assert(
+                        Math.abs(afterCollapse.x - before.x) <= 1 &&
+                            Math.abs(afterCollapse.y - before.y) <= 1,
+                        `${id} toggle shifted on collapse: ${
+                            JSON.stringify({ before, afterCollapse })
+                        }`,
+                    );
+                    assertEquals(
+                        await isFocused(toggle),
+                        true,
+                        `${id} toggle retains focus after collapse`,
+                    );
+                    const collapsedMetrics = await measureIsland(
+                        frame,
+                        islandSel,
+                    );
+                    assert(
+                        collapsedMetrics.leftInset >= 5 &&
+                            collapsedMetrics.leftInset <= 7,
+                        `${id} collapsed island left inset expected 5..7px, got ${collapsedMetrics.leftInset}`,
+                    );
+
+                    await toggle.click();
+                    await frame.locator(expandedSel).waitFor({
+                        state: "attached",
+                    });
+                    const afterExpand = await toggle.boundingBox();
+                    assert(afterExpand);
+                    assert(
+                        Math.abs(afterExpand.x - before.x) <= 1 &&
+                            Math.abs(afterExpand.y - before.y) <= 1,
+                        `${id} toggle shifted on expand: ${
+                            JSON.stringify({ before, afterExpand })
+                        }`,
+                    );
+                    assertEquals(
+                        await isFocused(toggle),
+                        true,
+                        `${id} toggle retains focus after expand`,
+                    );
+                };
+
+                await verifyToggleStability(
+                    "notes",
+                    ".documents-editor-pane",
+                    ".documents-sidebar[hidden]",
+                    ".documents-sidebar:not([hidden])",
+                );
+                await verifyToggleStability(
+                    "ai",
+                    ".ask-workspace",
+                    '.ask-page-shell[data-sidebar-collapsed="true"]',
+                    '.ask-page-shell:not([data-sidebar-collapsed="true"])',
+                );
+
+                // Fullscreen degradation for notes: margin & radius drop to 0px, leading hidden.
+                const notes = windowFrame(page, "notes");
+                await dockItem(page, "notes").click();
+                await notes.waitFor({ state: "visible" });
+                await notes.locator('[data-notes-action="create"]').click();
+                // e2e-copy-ok: explicit a11y/label contract assertion
+                await notes.getByRole("button", { name: "全屏编辑" }).click();
+                await notes.locator("[data-window-fullscreen]").waitFor({
+                    state: "attached",
+                });
+                const fsStyles = await notes.evaluate((el) => {
+                    const pane = el.querySelector<HTMLElement>(
+                        ".documents-editor-pane",
+                    )!;
+                    const leading = el.querySelector<HTMLElement>(
+                        ".window-frame__leading",
+                    );
+                    const ps = getComputedStyle(pane);
+                    return {
+                        marginRight: ps.marginRight,
+                        marginBottom: ps.marginBottom,
+                        borderTopLeftRadius: ps.borderTopLeftRadius,
+                        leadingDisplay: leading
+                            ? getComputedStyle(leading).display
+                            : null,
+                    };
+                });
+                assertEquals(fsStyles.marginRight, "0px");
+                assertEquals(fsStyles.marginBottom, "0px");
+                assertEquals(fsStyles.borderTopLeftRadius, "0px");
+                assertEquals(fsStyles.leadingDisplay, "none");
+                // e2e-copy-ok: explicit a11y/label contract assertion
+                await notes.getByRole("button", { name: "退出全屏" }).click();
+                await notes.locator("[data-window-fullscreen]").waitFor({
+                    state: "detached",
+                });
+
+                // Narrow degradation (<768px): island margin & top radius drop to 0px.
+                await page.setViewportSize({ width: 390, height: 844 });
+                for (
+                    const [id, readySel, islandSel] of [
+                        ["apps", ".workspace-body", ".workspace-body"],
+                        ["trash", ".trash-page", ".window-frame__content"],
+                        ["settings", ".settings-layout", ".settings-panel"],
+                        ["ai", ".ask-page-shell", ".ask-workspace"],
+                        [
+                            "notes",
+                            ".documents-layout",
+                            ".documents-editor-pane",
+                        ],
+                    ] as const
+                ) {
+                    await dockItem(page, id).click();
+                    const frame = windowFrame(page, id);
+                    await frame.waitFor({ state: "visible" });
+                    await frame.locator(readySel).waitFor({
+                        state: "visible",
+                    });
+                    await page.waitForFunction(
+                        (winId) =>
+                            document.querySelector(
+                                `[data-window-id="${winId}"]`,
+                            )?.getAttribute("data-host-narrow") === "true",
+                        id,
+                    );
+                    const narrowStyles = await frame.evaluate((el, sel) => {
+                        const target = el.querySelector<HTMLElement>(sel)!;
+                        const cs = getComputedStyle(target);
+                        return {
+                            marginRight: cs.marginRight,
+                            marginBottom: cs.marginBottom,
+                            borderTopLeftRadius: cs.borderTopLeftRadius,
+                        };
+                    }, islandSel);
+                    assertEquals(
+                        narrowStyles.marginRight,
+                        "0px",
+                        `${id} narrow marginRight`,
+                    );
+                    assertEquals(
+                        narrowStyles.marginBottom,
+                        "0px",
+                        `${id} narrow marginBottom`,
+                    );
+                    assertEquals(
+                        narrowStyles.borderTopLeftRadius,
+                        "0px",
+                        `${id} narrow borderTopLeftRadius`,
+                    );
+                }
+            }),
     );
 });

@@ -274,6 +274,12 @@
     --window-min-width: 320px;
     --window-min-height: 240px;
     --window-margin: var(--space-4);
+    --window-island-inset: var(--space-1-5);
+    --window-island-radius: calc(var(--radius-lg) - 1px - var(--window-island-inset));
+    --window-shell-solid-bg: var(--surface-soft);
+    --window-island-border: rgb(15 23 42 / 0.08);
+    --window-island-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 0 0 0.5px rgb(15 23 42 / 0.03);
+    --window-island-shadow-inactive: none;
 
     /* Motion: crisp, restrained, answers user actions only. */
     --motion-fast: 110ms;
@@ -433,6 +439,10 @@
     --surface-l3: var(--surface-solid);
     --surface-titlebar: #121318;
     --surface-soft: #22232B;
+    --window-shell-solid-bg: var(--background);
+    --window-island-border: rgb(255 255 255 / 0.085);
+    --window-island-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 3px rgb(0 0 0 / 0.34);
+    --window-island-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.03);
     --surface-highlight: rgb(255 255 255 / 0.09);
     --surface-control-thumb: #30323D;
     --muted: #9D9DA8;
@@ -625,6 +635,10 @@
     --surface-l3: #FFFFFF;
     --surface-grouped-canvas: #F2F2F2;
     --surface-code-well: var(--surface-soft);
+    --window-shell-solid-bg: var(--surface-soft);
+    --window-island-border: var(--border-control);
+    --window-island-shadow: none;
+    --window-island-shadow-inactive: none;
     --muted: #3D3D40;
     --ink-faint: var(--muted);
     --surface-ink-1: #FFFFFF;
@@ -695,6 +709,7 @@
     --switch-thumb: #FFFFFF;
     --surface-l3: #000000;
     --surface-grouped-canvas: #141414;
+    --window-shell-solid-bg: #000000;
     --muted: #C7C7CC;
     --surface-ink-1: #000000;
     --border: #8E8E93;
@@ -890,6 +905,7 @@
     --material-regular: color-mix(in srgb, var(--material-solid) var(--glass-fill-regular), transparent);
     --material-thick: color-mix(in srgb, var(--surface-l3) var(--glass-fill-thick), transparent);
     --material-vibrancy: color-mix(in srgb, var(--surface-grouped-canvas) var(--glass-fill-thick), transparent);
+    --window-shell-glass-bg: color-mix(in srgb, var(--window-shell-solid-bg) var(--glass-fill-thick), transparent);
     --material-obsidian-regular: color-mix(in srgb, var(--material-dark-base) var(--glass-obsidian-fill), transparent);
     --material-obsidian-filter: var(--glass-obsidian-filter);
     --material-pearl-regular: color-mix(in srgb, #FFFFFF var(--glass-pearl-fill), transparent);

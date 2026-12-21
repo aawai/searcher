@@ -7,6 +7,8 @@ export type LibraryWindowId = "apps" | "notes";
 export interface LibraryWindowSlot {
     /** Content mount point inside the frame; null until the frame renders. */
     node: HTMLElement | null;
+    /** Mount point at the leading edge of the title bar (before the title). */
+    leading: HTMLElement | null;
     /** Mount point in the title bar for the view's back control and actions. */
     toolbar: HTMLElement | null;
     minimized: boolean;

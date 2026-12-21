@@ -1,6 +1,6 @@
 /* Trash: one hairline list per tab. */
 .window-frame[data-window-id="trash"] .trash-page {
-    margin-block-start: var(--space-4);
+    margin-block-start: var(--space-3);
 }
 .trash-tabs [role="tab"] {
     font-variant-numeric: tabular-nums;
