@@ -1,5 +1,9 @@
 import { GripVertical } from "lucide-react";
 import { useState } from "react";
+import {
+    buildWebAppIconUrl,
+    type IconPresentationMeta,
+} from "@shared/webapp-icon-presentation.ts";
 import { cn } from "../../lib/utils.ts";
 import { iconFallback } from "./iconFallback.ts";
 
@@ -11,8 +15,33 @@ export interface WebAppItem {
     iconUrl?: string | null;
     iconAssetId?: string | null;
     iconSource?: "website" | "upload" | "url" | "ai" | "default";
+    iconPresentation?: IconPresentationMeta;
     groupId?: string | null;
     openMode?: "global" | "current" | "new_tab";
+}
+
+function resolveEffectiveIconSource(
+    app: Pick<
+        WebAppItem,
+        "iconUrl" | "iconAssetId" | "iconSource" | "iconPresentation"
+    >,
+): string | null {
+    if (
+        app.iconPresentation?.lowRes === true &&
+        (!app.iconSource || app.iconSource === "website")
+    ) {
+        return null;
+    }
+    const localPrefix = app.iconAssetId
+        ? `/api/webapp-icons/${app.iconAssetId}`
+        : null;
+    if (app.iconUrl) {
+        if (localPrefix && app.iconUrl === localPrefix) {
+            return buildWebAppIconUrl(app.iconAssetId!);
+        }
+        return app.iconUrl;
+    }
+    return app.iconAssetId ? buildWebAppIconUrl(app.iconAssetId) : null;
 }
 
 export function WebAppGlyph({
@@ -20,23 +49,29 @@ export function WebAppGlyph({
     className = "",
     variant = "default",
 }: {
-    app: Pick<WebAppItem, "name" | "url" | "iconUrl" | "iconAssetId">;
+    app: Pick<
+        WebAppItem,
+        "name" | "url" | "iconUrl" | "iconAssetId" | "iconSource" | "iconPresentation"
+    >;
     className?: string;
     variant?: "default" | "dock" | "command" | "mini" | "micro";
 }) {
-    const source = app.iconUrl ||
-        (app.iconAssetId ? `/api/webapp-icons/${app.iconAssetId}` : null);
+    const source = resolveEffectiveIconSource(app);
     const [failedSource, setFailedSource] = useState<string | null>(null);
     const effective = source !== failedSource ? source : null;
+    const mode = effective ? (app.iconPresentation?.mode ?? "glyph") : undefined;
+    const darkMono = effective && app.iconPresentation?.isDarkMonochrome
+        ? "true"
+        : undefined;
     const variantClasses = variant === "default"
-        ? "w-[var(--launcher-icon,48px)] h-[var(--launcher-icon,48px)] rounded-[var(--radius-launcher-icon,11px)] bg-[var(--surface-soft)] text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)]"
+        ? "w-[var(--launcher-icon,48px)] h-[var(--launcher-icon,48px)] rounded-[var(--radius-launcher-icon,11px)] text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)]"
         : variant === "dock"
-        ? "w-[var(--dock-glyph-size)] h-[var(--dock-glyph-size)] rounded-[var(--radius-dock-glyph)] bg-transparent text-[length:var(--font-body-size)] leading-none"
+        ? "w-[var(--dock-glyph-size)] h-[var(--dock-glyph-size)] rounded-[var(--radius-dock-glyph)] text-[length:var(--font-body-size)] leading-none"
         : variant === "command"
-        ? "w-[var(--icon-lg)] h-[var(--icon-lg)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[length:var(--font-metadata-size)] leading-none"
+        ? "w-[var(--icon-lg)] h-[var(--icon-lg)] rounded-[var(--radius-sm)] text-[length:var(--font-metadata-size)] leading-none"
         : variant === "micro"
-        ? "rounded-[var(--radius-launcher-mini)] bg-[var(--surface-solid)] text-[length:var(--font-launcher-micro)]"
-        : "rounded-[var(--radius-launcher-mini)] bg-[var(--surface-solid)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]";
+        ? "rounded-[var(--radius-launcher-mini)] text-[length:var(--font-launcher-micro)]"
+        : "rounded-[var(--radius-launcher-mini)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]";
     return (
         <span
             className={cn(
@@ -45,6 +80,9 @@ export function WebAppGlyph({
                 className,
             )}
             data-fallback={effective ? undefined : "true"}
+            data-icon-mode={mode}
+            data-dark-mono={darkMono}
+            data-variant={variant}
             style={effective ? undefined : iconFallback(app.url)}
             aria-hidden="true"
         >
@@ -56,7 +94,9 @@ export function WebAppGlyph({
                         width={48}
                         height={48}
                         loading="lazy"
-                        className="size-full object-contain p-0"
+                        className={mode === "fullbleed"
+                            ? "size-full object-cover p-0"
+                            : "size-full object-contain p-0"}
                         onError={() => setFailedSource(source)}
                     />
                 )

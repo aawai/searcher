@@ -81,6 +81,31 @@ export function registerBookmarksRoutes(
     const service = new BookmarksService(deps.store, deps.now);
     const icons = deps.icons ?? new WebAppIconService();
 
+    async function enrichApps<
+        T extends { iconAssetId?: string | null },
+    >(apps: T[]) {
+        const assetIds = apps.map((app) => app.iconAssetId).filter(
+            (id): id is string => Boolean(id),
+        );
+        if (assetIds.length === 0) return apps;
+        const presentations = await icons.getPresentations(assetIds);
+        return apps.map((app) => {
+            const presentation = app.iconAssetId
+                ? presentations.get(app.iconAssetId)
+                : undefined;
+            return presentation
+                ? { ...app, iconPresentation: presentation }
+                : app;
+        });
+    }
+
+    async function enrichApp<
+        T extends { iconAssetId?: string | null },
+    >(app: T) {
+        const [enriched] = await enrichApps([app]);
+        return enriched;
+    }
+
     // WebApp Groups: /api/webapp-groups
     routes.get(
         "/api/webapp-groups",
@@ -152,7 +177,9 @@ export function registerBookmarksRoutes(
                     : data.groupId)
                 : undefined;
             return c.success(
-                await service.listWebApps(c.get("user").id, { groupId }),
+                await enrichApps(
+                    await service.listWebApps(c.get("user").id, { groupId }),
+                ),
             );
         },
     );
@@ -160,7 +187,11 @@ export function registerBookmarksRoutes(
     routes.get(
         "/api/webapps/trash",
         async (c) =>
-            c.success(await service.listTrashWebApps(c.get("user").id)),
+            c.success(
+                await enrichApps(
+                    await service.listTrashWebApps(c.get("user").id),
+                ),
+            ),
     );
 
     routes.post(
@@ -175,7 +206,11 @@ export function registerBookmarksRoutes(
             openMode: v.optional(OpenModeSchema, "global"),
         })),
         async (c, data) =>
-            c.success(await service.createWebApp(c.get("user").id, data)),
+            c.success(
+                await enrichApp(
+                    await service.createWebApp(c.get("user").id, data),
+                ),
+            ),
     );
 
     routes.put(
@@ -233,7 +268,9 @@ export function registerBookmarksRoutes(
                     );
                 }
                 return c.success(
-                    await service.applyFetchedIcon(userId, app, asset.id),
+                    await enrichApp(
+                        await service.applyFetchedIcon(userId, app, asset.id),
+                    ),
                 );
             }),
     );
@@ -244,7 +281,9 @@ export function registerBookmarksRoutes(
         (c, data) =>
             bookmarksResponse(c, async () =>
                 c.success(
-                    await service.getWebAppById(c.get("user").id, data.id),
+                    await enrichApp(
+                        await service.getWebAppById(c.get("user").id, data.id),
+                    ),
                 )),
     );
 
@@ -266,7 +305,9 @@ export function registerBookmarksRoutes(
             bookmarksResponse(c, async () => {
                 const { id, ...patch } = data;
                 return c.success(
-                    await service.updateWebApp(c.get("user").id, id, patch),
+                    await enrichApp(
+                        await service.updateWebApp(c.get("user").id, id, patch),
+                    ),
                 );
             }),
     );
@@ -287,7 +328,9 @@ export function registerBookmarksRoutes(
         (c, data) =>
             bookmarksResponse(c, async () =>
                 c.success(
-                    await service.restoreWebApp(c.get("user").id, data.id),
+                    await enrichApp(
+                        await service.restoreWebApp(c.get("user").id, data.id),
+                    ),
                 )),
     );
 

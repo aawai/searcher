@@ -1016,7 +1016,7 @@ export function WindowFrame(
                         onDoubleClick={(event) => event.stopPropagation()}
                     >
                         {windowMenu}
-                        {onMinimize && (
+                        {onMinimize && geometry?.wide && (
                             <FrameActionButton
                                 label={`最小化${title}`}
                                 tooltip="最小化"

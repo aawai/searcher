@@ -20,22 +20,17 @@
         }
     }
 }
-/* Apps defaults to 640px (< BREAKPOINTS.medium), so gate its single-pane luminous glass shell by viewport width rather than :not([data-host-narrow="true"]). */
-@media (min-width: 768px) {
-    .window-frame[data-window-id="apps"] .workspace-body {
-        margin: 0;
-        background: transparent;
-        border: 0;
-        border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
-        box-shadow: none;
-    }
+/* Apps uses one unified single-layer canvas shared with its titlebar. */
+.window-frame[data-window-id="apps"] .workspace-body {
+    margin: 0;
+    padding: var(--space-2) var(--space-5) var(--space-3);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
 }
 @media (max-width: 767px) {
     .window-frame[data-window-id="apps"] .workspace-body {
-        margin: 0;
-        border: 0;
-        border-radius: 0;
-        box-shadow: none;
-        background: var(--surface-l3);
+        padding: var(--space-2) var(--space-4) var(--space-3);
     }
 }

@@ -2,8 +2,43 @@
     flex: 1;
     min-width: 0;
 }
-.library-apps-scroll > .empty-state {
-    margin-block: auto;
+.library-apps-controls .search-field > .cn-input.search-field-input {
+    background: var(--surface-solid);
+    border: var(--space-hairline) solid var(--border);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+}
+[data-theme="dark"] .library-apps-controls .search-field > .cn-input.search-field-input {
+    background: color-mix(in srgb, var(--foreground) 6%, var(--surface-solid));
+    box-shadow: none;
+}
+.library-apps-controls .search-field > .cn-input.search-field-input:focus-visible {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 22%, transparent);
+}
+.library-apps-scroll {
+    container-type: inline-size;
+    container-name: apps-library;
+    padding-top: var(--space-half);
+    & > .empty-state {
+        margin-block: auto;
+    }
+}
+.library-apps-back {
+    border-radius: var(--control-radius);
+    color: var(--muted);
+    transition: background var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+    &:focus-visible {
+        outline-offset: -2px;
+    }
+    &[data-focus-origin="restore"]:focus-visible {
+        outline: none;
+    }
+}
+@media (hover: hover) {
+    .library-apps-back:hover {
+        color: var(--foreground);
+    }
 }
 .library-apps-managing-bar {
     display: flex;
@@ -27,4 +62,23 @@
     --radius-launcher-icon: calc(var(--space-8) * var(--radius-launcher-ratio));
     border-radius: var(--radius-launcher-icon);
     font-size: var(--font-body-size);
+}
+.library-apps-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: 28px;
+    padding-top: var(--space-2);
+    border-top: var(--space-hairline) solid var(--border-subtle);
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+.library-apps-footer-action {
+    height: var(--control-compact-height);
+    min-height: var(--control-compact-height);
+    padding-inline: var(--space-2);
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
 }

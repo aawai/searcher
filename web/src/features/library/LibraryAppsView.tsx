@@ -120,6 +120,8 @@ export function LibraryAppsView({
     };
     const surface = useRef<HTMLDivElement>(null);
     const back = useRef<HTMLButtonElement>(null);
+    const lastInputModalityRef = useRef<"keyboard" | "pointer" | null>(null);
+    const [restoredBackFocus, setRestoredBackFocus] = useState(false);
     const folderReturn = useRef<{ id: string; scroll: number } | null>(null);
     const restore = useRef(false);
     const rootTiles = useMemo(() => launcherTiles(apps, groups), [
@@ -208,9 +210,16 @@ export function LibraryAppsView({
     useLayoutEffect(() => {
         if (folderId && hasActiveFolder) {
             if (surface.current) surface.current.scrollTop = 0;
-            back.current?.focus({ preventScroll: true });
+            const wantsVisibleFocus =
+                lastInputModalityRef.current === "keyboard";
+            setRestoredBackFocus(!wantsVisibleFocus);
+            const focusOptions = (wantsVisibleFocus
+                ? { preventScroll: true }
+                : { preventScroll: true, focusVisible: false }) as FocusOptions;
+            back.current?.focus(focusOptions);
             return;
         }
+        setRestoredBackFocus(false);
         if (folderId) {
             setFolderId(null);
             restore.current = true;
@@ -295,6 +304,12 @@ export function LibraryAppsView({
             onPointerMove={() => {
                 if (!pointerActive) setPointerActive(true);
             }}
+            onPointerDownCapture={() => {
+                lastInputModalityRef.current = "pointer";
+            }}
+            onKeyDownCapture={() => {
+                lastInputModalityRef.current = "keyboard";
+            }}
             onKeyDown={(event) => {
                 if (
                     event.defaultPrevented || managing || creating ||
@@ -378,6 +393,89 @@ export function LibraryAppsView({
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
+            {((activeFolder && !searching) || managing) && (
+                <div className="library-apps-section-heading flex flex-none flex-wrap items-center min-h-[var(--control-height)] gap-[var(--space-2)]">
+                    {activeFolder && !searching && (
+                        <>
+                            <Button
+                                ref={back}
+                                variant="ghost"
+                                size="icon"
+                                className="library-apps-back touch-target"
+                                data-focus-origin={restoredBackFocus
+                                    ? "restore"
+                                    : undefined}
+                                aria-label="返回全部应用"
+                                onBlur={() => setRestoredBackFocus(false)}
+                                onKeyDown={() => setRestoredBackFocus(false)}
+                                onClick={closeFolder}
+                            >
+                                <ArrowLeft
+                                    size="1em"
+                                    className="icon-md"
+                                />
+                            </Button>
+                            {renaming &&
+                                    renaming.id ===
+                                        activeFolder.group.id
+                                ? (
+                                    <div className="min-w-0 max-w-[260px] flex-1">
+                                        <InlineRenameInput
+                                            initialValue={activeFolder
+                                                .group.name}
+                                            ariaLabel="文件夹名称"
+                                            maxLength={50}
+                                            variant="heading"
+                                            onCommit={async (
+                                                nextName,
+                                            ) => {
+                                                await library.actions
+                                                    .renameGroup(
+                                                        activeFolder
+                                                            .group,
+                                                        nextName,
+                                                    );
+                                                setRenaming(null);
+                                            }}
+                                            onCancel={() =>
+                                                setRenaming(null)}
+                                        />
+                                    </div>
+                                )
+                                : (
+                                    <h2
+                                        className="m-0 cursor-pointer text-[var(--foreground)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium"
+                                        title="点击重命名"
+                                        onClick={() =>
+                                            startRenameFolder(
+                                                activeFolder.group,
+                                            )}
+                                    >
+                                        {showAppLabels
+                                            ? activeFolder.group.name
+                                            : "文件夹"}
+                                    </h2>
+                                )}
+                        </>
+                    )}
+                    {managing && (
+                        <LibraryManagingBar
+                            classPrefix="library-apps"
+                            iconBusy={library.iconBusy}
+                            onBackfillIcons={library.backfillIcons}
+                            onDone={() => setManaging(false)}
+                        />
+                    )}
+                </div>
+            )}
+            {managing && library.iconProgress && (
+                <p
+                    role="status"
+                    className="library-apps-notice m-0 flex-none text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
+                >
+                    {library.iconProgress}
+                </p>
+            )}
             <ContextMenu>
                 <ContextMenuTrigger
                     render={
@@ -390,83 +488,6 @@ export function LibraryAppsView({
                         />
                     }
                 >
-                    {((activeFolder && !searching) || managing) && (
-                        <div className="library-apps-section-heading flex flex-wrap items-center min-h-[var(--control-height)] gap-[var(--space-2)] mb-[var(--space-3)]">
-                            {activeFolder && !searching && (
-                                <>
-                                    <Button
-                                        ref={back}
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label="返回全部应用"
-                                        onClick={closeFolder}
-                                    >
-                                        <ArrowLeft
-                                            size="1em"
-                                            className="icon-md"
-                                        />
-                                    </Button>
-                                    {renaming &&
-                                            renaming.id ===
-                                                activeFolder.group.id
-                                        ? (
-                                            <div className="min-w-0 max-w-[260px] flex-1">
-                                                <InlineRenameInput
-                                                    initialValue={activeFolder
-                                                        .group.name}
-                                                    ariaLabel="文件夹名称"
-                                                    maxLength={50}
-                                                    variant="heading"
-                                                    onCommit={async (
-                                                        nextName,
-                                                    ) => {
-                                                        await library.actions
-                                                            .renameGroup(
-                                                                activeFolder
-                                                                    .group,
-                                                                nextName,
-                                                            );
-                                                        setRenaming(null);
-                                                    }}
-                                                    onCancel={() =>
-                                                        setRenaming(null)}
-                                                />
-                                            </div>
-                                        )
-                                        : (
-                                            <h2
-                                                className="m-0 cursor-pointer text-[var(--foreground)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium"
-                                                title="点击重命名"
-                                                onClick={() =>
-                                                    startRenameFolder(
-                                                        activeFolder.group,
-                                                    )}
-                                            >
-                                                {showAppLabels
-                                                    ? activeFolder.group.name
-                                                    : "文件夹"}
-                                            </h2>
-                                        )}
-                                </>
-                            )}
-                            {managing && (
-                                <LibraryManagingBar
-                                    classPrefix="library-apps"
-                                    iconBusy={library.iconBusy}
-                                    onBackfillIcons={library.backfillIcons}
-                                    onDone={() => setManaging(false)}
-                                />
-                            )}
-                        </div>
-                    )}
-                    {managing && library.iconProgress && (
-                        <p
-                            role="status"
-                            className="library-apps-notice m-0 mb-[var(--space-3)] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
-                        >
-                            {library.iconProgress}
-                        </p>
-                    )}
                     {searching
                         ? (
                             <>
@@ -654,6 +675,35 @@ export function LibraryAppsView({
                     />
                 </ContextMenuContent>
             </ContextMenu>
+            {!searching &&
+                (activeFolder
+                    ? activeFolder.apps.length > 0
+                    : (apps.length > 0 || groups.length > 0)) && (
+                <footer
+                    className="library-apps-footer flex-none"
+                    data-library-apps-footer
+                >
+                    <span>
+                        {activeFolder
+                            ? `${activeFolder.apps.length} 个应用`
+                            : `${apps.length} 个应用${
+                                groups.length > 0
+                                    ? ` · ${groups.length} 个文件夹`
+                                    : ""
+                            }`}
+                    </span>
+                    {!managing && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="library-apps-footer-action"
+                            onClick={toggleManaging}
+                        >
+                            整理布局
+                        </Button>
+                    )}
+                </footer>
+            )}
             <FolderDialogs
                 creating={creating}
                 onCreatingChange={setCreating}

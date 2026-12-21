@@ -20,6 +20,7 @@ import {
     WEBAPP_ICON_UPLOAD_MAX_BYTES,
     WEBAPP_ICON_UPLOAD_MAX_MIB,
 } from "@shared/webapp-icon-limits.ts";
+import { buildWebAppIconUrl } from "@shared/webapp-icon-presentation.ts";
 
 export interface AppSessionOptions {
     sessionKey: string;
@@ -240,7 +241,7 @@ export function useAppSession(options: AppSessionOptions) {
             editingApp
                 ? (editingApp.iconUrl ||
                     (editingApp.iconAssetId
-                        ? `/api/webapp-icons/${editingApp.iconAssetId}`
+                        ? buildWebAppIconUrl(editingApp.iconAssetId)
                         : null))
                 : null,
         );

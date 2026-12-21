@@ -322,7 +322,7 @@ export function LibraryLauncherGrid({
         >
             {(activeId) => (
                 <div
-                    className="launcher-grid launcher-grid--library grid w-full auto-cols-[var(--launcher-col-w)] auto-rows-[var(--launcher-row-h)] gap-x-[var(--space-launcher-gap-x)] gap-y-[var(--space-launcher-gap-y)] justify-center isolate"
+                    className="launcher-grid launcher-grid--library grid w-full auto-cols-[var(--launcher-col-w)] auto-rows-[var(--launcher-row-h)] gap-x-[var(--space-launcher-gap-x)] gap-y-[var(--space-launcher-gap-y)] isolate"
                     data-library-apps-grid
                     data-pointer-active={pointerActive || undefined}
                     data-labels={actions.showAppLabels ? undefined : "hidden"}
