@@ -204,7 +204,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
         },
     );
 
-    await t.step("coarse pointer targets are 44px", async () => {
+    await t.step("coarse pointer options stay compact and comfortable", async () => {
         await harness.withPage(
             { hasTouch: true, viewport: { width: 390, height: 844 } },
             async (mobile, touch) => {
@@ -215,7 +215,12 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                         .evaluateAll((nodes) =>
                             nodes.map((n) => n.getBoundingClientRect().height)
                         )
-                ) assert(height >= 44, `option height ${height}`);
+                ) {
+                    assert(
+                        height >= 38 && height <= 42,
+                        `option height ${height}`,
+                    );
+                }
             },
         );
     });

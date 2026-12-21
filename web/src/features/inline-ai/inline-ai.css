@@ -128,7 +128,7 @@
 
 @media (pointer: coarse) {
     [data-slot="button"].inline-ai-source {
-        min-height: var(--control-touch-target);
+        min-height: var(--control-height);
     }
 }
 

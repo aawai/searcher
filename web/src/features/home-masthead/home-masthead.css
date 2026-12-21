@@ -1066,37 +1066,60 @@
 /* Coarse pointer */
 @media (pointer: coarse) {
     :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item, [data-slot="button"].home-masthead__copy-btn, [data-slot="button"].home-masthead__all-notes) {
-        --touch-target-size: var(--control-touch-target);
+        --touch-target-size: var(--touch-hit-size);
     }
-    :is(.home-masthead__task, [data-slot="button"].home-masthead__copy-btn, [data-slot="button"].home-masthead__all-notes, [data-slot="button"].home-masthead__collapse) {
-        min-height: var(--control-touch-target);
+    .home-masthead__task {
+        min-height: var(--control-height);
     }
-    :is([data-slot="button"].home-masthead__side-collapse, .home-masthead__stamp-toggle) {
-        width: var(--control-touch-target);
-        height: var(--control-touch-target);
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
+    :is([data-slot="button"].home-masthead__copy-btn, [data-slot="button"].home-masthead__all-notes, [data-slot="button"].home-masthead__collapse) {
+        min-height: var(--control-compact-height);
+        --touch-target-size: var(--touch-hit-size);
+    }
+    [data-slot="button"].home-masthead__side-collapse {
+        width: 32px;
+        height: 32px;
+        min-width: 32px;
+        min-height: 32px;
+        margin-block-start: 0;
+        opacity: 0.72;
+        --touch-target-size: var(--touch-hit-size);
+    }
+    .home-masthead__stamp-toggle {
+        width: 32px;
+        height: 32px;
+        min-width: 32px;
+        min-height: 32px;
         margin-block-start: 0;
         opacity: 0.72;
     }
+    .home-masthead__entry-menu-btn {
+        position: relative;
+        width: 32px;
+        height: 32px;
+        min-width: 32px;
+        min-height: 32px;
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
+    }
     .home-masthead__stamp {
         height: auto;
-        min-height: var(--control-touch-target);
+        min-height: var(--control-height);
     }
     .home-masthead__stamp-chevron {
         opacity: 0.68;
     }
     .home-masthead__task-check-hit {
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
-        margin-inline: calc((var(--space-4) - var(--control-touch-target)) / 2);
+        min-width: 32px;
+        min-height: 32px;
+        margin-inline: calc((var(--space-4) - 32px) / 2);
     }
     .home-masthead__entry-actions {
         opacity: 1;
-    }
-    .home-masthead__entry-menu-btn {
-        width: var(--control-touch-target);
-        height: var(--control-touch-target);
     }
 }
 /* Motion preferences */

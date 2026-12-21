@@ -52,9 +52,15 @@
 }
 @media (pointer: coarse) {
     .auth-footer a {
+        position: relative;
         display: inline-flex;
         align-items: center;
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
     }
 }

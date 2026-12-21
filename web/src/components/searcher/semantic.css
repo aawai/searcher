@@ -250,7 +250,7 @@
         }
         &.settings-dark-mode-group .radio-item {
             --settings-row-seg-pad: var(--space-2);
-            min-width: var(--control-touch-target);
+            min-width: var(--control-height);
             padding: 0 var(--space-2);
         }
     }
@@ -307,7 +307,7 @@
         margin-block: 0;
         & .radio-item {
             flex: var(--settings-row-stack, 0 1 auto) var(--settings-row-inline, 1);
-            min-width: var(--settings-row-stack, var(--control-touch-target)) var(--settings-row-inline, 0);
+            min-width: var(--settings-row-stack, var(--control-height)) var(--settings-row-inline, 0);
             padding-inline: var(--settings-row-stack, var(--settings-row-seg-pad)) var(--settings-row-inline, var(--space-2));
         }
     }
@@ -325,7 +325,7 @@
     & [data-variant="swatch"] .radio-item {
         width: var(--settings-row-stack, var(--settings-row-swatch-base)) var(--settings-row-inline, 100%);
         min-width: 0;
-        min-height: var(--settings-row-stack, var(--settings-row-swatch-base)) var(--settings-row-inline, var(--control-touch-target));
+        min-height: var(--settings-row-stack, var(--settings-row-swatch-base)) var(--settings-row-inline, 32px);
         justify-content: center;
     }
 }
@@ -1318,29 +1318,25 @@
 
 @media (pointer: coarse) {
     .settings-row {
-        --settings-row-swatch-base: var(--control-touch-target);
+        --settings-row-swatch-base: 32px;
     }
-    :is(.appearance-toggle, .appearance-picker-trigger) {
-        min-width: var(--control-touch-target);
-        min-height: var(--control-touch-target);
+    :is(.appearance-toggle, .appearance-picker-trigger, .appearance-picker-contrast-btn) {
+        position: relative;
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
     }
     .appearance-picker-body-inner {
         gap: var(--space-2);
     }
-    .appearance-picker-mode-row {
-        grid-template-columns: minmax(0, 1fr) var(--space-hairline) var(--control-touch-target);
-    }
-    .appearance-picker-contrast-btn {
-        width: var(--control-touch-target);
-        height: var(--control-touch-target);
-    }
     [data-slot="radio-group"][data-variant="segmented"].appearance-picker-mode,
     [data-slot="radio-group"][data-variant="segmented"].appearance-picker-dark-mode {
-        height: var(--control-touch-target);
         & .radio-item {
             min-width: 0;
-            min-height: 0;
-            height: 100%;
             padding: 0 var(--space-1);
         }
     }
@@ -1350,18 +1346,11 @@
             padding-block-start: var(--space-2);
         }
     }
-    .local-navigation a {
-        min-height: var(--control-touch-target);
-    }
-    .search-field > .cn-input.search-field-input,
-    .secret-field > .cn-input.secret-field-input,
-    .settings-row:not(.settings-row--vertical) .settings-row-control .secret-field > .cn-input:not([data-field="standalone"]) {
-        padding-inline-end: var(--control-touch-target);
-    }
     :is(.search-field-clear, .secret-field-toggle) {
-        width: var(--control-touch-target);
-        height: var(--control-touch-target);
-        inset-inline-end: 0;
+        --touch-target-size: var(--touch-hit-size);
+    }
+    .search-field > .cn-input.search-field-input {
+        padding-inline-end: var(--space-9);
     }
 }
 

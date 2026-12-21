@@ -32,9 +32,9 @@
         }
     }
     @media (pointer: coarse) {
-        flex-basis: var(--control-touch-target);
-        width: var(--control-touch-target);
-        margin-inline-end: calc(-1 * var(--control-touch-target));
+        flex-basis: var(--touch-hit-size);
+        width: var(--touch-hit-size);
+        margin-inline-end: calc(-1 * var(--touch-hit-size));
     }
 }
 
@@ -81,7 +81,7 @@
                 content: "";
                 position: absolute;
                 inset-block: 0;
-                inset-inline: calc((var(--window-island-inset) - var(--control-touch-target)) / 2);
+                inset-inline: calc((var(--window-island-inset) - var(--touch-hit-size)) / 2);
             }
         }
         @media (prefers-reduced-motion: reduce) {

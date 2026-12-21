@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 优化全站移动端控件密度、触控热区分级与防回潮守卫：在 `@media (pointer: coarse)` 建立统一视觉梯级（`compact 30px / standard & input 36px / row 40px`，较桌面 `26/32/40px` 温和放大），消除设置、应用库、AI 对话、笔记编辑器、刊头与管理后台中遗留的 `44px` 实体膨胀、`.button--sm` 层级倒挂与同行控件错位；将 `--control-touch-target` 重命名为 `--touch-hit-size` 并解耦 `::after` 隐形热区（独立控件四向 `44×44px`，横向密排组仅纵向扩热区并补足工具栏内边距防裁切，非叶子容器不挂 `::after`）；`Input` / `SelectTrigger` / `NativeSelect` 改用 `min-height + height: auto` 适配 150% 大字号缩放不裁字（WCAG 1.4.4），移除 `SelectTrigger` 的 `16px` 触摸字号并仅在 `@supports (-webkit-touch-callout: none)` 内保留原生文本输入防缩放；新增 `deno task check:ui` 两条防回潮规则（`touch-hit-visual-bloat`、`touch-font-on-non-input`）、移动端比例不变量 E2E 与 `VISUAL_LANGUAGE.md` 正面契约。
+
 - 优化浅色窗口与整站视觉层次为清透冷瓷体系：将桌面窗口外壳从偏暗的 `#ECECEF` 调整为 `#F4F5F8`（激活）/ `#EFF1F5`（非激活）并配备全周白瓷内高光与暗色激活/非激活描边差异；在笔记、AI、设置与独立 `/ask`、`/settings` 侧栏统一「凹槽搜索框、半透次操作/标签芯片、白瓷浮片选中态（降墨未选文字）」三阶材质并修复 Hover 与选中态冲突；提亮 `--surface-soft`（`#F1F2F5`）、代码块（`#F4F5F8` + 细边，修复 AI 代码块重复内边）、设置/回收站岛屿（`#F8F9FB`）及植物缩略图，柔化浅色投影与弹窗遮罩（普通弹窗 `24%`，命令面板 `14% + 6px` 模糊），素底顶栏改用轻透 hover/active，并修复「通透」玻璃档位填充率倒挂（`87%`，保持 WCAG AA 对比度）。
 
 - 优化笔记编辑器工具栏居中与底部视图切换交互：宽容器下编辑工具栏采用对称三栏居中排布并统一底色，窄屏与移动端无损回退；底部视图切换在宽容器悬停向右展开为单行胶囊（紧凑态回退向上列表），支持键盘左右方向键、`Escape` 取消、粗指针 `44px` 触控目标与 `prefers-reduced-motion`。

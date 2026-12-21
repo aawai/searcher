@@ -391,7 +391,7 @@ export function LibraryAppsView({
                     }
                 >
                     {((activeFolder && !searching) || managing) && (
-                        <div className="library-apps-section-heading flex flex-wrap items-center min-h-[var(--control-touch-target)] gap-[var(--space-2)] mb-[var(--space-3)]">
+                        <div className="library-apps-section-heading flex flex-wrap items-center min-h-[var(--control-height)] gap-[var(--space-2)] mb-[var(--space-3)]">
                             {activeFolder && !searching && (
                                 <>
                                     <Button

@@ -175,8 +175,9 @@
         min-height: 36px;
     }
     @media (pointer: coarse) {
-        --space-window-title-gap: calc(var(--control-touch-target) - var(--window-title-button-size));
-        padding-inline-end: calc(var(--space-window-title-gap) / 2);
+        --window-title-button-size: var(--control-compact-height);
+        --space-window-title-gap: var(--space-2);
+        padding-inline-end: var(--space-2);
     }
 }
 .window-frame__title {

@@ -16,7 +16,7 @@
     justify-content: flex-start;
     min-width: 0;
     height: auto;
-    min-height: var(--control-touch-target);
+    min-height: var(--row-min-height);
     padding: var(--space-2);
     gap: var(--space-3);
     text-align: start;

@@ -1252,7 +1252,7 @@ export function WorkspaceDock(
         <button
             ref={ballPresence.ref}
             type="button"
-            className="dock-ball ui-focus-ring fixed flex items-center justify-center border-0 rounded-[var(--radius-pill)] cursor-pointer pointer-events-auto select-none touch-none w-[var(--dock-ball-size)] h-[var(--dock-ball-size)] min-w-[var(--control-touch-target)] min-h-[var(--control-touch-target)]"
+            className="dock-ball ui-focus-ring fixed flex items-center justify-center border-0 rounded-[var(--radius-pill)] cursor-pointer pointer-events-auto select-none touch-none w-[var(--dock-ball-size)] h-[var(--dock-ball-size)] min-w-[var(--touch-hit-size)] min-h-[var(--touch-hit-size)]"
             data-dock-action="expand"
             data-ball-side={layout.ballSide}
             data-dragging={ballDragState?.isDragging ? "true" : undefined}

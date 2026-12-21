@@ -383,11 +383,16 @@
 }
 
 @media (pointer: coarse) {
-    .topbar {
-        --topbar-target: var(--control-touch-target);
-        height: auto;
-        min-height: var(--topbar-height);
-        padding-block: var(--space-2);
+    .wordmark-small,
+    .top-actions :is(a, button) {
+        position: relative;
+        --touch-target-size: var(--touch-hit-size);
+        &::after {
+            --touch-target-size: inherit;
+            content: "";
+            position: absolute;
+            inset: calc((100% - var(--touch-target-size)) / 2);
+        }
     }
 }
 

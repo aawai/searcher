@@ -90,11 +90,6 @@
         display: none;
     }
 }
-@media (pointer: coarse) {
-    .command-palette-option {
-        min-height: var(--control-touch-target);
-    }
-}
 @media (forced-colors: active) {
     .command-palette-option[data-highlighted] {
         outline: 2px solid Highlight;
