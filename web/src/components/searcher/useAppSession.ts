@@ -336,18 +336,14 @@ export function useAppSession(options: AppSessionOptions) {
             }
             setUrlFetchStatus("success");
             setUrlFetchMessage(
-                found.siteName
-                    ? "已获取名称和图标"
-                    : "已获取图标，名称可手填",
+                found.siteName ? "已获取名称和图标" : "已获取图标，名称可手填",
             );
         } catch (cause) {
             if (!isStillMatching()) return;
             console.error("Application metadata detection failed", cause);
             setUrlFetchStatus("error");
             setUrlFetchMessage(
-                editingApp
-                    ? "获取失败，已保留原信息"
-                    : "获取失败，可手动填写",
+                editingApp ? "获取失败，已保留原信息" : "获取失败，可手动填写",
             );
         } finally {
             if (urlPending.current === pending) urlPending.current = null;

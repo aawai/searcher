@@ -93,17 +93,21 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
         assertEquals(meta.format, "webp");
         assertEquals(meta.width, 160);
 
-        const presentations = await service.getPresentations([v2Id, record1.id]);
+        const presentations = await service.getPresentations([
+            v2Id,
+            record1.id,
+        ]);
         assertEquals(presentations.get(v2Id)?.mode, "fullbleed");
         assertEquals(presentations.get(record1.id)?.mode, "fullbleed");
 
         // Dangling IDs are skipped via warm manifest cache without re-reading disk.
         const origReadTextFile = Deno.readTextFile;
         let manifestReads = 0;
-        Deno.readTextFile = ((path: string | URL, opts?: Deno.ReadFileOptions) => {
-            if (String(path).endsWith("manifest.json")) manifestReads++;
-            return origReadTextFile(path, opts);
-        }) as typeof Deno.readTextFile;
+        Deno.readTextFile =
+            ((path: string | URL, opts?: Deno.ReadFileOptions) => {
+                if (String(path).endsWith("manifest.json")) manifestReads++;
+                return origReadTextFile(path, opts);
+            }) as typeof Deno.readTextFile;
         try {
             const warm = await service.getPresentations([
                 record1.id,

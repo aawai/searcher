@@ -367,8 +367,10 @@ function extractColorMeta(
 
     const colorfulRatio = colorfulCount / validCount;
     const avgLuma = lumaSum / validCount;
-    const result: Pick<IconPresentationMeta, "isDarkMonochrome" | "dominantHue"> =
-        {};
+    const result: Pick<
+        IconPresentationMeta,
+        "isDarkMonochrome" | "dominantHue"
+    > = {};
     if (colorfulRatio < 0.12 && avgLuma < 0.26) {
         result.isDarkMonochrome = true;
     } else if (colorfulRatio >= 0.08 && weightSum > 0) {
@@ -496,8 +498,9 @@ export async function normalizeIcon(
         width: info.width,
         height: info.height,
     };
-    const initialBounds = trimTransparentBounds(working, info.width, info.height) ??
-        fullBounds;
+    const initialBounds =
+        trimTransparentBounds(working, info.width, info.height) ??
+            fullBounds;
 
     // Attempt edge-seeded BFS strip of uniform white outer padding (e.g. legacy v2 icons).
     const stripped = stripWhiteOuterMatte(working, info.width, initialBounds);
@@ -505,8 +508,9 @@ export async function normalizeIcon(
         working = stripped;
     }
 
-    const contentRect = trimTransparentBounds(working, info.width, info.height) ??
-        initialBounds;
+    const contentRect =
+        trimTransparentBounds(working, info.width, info.height) ??
+            initialBounds;
     const { isFullBleed: isCard, hasTransparentCorners } = detectFullBleedCard(
         working,
         info.width,

@@ -51,7 +51,12 @@ export function WebAppGlyph({
 }: {
     app: Pick<
         WebAppItem,
-        "name" | "url" | "iconUrl" | "iconAssetId" | "iconSource" | "iconPresentation"
+        | "name"
+        | "url"
+        | "iconUrl"
+        | "iconAssetId"
+        | "iconSource"
+        | "iconPresentation"
     >;
     className?: string;
     variant?: "default" | "dock" | "command" | "mini" | "micro";
@@ -59,7 +64,9 @@ export function WebAppGlyph({
     const source = resolveEffectiveIconSource(app);
     const [failedSource, setFailedSource] = useState<string | null>(null);
     const effective = source !== failedSource ? source : null;
-    const mode = effective ? (app.iconPresentation?.mode ?? "glyph") : undefined;
+    const mode = effective
+        ? (app.iconPresentation?.mode ?? "glyph")
+        : undefined;
     const darkMono = effective && app.iconPresentation?.isDarkMonochrome
         ? "true"
         : undefined;

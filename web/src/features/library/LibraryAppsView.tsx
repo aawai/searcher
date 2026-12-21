@@ -111,8 +111,9 @@ export function LibraryAppsView({
                 `[data-folder-id="${CSS.escape(group.id)}"]`,
             ) ?? null;
             renameTileAnchorRef.current = tile;
-            renameRestoreFocusRef.current =
-                tile?.querySelector<HTMLElement>(".launcher-folder-background") ??
+            renameRestoreFocusRef.current = tile?.querySelector<HTMLElement>(
+                ".launcher-folder-background",
+            ) ??
                 tile ??
                 null;
         }
@@ -437,8 +438,7 @@ export function LibraryAppsView({
                                                     );
                                                 setRenaming(null);
                                             }}
-                                            onCancel={() =>
-                                                setRenaming(null)}
+                                            onCancel={() => setRenaming(null)}
                                         />
                                     </div>
                                 )
@@ -678,32 +678,33 @@ export function LibraryAppsView({
             {!searching &&
                 (activeFolder
                     ? activeFolder.apps.length > 0
-                    : (apps.length > 0 || groups.length > 0)) && (
-                <footer
-                    className="library-apps-footer flex-none"
-                    data-library-apps-footer
-                >
-                    <span>
-                        {activeFolder
-                            ? `${activeFolder.apps.length} 个应用`
-                            : `${apps.length} 个应用${
-                                groups.length > 0
-                                    ? ` · ${groups.length} 个文件夹`
-                                    : ""
-                            }`}
-                    </span>
-                    {!managing && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="library-apps-footer-action"
-                            onClick={toggleManaging}
-                        >
-                            整理布局
-                        </Button>
-                    )}
-                </footer>
-            )}
+                    : (apps.length > 0 || groups.length > 0)) &&
+                (
+                    <footer
+                        className="library-apps-footer flex-none"
+                        data-library-apps-footer
+                    >
+                        <span>
+                            {activeFolder
+                                ? `${activeFolder.apps.length} 个应用`
+                                : `${apps.length} 个应用${
+                                    groups.length > 0
+                                        ? ` · ${groups.length} 个文件夹`
+                                        : ""
+                                }`}
+                        </span>
+                        {!managing && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="library-apps-footer-action"
+                                onClick={toggleManaging}
+                            >
+                                整理布局
+                            </Button>
+                        )}
+                    </footer>
+                )}
             <FolderDialogs
                 creating={creating}
                 onCreatingChange={setCreating}
