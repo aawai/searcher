@@ -186,7 +186,7 @@ export default function PaletteLab() {
                                 <p>
                                     {scale === "warm"
                                         ? "浅色：画布 #F5F1EA，内容 #FFFCF7，柔和 #ECE7DF；深色：#151310 / #211E1A / #302B25。高对比保持现行。"
-                                        : "浅色：画布 #F4F4F6，内容 #FFFFFF，柔和 #ECECEF；深色：#0B0C10 / #16171D / #22232B。"}
+                                        : "浅色：画布 #F4F4F6，内容 #FFFFFF，柔和 #F1F2F5；深色：#0B0C10 / #16171D / #22232B。"}
                                 </p>
                                 <Surface
                                     name="默认画布 / --background"

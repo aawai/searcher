@@ -62,6 +62,7 @@
     .ask-codeblock__pre {
         margin: 0;
         padding: var(--space-3);
+        border: 0;
         border-radius: 0;
         background: transparent;
     }

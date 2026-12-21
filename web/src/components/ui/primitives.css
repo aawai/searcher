@@ -475,6 +475,7 @@
     height: var(--space-1);
     border-radius: var(--radius-pill);
     background: var(--surface-soft);
+    box-shadow: inset 0 0 0 0.5px var(--border);
 }
 .slider-range {
     position: absolute;
@@ -795,6 +796,11 @@
             background: var(--surface-highlight);
         }
     }
+    :is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"] {
+        border-color: transparent;
+        background: var(--window-sidebar-field-bg);
+        box-shadow: var(--window-sidebar-field-shadow);
+    }
     .cn-textarea {
         min-height: 80px;
         padding: var(--space-2) var(--space-3);
@@ -838,6 +844,11 @@
             box-shadow: var(--shadow-field-invalid-focus);
         }
     }
+}
+:is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"]:focus-visible {
+    border-color: var(--ring);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-field-focus);
 }
 .select-trigger-indicator {
     display: inline-flex;
@@ -1238,6 +1249,9 @@
     :is(.cn-input:not([data-variant="search"]), .cn-textarea, [data-slot="native-select"], [data-slot="select-trigger"]):hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
         border-color: var(--field-border-hover);
     }
+    :is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"]:hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
+        background: var(--window-sidebar-field-bg-hover);
+    }
     [data-slot="tabs-tab"]:hover {
         color: var(--foreground);
     }
@@ -1363,9 +1377,12 @@
         }
         & .slider-track {
             background: var(--border);
+            box-shadow: none;
         }
-        & .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
+        & .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]),
+        & :is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
             border-color: var(--field-border);
+            box-shadow: none;
         }
         & :is(.menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], [data-slot="popover-content"], .sheet) {
             border-color: var(--border-control);

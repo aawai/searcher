@@ -209,7 +209,8 @@
         background: transparent;
     }
     & :is([data-open], .topbar-link--active) {
-        background: var(--surface-soft);
+        background: var(--surface-hover);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
     }
     & .sync-status {
         order: 1;
@@ -371,7 +372,7 @@
 @media (hover: hover) {
     .wordmark-small:hover,
     .top-actions :is(a, button):hover {
-        background: var(--surface-soft);
+        background: var(--surface-hover);
     }
     .app-shell[data-home][data-wallpaper-image="true"] :is(.wordmark-small, .top-actions a, .top-actions button):hover {
         background: var(--topbar-adaptive-hover-bg);

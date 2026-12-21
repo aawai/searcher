@@ -64,7 +64,7 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         swatches: {
             light: {
                 canvas: "#FFFFFF",
-                secondary: "#ECECEF",
+                secondary: "#F1F2F5",
                 accent: "#27272A",
             },
             dark: {

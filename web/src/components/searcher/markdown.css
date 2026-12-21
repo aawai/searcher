@@ -144,7 +144,8 @@
     }
     pre {
         overflow: auto;
-        background: var(--surface-soft);
+        background: var(--surface-code-well);
+        border: 1px solid var(--border-subtle);
         padding: var(--space-row-gap);
         border-radius: var(--radius);
         font-family: var(--font-mono);
@@ -152,6 +153,7 @@
         line-height: var(--font-code-line-height);
         code {
             background: transparent;
+            border: 0;
             padding: 0;
             border-radius: 0;
             font-size: inherit;
@@ -161,7 +163,8 @@
     code {
         font-family: var(--font-mono);
         font-size: var(--font-inline-code-size);
-        background: var(--surface-soft);
+        background: var(--surface-code-well);
+        border: 1px solid var(--border-subtle);
         padding: calc(var(--space-1) / 2) var(--space-1);
         border-radius: var(--radius-inline-code);
         overflow-wrap: anywhere;
