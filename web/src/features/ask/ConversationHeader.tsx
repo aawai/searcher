@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
     Bookmark,
@@ -28,7 +28,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import type { AiConversationDto, AiMessageDto } from "./types.ts";
-import { RenameConversationDialog } from "./RenameConversationDialog.tsx";
+import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import { SystemInstructionDialog } from "./SystemInstructionDialog.tsx";
 import { ConversationMapHeaderButton } from "./ConversationMap.tsx";
 import { ConversationInlineSearch } from "./ConversationInlineSearch.tsx";
@@ -148,8 +148,11 @@ export function ConversationHeader({
     windowToolbar = null,
     mergeIntoTitlebar = false,
 }: ConversationHeaderProps) {
-    const [renameOpen, setRenameOpen] = useState(false);
+    const [editingTitle, setEditingTitle] = useState(false);
     const [instructionOpen, setInstructionOpen] = useState(false);
+    const titleButtonRef = useRef<HTMLButtonElement>(null);
+    const instructionChipRef = useRef<HTMLButtonElement>(null);
+    const moreMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
     const title = conversation?.title || "新对话";
     const isTemporary = conversation
@@ -260,25 +263,43 @@ export function ConversationHeader({
 
                 <div className="ask-header__title-row flex min-w-0 items-center gap-2">
                     {conversation
-                        ? (
-                            <h1 className="ask-header__heading m-0 min-w-0 font-[inherit]">
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    className="ask-header__title max-w-full p-0"
-                                    onClick={() => setRenameOpen(true)}
-                                    title="重命名对话"
-                                >
-                                    <span className="ask-header__title-text min-w-0 truncate">
-                                        {title}
-                                    </span>
-                                    <Pencil
-                                        size="1em"
-                                        className="icon-sm ask-header__title-edit-icon shrink-0 text-[var(--muted)]"
+                        ? editingTitle
+                            ? (
+                                <div className="min-w-0 flex-1 max-w-[320px]">
+                                    <InlineRenameInput
+                                        initialValue={title}
+                                        ariaLabel="对话标题"
+                                        placeholder="对话标题"
+                                        variant="titlebar"
+                                        onCommit={async (nextTitle) => {
+                                            await onRename(nextTitle);
+                                            setEditingTitle(false);
+                                        }}
+                                        onCancel={() => setEditingTitle(false)}
+                                        restoreFocusRef={titleButtonRef}
                                     />
-                                </Button>
-                            </h1>
-                        )
+                                </div>
+                            )
+                            : (
+                                <h1 className="ask-header__heading m-0 min-w-0 font-[inherit]">
+                                    <Button
+                                        ref={titleButtonRef}
+                                        type="button"
+                                        variant="ghost"
+                                        className="ask-header__title max-w-full p-0"
+                                        onClick={() => setEditingTitle(true)}
+                                        title="重命名对话"
+                                    >
+                                        <span className="ask-header__title-text min-w-0 truncate">
+                                            {title}
+                                        </span>
+                                        <Pencil
+                                            size="1em"
+                                            className="icon-sm ask-header__title-edit-icon shrink-0 text-[var(--muted)]"
+                                        />
+                                    </Button>
+                                </h1>
+                            )
                         : <h1 className="sr-only">新对话</h1>}
 
                     {isTemporary && (
@@ -298,6 +319,7 @@ export function ConversationHeader({
                         <TooltipTrigger
                             render={
                                 <Button
+                                    ref={instructionChipRef}
                                     type="button"
                                     variant="outline"
                                     size="sm"
@@ -362,6 +384,7 @@ export function ConversationHeader({
                                 <DropdownMenuTrigger
                                     render={
                                         <Button
+                                            ref={moreMenuTriggerRef}
                                             type="button"
                                             variant="ghost"
                                             size="icon"
@@ -405,7 +428,7 @@ export function ConversationHeader({
 
                         {conversation && (
                             <DropdownMenuItem
-                                onClick={() => setRenameOpen(true)}
+                                onClick={() => setEditingTitle(true)}
                             >
                                 <Pencil
                                     size="1em"
@@ -476,18 +499,12 @@ export function ConversationHeader({
                 </DropdownMenu>
             </div>
 
-            {conversation && (
-                <RenameConversationDialog
-                    open={renameOpen}
-                    onOpenChange={setRenameOpen}
-                    currentTitle={title}
-                    onRename={onRename}
-                />
-            )}
-
             <SystemInstructionDialog
                 open={instructionOpen}
                 onOpenChange={setInstructionOpen}
+                anchorRef={activeInstruction
+                    ? instructionChipRef
+                    : moreMenuTriggerRef}
                 currentInstruction={conversation
                     ? conversation.systemInstruction
                     : newConversationInstruction}

@@ -408,18 +408,12 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
             await actions.click();
             await menuItem("重命名").click();
-            // e2e-copy-ok: legacy UI control pending dedicated hook
-            const renameDialog = page.getByRole("dialog", {
-                name: "重命名",
-                exact: true,
-            });
-            await renameDialog.waitFor();
-            // e2e-copy-ok: legacy UI control pending dedicated hook
-            await renameDialog.getByLabel("笔记标题").fill(
-                "Renamed Row Document",
-            );
-            await btn(renameDialog, "保存").click();
-            await renameDialog.waitFor({ state: "detached" });
+            const renameInput = target.locator("[data-inline-rename-input]");
+            await renameInput.waitFor({ state: "visible" });
+            assertEquals(await page.locator('[role="dialog"]:visible').count(), 0);
+            await renameInput.fill("Renamed Row Document");
+            await renameInput.press("Enter");
+            await renameInput.waitFor({ state: "detached" });
             await target.locator(".documents-summary-title-text", {
                 hasText: "Renamed Row Document",
             }).waitFor();

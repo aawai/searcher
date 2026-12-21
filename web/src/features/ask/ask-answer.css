@@ -164,6 +164,12 @@
 .ask-svg-lightbox {
     width: min(92vw, 960px);
     max-width: min(92vw, 960px);
+    overflow: hidden;
+}
+.window-frame__overlays .dialog-panel.ask-svg-lightbox {
+    width: min(calc(100% - var(--space-6)), 960px);
+    max-width: calc(100% - var(--space-4));
+    max-height: calc(100% - var(--space-6));
 }
 
 .ask-svg-lightbox__body {

@@ -1,6 +1,9 @@
 .dialog-panel.ask-save-note-dialog {
     width: min(calc(100vw - var(--space-6)), 480px);
 }
+.window-frame__overlays .dialog-panel.ask-save-note-dialog {
+    width: min(calc(100% - var(--space-6)), 480px);
+}
 
 .ask-save-note-dialog__tabs-list > [data-slot="tabs-tab"] {
     flex: 1;

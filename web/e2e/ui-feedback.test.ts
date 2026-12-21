@@ -30,6 +30,24 @@ async function verifyDialogDismissal(
     // Escape closes dialog with 0 mutations
     await open();
     await dialog.waitFor({ state: "visible" });
+    const owningFrame = page.locator('.window-frame[data-active="true"]:visible')
+        .first();
+    if (await owningFrame.count() > 0) {
+        const frameBox = await owningFrame.boundingBox();
+        const dialogBox = await dialog.boundingBox();
+        assert(
+            frameBox !== null && dialogBox !== null &&
+                dialogBox.x >= frameBox.x - 1 &&
+                dialogBox.y >= frameBox.y - 1 &&
+                dialogBox.x + dialogBox.width <=
+                    frameBox.x + frameBox.width + 1 &&
+                dialogBox.y + dialogBox.height <=
+                    frameBox.y + frameBox.height + 1,
+            `Dialog must stay inside active window frame: dialog=${
+                JSON.stringify(dialogBox)
+            } frame=${JSON.stringify(frameBox)}`,
+        );
+    }
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assertEquals(getRequests(), 0);

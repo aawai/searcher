@@ -44,6 +44,8 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
+import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
+import { WindowPopover } from "../../components/ui/window-popover.tsx";
 import { WorkspaceSearch } from "../workspace/WorkspaceSearch.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { WorkspaceActivity } from "../workspace/WorkspaceActivity.ts";
@@ -97,7 +99,25 @@ export function LibraryAppsView({
     const [managing, setManaging] = useState(false);
     const [creating, setCreating] = useState(false);
     const [renaming, setRenaming] = useState<LauncherGroup | null>(null);
+    const renameTileAnchorRef = useRef<HTMLElement | null>(null);
+    const renameRestoreFocusRef = useRef<HTMLElement | null>(null);
     const [deleting, setDeleting] = useState<LauncherGroup | null>(null);
+    const startRenameFolder = (group: LauncherGroup) => {
+        if (activeFolder?.group.id === group.id) {
+            renameTileAnchorRef.current = null;
+            renameRestoreFocusRef.current = null;
+        } else {
+            const tile = surface.current?.querySelector<HTMLElement>(
+                `[data-folder-id="${CSS.escape(group.id)}"]`,
+            ) ?? null;
+            renameTileAnchorRef.current = tile;
+            renameRestoreFocusRef.current =
+                tile?.querySelector<HTMLElement>(".launcher-folder-background") ??
+                tile ??
+                null;
+        }
+        setRenaming(group);
+    };
     const surface = useRef<HTMLDivElement>(null);
     const back = useRef<HTMLButtonElement>(null);
     const folderReturn = useRef<{ id: string; scroll: number } | null>(null);
@@ -245,7 +265,7 @@ export function LibraryAppsView({
         onDelete: onDeleteApp,
         onToggleManaging: toggleManaging,
         onOpenFolder: openFolder,
-        onRenameFolder: setRenaming,
+        onRenameFolder: startRenameFolder,
         onDeleteFolder: setDeleting,
     });
     const activeGroup = activeFolder?.group ?? null;
@@ -342,7 +362,7 @@ export function LibraryAppsView({
                                 <DropdownMenuSeparator />
                                 <FolderManageMenuItems
                                     group={activeGroup}
-                                    onRename={setRenaming}
+                                    onRename={startRenameFolder}
                                     onSizeChange={(group, size) =>
                                         void library.actions.changeGroupSize(
                                             group,
@@ -386,11 +406,47 @@ export function LibraryAppsView({
                                             className="icon-md"
                                         />
                                     </Button>
-                                    <h2 className="m-0 text-[var(--foreground)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
-                                        {showAppLabels
-                                            ? activeFolder.group.name
-                                            : "文件夹"}
-                                    </h2>
+                                    {renaming &&
+                                            renaming.id ===
+                                                activeFolder.group.id
+                                        ? (
+                                            <div className="min-w-0 max-w-[260px] flex-1">
+                                                <InlineRenameInput
+                                                    initialValue={activeFolder
+                                                        .group.name}
+                                                    ariaLabel="文件夹名称"
+                                                    maxLength={50}
+                                                    variant="heading"
+                                                    onCommit={async (
+                                                        nextName,
+                                                    ) => {
+                                                        await library.actions
+                                                            .renameGroup(
+                                                                activeFolder
+                                                                    .group,
+                                                                nextName,
+                                                            );
+                                                        setRenaming(null);
+                                                    }}
+                                                    onCancel={() =>
+                                                        setRenaming(null)}
+                                                />
+                                            </div>
+                                        )
+                                        : (
+                                            <h2
+                                                className="m-0 cursor-pointer text-[var(--foreground)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium"
+                                                title="点击重命名"
+                                                onClick={() =>
+                                                    startRenameFolder(
+                                                        activeFolder.group,
+                                                    )}
+                                            >
+                                                {showAppLabels
+                                                    ? activeFolder.group.name
+                                                    : "文件夹"}
+                                            </h2>
+                                        )}
                                 </>
                             )}
                             {managing && (
@@ -601,14 +657,44 @@ export function LibraryAppsView({
             <FolderDialogs
                 creating={creating}
                 onCreatingChange={setCreating}
-                renaming={renaming}
-                onCloseRename={() => setRenaming(null)}
                 deleting={deleting}
                 onCloseDelete={() => setDeleting(null)}
                 onCreate={library.actions.createGroup}
-                onRename={library.actions.renameGroup}
                 onDelete={library.actions.deleteGroup}
             />
+            {renaming &&
+                activeFolder?.group.id !== renaming.id && (
+                <WindowPopover
+                    open
+                    onOpenChange={(open) => {
+                        if (!open) setRenaming(null);
+                    }}
+                    anchorRef={renameTileAnchorRef}
+                    restoreFocusRef={renameRestoreFocusRef}
+                    closeOnOutsidePress={false}
+                    side="bottom"
+                    align="center"
+                    width={220}
+                    label="重命名文件夹"
+                    dataAttributes={{ "data-apps-popover": "rename-folder" }}
+                >
+                    <InlineRenameInput
+                        initialValue={renaming.name}
+                        ariaLabel="文件夹名称"
+                        placeholder="例如：常用工具"
+                        maxLength={50}
+                        variant="tile"
+                        onCommit={async (nextName) => {
+                            await library.actions.renameGroup(
+                                renaming,
+                                nextName,
+                            );
+                            setRenaming(null);
+                        }}
+                        onCancel={() => setRenaming(null)}
+                    />
+                </WindowPopover>
+            )}
         </div>
     );
 }

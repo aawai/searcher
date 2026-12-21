@@ -105,6 +105,9 @@
 .ai-icon-settings-dialog-body {
     max-height: min(62dvh, 560px);
 }
+.window-frame__overlays .ai-icon-settings-dialog-body {
+    max-height: min(62cqh, 560px);
+}
 .ai-icon-template-textarea {
     min-height: 120px;
     font-size: var(--font-metadata-size);

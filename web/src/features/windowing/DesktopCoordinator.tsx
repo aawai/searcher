@@ -35,6 +35,7 @@ import {
     hasPersistentNotesSidebar,
 } from "../../design-system/breakpoints.ts";
 import { WindowFrame } from "./WindowFrame.tsx";
+import type { WindowSurface } from "../../components/ui/window-surface.tsx";
 import {
     backgroundLayer,
     useBackgroundTabSkip,
@@ -532,6 +533,24 @@ function ActiveDesktopStage(
     useBackgroundTabSkip(desktop, currentId !== null);
     const lastLocations = useRef<Partial<Record<WindowId, Location>>>({});
     const [nodes, setNodes] = useState<Record<string, HTMLElement | null>>({});
+    const [surfaces, setSurfaces] = useState<
+        Partial<Record<WindowId, WindowSurface | null>>
+    >({});
+    const surfaceReporters = useMemo(() => {
+        const make = (id: WindowId) => (surface: WindowSurface | null) =>
+            setSurfaces((previous) =>
+                previous[id] === surface
+                    ? previous
+                    : { ...previous, [id]: surface }
+            );
+        return {
+            apps: make("apps"),
+            notes: make("notes"),
+            ai: make("ai"),
+            settings: make("settings"),
+            trash: make("trash"),
+        } satisfies Record<WindowId, (surface: WindowSurface | null) => void>;
+    }, []);
     const windowRectsRef = useRef<Partial<Record<WindowId, Rect>>>({});
     const syncOcclusionRef = useRef<() => void>(() => {});
     const rectReporters = useMemo(() => {
@@ -700,6 +719,7 @@ function ActiveDesktopStage(
                                 ? (nodes["notes:leading"] ?? null)
                                 : null,
                             toolbar: nodes[`${id}:toolbar`] ?? null,
+                            surface: surfaces[id] ?? null,
                             minimized: record.status === "minimized",
                             active: visible && currentId === id &&
                                 record.status === "visible",
@@ -828,6 +848,9 @@ function ActiveDesktopStage(
                             onClose={() => manager.close(id)}
                             onHostWidthChange={(width) => setWidth(id, width)}
                             onVisibleRectChange={rectReporters[id]}
+                            onSurfaceChange={isLibraryWindow(id)
+                                ? surfaceReporters[id]
+                                : undefined}
                             peekOriginRect={() => peekOriginRect(id)}
                             libraryView={isLibraryWindow(id) ? id : undefined}
                             narrow={widths[id] < BREAKPOINTS.medium}

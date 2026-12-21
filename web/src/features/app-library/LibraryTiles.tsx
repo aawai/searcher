@@ -171,22 +171,16 @@ export function LibraryManagingBar({
 export function FolderDialogs({
     creating,
     onCreatingChange,
-    renaming,
-    onCloseRename,
     deleting,
     onCloseDelete,
     onCreate,
-    onRename,
     onDelete,
 }: {
     creating: boolean;
     onCreatingChange: (open: boolean) => void;
-    renaming: LauncherGroup | null;
-    onCloseRename: () => void;
     deleting: LauncherGroup | null;
     onCloseDelete: () => void;
     onCreate: (name: string) => Promise<void>;
-    onRename: (group: LauncherGroup, name: string) => Promise<void>;
     onDelete: (group: LauncherGroup) => Promise<void>;
 }) {
     return (
@@ -198,19 +192,6 @@ export function FolderDialogs({
                         onOpenChange={onCreatingChange}
                         mode="create"
                         onSubmit={onCreate}
-                    />
-                </Suspense>
-            )}
-            {renaming && (
-                <Suspense fallback={null}>
-                    <LazyFolderNameDialog
-                        open
-                        onOpenChange={(open) => {
-                            if (!open) onCloseRename();
-                        }}
-                        mode="rename"
-                        initialName={renaming.name}
-                        onSubmit={(name) => onRename(renaming, name)}
                     />
                 </Suspense>
             )}

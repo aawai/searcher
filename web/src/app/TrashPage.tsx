@@ -533,7 +533,7 @@ export function TrashContent({ host }: { host: PageHost }) {
             </Tabs>
 
             <AlertDialog
-                open={host.active && deleteTarget !== null}
+                open={deleteTarget !== null}
                 onOpenChange={(open) => {
                     if (!open && !deleting) setDeleteTarget(null);
                 }}

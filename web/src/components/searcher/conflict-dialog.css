@@ -1,6 +1,9 @@
 .dialog-panel.conflict-dialog {
     max-height: calc(100dvh - var(--space-9));
 }
+.window-frame__overlays .dialog-panel.conflict-dialog {
+    max-height: calc(100% - var(--space-6));
+}
 :is(.conflict-body, [data-slot="tabs"].conflict-tabs, .conflict-panel, .conflict-field, .conflict-merge, .conflict-merge-body, .conflict-compare-grid) {
     display: flex;
     flex-direction: column;

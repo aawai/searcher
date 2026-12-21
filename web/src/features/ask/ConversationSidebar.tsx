@@ -5,7 +5,6 @@ import {
     Pencil,
     Plus,
     Trash2,
-    X,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/searcher/semantic.tsx";
@@ -23,20 +22,14 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
-import {
-    Sheet,
-    SheetClose,
-    SheetContent,
-    SheetHeader,
-    SheetTitle,
-} from "../../components/ui/sheet.tsx";
+import { WindowDrawer } from "../../components/ui/window-drawer.tsx";
 import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
+import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import type { AiConversationDto } from "./types.ts";
-import { RenameConversationDialog } from "./RenameConversationDialog.tsx";
 import { splitHighlightSegments } from "./ask-ui-helpers.ts";
 
 interface ConversationSidebarProps {
@@ -75,15 +68,21 @@ function ConversationSidebarItem({
     item,
     isSelected,
     filter,
+    renaming,
     onSelect,
-    onRename,
+    onStartRename,
+    onCommitRename,
+    onCancelRename,
     onDelete,
 }: {
     item: AiConversationDto;
     isSelected: boolean;
     filter: string;
+    renaming: boolean;
     onSelect: () => void;
-    onRename: () => void;
+    onStartRename: () => void;
+    onCommitRename: (nextTitle: string) => Promise<void>;
+    onCancelRename: () => void;
     onDelete: () => void;
 }) {
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -98,7 +97,7 @@ function ConversationSidebarItem({
             : DropdownMenuSeparator;
         return (
             <>
-                <Item onClick={onRename}>
+                <Item data-ask-action="rename" onClick={onStartRename}>
                     <Pencil
                         size="1em"
                         className="icon-sm"
@@ -137,29 +136,44 @@ function ConversationSidebarItem({
                 }relative flex items-center rounded-[var(--control-radius)]`}
                 data-menu-open={menuOpen ? "true" : undefined}
             >
-                <Button
-                    type="button"
-                    variant="content"
-                    className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
-                    onClick={onSelect}
-                    aria-current={isSelected ? "page" : undefined}
-                    title={item.title}
-                >
-                    <span className="ask-sidebar__item-text min-w-0 truncate">
-                        {titleSegments.map((segment, idx) =>
-                            segment.match
-                                ? (
-                                    <mark
-                                        key={idx}
-                                        className="ask-sidebar__highlight rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]"
-                                    >
-                                        {segment.text}
-                                    </mark>
-                                )
-                                : segment.text
-                        )}
-                    </span>
-                </Button>
+                {renaming
+                    ? (
+                        <div className="min-w-0 flex-1 px-1 py-0.5">
+                            <InlineRenameInput
+                                initialValue={item.title}
+                                ariaLabel="对话标题"
+                                placeholder="对话标题"
+                                variant="row"
+                                onCommit={onCommitRename}
+                                onCancel={onCancelRename}
+                            />
+                        </div>
+                    )
+                    : (
+                        <Button
+                            type="button"
+                            variant="content"
+                            className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
+                            onClick={onSelect}
+                            aria-current={isSelected ? "page" : undefined}
+                            title={item.title}
+                        >
+                            <span className="ask-sidebar__item-text min-w-0 truncate">
+                                {titleSegments.map((segment, idx) =>
+                                    segment.match
+                                        ? (
+                                            <mark
+                                                key={idx}
+                                                className="ask-sidebar__highlight rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]"
+                                            >
+                                                {segment.text}
+                                            </mark>
+                                        )
+                                        : segment.text
+                                )}
+                            </span>
+                        </Button>
+                    )}
 
                 <DropdownMenu
                     open={dropdownMenuOpen}
@@ -210,9 +224,7 @@ export function ConversationSidebar({
     onDeleteConversation,
 }: ConversationSidebarProps) {
     const [filter, setFilter] = useState("");
-    const [renamingTarget, setRenamingTarget] = useState<
-        AiConversationDto | null
-    >(null);
+    const [renamingId, setRenamingId] = useState<string | null>(null);
 
     // Filter out temporary conversations (historyEnabled === false) from history list
     const visibleHistory = history.filter((item) =>
@@ -303,12 +315,22 @@ export function ConversationSidebar({
                                             item={item}
                                             isSelected={item.id === activeId}
                                             filter={filter}
+                                            renaming={renamingId === item.id}
                                             onSelect={() => {
                                                 onSelectConversation(item.id);
                                                 onDrawerOpenChange(false);
                                             }}
-                                            onRename={() =>
-                                                setRenamingTarget(item)}
+                                            onStartRename={() =>
+                                                setRenamingId(item.id)}
+                                            onCommitRename={async (nextTitle) => {
+                                                await onRenameConversation(
+                                                    item.id,
+                                                    nextTitle,
+                                                );
+                                                setRenamingId(null);
+                                            }}
+                                            onCancelRename={() =>
+                                                setRenamingId(null)}
                                             onDelete={() =>
                                                 void onDeleteConversation(
                                                     item.id,
@@ -341,39 +363,19 @@ export function ConversationSidebar({
                 {renderContent(false)}
             </aside>
 
-            <Sheet open={drawerOpen} onOpenChange={onDrawerOpenChange}>
-                <SheetContent className="ask-history-sheet">
-                    <SheetHeader>
-                        <SheetTitle>历史对话</SheetTitle>
-                        <SheetClose
-                            render={
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label="关闭"
-                                />
-                            }
-                        >
-                            <X size="1em" className="icon-md" />
-                        </SheetClose>
-                    </SheetHeader>
-                    <div className="ask-history-sheet__inner flex min-h-0 flex-1 flex-col px-4 pb-4">
-                        {renderContent(true)}
-                    </div>
-                </SheetContent>
-            </Sheet>
-
-            {renamingTarget && (
-                <RenameConversationDialog
-                    open={Boolean(renamingTarget)}
-                    onOpenChange={(open) => !open && setRenamingTarget(null)}
-                    currentTitle={renamingTarget.title}
-                    onRename={async (newTitle) => {
-                        await onRenameConversation(renamingTarget.id, newTitle);
-                        setRenamingTarget(null);
-                    }}
-                />
-            )}
+            <WindowDrawer
+                open={drawerOpen}
+                onOpenChange={onDrawerOpenChange}
+                side="left"
+                width="min(var(--layout-ask-sidebar), 82cqi)"
+                label="历史对话"
+                title="历史对话"
+                className="ask-history-drawer"
+                bodyClassName="ask-history-drawer__inner flex min-h-0 flex-1 flex-col p-0"
+                dataAttributes={{ "data-ask-drawer": "" }}
+            >
+                {renderContent(true)}
+            </WindowDrawer>
         </>
     );
 }

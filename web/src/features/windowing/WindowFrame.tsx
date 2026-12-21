@@ -3,8 +3,10 @@ import {
     Fragment,
     type PointerEvent,
     type ReactNode,
+    useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -20,6 +22,11 @@ import {
     useEscapeLayerStack,
 } from "../../components/ui/escape-layer-stack.tsx";
 import { usePresence } from "../../components/ui/presence.ts";
+import {
+    createWindowLockController,
+    type WindowSurface,
+    WindowSurfaceProvider,
+} from "../../components/ui/window-surface.tsx";
 import { BREAKPOINTS } from "../../design-system/breakpoints.ts";
 import { isEditableShortcutTarget } from "../shortcuts/shortcut-catalog.ts";
 import type { WindowId } from "./window-context.tsx";
@@ -198,6 +205,8 @@ export interface WindowFrameProps {
     onVisibleRectChange?: (rect: Rect | null) => void;
     /** Returns the triggering element rect when opening from outside the Dock. */
     peekOriginRect?: () => Rect | null;
+    /** Reports the frame's WindowSurface for portaled library windows. */
+    onSurfaceChange?: (surface: WindowSurface | null) => void;
     children: ReactNode;
 }
 
@@ -220,6 +229,7 @@ export function WindowFrame(
         onHostWidthChange,
         onVisibleRectChange,
         peekOriginRect,
+        onSurfaceChange,
         children,
     }: WindowFrameProps,
 ) {
@@ -228,6 +238,44 @@ export function WindowFrame(
     const host = useRef<HTMLDivElement>(null);
     const safe = useRef<HTMLDivElement>(null);
     const lastFocus = useRef<HTMLElement | null>(null);
+    const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+    const [frameNode, setFrameNode] = useState<HTMLElement | null>(null);
+    const lockControllerRef = useRef<ReturnType<typeof createWindowLockController> | null>(null);
+    if (!lockControllerRef.current) {
+        lockControllerRef.current = createWindowLockController(() => frame.current);
+    }
+    const surface = useMemo<WindowSurface>(() => ({
+        windowId: id,
+        overlayHost,
+        frameElement: frameNode,
+        active,
+        acquireModal: (onChange, parentId) =>
+            lockControllerRef.current!.acquireModal(onChange, parentId),
+        acquireDrawer: () => lockControllerRef.current!.acquireDrawer(),
+        isTopModal: (el) => lockControllerRef.current!.isTopModal(el),
+    }), [id, overlayHost, frameNode, active]);
+    const onSurfaceChangeRef = useRef(onSurfaceChange);
+    onSurfaceChangeRef.current = onSurfaceChange;
+    useEffect(() => {
+        onSurfaceChangeRef.current?.(surface);
+    }, [surface]);
+    useEffect(() => () => {
+        onSurfaceChangeRef.current?.(null);
+    }, []);
+    useLayoutEffect(() => {
+        const bar = titlebar.current;
+        const root = frame.current;
+        if (!bar || !root) return;
+        const sync = () => {
+            const h = Math.round(bar.getBoundingClientRect().height);
+            if (h > 0) root.style.setProperty("--window-titlebar-height", `${h}px`);
+        };
+        sync();
+        if (typeof ResizeObserver !== "function") return;
+        const observer = new ResizeObserver(sync);
+        observer.observe(bar);
+        return () => observer.disconnect();
+    }, [open, minimized]);
     // Focus a page load put on the title bar: kept ringless until input (T8).
     const [restoredFocus, setRestoredFocus] = useState(false);
     // Frames mount with the window session, so focus placed before any input
@@ -867,10 +915,11 @@ export function WindowFrame(
     const lastStackOrder = useRef(0);
     if (stackOrder !== undefined) lastStackOrder.current = stackOrder;
     const effectiveStackOrder = stackOrder ?? lastStackOrder.current;
-    const setFrameRef = (node: HTMLElement | null) => {
+    const setFrameRef = useCallback((node: HTMLElement | null) => {
         frame.current = node;
         presence.ref.current = node;
-    };
+        setFrameNode((prev) => (prev === node ? prev : node));
+    }, []);
     const style:
         | (CSSProperties & { "--window-stack-index"?: number })
         | undefined = rect
@@ -1029,9 +1078,18 @@ export function WindowFrame(
                     className="window-frame__content min-h-0 min-w-0 flex-1 overflow-auto"
                 >
                     {open || presence.ending
-                        ? <Fragment key={sessionKey}>{children}</Fragment>
+                        ? (
+                            <WindowSurfaceProvider value={surface}>
+                                <Fragment key={sessionKey}>{children}</Fragment>
+                            </WindowSurfaceProvider>
+                        )
                         : null}
                 </div>
+                <div
+                    ref={setOverlayHost}
+                    className="window-frame__overlays"
+                    data-window-overlays=""
+                />
                 {geometry?.wide && !maximized &&
                     RESIZE_DIRECTIONS.map((direction) => (
                         <div

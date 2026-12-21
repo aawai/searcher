@@ -1,7 +1,8 @@
-import { type FormEvent, useId, useState } from "react";
+import { useState } from "react";
 import {
     ArrowDown,
     ArrowUp,
+    Check,
     FolderInput,
     MoreHorizontal,
     Pencil,
@@ -17,35 +18,27 @@ import {
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
-import { Input } from "../../components/ui/input.tsx";
-import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "../../components/ui/dialog.tsx";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import {
     ContextMenuItem,
     ContextMenuSeparator,
+    ContextMenuSub,
+    ContextMenuSubContent,
+    ContextMenuSubTrigger,
 } from "../../components/ui/context-menu.tsx";
-import {
-    StatusBanner,
-} from "../../components/searcher/semantic.tsx";
+import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { useAppState } from "../../app/state.tsx";
 import { notifyTrashChange } from "../../app/trash-events.ts";
-import {
-    NotebookSelect,
-    WorkspaceConfirmDialog,
-    WorkspaceFormDialog,
-} from "./workspace-dialogs.tsx";
+import { WorkspaceConfirmDialog } from "./workspace-dialogs.tsx";
 
 export interface DocumentLibraryActionsProps {
     item: DocumentSummaryDto;
@@ -53,15 +46,11 @@ export interface DocumentLibraryActionsProps {
     onChanged: () => void;
     onTrashed?: (id: string) => void;
     onError?: (message: string) => void;
+    onStartRename?: () => void;
     showReorderActions?: boolean;
     onMoveUp?: () => void;
     onMoveDown?: () => void;
 }
-
-type DocumentModal =
-    | { kind: "rename"; title: string }
-    | { kind: "move"; notebookId: string | null }
-    | { kind: "trash" };
 
 const errMessage = (err: unknown) =>
     err instanceof Error ? err.message : String(err);
@@ -72,81 +61,58 @@ export function useDocumentActions({
     onChanged,
     onTrashed,
     onError,
+    onStartRename,
     showReorderActions,
     onMoveUp,
     onMoveDown,
 }: DocumentLibraryActionsProps) {
     const { authSession } = useAppState();
-    const [modal, setModal] = useState<DocumentModal | null>(null);
+    const [trashOpen, setTrashOpen] = useState(false);
     const [pending, setPending] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     const [isBusy, setIsBusy] = useState(false);
-    const [toggleError, setToggleError] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
 
-    const renameTitleId = useId();
-    const moveNotebookId = useId();
-
-    const openModal = (next: DocumentModal) => {
-        setModalError(null);
-        setPending(false);
-        setModal(next);
-    };
-    const closeModal = (open: boolean) => {
-        if (!open && !pending) setModal(null);
+    const reportError = (msg: string) => {
+        if (onError) onError(msg);
+        else setActionError(msg);
     };
 
-    const runModalAction = async (
-        action: () => Promise<void>,
-        afterSuccess?: () => void,
-    ) => {
-        if (pending) return;
-        setPending(true);
-        setModalError(null);
+    const renameCommit = async (rawTitle: string) => {
+        if (rawTitle.length > DOCUMENT_TITLE_MAX_LENGTH) {
+            throw new Error(`标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`);
+        }
+        const title = rawTitle.trim() || null;
+        const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
+        await api<DocumentDto>(
+            `/api/documents/${item.id}`,
+            json("PATCH", { version: doc.version, title }),
+        );
+        onChanged();
+    };
+
+    const moveTo = async (notebookId: string | null) => {
+        if (isBusy || notebookId === (item.notebookId ?? null)) return;
+        setIsBusy(true);
+        setActionError(null);
         try {
-            await action();
-            setModal(null);
-            onChanged();
-            afterSuccess?.();
-        } catch (err) {
-            setModalError(errMessage(err));
-        } finally {
-            setPending(false);
-        }
-    };
-
-    const handleRenameSubmit = (event: FormEvent) => {
-        event.preventDefault();
-        if (modal?.kind !== "rename" || pending) return;
-        if (modal.title.length > DOCUMENT_TITLE_MAX_LENGTH) {
-            setModalError(
-                `标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`,
-            );
-            return;
-        }
-        const title = modal.title.trim() || null;
-        void runModalAction(async () => {
-            const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
-            await api<DocumentDto>(
-                `/api/documents/${item.id}`,
-                json("PATCH", { version: doc.version, title }),
-            );
-        });
-    };
-
-    const handleMoveSubmit = (event: FormEvent) => {
-        event.preventDefault();
-        if (modal?.kind !== "move" || pending) return;
-        const { notebookId } = modal;
-        void runModalAction(async () => {
             await api(
                 `/api/documents/${item.id}/position`,
                 json("POST", { notebookId }),
             );
-        });
+            onChanged();
+        } catch (err) {
+            reportError(`移动失败：${errMessage(err)}`);
+        } finally {
+            setIsBusy(false);
+        }
     };
 
     const handleTrashConfirm = async () => {
-        await runModalAction(async () => {
+        if (pending) return;
+        setPending(true);
+        setModalError(null);
+        try {
             const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
             await api<null>(
                 `/api/documents/${item.id}?version=${doc.version}`,
@@ -159,13 +125,20 @@ export function useDocumentActions({
                     source: "desktop",
                 });
             }
-        }, () => onTrashed?.(item.id));
+            setTrashOpen(false);
+            onChanged();
+            onTrashed?.(item.id);
+        } catch (err) {
+            setModalError(errMessage(err));
+        } finally {
+            setPending(false);
+        }
     };
 
     const toggleFlag = async (field: "isFavorite" | "isHomeFixed") => {
         if (isBusy) return;
         setIsBusy(true);
-        setToggleError(null);
+        setActionError(null);
         try {
             const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
             await api<DocumentDto>(
@@ -174,124 +147,65 @@ export function useDocumentActions({
             );
             onChanged();
         } catch (err) {
-            const msg = errMessage(err);
-            if (onError) onError(`更新失败：${msg}`);
-            else setToggleError(msg);
+            reportError(`更新失败：${errMessage(err)}`);
         } finally {
             setIsBusy(false);
         }
     };
 
-    const titleInput = modal?.kind === "rename" ? modal.title : "";
-
     const dialogs = (
         <>
-            <WorkspaceFormDialog
-                open={modal?.kind === "rename"}
-                onOpenChange={closeModal}
-                title="重命名"
-                error={modal?.kind === "rename" ? modalError : null}
-                pending={pending}
-                submitLabel="保存"
-                pendingLabel="保存中…"
-                submitDisabled={titleInput.length > DOCUMENT_TITLE_MAX_LENGTH}
-                onSubmit={handleRenameSubmit}
-            >
-                <Input
-                    id={renameTitleId}
-                    aria-label="笔记标题"
-                    value={titleInput}
-                    onChange={(e) =>
-                        setModal((cur) =>
-                            cur?.kind === "rename"
-                                ? { ...cur, title: e.target.value }
-                                : cur
-                        )}
-                    maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-                    disabled={pending}
-                    placeholder="无标题笔记"
-                    autoFocus
-                />
-            </WorkspaceFormDialog>
-
-            <WorkspaceFormDialog
-                open={modal?.kind === "move"}
-                onOpenChange={closeModal}
-                title="移动到"
-                error={modal?.kind === "move" ? modalError : null}
-                pending={pending}
-                submitLabel="移动"
-                pendingLabel="移动中…"
-                onSubmit={handleMoveSubmit}
-            >
-                <NotebookSelect
-                    id={moveNotebookId}
-                    ariaLabel="所属笔记本"
-                    emptyLabel="顶层"
-                    notebooks={notebooks}
-                    value={modal?.kind === "move"
-                        ? (modal.notebookId ?? "")
-                        : ""}
-                    disabled={pending}
-                    onValueChange={(next) =>
-                        setModal((cur) =>
-                            cur?.kind === "move"
-                                ? { ...cur, notebookId: next || null }
-                                : cur
-                        )}
-                />
-            </WorkspaceFormDialog>
-
             <WorkspaceConfirmDialog
-                open={modal?.kind === "trash"}
-                onOpenChange={closeModal}
+                open={trashOpen}
+                onOpenChange={(open) => {
+                    if (!open && !pending) setTrashOpen(false);
+                }}
                 title="移至回收站"
                 description={`“${item.displayTitle}”可在回收站中恢复。`}
-                error={modal?.kind === "trash" ? modalError : null}
+                error={modalError}
                 pending={pending}
                 confirmLabel="移至回收站"
                 pendingLabel="移入中…"
                 agentConfirm="将该笔记移入回收站"
                 onConfirm={handleTrashConfirm}
             />
-
-            {/* Non-destructive action error fallback when no inline host handler is passed */}
-            <Dialog
-                open={toggleError !== null}
-                onOpenChange={(open) => !open && setToggleError(null)}
-            >
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>更新失败</DialogTitle>
-                    </DialogHeader>
-                    <StatusBanner tone="error" density="compact">
-                        {toggleError}
-                    </StatusBanner>
-                    <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setToggleError(null)}
-                        >
-                            关闭
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            {actionError && !onError && (
+                <StatusBanner
+                    tone="error"
+                    presentation="floating"
+                    density="compact"
+                    open
+                >
+                    <span>{actionError}</span>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setActionError(null)}
+                    >
+                        关闭
+                    </Button>
+                </StatusBanner>
+            )}
         </>
     );
 
     return {
         item,
+        notebooks,
         isBusy,
         dialogs,
-        rename: () => openModal({ kind: "rename", title: item.title ?? "" }),
-        move: () =>
-            openModal({ kind: "move", notebookId: item.notebookId ?? null }),
+        rename: () => onStartRename?.(),
+        renameCommit,
+        moveTo,
         showReorderActions,
         moveUp: onMoveUp,
         moveDown: onMoveDown,
-        trash: () => openModal({ kind: "trash" }),
+        trash: () => {
+            setModalError(null);
+            setPending(false);
+            setTrashOpen(true);
+        },
         toggleFavorite: () => void toggleFlag("isFavorite"),
         toggleHomeFixed: () => void toggleFlag("isHomeFixed"),
     };
@@ -306,11 +220,18 @@ export function DocumentActionMenuItems(
         menu: MenuKind;
     },
 ) {
-    const Item = menu === "context" ? ContextMenuItem : DropdownMenuItem;
-    const Separator = menu === "context"
-        ? ContextMenuSeparator
-        : DropdownMenuSeparator;
-    const { item } = actions;
+    const isContext = menu === "context";
+    const Item = isContext ? ContextMenuItem : DropdownMenuItem;
+    const Separator = isContext ? ContextMenuSeparator : DropdownMenuSeparator;
+    const Sub = isContext ? ContextMenuSub : DropdownMenuSub;
+    const SubTrigger = isContext
+        ? ContextMenuSubTrigger
+        : DropdownMenuSubTrigger;
+    const SubContent = isContext
+        ? ContextMenuSubContent
+        : DropdownMenuSubContent;
+    const { item, notebooks } = actions;
+    const currentNotebookId = item.notebookId ?? null;
     return (
         <>
             <Item
@@ -342,10 +263,44 @@ export function DocumentActionMenuItems(
                 <Pencil className="icon-md" />
                 <span>重命名</span>
             </Item>
-            <Item data-notes-action="move" onClick={actions.move}>
-                <FolderInput className="icon-md" />
-                <span>移动到</span>
-            </Item>
+            <Sub>
+                <SubTrigger data-notes-action="move">
+                    <FolderInput className="icon-md" />
+                    <span>移动到</span>
+                </SubTrigger>
+                <SubContent
+                    aria-label="移动到笔记本"
+                    className="max-h-[280px] overflow-y-auto"
+                >
+                    <Item
+                        disabled={currentNotebookId === null || actions.isBusy}
+                        onClick={() => void actions.moveTo(null)}
+                    >
+                        {currentNotebookId === null && (
+                            <Check className="icon-sm" aria-hidden="true" />
+                        )}
+                        <span>顶层</span>
+                    </Item>
+                    {notebooks.map((nb) => {
+                        const isCurrent = currentNotebookId === nb.id;
+                        return (
+                            <Item
+                                key={nb.id}
+                                disabled={isCurrent || actions.isBusy}
+                                onClick={() => void actions.moveTo(nb.id)}
+                            >
+                                {isCurrent && (
+                                    <Check
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                )}
+                                <span>{nb.name}</span>
+                            </Item>
+                        );
+                    })}
+                </SubContent>
+            </Sub>
             {actions.showReorderActions && (
                 <>
                     <Item

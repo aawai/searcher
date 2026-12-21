@@ -1816,7 +1816,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             )}
             {tab === "shortcuts" && <ShortcutsSettings />}
             <WallpaperCompositionDialog
-                open={host.active && compositionTarget !== null}
+                open={compositionTarget !== null}
                 onOpenChange={(open) => {
                     if (!open) setCompositionTarget(null);
                 }}
@@ -1840,7 +1840,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                 onSetAsCurrent={(focal) => persistComposition(focal, true)}
             />
             <ConfirmAlertDialog
-                open={host.active && deleteTarget !== null}
+                open={deleteTarget !== null}
                 onOpenChange={(open) => {
                     if (!open) setDeleteTarget(null);
                 }}

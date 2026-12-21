@@ -571,6 +571,14 @@
     width: min(calc(100vw - var(--space-6)), 36rem);
     max-height: 90vh;
 }
+.window-frame__overlays .dialog-panel.document-history-dialog {
+    width: min(calc(100% - var(--space-6)), 48rem);
+    max-height: calc(100% - var(--space-6));
+}
+.window-frame__overlays .dialog-panel.document-paper-dialog {
+    width: min(calc(100% - var(--space-6)), 36rem);
+    max-height: calc(100% - var(--space-6));
+}
 :is(.document-history-dialog, .document-paper-dialog) > [data-slot="dialog-header"] {
     margin: 0;
 }

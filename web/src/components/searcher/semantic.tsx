@@ -25,6 +25,7 @@ import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Eye, EyeOff, Search, X } from "lucide-react";
 import { Table, TableCaption } from "../ui/table.tsx";
+import { useWindowSurface } from "../ui/window-surface.tsx";
 import { usePresence } from "../ui/presence.ts";
 import { cn } from "../../lib/utils.ts";
 import {
@@ -354,6 +355,7 @@ export function StatusBanner(
             density?: "default" | "compact";
         },
 ) {
+    const surface = useWindowSurface();
     const presence = useTransientPresence(open, props);
     if (!presence.mounted) return null;
     const {
@@ -363,19 +365,24 @@ export function StatusBanner(
         className,
         ...rest
     } = presence.props;
-    return (
+    const windowHost = presentation === "floating"
+        ? surface?.overlayHost ?? null
+        : null;
+    const node = (
         <div
             role={tone === "error" ? "alert" : "status"}
             className={cn("status-banner", className)}
             data-tone={tone}
             data-presentation={presentation}
             data-density={density}
+            data-window-toast={windowHost ? "" : undefined}
             {...rest}
             ref={presence.ref}
             data-ending-style={presence.ending ? "" : undefined}
             inert={presence.ending}
         />
     );
+    return windowHost ? createPortal(node, windowHost) : node;
 }
 export function LoadingState(
     {
@@ -463,15 +470,30 @@ function UndoToastLayer(
         paused.current = next;
         pauseChangeRef.current?.(next);
     }
-    const [container] = useState(() =>
-        host !== undefined ? document.createElement("div") : null
+    const surface = useWindowSurface();
+    const effectiveHost = host !== undefined
+        ? host
+        : placement === "floating"
+        ? (surface?.overlayHost ?? null)
+        : undefined;
+    const inWindowHost = Boolean(
+        placement === "floating" &&
+            effectiveHost?.hasAttribute("data-window-overlays"),
     );
+    const [container, setContainer] = useState<HTMLDivElement | null>(null);
     useLayoutEffect(() => {
-        if (container) (host ?? document.body).append(container);
-    }, [container, host]);
-    useLayoutEffect(() => () => {
-        container?.remove();
-    }, [container]);
+        if (inWindowHost || effectiveHost === undefined) {
+            setContainer(null);
+            return;
+        }
+        const hostNode = effectiveHost ?? document.body;
+        const wrapper = document.createElement("div");
+        hostNode.append(wrapper);
+        setContainer(wrapper);
+        return () => {
+            wrapper.remove();
+        };
+    }, [inWindowHost, effectiveHost]);
     const content = (
         <div
             {...props}
@@ -479,6 +501,7 @@ function UndoToastLayer(
             className={cn("undo-toast", className)}
             data-toast-kind="undo"
             data-placement={placement}
+            data-window-toast={inWindowHost ? "" : undefined}
             data-ending-style={ending ? "" : undefined}
             inert={ending}
             role="status"
@@ -530,7 +553,11 @@ function UndoToastLayer(
             )}
         </div>
     );
-    return container ? createPortal(content, container) : content;
+    return inWindowHost && effectiveHost
+        ? createPortal(content, effectiveHost)
+        : container
+        ? createPortal(content, container)
+        : content;
 }
 
 export function WorkspaceToolbar(

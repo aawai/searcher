@@ -3,6 +3,7 @@
 }
 .window-frame {
     --window-stack-index: 0;
+    --window-titlebar-height: 36px;
     contain: style;
     z-index: calc(var(--elevation-workspace) + var(--window-stack-index));
     background: var(--window-shell-solid-bg);
@@ -72,6 +73,9 @@
         z-index: var(--elevation-modal) !important;
         & :is(.window-frame__leading, .window-frame__title, .window-frame__actions, .window-frame__resize) {
             display: none;
+        }
+        & > .window-frame__overlays {
+            border-radius: 0;
         }
     }
     &[data-window-id="ai"]:has(.ask-header--in-titlebar) {
@@ -220,6 +224,15 @@
 }
 .window-frame__content {
     border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
+.window-frame__overlays {
+    position: absolute;
+    inset: 0;
+    border-radius: calc(var(--radius-lg) - 1px);
+    overflow: hidden;
+    pointer-events: none;
+    z-index: var(--elevation-local-25);
+    container-type: size;
 }
 @media (min-width: 768px) {
     .window-frame[data-window-id="trash"]:not([data-host-narrow="true"]) .window-frame__content {

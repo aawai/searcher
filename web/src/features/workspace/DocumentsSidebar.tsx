@@ -12,6 +12,7 @@ import {
 import {
     ArrowDown,
     ArrowUp,
+    Check,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
+    DOCUMENT_TITLE_MAX_LENGTH,
     type DocumentDto,
     type DocumentNotebookDto,
     type DocumentPageDto,
@@ -50,13 +52,20 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import {
     ContextMenuItem,
     ContextMenuSeparator,
+    ContextMenuSub,
+    ContextMenuSubContent,
+    ContextMenuSubTrigger,
 } from "../../components/ui/context-menu.tsx";
 import {
     DropdownMenuItem,
     DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { useDocumentNotebookOperations } from "./document-notebook-operations.tsx";
 import {
@@ -251,8 +260,12 @@ function DocumentSummaryRow(p: {
     selected: boolean;
     onTrashed: (id: string) => void;
     onActionError?: (message: string) => void;
+    renaming: boolean;
+    onStartRename: () => void;
+    onStopRename: () => void;
 }) {
     const { item } = p;
+    const titleButtonRef = useRef<HTMLButtonElement>(null);
     const snippet = noteListSnippet(item);
     const ts = item.updatedAt || item.createdAt;
     const formattedDate = ts && !isNaN(ts)
@@ -262,6 +275,21 @@ function DocumentSummaryRow(p: {
             day: "2-digit",
         })
         : "";
+    const renameCommit = async (rawTitle: string) => {
+        if (rawTitle.length > DOCUMENT_TITLE_MAX_LENGTH) {
+            throw new Error(`标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`);
+        }
+        const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
+        await api<DocumentDto>(
+            `/api/documents/${item.id}`,
+            json("PATCH", {
+                version: doc.version,
+                title: rawTitle.trim() || null,
+            }),
+        );
+        p.onStopRename();
+        p.onChanged();
+    };
     return (
         <article
             className="documents-summary-row flex min-w-0 flex-col gap-1 px-[var(--space-3)] py-[var(--space-2)]"
@@ -269,23 +297,42 @@ function DocumentSummaryRow(p: {
         >
             <div className="flex min-w-0 items-center gap-[var(--space-control-gap)]">
                 <h4 className="m-0 min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
-                    <Button
-                        variant="ghost"
-                        className="documents-summary-open"
-                        onClick={() => p.onOpenDocument(item.id)}
-                        aria-label={`打开笔记：${item.displayTitle}`}
-                        aria-current={p.selected ? "page" : undefined}
-                    >
-                        <span className="documents-summary-title-text min-w-0 truncate">
-                            {item.displayTitle}
-                        </span>
-                        <NoteMarkers item={item} />
-                    </Button>
+                    {p.renaming
+                        ? (
+                            <InlineRenameInput
+                                initialValue={item.title ?? ""}
+                                ariaLabel="笔记标题"
+                                placeholder="无标题笔记"
+                                maxLength={DOCUMENT_TITLE_MAX_LENGTH}
+                                allowEmpty
+                                variant="row"
+                                onCommit={renameCommit}
+                                onCancel={p.onStopRename}
+                                onError={p.onActionError}
+                                restoreFocusRef={titleButtonRef}
+                            />
+                        )
+                        : (
+                            <Button
+                                ref={titleButtonRef}
+                                variant="ghost"
+                                className="documents-summary-open"
+                                onClick={() => p.onOpenDocument(item.id)}
+                                aria-label={`打开笔记：${item.displayTitle}`}
+                                aria-current={p.selected ? "page" : undefined}
+                            >
+                                <span className="documents-summary-title-text min-w-0 truncate">
+                                    {item.displayTitle}
+                                </span>
+                                <NoteMarkers item={item} />
+                            </Button>
+                        )}
                 </h4>
                 <DocumentLibraryActions
                     item={item}
                     onTrashed={p.onTrashed}
                     onError={p.onActionError}
+                    onStartRename={p.onStartRename}
                     notebooks={p.notebooks}
                     onChanged={p.onChanged}
                 />
@@ -351,6 +398,10 @@ export function DocumentsSidebar({
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
     const [notebookError, setNotebookError] = useState<string | null>(null);
     const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
+    const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+    const [renamingNotebookId, setRenamingNotebookId] = useState<string | null>(
+        null,
+    );
 
     const active = useContext(WorkspaceActivity);
     const wasActive = useRef(active);
@@ -888,19 +939,39 @@ export function DocumentsSidebar({
                 const { notebook, depth, hasChildren, siblingIndex, siblings } =
                     entry.node;
                 const Icon = entry.expanded ? ChevronDown : ChevronRight;
+                const isRenaming = renamingNotebookId === notebook.id;
+                const moveParents = hasChildren
+                    ? []
+                    : ops.rootNotebooks.filter((r) => r.id !== notebook.id);
+                const currentParentId = notebook.parentId ?? null;
                 return (
                     <NotesTreeRow
                         key={entry.id}
                         entry={entry}
                         label={notebook.name}
                         actionLabel={`笔记本操作：${notebook.name}`}
+                        disableDrag={isRenaming}
+                        onRenameShortcut={() => {
+                            setRenamingDocId(null);
+                            setRenamingNotebookId(notebook.id);
+                        }}
                         menu={(kind) => {
-                            const Item = kind === "context"
+                            const isContext = kind === "context";
+                            const Item = isContext
                                 ? ContextMenuItem
                                 : DropdownMenuItem;
-                            const Separator = kind === "context"
+                            const Separator = isContext
                                 ? ContextMenuSeparator
                                 : DropdownMenuSeparator;
+                            const Sub = isContext
+                                ? ContextMenuSub
+                                : DropdownMenuSub;
+                            const SubTrigger = isContext
+                                ? ContextMenuSubTrigger
+                                : DropdownMenuSubTrigger;
+                            const SubContent = isContext
+                                ? ContextMenuSubContent
+                                : DropdownMenuSubContent;
                             return (
                                 <>
                                     <Item onClick={() => newNote(notebook.id)}>
@@ -919,19 +990,86 @@ export function DocumentsSidebar({
                                     <Separator />
                                     <Item
                                         data-notes-action="rename"
-                                        onClick={() => ops.rename(notebook)}
+                                        onClick={() => {
+                                            setRenamingDocId(null);
+                                            setRenamingNotebookId(notebook.id);
+                                        }}
                                     >
                                         <Pencil className="icon-md" />
                                         <span>重命名</span>
                                     </Item>
-                                    <Item
-                                        data-notes-action="move"
-                                        disabled={hasChildren}
-                                        onClick={() => ops.move(notebook)}
-                                    >
-                                        <FolderInput className="icon-md" />
-                                        <span>移动</span>
-                                    </Item>
+                                    {hasChildren
+                                        ? (
+                                            <Item
+                                                data-notes-action="move"
+                                                disabled
+                                                title="含子笔记本，无法移动"
+                                            >
+                                                <FolderInput className="icon-md" />
+                                                <span>移动</span>
+                                            </Item>
+                                        )
+                                        : (
+                                            <Sub>
+                                                <SubTrigger data-notes-action="move">
+                                                    <FolderInput className="icon-md" />
+                                                    <span>移动到</span>
+                                                </SubTrigger>
+                                                <SubContent
+                                                    aria-label="移动到上级笔记本"
+                                                    className="max-h-[280px] overflow-y-auto"
+                                                >
+                                                    <Item
+                                                        disabled={currentParentId ===
+                                                            null ||
+                                                            ops.isPending}
+                                                        onClick={() =>
+                                                            void ops.moveTo(
+                                                                notebook,
+                                                                null,
+                                                            )}
+                                                    >
+                                                        {currentParentId ===
+                                                                null && (
+                                                            <Check
+                                                                className="icon-sm"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )}
+                                                        <span>顶层</span>
+                                                    </Item>
+                                                    {moveParents.map((r) => {
+                                                        const isCurrent =
+                                                            currentParentId ===
+                                                                r.id;
+                                                        return (
+                                                            <Item
+                                                                key={r.id}
+                                                                disabled={isCurrent ||
+                                                                    ops
+                                                                        .isPending}
+                                                                onClick={() =>
+                                                                    void ops
+                                                                        .moveTo(
+                                                                            notebook,
+                                                                            r.id,
+                                                                        )}
+                                                            >
+                                                                {isCurrent && (
+                                                                    <Check
+                                                                        className="icon-sm"
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                )}
+                                                                <span>
+                                                                    {r.name}
+                                                                </span>
+                                                            </Item>
+                                                        );
+                                                    })}
+                                                </SubContent>
+                                            </Sub>
+                                        )}
                                     <Item
                                         data-notes-action="move-up"
                                         disabled={siblingIndex === 0}
@@ -967,9 +1105,29 @@ export function DocumentsSidebar({
                             className="icon-sm flex-none text-[var(--muted)]"
                             aria-hidden="true"
                         />
-                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
-                            {notebook.name}
-                        </span>
+                        {isRenaming
+                            ? (
+                                <InlineRenameInput
+                                    initialValue={notebook.name}
+                                    ariaLabel="笔记本名称"
+                                    maxLength={100}
+                                    variant="row"
+                                    onCommit={async (nextName) => {
+                                        await ops.renameCommit(
+                                            notebook,
+                                            nextName,
+                                        );
+                                        setRenamingNotebookId(null);
+                                    }}
+                                    onCancel={() => setRenamingNotebookId(null)}
+                                    onError={setActionError}
+                                />
+                            )
+                            : (
+                                <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
+                                    {notebook.name}
+                                </span>
+                            )}
                     </NotesTreeRow>
                 );
             }
@@ -997,6 +1155,12 @@ export function DocumentsSidebar({
                         key={entry.id}
                         entry={entry}
                         notebooks={notebooks}
+                        renaming={renamingDocId === entry.note.id}
+                        onStartRename={() => {
+                            setRenamingNotebookId(null);
+                            setRenamingDocId(entry.note.id);
+                        }}
+                        onStopRename={() => setRenamingDocId(null)}
                         onMoveUp={up
                             ? () => moveNote({ beforeId: up.id })
                             : undefined}
@@ -1101,6 +1265,12 @@ export function DocumentsSidebar({
                             onActionError={setActionError}
                             onOpenDocument={(id) => void openNote(id)}
                             onTrashed={handleTrashed}
+                            renaming={renamingDocId === item.id}
+                            onStartRename={() => {
+                                setRenamingNotebookId(null);
+                                setRenamingDocId(item.id);
+                            }}
+                            onStopRename={() => setRenamingDocId(null)}
                         />
                     ))}
                 </div>
@@ -1349,6 +1519,9 @@ function TreeNoteRow(p: {
     onActionError?: (message: string) => void;
     onMoveUp?: () => void;
     onMoveDown?: () => void;
+    renaming: boolean;
+    onStartRename: () => void;
+    onStopRename: () => void;
 }) {
     const item = p.entry.note;
     const actions = useDocumentActions({
@@ -1357,6 +1530,7 @@ function TreeNoteRow(p: {
         onChanged: p.onChanged,
         onTrashed: p.onTrashed,
         onError: p.onActionError,
+        onStartRename: p.onStartRename,
         showReorderActions: true,
         onMoveUp: p.onMoveUp,
         onMoveDown: p.onMoveDown,
@@ -1368,6 +1542,8 @@ function TreeNoteRow(p: {
                 item.isHomeFixed ? "，已固定到首页" : ""
             }`}
             actionLabel={`笔记操作：${item.displayTitle}`}
+            disableDrag={p.renaming}
+            onRenameShortcut={p.onStartRename}
             menu={(kind) => (
                 <DocumentActionMenuItems actions={actions} menu={kind} />
             )}
@@ -1377,10 +1553,31 @@ function TreeNoteRow(p: {
                 className="documents-tree-chevron-slot flex-none"
                 aria-hidden="true"
             />
-            <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
-                {item.displayTitle}
-            </span>
-            <NoteMarkers item={item} />
+            {p.renaming
+                ? (
+                    <InlineRenameInput
+                        initialValue={item.title ?? ""}
+                        ariaLabel="笔记标题"
+                        placeholder="无标题笔记"
+                        maxLength={DOCUMENT_TITLE_MAX_LENGTH}
+                        allowEmpty
+                        variant="row"
+                        onCommit={async (nextTitle) => {
+                            await actions.renameCommit(nextTitle);
+                            p.onStopRename();
+                        }}
+                        onCancel={p.onStopRename}
+                        onError={p.onActionError}
+                    />
+                )
+                : (
+                    <>
+                        <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
+                            {item.displayTitle}
+                        </span>
+                        <NoteMarkers item={item} />
+                    </>
+                )}
         </NotesTreeRow>
     );
 }

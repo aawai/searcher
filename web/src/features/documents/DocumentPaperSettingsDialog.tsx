@@ -1,12 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { DocumentSettingsDto } from "@shared/documents.ts";
-import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "../../components/ui/dialog.tsx";
+import { WindowDrawer } from "../../components/ui/window-drawer.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
@@ -149,25 +143,49 @@ export function DocumentPaperSettingsDialog({
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent
-                className="document-paper-dialog flex flex-col gap-[var(--space-4)] overflow-hidden"
-                surface="grouped"
-            >
-                <DialogHeader>
-                    <DialogTitle>页面设置</DialogTitle>
-                </DialogHeader>
-                <div className="flex min-h-0 flex-1 flex-col gap-[var(--space-4)]">
-                    {error && (
-                        <StatusBanner tone="error" density="compact">
-                            {error}
-                        </StatusBanner>
-                    )}
-                    <form
-                        noValidate
-                        onSubmit={handleSubmit}
-                        className="document-paper-form -m-1 flex min-h-0 flex-1 flex-col overflow-y-auto p-1"
+        <WindowDrawer
+            open={open}
+            onOpenChange={(next) => {
+                if (!submitting) onOpenChange(next);
+            }}
+            side="right"
+            width="min(340px, 88cqi)"
+            label="页面设置"
+            title="页面设置"
+            dataAttributes={{ "data-notes-drawer": "paper-settings" }}
+            bodyClassName="gap-[var(--space-4)] bg-[var(--surface-grouped-canvas)]"
+            footer={
+                <>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={submitting}
+                        onClick={() => onOpenChange(false)}
                     >
+                        取消
+                    </Button>
+                    <Button
+                        type="submit"
+                        form="document-paper-settings-form"
+                        variant="default"
+                        disabled={submitting}
+                    >
+                        {submitting ? "保存中…" : "保存"}
+                    </Button>
+                </>
+            }
+        >
+            {error && (
+                <StatusBanner tone="error" density="compact">
+                    {error}
+                </StatusBanner>
+            )}
+            <form
+                id="document-paper-settings-form"
+                noValidate
+                onSubmit={handleSubmit}
+                className="document-paper-form flex flex-col gap-[var(--space-4)]"
+            >
                         <SettingsGroup>
                             <SettingsRow title="纸张">
                                 <RadioGroup
@@ -277,27 +295,7 @@ export function DocumentPaperSettingsDialog({
                                 );
                             })}
                         </SettingsGroup>
-
-                        <DialogFooter>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                disabled={submitting}
-                                onClick={() => onOpenChange(false)}
-                            >
-                                取消
-                            </Button>
-                            <Button
-                                type="submit"
-                                variant="default"
-                                disabled={submitting}
-                            >
-                                {submitting ? "保存中…" : "保存"}
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                </div>
-            </DialogContent>
-        </Dialog>
+            </form>
+        </WindowDrawer>
     );
 }

@@ -14,6 +14,11 @@
         max-height: min(72dvh, var(--available-height, 72dvh));
     }
 }
+.window-frame__overlays .editor-ai-assist__panel {
+    width: min(460px, calc(100% - 2 * var(--space-4)));
+    max-height: min(560px, calc(100% - 2 * var(--space-4)));
+    pointer-events: auto;
+}
 .editor-ai-assist__header {
     touch-action: none;
     & :is(button, [role="combobox"]) {

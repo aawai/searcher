@@ -28,7 +28,7 @@ import type { LauncherGroup } from "../../components/searcher/launcherTiles.ts";
 export interface FolderNameDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    mode: "create" | "rename";
+    mode?: "create";
     initialName?: string;
     onSubmit: (name: string) => Promise<void>;
 }
@@ -61,7 +61,6 @@ function useDialogSubmission(open: boolean) {
 export function FolderNameDialog({
     open,
     onOpenChange,
-    mode,
     initialName = "",
     onSubmit,
 }: FolderNameDialogProps) {
@@ -73,7 +72,6 @@ export function FolderNameDialog({
     }, [open, initialName]);
 
     const trimmed = name.trim();
-    const isCreate = mode === "create";
     const handleSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         if (!trimmed) return;
@@ -85,9 +83,7 @@ export function FolderNameDialog({
             <DialogPortal>
                 <DialogBackdrop />
                 <DialogPopup className="launcher-folder-dialog">
-                    <DialogTitle>
-                        {isCreate ? "新建文件夹" : "重命名文件夹"}
-                    </DialogTitle>
+                    <DialogTitle>新建文件夹</DialogTitle>
                     <form
                         onSubmit={handleSubmit}
                         className="launcher-folder-dialog-form flex flex-col gap-[var(--space-4)] mt-[var(--space-3)]"
@@ -125,9 +121,7 @@ export function FolderNameDialog({
                                 variant="default"
                                 disabled={!trimmed || isSubmitting}
                             >
-                                {isSubmitting
-                                    ? (isCreate ? "创建中…" : "保存中…")
-                                    : (isCreate ? "创建" : "保存")}
+                                {isSubmitting ? "创建中…" : "创建"}
                             </Button>
                         </DialogFooter>
                     </form>
