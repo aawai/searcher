@@ -2,108 +2,128 @@ import type {
     AccentPreference,
     DarkWallpaperMode,
     GlassIntensity,
-    SearchShape,
-    ThemeId,
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
 
-export type AppearancePresetId = "xuan-ink" | "cold-porcelain" | "night-glow";
+export type AppearancePresetId = "xuan-ink" | "cold-porcelain" | "pure-solid";
 
 export interface AppearancePresetFields {
-    readonly theme: ThemeId;
     readonly accent: AccentPreference;
     readonly botanicalScene: BotanicalSpecies | null;
     readonly glassIntensity: GlassIntensity;
-    readonly shape: SearchShape;
-    readonly darkWallpaperMode?: DarkWallpaperMode;
+}
+
+export interface AppearancePresetSwatch {
+    readonly canvas: string;
+    readonly secondary: string;
+    readonly accent: string;
 }
 
 export interface AppearancePreset {
     readonly id: AppearancePresetId;
     readonly label: string;
     readonly subtitle: string;
-    readonly swatchCanvas: string;
-    readonly swatchAccent: string;
-    readonly swatchSecondary: string;
+    readonly swatches: Readonly<Record<"light" | "dark", AppearancePresetSwatch>>;
     readonly fields: AppearancePresetFields;
 }
 
 /**
  * Curated atmosphere presets for Settings > Appearance.
- * Applying a preset NEVER clears `wallpaper` or `darkWallpaper` slots.
+ * Presets are orthogonal to `theme`, `shape`, and `darkWallpaperMode`, and
+ * applying a preset NEVER clears `wallpaper` or `darkWallpaper` slots.
  */
 export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     {
         id: "xuan-ink",
-        label: "宣纸水墨",
-        subtitle: "浅色 · 节气 · 墨蓝",
-        swatchCanvas: "#F4F4F6",
-        swatchAccent: "#294C7A",
-        swatchSecondary: "#E6E9EE",
+        label: "水墨节气",
+        subtitle: "节气 · 墨蓝 · 磨砂",
+        swatches: {
+            light: {
+                canvas: "#F4F4F6",
+                secondary: "#E6E9EE",
+                accent: "#25589B",
+            },
+            dark: {
+                canvas: "#0B0C10",
+                secondary: "#16171D",
+                accent: "#78B1F2",
+            },
+        },
         fields: {
-            theme: "light",
             accent: "wallpaper",
             botanicalScene: "auto",
             glassIntensity: "regular",
-            shape: "rounded",
         },
     },
     {
         id: "cold-porcelain",
         label: "极简冷瓷",
-        subtitle: "浅色 · 素底 · 雾面",
-        swatchCanvas: "#FFFFFF",
-        swatchAccent: "#27272A",
-        swatchSecondary: "#ECECEF",
+        subtitle: "素底 · 无彩 · 雾面",
+        swatches: {
+            light: {
+                canvas: "#FFFFFF",
+                secondary: "#ECECEF",
+                accent: "#27272A",
+            },
+            dark: {
+                canvas: "#101116",
+                secondary: "#22232B",
+                accent: "#E4E4E7",
+            },
+        },
         fields: {
-            theme: "light",
             accent: "mono",
             botanicalScene: null,
             glassIntensity: "soft",
-            shape: "rounded",
         },
     },
     {
-        id: "night-glow",
-        label: "暗夜流光",
-        subtitle: "深色 · 节气 · 流光",
-        swatchCanvas: "#0B0C10",
-        swatchAccent: "#7DA8DC",
-        swatchSecondary: "#16171D",
+        id: "pure-solid",
+        label: "纯粹实色",
+        subtitle: "素底 · 零模糊 · 锐利",
+        swatches: {
+            light: {
+                canvas: "#FFFFFF",
+                secondary: "#FFFFFF",
+                accent: "#25589B",
+            },
+            dark: {
+                canvas: "#16171D",
+                secondary: "#16171D",
+                accent: "#78B1F2",
+            },
+        },
         fields: {
-            theme: "dark",
             accent: "wallpaper",
-            botanicalScene: "auto",
-            glassIntensity: "regular",
-            shape: "rounded",
-            darkWallpaperMode: "ambient",
+            botanicalScene: null,
+            glassIntensity: "off",
         },
     },
 ];
 
 export type AppearancePresetMatchable = {
-    theme: ThemeId;
     accent: AccentPreference;
     botanicalScene: BotanicalSpecies | null;
     glassIntensity: GlassIntensity;
-    shape: SearchShape;
-    darkWallpaperMode: DarkWallpaperMode;
 };
 
-/** Returns the active curated preset id when all declared fields match exactly. */
+/**
+ * Returns the active curated preset id when orthogonal fields match.
+ * `xuan-ink` matches any enabled botanical species so picking a specific
+ * species keeps the ink-and-flora preset active.
+ */
 export function matchAppearancePreset(
     appearance: AppearancePresetMatchable,
 ): AppearancePresetId | null {
     for (const preset of APPEARANCE_PRESETS) {
         const f = preset.fields;
+        const botanicalMatches = f.botanicalScene === null
+            ? appearance.botanicalScene === null
+            : appearance.botanicalScene !== null;
         if (
-            appearance.theme === f.theme &&
             appearance.accent === f.accent &&
-            appearance.botanicalScene === f.botanicalScene &&
-            appearance.glassIntensity === f.glassIntensity &&
-            appearance.shape === f.shape &&
-            (f.darkWallpaperMode === undefined ||
-                appearance.darkWallpaperMode === f.darkWallpaperMode)
+            botanicalMatches &&
+            appearance.glassIntensity === f.glassIntensity
         ) {
             return preset.id;
         }
@@ -111,21 +131,24 @@ export function matchAppearancePreset(
     return null;
 }
 
-/** Builds a non-destructive appearance patch that never touches custom wallpapers. */
+/**
+ * Builds a non-destructive appearance patch that only touches accent,
+ * botanical scene, and glass intensity. Never touches theme, shape,
+ * darkWallpaperMode, or custom wallpapers.
+ */
 export function applyAppearancePresetPatch(
     preset: AppearancePreset,
-): Partial<AppearancePresetMatchable> {
-    const patch: Partial<AppearancePresetMatchable> = {
-        theme: preset.fields.theme,
+    current?: Pick<AppearancePresetMatchable, "botanicalScene">,
+): AppearancePresetFields {
+    const botanicalScene = preset.fields.botanicalScene !== null &&
+            current?.botanicalScene
+        ? current.botanicalScene
+        : preset.fields.botanicalScene;
+    return {
         accent: preset.fields.accent,
-        botanicalScene: preset.fields.botanicalScene,
+        botanicalScene,
         glassIntensity: preset.fields.glassIntensity,
-        shape: preset.fields.shape,
     };
-    if (preset.fields.darkWallpaperMode !== undefined) {
-        patch.darkWallpaperMode = preset.fields.darkWallpaperMode;
-    }
-    return patch;
 }
 
 /**

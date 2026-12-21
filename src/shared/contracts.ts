@@ -39,14 +39,11 @@ export const AUTH_USERNAME_PATTERN =
 
 export const ACCENT_IDS = [
     "blue",
-    "cyan",
     "teal",
     "violet",
+    "rose",
     "orange",
     "mono",
-    "rose",
-    "emerald",
-    "amber",
 ] as const;
 export type AccentId = (typeof ACCENT_IDS)[number];
 
@@ -122,12 +119,6 @@ export const ACCENTS: readonly AccentMeta[] = [
         dark: "#60a5fa",
     },
     {
-        id: "cyan",
-        label: "天青蓝",
-        light: "#0e7490",
-        dark: "#22d3ee",
-    },
-    {
         id: "teal",
         label: "松石绿",
         light: "#0f766e",
@@ -140,28 +131,16 @@ export const ACCENTS: readonly AccentMeta[] = [
         dark: "#a78bfa",
     },
     {
-        id: "orange",
-        label: "暖晨橙",
-        light: "#c2410c",
-        dark: "#fb923c",
-    },
-    {
         id: "rose",
         label: "绯红玫瑰",
         light: "#be123c",
         dark: "#fb7185",
     },
     {
-        id: "emerald",
-        label: "森林翡翠",
-        light: "#15803d",
-        dark: "#4ade80",
-    },
-    {
-        id: "amber",
-        label: "金珀破晓",
-        light: "#b45309",
-        dark: "#fbbf24",
+        id: "orange",
+        label: "暖晨橙",
+        light: "#c2410c",
+        dark: "#fb923c",
     },
     {
         id: "mono",

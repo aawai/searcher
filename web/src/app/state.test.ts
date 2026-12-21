@@ -106,8 +106,11 @@ Deno.test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, 
             [{}, "theme", "system"],
             [{ theme: "contrast" }, "theme", "system"],
             [{ accent: "blue" }, "accent", "blue"],
-            [{ accent: "amber" }, "accent", "amber"],
+            [{ accent: "orange" }, "accent", "orange"],
             [{ accent: "wallpaper" }, "accent", "wallpaper"],
+            [{ accent: "cyan" }, "accent", "wallpaper"],
+            [{ accent: "emerald" }, "accent", "wallpaper"],
+            [{ accent: "amber" }, "accent", "wallpaper"],
             [undefined, "accent", "wallpaper"],
             [{ accent: "neon" }, "accent", "wallpaper"],
         ] as const
@@ -613,7 +616,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
 
     const customized = normalizeAppearance({
         theme: "dark",
-        accent: "emerald",
+        accent: "teal",
         shape: "pill",
         glassIntensity: "clear",
         tabIcon: "keycap",
@@ -633,7 +636,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
     assertEquals(extracted, {
         defaultEngine: "google",
         theme: "dark",
-        accent: "emerald",
+        accent: "teal",
         searchShape: "pill",
         glassIntensity: "clear",
         tabIcon: "keycap",
@@ -651,7 +654,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
     assertEquals(appearanceFromInitialPreferences(extracted), {
         engine: "google",
         theme: "dark",
-        accent: "emerald",
+        accent: "teal",
         shape: "pill",
         glassIntensity: "clear",
         tabIcon: "keycap",

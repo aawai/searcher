@@ -60,14 +60,11 @@ export const preferences = sqliteTable("preferences", {
         enum: [
             "wallpaper",
             "blue",
-            "cyan",
             "teal",
             "violet",
+            "rose",
             "orange",
             "mono",
-            "rose",
-            "emerald",
-            "amber",
         ],
     }).notNull().default("wallpaper"),
     searchShape: text("search_shape", {
@@ -116,7 +113,7 @@ export const preferences = sqliteTable("preferences", {
     ),
     check(
         "preferences_accent_check",
-        sql`${t.accent} in ('wallpaper','blue','cyan','teal','violet','orange','mono','rose','emerald','amber')`,
+        sql`${t.accent} in ('wallpaper','blue','teal','violet','rose','orange','mono')`,
     ),
     check(
         "preferences_shape_check",
