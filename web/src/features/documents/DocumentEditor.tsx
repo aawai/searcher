@@ -87,6 +87,7 @@ import type {
     TableCommand,
 } from "../markdown-editor/types.ts";
 import {
+    type ActiveTableInfo,
     type ActiveTextStyle,
     applyLinkAtRange,
     getActiveLinkInfo,
@@ -836,12 +837,11 @@ export function DocumentEditor({
         color: "",
         backgroundColor: "",
     });
+    const tableToolbarRef = useRef<HTMLDivElement>(null);
     const [activeTableUi, setActiveTableUi] = useState<
         {
             position: { top: number; left: number };
-            align: "left" | "center" | "right" | null;
-            canDeleteRow: boolean;
-            canDeleteCol: boolean;
+            info: ActiveTableInfo;
         } | null
     >(null);
     const [linkPopover, setLinkPopover] = useState<
@@ -1289,7 +1289,13 @@ export function DocumentEditor({
             );
             return () => cancelAnimationFrame(raf);
         }
-    }, [paperSettings, richMode, viewMode, editorReady, restoreModeScrollAnchor]);
+    }, [
+        paperSettings,
+        richMode,
+        viewMode,
+        editorReady,
+        restoreModeScrollAnchor,
+    ]);
 
     useEffect(() => {
         if (
@@ -1394,11 +1400,12 @@ export function DocumentEditor({
         }
     };
 
-    const handleTableCommand = (command: TableCommand) => {
+    const handleTableCommand = (command: TableCommand): boolean => {
         const handle = editorHandleRef.current;
-        if (!richMode || !handle) return;
-        handle.executeTableCommand(command);
+        if (!richMode || !handle) return false;
+        const ok = handle.executeTableCommand(command);
         handle.focus();
+        return ok;
     };
 
     const executeSlashItem = (item: SlashMenuItem) => {
@@ -1497,9 +1504,9 @@ export function DocumentEditor({
             setSelectedImage(null);
         }
 
-        // 3. Active table detection
+        // 3. Active table detection (hide floating bar during active column resize drag)
         const tableInfo = getActiveTableInfo(state);
-        if (tableInfo) {
+        if (tableInfo && !tableInfo.isResizing) {
             const dom = view.nodeDOM(tableInfo.tablePos);
             if (dom instanceof HTMLElement) {
                 const rect = dom.getBoundingClientRect();
@@ -1507,9 +1514,7 @@ export function DocumentEditor({
                 const top = rawTop < 12 ? rect.bottom + 8 : rawTop;
                 setActiveTableUi({
                     position: { top, left: rect.left },
-                    align: tableInfo.align,
-                    canDeleteRow: tableInfo.rowCount > 1,
-                    canDeleteCol: tableInfo.colCount > 1,
+                    info: tableInfo,
                 });
             } else {
                 setActiveTableUi(null);
@@ -1790,12 +1795,18 @@ export function DocumentEditor({
                     Math.min(docSize, to + SELECTION_SURROUNDING_CHARS * 2),
                     "\n",
                 ).trim();
-                beforeSelection = beforeText.slice(-SELECTION_SURROUNDING_CHARS);
-                afterSelection = afterText.slice(0, SELECTION_SURROUNDING_CHARS);
+                beforeSelection = beforeText.slice(
+                    -SELECTION_SURROUNDING_CHARS,
+                );
+                afterSelection = afterText.slice(
+                    0,
+                    SELECTION_SURROUNDING_CHARS,
+                );
                 try {
-                    const startCoords = editorHandleRef.current.view.coordsAtPos(
-                        from,
-                    );
+                    const startCoords = editorHandleRef.current.view
+                        .coordsAtPos(
+                            from,
+                        );
                     const endCoords = editorHandleRef.current.view.coordsAtPos(
                         to,
                     );
@@ -2060,6 +2071,18 @@ export function DocumentEditor({
 
     const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
         if (
+            matchesShortcut(e.nativeEvent, SHORTCUTS.noteTableToolbar.binding)
+        ) {
+            const firstBtn = tableToolbarRef.current?.querySelector<
+                HTMLButtonElement
+            >("button:not(:disabled)");
+            if (firstBtn) {
+                e.preventDefault();
+                firstBtn.focus();
+                return;
+            }
+        }
+        if (
             aiModels.length > 0 &&
             matchesShortcut(e.nativeEvent, SHORTCUTS.noteAiAssist.binding)
         ) {
@@ -2129,9 +2152,7 @@ export function DocumentEditor({
 
     const outlineView = (
         <Suspense
-            fallback={
-                <LoadingState density="compact">加载中…</LoadingState>
-            }
+            fallback={<LoadingState density="compact">加载中…</LoadingState>}
         >
             <DocumentOutline
                 outline={analysis.outline}
@@ -2163,7 +2184,10 @@ export function DocumentEditor({
             />
 
             {snapshot.draft && (
-                <div className="document-draft-offer-banner flex shrink-0 items-center justify-between gap-[var(--space-3)] bg-[var(--warning-soft)] px-[var(--space-4)] py-2 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)]" role="alert">
+                <div
+                    className="document-draft-offer-banner flex shrink-0 items-center justify-between gap-[var(--space-3)] bg-[var(--warning-soft)] px-[var(--space-4)] py-2 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)]"
+                    role="alert"
+                >
                     <span>
                         有未同步草稿（
                         {new Date(snapshot.draft.updatedAt).toLocaleString(
@@ -2176,8 +2200,7 @@ export function DocumentEditor({
                             type="button"
                             size="sm"
                             variant="default"
-                            onClick={() =>
-                                session.applyDraft()}
+                            onClick={() => session.applyDraft()}
                         >
                             恢复
                         </Button>
@@ -2185,8 +2208,7 @@ export function DocumentEditor({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() =>
-                                void session.discardDraft()}
+                            onClick={() => void session.discardDraft()}
                         >
                             放弃
                         </Button>
@@ -2596,6 +2618,7 @@ export function DocumentEditor({
                 <DocumentModeSwitch
                     mode={viewMode}
                     pageDisabled={snapshot.loading}
+                    compact={editorWidth > 0 && editorWidth < 480}
                     editorOwner={documentEditorOwner}
                     hasRichEditorFocus={() =>
                         editorHandleRef.current?.view.hasFocus() ?? false}
@@ -2709,10 +2732,11 @@ export function DocumentEditor({
                 <EditorTableToolbar
                     position={activeTableUi.position}
                     portalContainer={overlayHost}
-                    align={activeTableUi.align}
-                    canDeleteRow={activeTableUi.canDeleteRow}
-                    canDeleteCol={activeTableUi.canDeleteCol}
+                    editorOwner={documentEditorOwner}
+                    tableInfo={activeTableUi.info}
+                    toolbarRef={tableToolbarRef}
                     onCommand={handleTableCommand}
+                    onDismissToEditor={() => editorHandleRef.current?.focus()}
                 />
             )}
             {richMode && !aiAssistOpen && !slashState &&
@@ -2737,8 +2761,9 @@ export function DocumentEditor({
                             selectedImage.pos,
                             file,
                             {
-                                documentId: session.getSnapshot().document?.id ??
-                                    "",
+                                documentId:
+                                    session.getSnapshot().document?.id ??
+                                        "",
                                 onUpload: handleUpload,
                                 onError: handleUploadError,
                             },
@@ -2819,7 +2844,9 @@ export function DocumentEditor({
                 signedIn={Boolean(userId)}
                 userId={userId}
                 modelsOverride={aiModels}
-                hasCursor={Boolean(aiAssistTarget && !aiAssistTarget.hasSelection)}
+                hasCursor={Boolean(
+                    aiAssistTarget && !aiAssistTarget.hasSelection,
+                )}
                 targetStale={isAiTargetStale}
                 onAppendToEnd={handleAiAppendToEnd}
                 onReplaceSelection={handleAiReplaceSelection}

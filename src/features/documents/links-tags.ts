@@ -1,5 +1,9 @@
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
+import {
+    extractRichTableCellTexts,
+    parseSafeRichTableHtml,
+} from "@shared/rich-table.ts";
 import { documentSnippet } from "./markdown.ts";
 
 const processor = remark().use(remarkGfm);
@@ -68,7 +72,17 @@ function isUrlLike(text: string): boolean {
 }
 
 function walkTextNodes(node: MdastNode, visit: (text: string) => void): void {
-    if (!node || SKIPPED_NODE_TYPES.has(node.type)) return;
+    if (!node) return;
+    if (node.type === "html" && typeof node.value === "string") {
+        const richTable = parseSafeRichTableHtml(node.value);
+        if (richTable) {
+            for (const cellText of extractRichTableCellTexts(richTable)) {
+                visit(cellText);
+            }
+        }
+        return;
+    }
+    if (SKIPPED_NODE_TYPES.has(node.type)) return;
 
     if (node.type === "link") {
         const text = collectLinkText(node).trim();
@@ -153,7 +167,17 @@ export function extractWikiLinks(body: string): WikiLinkRef[] {
 const CONTEXT_BLOCK_TYPES = new Set(["paragraph", "heading", "tableCell"]);
 
 function extractContextBlocks(node: MdastNode, blocks: string[]): void {
-    if (!node || SKIPPED_NODE_TYPES.has(node.type)) return;
+    if (!node) return;
+    if (node.type === "html" && typeof node.value === "string") {
+        const richTable = parseSafeRichTableHtml(node.value);
+        if (richTable) {
+            for (const cellText of extractRichTableCellTexts(richTable)) {
+                blocks.push(cellText);
+            }
+        }
+        return;
+    }
+    if (SKIPPED_NODE_TYPES.has(node.type)) return;
     if (CONTEXT_BLOCK_TYPES.has(node.type)) {
         const parts: string[] = [];
         walkTextNodes(node, (text) => parts.push(text));

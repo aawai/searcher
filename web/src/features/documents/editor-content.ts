@@ -33,6 +33,7 @@ const AUTOLINK_REGEX =
     /^(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/;
 const HTML_TAG_REGEX =
     /^(?:!--[\s\S]*?-->|\/?[A-Za-z][A-Za-z0-9-]*(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/?>)/;
+const HTML_SEPARATOR_TAG_REGEX = /^(?:\/(?:td|th|tr|p|div|li|h[1-6])|br)\b/i;
 
 const isAsciiAlnum = (code: number) =>
     (code >= 0x30 && code <= 0x39) ||
@@ -233,6 +234,9 @@ function stripInlineMarkdown(text: string, keepHtml = false): string {
             const htmlMatch = HTML_TAG_REGEX.exec(rest);
             if (htmlMatch) {
                 if (keepHtml) out += "<" + htmlMatch[0];
+                else if (HTML_SEPARATOR_TAG_REGEX.test(htmlMatch[0])) {
+                    out += " ";
+                }
                 i += 1 + htmlMatch[0].length;
                 continue;
             }

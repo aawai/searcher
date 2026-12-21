@@ -266,3 +266,9 @@ Deno.test("editor-content: long document (100k+ chars) deterministic analysis an
         `Expected 100k doc analysis < 150ms, got ${elapsedMs.toFixed(2)}ms`,
     );
 });
+
+Deno.test("editor-content: counts adjacent words inside HTML table cells separately", () => {
+    const htmlTable =
+        "<table><tbody><tr><td>Hello</td><td>World</td></tr><tr><td>Alpha<br />Beta</td><td>Gamma</td></tr></tbody></table>";
+    assertEquals(analyzeDocumentMarkdown(htmlTable).wordCount, 5);
+});

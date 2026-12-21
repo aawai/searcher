@@ -54,7 +54,8 @@
         overflow: visible;
         background: transparent;
         padding: 0;
-        animation: pagination-mode-enter var(--motion-base) var(--ease-out-expo);
+        animation: pagination-mode-enter var(--motion-base)
+            var(--ease-out-expo);
         &[data-scroll-owner="viewport"] {
             overflow: hidden auto;
             max-height: 100%;
@@ -81,7 +82,8 @@
             font-size: var(--font-body-size);
             line-height: var(--font-prose-line-height);
             font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
-            padding: var(--page-margin-top) var(--page-margin-right) var(--page-margin-bottom) var(--page-margin-left);
+            padding: var(--page-margin-top) var(--page-margin-right)
+                var(--page-margin-bottom) var(--page-margin-left);
             & > * {
                 box-sizing: border-box;
             }
@@ -99,6 +101,12 @@
                 font-variant-numeric: tabular-nums;
                 border-block: 1.5px solid var(--foreground);
                 border-inline: 0;
+                &[data-has-colwidth="true"] {
+                    table-layout: fixed;
+                }
+                &[data-has-spans="true"] :is(th, td) {
+                    border: 1px solid var(--border);
+                }
             }
             & :is(th, td) {
                 white-space: normal;
@@ -249,7 +257,8 @@
         content: attr(data-pagination-page);
         position: absolute;
         inset-inline: 0;
-        inset-block-end: max(var(--space-1), calc(var(--page-margin-bottom) * 0.42));
+        inset-block-end: max(var(--space-1), calc(var(--page-margin-bottom) *
+            0.42));
         text-align: center;
         font-family: var(--font-mono);
         font-size: var(--font-metadata-size);

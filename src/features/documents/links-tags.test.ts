@@ -97,3 +97,24 @@ Deno.test("links-tags: normalize helpers and backlink snippet extraction", () =>
         "第二段明确提到了 [[知识图谱|KG]] 的设计思路。",
     );
 });
+
+Deno.test("links-tags: extracts #tags, [[wikilinks]], and backlink snippets inside rich HTML tables", () => {
+    const body = [
+        "<table>",
+        "<tbody>",
+        '<tr><th colspan="2">项目 #规划</th></tr>',
+        "<tr><td>参考 [[架构方案|Arch]]</td><td><code>#ignored-code</code></td></tr>",
+        "</tbody>",
+        "</table>",
+    ].join("\n");
+
+    assertEquals(extractTags(body), ["规划"]);
+    assertEquals(extractWikiLinks(body), [{
+        target: "架构方案",
+        alias: "Arch",
+    }]);
+    assertEquals(
+        extractBacklinkSnippet(body, "架构方案"),
+        "参考 [[架构方案|Arch]]",
+    );
+});

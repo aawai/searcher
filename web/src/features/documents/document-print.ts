@@ -1,4 +1,5 @@
 import type { UpdateDocumentSettingsInput } from "@shared/documents.ts";
+import { normalizeTableColWidth } from "@shared/rich-table.ts";
 import { paperMetrics } from "./paper.ts";
 
 const stylesReady = typeof Deno === "undefined"
@@ -58,12 +59,38 @@ export async function prepareDocumentPrint(
         n.removeAttribute("contenteditable")
     );
     body.querySelectorAll(
-        "[data-editor-chrome='true'], .pagination-gap, .ProseMirror-cursor, .ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak",
+        "[data-editor-chrome='true'], .pagination-gap, .column-resize-handle, .document-table-resize-badge, .ProseMirror-cursor, .ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak",
     ).forEach((n) => n.remove());
     // Selection is a class on real image/table nodes, not disposable decoration.
     body.querySelectorAll(".ProseMirror-selectednode").forEach((n) =>
         n.classList.remove("ProseMirror-selectednode")
     );
+    body.querySelectorAll(".selectedCell").forEach((n) =>
+        n.classList.remove("selectedCell")
+    );
+    body.querySelectorAll(".document-table-wrap[data-resizing]").forEach((n) =>
+        n.removeAttribute("data-resizing")
+    );
+    body.querySelectorAll<HTMLTableElement>('table[data-has-colwidth="true"]')
+        .forEach((table) => {
+            const colgroup = Array.from(table.children).find((el) =>
+                el.tagName === "COLGROUP"
+            );
+            const cols = colgroup
+                ? Array.from(colgroup.querySelectorAll<HTMLElement>("col"))
+                : [];
+            table.style.width = "100%";
+            table.style.minWidth = "";
+            if (cols.length === 0) return;
+            const weights = cols.map((col) =>
+                normalizeTableColWidth(col.getAttribute("data-col-width")) ?? 96
+            );
+            const total = weights.reduce((sum, w) => sum + w, 0);
+            if (total <= 0) return;
+            cols.forEach((col, i) => {
+                col.style.width = `${((weights[i] / total) * 100).toFixed(2)}%`;
+            });
+        });
     for (const image of body.querySelectorAll("img")) image.loading = "eager";
 
     for (const node of body.querySelectorAll<HTMLElement>("[data-pagebreak]")) {

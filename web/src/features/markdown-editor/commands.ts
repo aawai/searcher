@@ -7,16 +7,7 @@ import {
     toggleLinkCommand,
     toggleStrongCommand,
 } from "@milkdown/preset-commonmark";
-import {
-    addColAfterCommand,
-    addColBeforeCommand,
-    addRowAfterCommand,
-    addRowBeforeCommand,
-    insertTableCommand,
-    moveColCommand,
-    moveRowCommand,
-    toggleStrikethroughCommand,
-} from "@milkdown/preset-gfm";
+import { toggleStrikethroughCommand } from "@milkdown/preset-gfm";
 import { lift, setBlockType, wrapIn } from "@milkdown/prose/commands";
 import { closeHistory } from "@milkdown/prose/history";
 import type { Mark, Node, NodeType } from "@milkdown/prose/model";
@@ -27,13 +18,33 @@ import {
     type Transaction,
 } from "@milkdown/prose/state";
 import {
+    addColumnAfter,
+    addColumnBefore,
+    addRowAfter,
+    addRowBefore,
+    CellSelection,
+    columnResizingPluginKey,
+    deleteCellSelection,
     deleteColumn,
     deleteRow,
     deleteTable,
     isInTable,
+    mergeCells,
+    moveTableColumn,
+    moveTableRow,
     selectedRect,
+    splitCell,
+    TableMap,
 } from "@milkdown/prose/tables";
 import type { EditorView } from "@milkdown/prose/view";
+import {
+    MAX_TABLE_COL_WIDTH,
+    MIN_TABLE_COL_WIDTH,
+    normalizeTableAlign,
+    normalizeTableColWidth,
+} from "@shared/rich-table.ts";
+
+import { insertRichTableCommand } from "./extensions/rich-table.ts";
 
 import type {
     MarkdownEditorCommand,
@@ -382,7 +393,7 @@ export function executeCommand<
             );
         case "table":
             return commands.call(
-                insertTableCommand.key,
+                insertRichTableCommand.key,
                 (params as { rows?: number; cols?: number }) ??
                     { rows: 3, cols: 3 },
             );
@@ -503,6 +514,9 @@ function applyTextStyle(
     return true;
 }
 
+const TABLE_COL_WIDTH_STEP = 24;
+const DEFAULT_STEP_COL_WIDTH = 140;
+
 export interface ActiveTableInfo {
     tablePos: number;
     align: "left" | "center" | "right" | null;
@@ -510,6 +524,197 @@ export interface ActiveTableInfo {
     colIndex: number;
     rowCount: number;
     colCount: number;
+    canDeleteRow: boolean;
+    canDeleteCol: boolean;
+    canMergeCells: boolean;
+    canSplitCell: boolean;
+    canMoveRowUp: boolean;
+    canMoveRowDown: boolean;
+    canMoveColLeft: boolean;
+    canMoveColRight: boolean;
+    isHeaderRow: boolean;
+    isHeaderCol: boolean;
+    hasCustomColWidths: boolean;
+    currentColWidth: number | null;
+    canWidenCol: boolean;
+    canNarrowCol: boolean;
+    canClearCells: boolean;
+    isResizing: boolean;
+}
+
+function getColumnWidth(
+    table: Node,
+    map: TableMap,
+    col: number,
+): number | null {
+    for (let r = 0; r < map.height; r++) {
+        const pos = map.map[r * map.width + col];
+        const cell = table.nodeAt(pos);
+        if (!cell || !Array.isArray(cell.attrs.colwidth)) continue;
+        const startCol = map.colCount(pos);
+        const w = normalizeTableColWidth(cell.attrs.colwidth[col - startCol]);
+        if (w !== null) return w;
+    }
+    return null;
+}
+
+function hasAnyCustomColWidth(table: Node): boolean {
+    let found = false;
+    table.descendants((node) => {
+        if (found) return false;
+        if (
+            node.type.name === "table_cell" ||
+            node.type.name === "table_header"
+        ) {
+            if (
+                Array.isArray(node.attrs.colwidth) &&
+                node.attrs.colwidth.some((w: unknown) =>
+                    normalizeTableColWidth(w) !== null
+                )
+            ) {
+                found = true;
+            }
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+function setColumnWidthDelta(
+    state: EditorState,
+    dispatch: (tr: Transaction) => void,
+    delta: number,
+): boolean {
+    const rect = selectedRect(state);
+    const { map, table, tableStart } = rect;
+    const col = rect.right - 1;
+    const current = getColumnWidth(table, map, col) ?? DEFAULT_STEP_COL_WIDTH;
+    const nextWidth = Math.max(
+        MIN_TABLE_COL_WIDTH,
+        Math.min(MAX_TABLE_COL_WIDTH, Math.round(current + delta)),
+    );
+    if (nextWidth === current && getColumnWidth(table, map, col) !== null) {
+        return false;
+    }
+
+    const tr = state.tr;
+    const seen = new Set<number>();
+    for (let r = 0; r < map.height; r++) {
+        const pos = map.map[r * map.width + col];
+        if (seen.has(pos)) continue;
+        seen.add(pos);
+        const cell = table.nodeAt(pos);
+        if (!cell) continue;
+        const attrs = cell.attrs;
+        const idx = attrs.colspan === 1 ? 0 : col - map.colCount(pos);
+        const colwidth = Array.isArray(attrs.colwidth)
+            ? attrs.colwidth.slice()
+            : Array(attrs.colspan).fill(0);
+        colwidth[idx] = nextWidth;
+        tr.setNodeMarkup(tableStart + pos, undefined, { ...attrs, colwidth });
+    }
+    if (!tr.docChanged) return false;
+    dispatch(tr);
+    return true;
+}
+
+function resetAllColumnWidths(
+    state: EditorState,
+    dispatch: (tr: Transaction) => void,
+): boolean {
+    const rect = selectedRect(state);
+    const tr = state.tr;
+    rect.table.descendants((node, pos) => {
+        if (
+            node.type.name === "table_cell" ||
+            node.type.name === "table_header"
+        ) {
+            if (node.attrs.colwidth !== null) {
+                tr.setNodeMarkup(rect.tableStart + pos, undefined, {
+                    ...node.attrs,
+                    colwidth: null,
+                });
+            }
+            return false;
+        }
+        return true;
+    });
+    if (!tr.docChanged) return false;
+    dispatch(tr);
+    return true;
+}
+
+function isTableLineAllHeader(
+    table: Node,
+    map: TableMap,
+    headerType: NodeType,
+    axis: "row" | "col",
+    index = 0,
+): boolean {
+    const seen = new Set<number>();
+    const limit = axis === "row" ? map.width : map.height;
+    if (limit === 0) return false;
+    for (let i = 0; i < limit; i++) {
+        const slot = axis === "row"
+            ? index * map.width + i
+            : i * map.width + index;
+        const pos = map.map[slot];
+        if (seen.has(pos)) continue;
+        seen.add(pos);
+        if (table.nodeAt(pos)?.type !== headerType) return false;
+    }
+    return seen.size > 0;
+}
+
+function toggleTableFirstLineHeader(
+    state: EditorState,
+    dispatch: (tr: Transaction) => void,
+    axis: "row" | "col",
+): boolean {
+    const { table_header: headerType, table_cell: cellType } =
+        state.schema.nodes;
+    if (!headerType || !cellType) return false;
+    const rect = selectedRect(state);
+    const { table, map, tableStart } = rect;
+    const rowHeaderActive = isTableLineAllHeader(
+        table,
+        map,
+        headerType,
+        "row",
+        0,
+    );
+    const colHeaderActive = isTableLineAllHeader(
+        table,
+        map,
+        headerType,
+        "col",
+        0,
+    );
+    const turnOn = axis === "row" ? !rowHeaderActive : !colHeaderActive;
+
+    const tr = state.tr;
+    const seen = new Set<number>();
+    const limit = axis === "row" ? map.width : map.height;
+    for (let i = 0; i < limit; i++) {
+        const r = axis === "row" ? 0 : i;
+        const c = axis === "row" ? i : 0;
+        const pos = map.map[r * map.width + c];
+        if (seen.has(pos)) continue;
+        seen.add(pos);
+        const node = table.nodeAt(pos);
+        if (!node) continue;
+        // Preserve the opposite header axis at the top-left corner cell.
+        const preserveCorner = !turnOn && r === 0 && c === 0 &&
+            (axis === "row" ? colHeaderActive : rowHeaderActive);
+        const targetType = turnOn || preserveCorner ? headerType : cellType;
+        if (node.type !== targetType) {
+            tr.setNodeMarkup(tableStart + pos, targetType, node.attrs);
+        }
+    }
+    if (!tr.docChanged) return false;
+    dispatch(tr);
+    return true;
 }
 
 /** Returns metadata for the table enclosing the current selection, or `null`. */
@@ -520,11 +725,58 @@ export function getActiveTableInfo(state: EditorState): ActiveTableInfo | null {
         const tablePos = rect.tableStart - 1;
         const cellOffset = rect.map.positionAt(rect.top, rect.left, rect.table);
         const cellNode = rect.table.nodeAt(cellOffset);
-        const rawAlign = cellNode?.attrs?.alignment;
-        const align = rawAlign === "left" || rawAlign === "center" ||
-                rawAlign === "right"
-            ? rawAlign
-            : null;
+        const align = normalizeTableAlign(cellNode?.attrs?.alignment);
+        const targetCol = rect.right - 1;
+        const currentColWidth = getColumnWidth(rect.table, rect.map, targetCol);
+        const headerType = state.schema.nodes.table_header;
+
+        const isHeaderRow = headerType
+            ? isTableLineAllHeader(rect.table, rect.map, headerType, "row", 0)
+            : false;
+        const isHeaderCol = headerType
+            ? isTableLineAllHeader(rect.table, rect.map, headerType, "col", 0)
+            : false;
+
+        const isResizing = Boolean(
+            columnResizingPluginKey.getState(state)?.dragging,
+        );
+        const canDeleteRow =
+            !(rect.top === 0 && rect.bottom === rect.map.height) &&
+            rect.map.height > 1;
+        const canDeleteCol =
+            !(rect.left === 0 && rect.right === rect.map.width) &&
+            rect.map.width > 1;
+        const canMergeCells = mergeCells(state);
+        const canSplitCell = splitCell(state);
+        const canMoveRowUp = rect.top > 0 &&
+            moveTableRow({
+                from: rect.top,
+                to: rect.top - 1,
+                pos: rect.tableStart,
+            })(state);
+        const canMoveRowDown = rect.top < rect.map.height - 1 &&
+            moveTableRow({
+                from: rect.top,
+                to: rect.top + 1,
+                pos: rect.tableStart,
+            })(state);
+        const canMoveColLeft = rect.left > 0 &&
+            moveTableColumn({
+                from: rect.left,
+                to: rect.left - 1,
+                pos: rect.tableStart,
+            })(state);
+        const canMoveColRight = rect.left < rect.map.width - 1 &&
+            moveTableColumn({
+                from: rect.left,
+                to: rect.left + 1,
+                pos: rect.tableStart,
+            })(state);
+        const canClearCells = state.selection instanceof CellSelection
+            ? deleteCellSelection(state)
+            : Boolean(cellNode && cellNode.textContent.length > 0);
+        const effectiveWidth = currentColWidth ?? DEFAULT_STEP_COL_WIDTH;
+
         return {
             tablePos,
             align,
@@ -532,6 +784,22 @@ export function getActiveTableInfo(state: EditorState): ActiveTableInfo | null {
             colIndex: rect.left,
             rowCount: rect.map.height,
             colCount: rect.map.width,
+            canDeleteRow,
+            canDeleteCol,
+            canMergeCells,
+            canSplitCell,
+            canMoveRowUp,
+            canMoveRowDown,
+            canMoveColLeft,
+            canMoveColRight,
+            isHeaderRow,
+            isHeaderCol,
+            hasCustomColWidths: hasAnyCustomColWidth(rect.table),
+            currentColWidth,
+            canWidenCol: effectiveWidth < MAX_TABLE_COL_WIDTH,
+            canNarrowCol: effectiveWidth > MIN_TABLE_COL_WIDTH,
+            canClearCells,
+            isResizing,
         };
     } catch {
         return null;
@@ -543,23 +811,80 @@ export function executeTableCommand(ctx: Ctx, command: TableCommand): boolean {
     const view = ctx.get(editorViewCtx);
     if (view.composing || !isInTable(view.state)) return false;
 
-    const commands = ctx.get(commandsCtx);
     const dispatch = dispatchClosed(view.dispatch);
     const info = getActiveTableInfo(view.state);
 
     switch (command) {
         case "addRowBefore":
-            return commands.call(addRowBeforeCommand.key);
+            return addRowBefore(view.state, dispatch);
         case "addRowAfter":
-            return commands.call(addRowAfterCommand.key);
-        case "deleteRow":
-            return deleteRow(view.state, dispatch);
+            return addRowAfter(view.state, dispatch);
+        case "deleteRow": {
+            if (!info?.canDeleteRow) return false;
+            const ok = deleteRow(view.state, dispatch);
+            if (ok && !isInTable(view.state)) {
+                const tableNode = view.state.doc.nodeAt(info.tablePos);
+                if (tableNode && tableNode.type.name === "table") {
+                    try {
+                        const map = TableMap.get(tableNode);
+                        const row = Math.max(
+                            0,
+                            Math.min(map.height - 1, info.rowIndex - 1),
+                        );
+                        const col = Math.max(
+                            0,
+                            Math.min(map.width - 1, info.colIndex),
+                        );
+                        const cellPos = info.tablePos + 1 +
+                            map.positionAt(row, col, tableNode);
+                        const $t = view.state.doc.resolve(cellPos + 1);
+                        view.dispatch(
+                            view.state.tr.setSelection(
+                                TextSelection.near($t, 1),
+                            ).setMeta("addToHistory", false),
+                        );
+                    } catch {
+                        // Keep default selection if mapping fails.
+                    }
+                }
+            }
+            return ok;
+        }
         case "addColBefore":
-            return commands.call(addColBeforeCommand.key);
+            return addColumnBefore(view.state, dispatch);
         case "addColAfter":
-            return commands.call(addColAfterCommand.key);
-        case "deleteCol":
-            return deleteColumn(view.state, dispatch);
+            return addColumnAfter(view.state, dispatch);
+        case "deleteCol": {
+            if (!info?.canDeleteCol) return false;
+            const ok = deleteColumn(view.state, dispatch);
+            if (ok && !isInTable(view.state)) {
+                const tableNode = view.state.doc.nodeAt(info.tablePos);
+                if (tableNode && tableNode.type.name === "table") {
+                    try {
+                        const map = TableMap.get(tableNode);
+                        const row = Math.max(
+                            0,
+                            Math.min(map.height - 1, info.rowIndex),
+                        );
+                        const col = Math.max(
+                            0,
+                            Math.min(map.width - 1, info.colIndex - 1),
+                        );
+                        const cellPos = info.tablePos + 1 +
+                            map.positionAt(row, col, tableNode);
+                        const $t = view.state.doc.resolve(cellPos + 1);
+                        view.dispatch(
+                            view.state.tr.setSelection(
+                                TextSelection.near($t, 1),
+                            ).setMeta("addToHistory", false),
+                        );
+                    } catch {
+                        // Keep default selection if mapping fails.
+                    }
+                }
+            }
+            return ok;
+        }
         case "alignLeft":
         case "alignCenter":
         case "alignRight": {
@@ -570,55 +895,101 @@ export function executeTableCommand(ctx: Ctx, command: TableCommand): boolean {
                 : "right";
             const rect = selectedRect(view.state);
             const tr = view.state.tr;
-            for (let row = 0; row < rect.map.height; row++) {
-                const cellOffset = rect.map.positionAt(
-                    row,
-                    rect.left,
-                    rect.table,
-                );
-                const cellPos = rect.tableStart + cellOffset;
-                const cellNode = rect.table.nodeAt(cellOffset);
-                if (cellNode) {
-                    tr.setNodeMarkup(cellPos, undefined, {
-                        ...cellNode.attrs,
-                        alignment,
-                    });
+            const seen = new Set<number>();
+            const isMulti = view.state.selection instanceof CellSelection;
+            const rowStart = isMulti ? rect.top : 0;
+            const rowEnd = isMulti ? rect.bottom : rect.map.height;
+            for (let row = rowStart; row < rowEnd; row++) {
+                for (let col = rect.left; col < rect.right; col++) {
+                    const cellOffset = rect.map.map[row * rect.map.width + col];
+                    if (seen.has(cellOffset)) continue;
+                    seen.add(cellOffset);
+                    const cellNode = rect.table.nodeAt(cellOffset);
+                    if (cellNode) {
+                        tr.setNodeMarkup(
+                            rect.tableStart + cellOffset,
+                            undefined,
+                            {
+                                ...cellNode.attrs,
+                                alignment,
+                            },
+                        );
+                    }
                 }
             }
+            if (!tr.docChanged) return false;
             dispatch(tr);
             return true;
         }
+        case "mergeCells":
+            return mergeCells(view.state, dispatch);
+        case "splitCell":
+            return splitCell(view.state, dispatch);
+        case "toggleHeaderRow":
+            return toggleTableFirstLineHeader(view.state, dispatch, "row");
+        case "toggleHeaderCol":
+            return toggleTableFirstLineHeader(view.state, dispatch, "col");
+        case "clearSelectedCells": {
+            if (view.state.selection instanceof CellSelection) {
+                return deleteCellSelection(view.state, dispatch);
+            }
+            const rect = selectedRect(view.state);
+            const cellOffset = rect.map.positionAt(
+                rect.top,
+                rect.left,
+                rect.table,
+            );
+            const cellNode = rect.table.nodeAt(cellOffset);
+            const pType = view.state.schema.nodes.paragraph;
+            if (!cellNode || !pType) return false;
+            const from = rect.tableStart + cellOffset + 1;
+            const to = from + cellNode.content.size;
+            const tr = view.state.tr.replaceWith(from, to, pType.create());
+            dispatch(tr);
+            return true;
+        }
+        case "widenCol":
+            return setColumnWidthDelta(
+                view.state,
+                dispatch,
+                TABLE_COL_WIDTH_STEP,
+            );
+        case "narrowCol":
+            return setColumnWidthDelta(
+                view.state,
+                dispatch,
+                -TABLE_COL_WIDTH_STEP,
+            );
+        case "resetColWidths":
+            return resetAllColumnWidths(view.state, dispatch);
         case "moveRowUp":
-            if (!info || info.rowIndex <= 1) return false;
-            return commands.call(moveRowCommand.key, {
+            if (!info?.canMoveRowUp) return false;
+            return moveTableRow({
                 from: info.rowIndex,
                 to: info.rowIndex - 1,
                 pos: info.tablePos + 1,
-            });
+            })(view.state, dispatch);
         case "moveRowDown":
-            if (
-                !info || info.rowIndex === 0 ||
-                info.rowIndex >= info.rowCount - 1
-            ) return false;
-            return commands.call(moveRowCommand.key, {
+            if (!info?.canMoveRowDown) return false;
+            return moveTableRow({
                 from: info.rowIndex,
                 to: info.rowIndex + 1,
                 pos: info.tablePos + 1,
-            });
+            })(view.state, dispatch);
         case "moveColLeft":
-            if (!info || info.colIndex <= 0) return false;
-            return commands.call(moveColCommand.key, {
+            if (!info?.canMoveColLeft) return false;
+            return moveTableColumn({
                 from: info.colIndex,
                 to: info.colIndex - 1,
                 pos: info.tablePos + 1,
-            });
+            })(view.state, dispatch);
         case "moveColRight":
-            if (!info || info.colIndex >= info.colCount - 1) return false;
-            return commands.call(moveColCommand.key, {
+            if (!info?.canMoveColRight) return false;
+            return moveTableColumn({
                 from: info.colIndex,
                 to: info.colIndex + 1,
                 pos: info.tablePos + 1,
-            });
+            })(view.state, dispatch);
         case "deleteTable":
             return deleteTable(view.state, dispatch);
         default:

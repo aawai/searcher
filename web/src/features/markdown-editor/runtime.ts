@@ -9,7 +9,19 @@ import {
     serializerCtx,
 } from "@milkdown/core";
 import { commonmark } from "@milkdown/preset-commonmark";
-import { gfm } from "@milkdown/preset-gfm";
+import {
+    autoInsertSpanPlugin,
+    extendListItemSchemaForTask,
+    footnoteDefinitionSchema,
+    footnoteReferenceSchema,
+    remarkGFMPlugin,
+    strikethroughAttr,
+    strikethroughInputRule,
+    strikethroughKeymap,
+    strikethroughSchema,
+    toggleStrikethroughCommand,
+    wrapInTaskListInputRule,
+} from "@milkdown/preset-gfm";
 import { history } from "@milkdown/plugin-history";
 import { $prose, getMarkdown } from "@milkdown/utils";
 import { redo, undo } from "@milkdown/prose/history";
@@ -21,11 +33,26 @@ import {
     remarkImageSanitizer,
     resizableImageSchema,
 } from "./extensions/remark-image.ts";
+import { richTablePlugins } from "./extensions/rich-table.ts";
 import {
     remarkTextStylePlugin,
     textStyleRemarkHandler,
     textStyleSchema,
 } from "./extensions/text-style.ts";
+
+const nonTableGfm = [
+    extendListItemSchemaForTask,
+    footnoteDefinitionSchema,
+    footnoteReferenceSchema,
+    strikethroughAttr,
+    strikethroughSchema,
+    wrapInTaskListInputRule,
+    strikethroughInputRule,
+    strikethroughKeymap,
+    toggleStrikethroughCommand,
+    autoInsertSpanPlugin,
+    remarkGFMPlugin,
+].flat();
 import type {
     MarkdownEditorChangeOrigin,
     MarkdownEditorEvent,
@@ -197,7 +224,8 @@ export async function createMarkdownEditor(
             })
             .use(commonmark)
             .use(resizableImageSchema)
-            .use(gfm)
+            .use(nonTableGfm)
+            .use(richTablePlugins)
             .use(history)
             .use(remarkImageSanitizer)
             .use(remarkTextStylePlugin)

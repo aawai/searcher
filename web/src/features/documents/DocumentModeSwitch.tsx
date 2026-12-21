@@ -29,6 +29,7 @@ const HOVER_CLOSE_DELAY_MS = 140;
 export function DocumentModeSwitch({
     mode,
     pageDisabled,
+    compact = false,
     editorOwner,
     hasRichEditorFocus,
     getRichEditorElement,
@@ -36,6 +37,7 @@ export function DocumentModeSwitch({
 }: {
     mode: DocumentViewMode;
     pageDisabled: boolean;
+    compact?: boolean;
     editorOwner: string;
     hasRichEditorFocus: () => boolean;
     getRichEditorElement: () => HTMLElement | null;
@@ -120,7 +122,6 @@ export function DocumentModeSwitch({
                             data-doc-mode-trigger=""
                             data-doc-mode-current={mode}
                             aria-label={`视图模式，当前：${active.current}`}
-                            title={`视图：${active.current}`}
                             className="document-mode-trigger"
                         />
                     }
@@ -128,17 +129,45 @@ export function DocumentModeSwitch({
                     <active.Icon className="icon-sm" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                    side="top"
-                    align="start"
-                    sideOffset={6}
+                    side={compact ? "top" : "right"}
+                    align={compact ? "start" : "center"}
+                    sideOffset={compact ? 6 : 4}
                     aria-label="视图模式"
-                    className="document-view-switch min-w-[168px]"
+                    className={compact
+                        ? "document-view-switch min-w-[168px]"
+                        : "document-view-switch document-view-switch--inline"}
                     data-doc-mode-menu=""
+                    data-doc-mode-layout={compact ? "menu" : "inline"}
                     data-document-editor-owner={editorOwner}
                     onPointerEnter={(e) => {
                         if (e.pointerType === "mouse") clearHoverTimer();
                     }}
                     onPointerLeave={(e) => scheduleHover(e.pointerType, false)}
+                    onKeyDown={(e) => {
+                        if (
+                            compact ||
+                            (e.key !== "ArrowRight" && e.key !== "ArrowLeft")
+                        ) {
+                            return;
+                        }
+                        const items = Array.from(
+                            e.currentTarget.querySelectorAll<HTMLElement>(
+                                '[role="menuitemradio"]:not([aria-disabled="true"]):not([data-disabled])',
+                            ),
+                        );
+                        if (items.length === 0) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const currentIndex = items.indexOf(
+                            document.activeElement as HTMLElement,
+                        );
+                        const step = e.key === "ArrowRight" ? 1 : -1;
+                        const nextIndex = currentIndex === -1
+                            ? (step > 0 ? 0 : items.length - 1)
+                            : (currentIndex + step + items.length) %
+                                items.length;
+                        items[nextIndex].focus();
+                    }}
                     finalFocus={() =>
                         flags.current.hadRichFocus &&
                             !flags.current.switchedToSource &&
@@ -148,6 +177,9 @@ export function DocumentModeSwitch({
                 >
                     <DropdownMenuRadioGroup
                         value={mode}
+                        className={compact
+                            ? undefined
+                            : "document-view-switch__group"}
                         onValueChange={(next) => {
                             const option = MODES.find((m) => m.mode === next);
                             if (!option) return;
@@ -162,6 +194,9 @@ export function DocumentModeSwitch({
                                 key={option}
                                 value={option}
                                 data-doc-mode={option}
+                                className={compact
+                                    ? undefined
+                                    : "document-view-switch__item"}
                                 disabled={option === "page" && pageDisabled}
                                 closeOnSelect
                             >

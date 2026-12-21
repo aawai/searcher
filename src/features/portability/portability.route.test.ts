@@ -307,7 +307,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
                     notebookId: "nb-sub",
                     title: "Architecture",
                     currentBody:
-                        "Diagram:\n![arch](asset://asset-alice-1)\nExternal: ![x](asset://asset-bob-1)",
+                        'Diagram:\n![arch](asset://asset-alice-1)\nExternal: ![x](asset://asset-bob-1)\n\n<table><tbody><tr><td colspan="2"><img src="asset://asset-alice-2" alt="cell" width="200" /></td></tr></tbody></table>',
                     ...TS,
                 },
                 {
@@ -338,6 +338,18 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
                     sha256: "abc",
                     originalName: "arch.png",
                     storageRef: "ref-1",
+                    data: fakePng as unknown as Buffer,
+                    createdAt: FIXED_NOW,
+                },
+                {
+                    id: "asset-alice-2",
+                    documentId: "doc-1",
+                    userId: alice.user.id,
+                    mimeType: "image/png",
+                    byteSize: fakePng.length,
+                    sha256: "abc2",
+                    originalName: "cell.png",
+                    storageRef: "ref-1b",
                     data: fakePng as unknown as Buffer,
                     createdAt: FIXED_NOW,
                 },
@@ -437,6 +449,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
             "conversations/Design Chat.md",
             "notes/Projects/Q1_Plan/Architecture.md",
             "notes/Projects/Q1_Plan/assets/asset-alice-1.png",
+            "notes/Projects/Q1_Plan/assets/asset-alice-2.png",
         ]);
 
         const decoder = new TextDecoder();
@@ -455,9 +468,17 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
             noteMd.includes("![arch](./assets/asset-alice-1.png)"),
             true,
         );
+        assertEquals(
+            noteMd.includes('src="./assets/asset-alice-2.png"'),
+            true,
+        );
         assertEquals(noteMd.includes("![x](asset://asset-bob-1)"), true);
         assertEquals(
             files["notes/Projects/Q1_Plan/assets/asset-alice-1.png"],
+            fakePng,
+        );
+        assertEquals(
+            files["notes/Projects/Q1_Plan/assets/asset-alice-2.png"],
             fakePng,
         );
 

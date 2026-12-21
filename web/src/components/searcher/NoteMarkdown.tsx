@@ -8,7 +8,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import {
+    normalizeTableAlign,
+    normalizeTableColWidth,
+} from "@shared/rich-table.ts";
 import { remarkSafeHtmlImage } from "./resizable-image-remark.ts";
+import { remarkSafeRichTable } from "./rich-table-remark.ts";
 import {
     normalizeSafeHexColor,
     remarkSafeTextStyle,
@@ -16,8 +21,31 @@ import {
 
 const noteSanitizeSchema = {
     ...defaultSchema,
+    tagNames: [...(defaultSchema.tagNames ?? []), "colgroup", "col"],
     attributes: {
         ...(defaultSchema.attributes ?? {}),
+        table: [
+            ...(defaultSchema.attributes?.table ?? []),
+            "dataHasSpans",
+            "dataHasColwidth",
+        ],
+        col: [
+            ...(defaultSchema.attributes?.col ?? []),
+            "dataColWidth",
+        ],
+        th: [
+            ...(defaultSchema.attributes?.th ?? []),
+            "colSpan",
+            "rowSpan",
+            "scope",
+            "dataAlign",
+        ],
+        td: [
+            ...(defaultSchema.attributes?.td ?? []),
+            "colSpan",
+            "rowSpan",
+            "dataAlign",
+        ],
         span: [
             ...(defaultSchema.attributes?.span ?? []),
             "dataTextColor",
@@ -67,9 +95,58 @@ export function NoteMarkdown(
             </pre>
         ),
         table: ({ children, node: _n, ...props }: MdProps<"table">) => (
-            <table {...props} tabIndex={0}>{children}</table>
+            <div
+                className="markdown-table-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="表格"
+            >
+                <table {...props}>{children}</table>
+            </div>
         ),
-        span: ({ children, node: _n, className, ...props }: MdProps<"span">) => {
+        col: ({ node: _n, style, ...props }: MdProps<"col">) => {
+            const rawWidth = (props as Record<string, unknown>)[
+                "data-col-width"
+            ];
+            const width = normalizeTableColWidth(rawWidth);
+            return (
+                <col
+                    {...props}
+                    style={width !== null
+                        ? { ...style, width: `${width}px` }
+                        : style}
+                />
+            );
+        },
+        th: ({ children, node: _n, style, ...props }: MdProps<"th">) => {
+            const align = normalizeTableAlign(
+                (props as Record<string, unknown>)["data-align"],
+            );
+            return (
+                <th
+                    {...props}
+                    style={align ? { ...style, textAlign: align } : style}
+                >
+                    {children}
+                </th>
+            );
+        },
+        td: ({ children, node: _n, style, ...props }: MdProps<"td">) => {
+            const align = normalizeTableAlign(
+                (props as Record<string, unknown>)["data-align"],
+            );
+            return (
+                <td
+                    {...props}
+                    style={align ? { ...style, textAlign: align } : style}
+                >
+                    {children}
+                </td>
+            );
+        },
+        span: (
+            { children, node: _n, className, ...props }: MdProps<"span">,
+        ) => {
             const rawColor = (props as Record<string, unknown>)[
                 "data-text-color"
             ];
@@ -182,6 +259,7 @@ export function NoteMarkdown(
             remarkPlugins={[
                 remarkGfm,
                 remarkBreaks,
+                remarkSafeRichTable,
                 remarkSafeHtmlImage,
                 remarkSafeTextStyle,
             ]}

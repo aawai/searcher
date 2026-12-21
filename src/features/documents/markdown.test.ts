@@ -165,8 +165,27 @@ Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested
             ].join("\n\n"),
             ["shortcut-uuid-301", "nested-uuid-302"],
         ],
+        [
+            [
+                '<table><tbody><tr><th scope="col">Col</th></tr><tr><td><img src="asset://rich-table-img-1" alt="cell" width="240" /></td></tr></tbody></table>',
+                '<img src="asset://standalone-img-2" alt="solo" width="300">',
+                '```html\n<img src="asset://code-block-ignored" />\n```',
+            ].join("\n\n"),
+            ["rich-table-img-1", "standalone-img-2"],
+        ],
     ];
     for (const [md, expected] of cases) {
         assertEquals(documentAssetReferences(md), new Set(expected));
     }
+});
+
+Deno.test("documentPlainText and documentSnippet - separate adjacent rich HTML table cells cleanly", () => {
+    const htmlTable = [
+        "<table>",
+        '<tbody><tr><th colspan="2">Summary</th></tr>',
+        "<tr><td>Hello</td><td>World</td></tr>",
+        "</tbody></table>",
+    ].join("\n");
+    assertEquals(documentPlainText(htmlTable), "Summary\nHello World");
+    assertEquals(documentSnippet(htmlTable), "Summary Hello World");
 });

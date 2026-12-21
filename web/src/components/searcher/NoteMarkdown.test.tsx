@@ -29,13 +29,16 @@ Deno.test("NoteMarkdown: renders GFM task lists with disabled checkboxes", () =>
     assertEquals((html.match(/aria-label="[^"]+"/g) ?? []).length, 2);
 });
 
-Deno.test("NoteMarkdown: renders table with tabIndex for keyboard scrolling", () => {
+Deno.test("NoteMarkdown: wraps table in focusable scroll region keeping native table display", () => {
     const markdown = "| Col 1 | Col 2 |\n|---|---|\n| Val 1 | Val 2 |";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
     );
-    assertEquals(html.includes("<table"), true);
+    assertEquals(html.includes('class="markdown-table-scroll"'), true);
+    assertEquals(html.includes('role="region"'), true);
+    assertEquals(html.includes('aria-label="表格"'), true);
     assertEquals(html.includes('tabindex="0"'), true);
+    assertEquals(html.includes("<table"), true);
     assertEquals(html.includes("<th>Col 1</th>"), true);
     assertEquals(html.includes("<td>Val 1</td>"), true);
 });
@@ -112,4 +115,38 @@ Deno.test("NoteMarkdown: renders whitelisted <span style> text color & highlight
     assertEquals(unsafeHtml.includes("javascript:"), false);
     assertEquals(unsafeHtml.includes("onclick"), false);
     assertEquals(unsafeHtml.includes("url("), false);
+});
+
+Deno.test("NoteMarkdown: renders safe rich HTML tables with spans, colgroup widths, scope, and strips XSS", () => {
+    const md = [
+        "<table>",
+        '<colgroup><col style="width: 180px" /><col style="width: 240px" /></colgroup>',
+        "<tbody>",
+        '<tr><th scope="colgroup" colspan="2" style="text-align: center">合并表头<script>alert(1)</script></th></tr>',
+        '<tr><td onclick="alert(2)"><a href="javascript:alert(3)">坏链</a></td><td style="text-align: right"><span style="color: #dc2626">红字</span></td></tr>',
+        "</tbody>",
+        "</table>",
+    ].join("\n");
+
+    const html = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown body={md} />,
+    );
+    assertEquals(html.includes('data-has-spans="true"'), true);
+    assertEquals(html.includes('data-has-colwidth="true"'), true);
+    assertEquals(
+        html.includes('<col data-col-width="180" style="width:180px"/>'),
+        true,
+    );
+    assertEquals(
+        html.includes('<col data-col-width="240" style="width:240px"/>'),
+        true,
+    );
+    assertEquals(html.includes('scope="colgroup"'), true);
+    assertEquals(/colspan="2"/i.test(html), true);
+    assertEquals(html.includes("text-align:center"), true);
+    assertEquals(html.includes("text-align:right"), true);
+    assertEquals(html.includes("color:#dc2626"), true);
+    assertEquals(html.includes("<script>"), false);
+    assertEquals(html.includes("onclick"), false);
+    assertEquals(html.includes("javascript:"), false);
 });

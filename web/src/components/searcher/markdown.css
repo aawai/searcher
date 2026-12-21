@@ -63,7 +63,8 @@
 .markdown {
     :is(h1, h2, h3, h4, h5, h6) {
         font-weight: var(--font-title-weight);
-        margin: var(--space-markdown-heading-before) 0 var(--space-markdown-heading-after);
+        margin: var(--space-markdown-heading-before) 0
+            var(--space-markdown-heading-after);
     }
     :is(h1, h2, h3) {
         color: var(--foreground);
@@ -105,14 +106,16 @@
         &.task-list-item {
             position: relative;
             padding-block: calc((var(--task-row-hit) - 1lh) / 2);
-            padding-inline-start: max(var(--task-box-hit), var(--icon-md) + var(--space-2));
+            padding-inline-start: max(var(--task-box-hit), var(--icon-md) +
+                var(--space-2));
             list-style: none;
         }
     }
     .task-list-item > input[type="checkbox"] {
         position: absolute;
         inset-inline-start: 0;
-        inset-block-start: calc((var(--task-row-hit) - var(--task-box-hit)) / 2);
+        inset-block-start: calc((var(--task-row-hit) - var(--task-box-hit)) /
+            2);
         &:disabled {
             pointer-events: none;
             cursor: default;
@@ -163,20 +166,36 @@
         border-radius: var(--radius-inline-code);
         overflow-wrap: anywhere;
     }
-    table {
-        display: block;
-        overflow-x: auto;
-        border-collapse: collapse;
+    .markdown-table-scroll {
         max-width: 100%;
-        min-width: 100%;
+        overflow-x: auto;
+        margin: var(--space-2) 0;
+        & table {
+            display: table;
+            width: 100%;
+            border-collapse: collapse;
+        }
+    }
+    table {
+        display: table;
+        width: 100%;
+        border-collapse: collapse;
+        &[data-has-colwidth="true"] {
+            table-layout: fixed;
+        }
     }
     :is(td, th) {
         border: 1px solid var(--border);
         padding: var(--space-control-gap) var(--space-3);
         vertical-align: top;
         text-align: left;
-        overflow-wrap: break-word;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
         font-variant-numeric: tabular-nums;
+    }
+    table:not([data-has-colwidth="true"]) :is(td, th) {
+        min-width: 72px;
     }
     th {
         background: var(--surface-ink-1);
@@ -205,7 +224,8 @@
     margin: 0;
     font: inherit;
     background: var(--task-box-border);
-    mask: var(--task-box-unchecked) center / var(--icon-md) var(--icon-md) no-repeat;
+    mask: var(--task-box-unchecked) center / var(--icon-md) var(--icon-md)
+        no-repeat;
     cursor: pointer;
     &:checked {
         background: var(--task-box-fill);
@@ -215,7 +235,8 @@
             position: absolute;
             inset: 0;
             background: var(--accent-foreground);
-            mask: var(--task-box-tick) center / var(--icon-md) var(--icon-md) no-repeat;
+            mask: var(--task-box-tick) center / var(--icon-md) var(--icon-md)
+                no-repeat;
             pointer-events: none;
         }
     }
@@ -233,10 +254,7 @@
     border-radius: var(--control-radius);
 }
 
-:is(
-    .markdown li.task-list-item:has(> input:checked),
-    .markdown-editor li[data-item-type="task"][data-checked="true"] > .markdown-list-item-content
-) {
+:is(.markdown li.task-list-item:has(> input:checked), .markdown-editor li[data-item-type="task"][data-checked="true"] > .markdown-list-item-content) {
     color: var(--task-done-text);
     text-decoration-line: line-through;
 }
