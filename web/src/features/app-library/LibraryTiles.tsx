@@ -377,9 +377,9 @@ export function FolderTile({
                 tabIndex={managing ? -1 : 0}
             >
                 <div
-                    className={`launcher-folder-surface relative grid place-items-center aspect-square flex-none rounded-[var(--radius-launcher-icon)] box-border overflow-hidden${
+                    className={`launcher-folder-surface relative grid place-items-center flex-none rounded-[var(--radius-launcher-icon)] box-border overflow-hidden${
                         !large
-                            ? " w-[var(--launcher-icon)] h-[var(--launcher-icon)]"
+                            ? " aspect-square w-[var(--launcher-icon)] h-[var(--launcher-icon)]"
                             : ""
                     }`}
                 >

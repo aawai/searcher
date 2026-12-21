@@ -240,9 +240,13 @@ export function WindowFrame(
     const lastFocus = useRef<HTMLElement | null>(null);
     const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
     const [frameNode, setFrameNode] = useState<HTMLElement | null>(null);
-    const lockControllerRef = useRef<ReturnType<typeof createWindowLockController> | null>(null);
+    const lockControllerRef = useRef<
+        ReturnType<typeof createWindowLockController> | null
+    >(null);
     if (!lockControllerRef.current) {
-        lockControllerRef.current = createWindowLockController(() => frame.current);
+        lockControllerRef.current = createWindowLockController(() =>
+            frame.current
+        );
     }
     const surface = useMemo<WindowSurface>(() => ({
         windowId: id,
@@ -268,7 +272,9 @@ export function WindowFrame(
         if (!bar || !root) return;
         const sync = () => {
             const h = Math.round(bar.getBoundingClientRect().height);
-            if (h > 0) root.style.setProperty("--window-titlebar-height", `${h}px`);
+            if (h > 0) {
+                root.style.setProperty("--window-titlebar-height", `${h}px`);
+            }
         };
         sync();
         if (typeof ResizeObserver !== "function") return;
@@ -1016,7 +1022,7 @@ export function WindowFrame(
                         onDoubleClick={(event) => event.stopPropagation()}
                     >
                         {windowMenu}
-                        {onMinimize && (
+                        {onMinimize && geometry?.wide && (
                             <FrameActionButton
                                 label={`最小化${title}`}
                                 tooltip="最小化"

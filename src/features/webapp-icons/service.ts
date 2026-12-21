@@ -17,8 +17,13 @@ import {
 import { validateImageBytes } from "./validator.ts";
 import { validateUrlForSafeFetch } from "./ssrf.ts";
 import { normalizeIcon } from "./presentation.ts";
+import {
+    buildWebAppIconUrl,
+    CURRENT_ICON_PRESENTATION_VERSION,
+    type IconPresentationMeta,
+} from "@shared/webapp-icon-presentation.ts";
 
-export const CURRENT_PRESENTATION_VERSION = 2 as const;
+export const CURRENT_PRESENTATION_VERSION = CURRENT_ICON_PRESENTATION_VERSION;
 
 export interface IconRecord {
     id: string;
@@ -28,7 +33,8 @@ export interface IconRecord {
     sha256: string;
     relativePath: string;
     createdAt: number;
-    presentationVersion?: 1 | 2;
+    presentationVersion?: 1 | 2 | 3;
+    presentation?: IconPresentationMeta;
 }
 
 export class WebAppIconService {
@@ -163,11 +169,12 @@ export class WebAppIconService {
             throw new Error(validation.reason);
         }
 
-        const finalBytes = await normalizeIcon(
+        const normalized = await normalizeIcon(
             validation.sanitizedBytes ?? rawBytes,
             validation.contentType,
             options,
         );
+        const finalBytes = normalized.bytes;
         const sha256 = await this.#computeSha256(finalBytes);
 
         return await this.withLock(async () => {
@@ -176,9 +183,21 @@ export class WebAppIconService {
             // Check if existing asset with same sha256 exists
             for (const existing of manifest.values()) {
                 if (existing.sha256 === sha256) {
+                    if (
+                        existing.presentationVersion !==
+                            CURRENT_PRESENTATION_VERSION ||
+                        !existing.presentation
+                    ) {
+                        existing.presentationVersion =
+                            CURRENT_PRESENTATION_VERSION;
+                        existing.presentation = normalized.meta;
+                        await this.#atomicWriteManifest(
+                            Array.from(manifest.values()),
+                        );
+                    }
                     return {
                         ...existing,
-                        url: `/api/webapp-icons/${existing.id}`,
+                        url: buildWebAppIconUrl(existing.id),
                     };
                 }
             }
@@ -202,6 +221,7 @@ export class WebAppIconService {
                 relativePath,
                 createdAt: this.#now(),
                 presentationVersion: CURRENT_PRESENTATION_VERSION,
+                presentation: normalized.meta,
             };
 
             manifest.set(id, record);
@@ -209,9 +229,39 @@ export class WebAppIconService {
 
             return {
                 ...record,
-                url: `/api/webapp-icons/${id}`,
+                url: buildWebAppIconUrl(id),
             };
         });
+    }
+
+    async #ensureUpgradedLocked(
+        record: IconRecord,
+    ): Promise<{ bytes: Uint8Array; mutated: boolean }> {
+        const fullPath = join(this.#storageDir, record.relativePath);
+        const rawBytes: Uint8Array = await Deno.readFile(fullPath);
+        if (
+            record.presentationVersion === CURRENT_PRESENTATION_VERSION &&
+            record.presentation
+        ) {
+            return { bytes: rawBytes, mutated: false };
+        }
+        const normalized = await normalizeIcon(rawBytes, record.contentType);
+        const nextRelativePath = `${record.id}.webp`;
+        const nextFullPath = join(this.#storageDir, nextRelativePath);
+        await Deno.writeFile(nextFullPath, normalized.bytes);
+        const oldRelativePath = record.relativePath;
+        record.relativePath = nextRelativePath;
+        record.contentType = "image/webp";
+        record.size = normalized.bytes.length;
+        record.sha256 = await this.#computeSha256(normalized.bytes);
+        record.presentationVersion = CURRENT_PRESENTATION_VERSION;
+        record.presentation = normalized.meta;
+        if (oldRelativePath !== nextRelativePath) {
+            await Deno.remove(join(this.#storageDir, oldRelativePath)).catch(
+                () => {},
+            );
+        }
+        return { bytes: normalized.bytes, mutated: true };
     }
 
     /**
@@ -224,7 +274,8 @@ export class WebAppIconService {
         const cached = this.#manifestCache?.get(id);
         if (
             cached &&
-            cached.presentationVersion === CURRENT_PRESENTATION_VERSION
+            cached.presentationVersion === CURRENT_PRESENTATION_VERSION &&
+            cached.presentation
         ) {
             const fullPath = join(this.#storageDir, cached.relativePath);
             try {
@@ -240,37 +291,83 @@ export class WebAppIconService {
             const record = manifest.get(id);
             if (!record) return null;
 
-            const fullPath = join(this.#storageDir, record.relativePath);
             try {
-                let bytes: Uint8Array = await Deno.readFile(fullPath);
-                if (
-                    record.presentationVersion !== CURRENT_PRESENTATION_VERSION
-                ) {
-                    bytes = await normalizeIcon(bytes, record.contentType);
-                    const nextRelativePath = `${record.id}.webp`;
-                    const nextFullPath = join(
-                        this.#storageDir,
-                        nextRelativePath,
-                    );
-                    await Deno.writeFile(nextFullPath, bytes);
-                    const oldRelativePath = record.relativePath;
-                    record.relativePath = nextRelativePath;
-                    record.contentType = "image/webp";
-                    record.size = bytes.length;
-                    record.sha256 = await this.#computeSha256(bytes);
-                    record.presentationVersion = CURRENT_PRESENTATION_VERSION;
+                const { bytes, mutated } = await this.#ensureUpgradedLocked(
+                    record,
+                );
+                if (mutated) {
                     await this.#atomicWriteManifest([...manifest.values()]);
-                    if (oldRelativePath !== nextRelativePath) {
-                        await Deno.remove(
-                            join(this.#storageDir, oldRelativePath),
-                        ).catch(() => {});
-                    }
                 }
                 return { record: { ...record }, bytes };
             } catch {
                 return null;
             }
         });
+    }
+
+    /**
+     * Returns icon presentation metadata map for a list of icon asset IDs.
+     * Cache hits for current-version records avoid disk I/O; legacy records are upgraded on demand.
+     */
+    async getPresentations(
+        ids: readonly string[],
+    ): Promise<Map<string, IconPresentationMeta>> {
+        const result = new Map<string, IconPresentationMeta>();
+        const uniqueIds = Array.from(
+            new Set(ids.filter((id): id is string => Boolean(id))),
+        );
+        if (uniqueIds.length === 0) return result;
+
+        const missingIds: string[] = [];
+        if (this.#manifestCache) {
+            for (const id of uniqueIds) {
+                const cached = this.#manifestCache.get(id);
+                if (!cached) continue;
+                if (
+                    cached.presentationVersion ===
+                        CURRENT_PRESENTATION_VERSION &&
+                    cached.presentation
+                ) {
+                    result.set(id, { ...cached.presentation });
+                } else {
+                    missingIds.push(id);
+                }
+            }
+            if (missingIds.length === 0) return result;
+        } else {
+            missingIds.push(...uniqueIds);
+        }
+
+        await this.withLock(async () => {
+            const manifest = await this.#readManifest();
+            let mutated = false;
+            for (const id of missingIds) {
+                const record = manifest.get(id);
+                if (!record) continue;
+                try {
+                    if (
+                        record.presentationVersion !==
+                            CURRENT_PRESENTATION_VERSION ||
+                        !record.presentation
+                    ) {
+                        const upgraded = await this.#ensureUpgradedLocked(
+                            record,
+                        );
+                        if (upgraded.mutated) mutated = true;
+                    }
+                    if (record.presentation) {
+                        result.set(id, { ...record.presentation });
+                    }
+                } catch {
+                    // Missing/corrupt icon asset should not break the apps list API.
+                }
+            }
+            if (mutated) {
+                await this.#atomicWriteManifest([...manifest.values()]);
+            }
+        });
+
+        return result;
     }
 
     /**

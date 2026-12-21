@@ -255,7 +255,7 @@
     /* Dock geometry and layout insets. */
     --dock-size: 44px;
     --dock-item-size: 36px;
-    --dock-glyph-size: 22px;
+    --dock-glyph-size: 24px;
     --dock-ball-size: 42px;
     --dock-inset-top: 0px;
     --dock-inset-bottom: 0px;
@@ -301,6 +301,12 @@
     --window-sidebar-secondary-border: rgb(15 23 42 / 0.075);
     --window-sidebar-active-bg: rgb(255 255 255 / 0.96);
     --window-sidebar-active-shadow-inactive: 0 1px 2px rgb(15 23 42 / 0.04), 0 0 0 0.5px rgb(15 23 42 / 0.06);
+    /* Apps window single-layer canvas & ceramic icon plate tokens. */
+    --apps-window-canvas: #F6F7F9;
+    --icon-plate-bg: linear-gradient(180deg, #FFFFFF 0%, #F7F8FA 100%);
+    --icon-plate-edge: inset 0 0.5px 0 rgb(255 255 255 / 0.72), inset 0 0 0 0.5px rgb(15 23 42 / 0.085);
+    --icon-plate-shadow: 0 1px 2px rgb(15 23 42 / 0.055), 0 3px 8px -3px rgb(15 23 42 / 0.08);
+    --icon-fullbleed-edge: inset 0 0.5px 0 rgb(255 255 255 / 0.28), inset 0 0 0 0.5px rgb(15 23 42 / 0.12);
 
     /* Motion: crisp, restrained, answers user actions only. */
     --motion-fast: 110ms;
@@ -482,6 +488,11 @@
     --window-sidebar-secondary-bg: rgb(255 255 255 / 0.055);
     --window-sidebar-secondary-border: rgb(255 255 255 / 0.09);
     --window-sidebar-active-shadow-inactive: inset 0 1px 0 rgb(255 255 255 / 0.05);
+    --apps-window-canvas: #13141A;
+    --icon-plate-bg: linear-gradient(180deg, #242630 0%, #1B1D24 100%);
+    --icon-plate-edge: inset 0 0.5px 0 rgb(255 255 255 / 0.14), inset 0 0 0 0.5px rgb(255 255 255 / 0.08);
+    --icon-plate-shadow: 0 1px 2px rgb(0 0 0 / 0.36), 0 4px 10px -4px rgb(0 0 0 / 0.42);
+    --icon-fullbleed-edge: inset 0 0.5px 0 rgb(255 255 255 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
     --surface-highlight: rgb(255 255 255 / 0.09);
     --surface-control-thumb: #30323D;
     --muted: #9D9DA8;
@@ -698,6 +709,11 @@
     --window-sidebar-active-bg: var(--accent-soft);
     --window-sidebar-active-shadow: none;
     --window-sidebar-active-shadow-inactive: none;
+    --apps-window-canvas: var(--surface-solid);
+    --icon-plate-bg: var(--surface-solid);
+    --icon-plate-edge: inset 0 0 0 1px var(--border-control);
+    --icon-plate-shadow: none;
+    --icon-fullbleed-edge: inset 0 0 0 1px var(--border-control);
     --window-sidebar-active-ink: var(--foreground);
     --muted: #3D3D40;
     --ink-faint: var(--muted);

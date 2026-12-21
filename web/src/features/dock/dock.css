@@ -241,10 +241,7 @@
     right: 1px;
 }
 .dock-glyph {
-    box-shadow: var(--dock-light-glyph-edge);
-}
-[data-theme="dark"] .dock-glyph {
-    box-shadow: var(--dock-dark-glyph-edge);
+    flex: none;
 }
 /* Floating ball when collapsed */
 .dock-ball {

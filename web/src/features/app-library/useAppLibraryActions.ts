@@ -8,6 +8,7 @@ import {
     useState,
 } from "react";
 import type { ExtendedWebApp, WebAppGroup } from "./library-types.ts";
+import { buildWebAppIconUrl } from "@shared/webapp-icon-presentation.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { api } from "../../lib/api.ts";
 import {
@@ -89,8 +90,11 @@ function useIconBackfill(
                                     ...app,
                                     iconAssetId: updated.iconAssetId,
                                     iconSource: updated.iconSource,
+                                    iconPresentation: updated.iconPresentation,
                                     iconUrl: updated.iconAssetId
-                                        ? `/api/webapp-icons/${updated.iconAssetId}`
+                                        ? buildWebAppIconUrl(
+                                            updated.iconAssetId,
+                                        )
                                         : null,
                                 }
                                 : app
