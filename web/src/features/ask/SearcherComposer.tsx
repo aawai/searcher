@@ -239,6 +239,16 @@ export function SearcherComposer({
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const [composerAnchorEl, setComposerAnchorEl] = useState<
+        HTMLDivElement | null
+    >(null);
+    const setComposerContainerRef = useCallback(
+        (node: HTMLDivElement | null) => {
+            containerRef.current = node;
+            setComposerAnchorEl(node);
+        },
+        [],
+    );
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const compactContentWidthRef = useRef<number | null>(null);
     const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -620,7 +630,10 @@ export function SearcherComposer({
         </TooltipTrigger>
     );
     return (
-        <div ref={containerRef} className="ask-composer-container mx-auto w-full">
+        <div
+            ref={setComposerContainerRef}
+            className="ask-composer-container mx-auto w-full"
+        >
             <ComposerPrimitive.Root
                 className="ask-composer-surface relative flex flex-col gap-1"
                 data-composer-compact={isCompact ? "true" : undefined}
@@ -829,6 +842,7 @@ export function SearcherComposer({
                             selectedNotes={mentionedNotes}
                             onToggleNote={handleToggleMentionedNote}
                             disabled={isResolvingMentions}
+                            popoverAnchor={composerAnchorEl}
                         />
 
                         {/* Low-frequency controls in one shared settings panel */}
@@ -888,6 +902,8 @@ export function SearcherComposer({
                                 side="top"
                                 align="start"
                                 sideOffset={8}
+                                collisionPadding={12}
+                                anchor={composerAnchorEl ?? undefined}
                                 className="ask-composer__settings-panel flex flex-col gap-3 overflow-y-auto overscroll-contain"
                                 data-compact-composer={isCompact
                                     ? "true"

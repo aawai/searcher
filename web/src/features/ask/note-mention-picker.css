@@ -14,7 +14,7 @@
 }
 
 .note-mention-popover {
-    width: min(320px, calc(100vw - 24px));
+    width: min(320px, max(240px, var(--anchor-width, 320px)), calc(100vw - 24px));
 }
 
 .note-mention-popover__search-input {
@@ -71,6 +71,12 @@
 @media (forced-colors: active) {
     .ask-composer__note-chip {
         border: 1px solid ButtonText;
+    }
+}
+
+@media (max-width: 520px) {
+    .note-mention-popover {
+        width: min(360px, max(240px, var(--anchor-width, 320px)), calc(100vw - 24px));
     }
 }
 

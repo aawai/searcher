@@ -140,6 +140,7 @@ export interface NoteMentionPickerProps {
     disabled?: boolean;
     maxNotes?: number;
     defaultOpen?: boolean;
+    popoverAnchor?: HTMLElement | null;
     fetcher?: NoteMentionFetcher;
 }
 
@@ -149,6 +150,7 @@ export function NoteMentionPicker({
     disabled = false,
     maxNotes = MAX_MENTIONED_NOTES,
     defaultOpen = false,
+    popoverAnchor = null,
     fetcher = defaultFetcher,
 }: NoteMentionPickerProps) {
     const [open, setOpen] = useState(defaultOpen);
@@ -237,6 +239,8 @@ export function NoteMentionPicker({
                 side="top"
                 align="start"
                 sideOffset={8}
+                collisionPadding={12}
+                anchor={popoverAnchor ?? undefined}
                 className="note-mention-popover flex flex-col gap-2 p-2"
                 aria-label="选择要引用的笔记"
             >

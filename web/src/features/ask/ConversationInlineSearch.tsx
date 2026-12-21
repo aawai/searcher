@@ -214,21 +214,82 @@ export function ConversationInlineSearch({
         });
     }, [open, escapeStack, closeSearch]);
 
-    // Outside pointerdown: close if empty, otherwise fold dropdown while keeping bar open
+    // Outside pointerdown: close if empty, otherwise fold dropdown while keeping bar open.
+    // When clicking a sibling button inside the same `.ask-header__right` pill, defer closing
+    // until after pointerup/click so the sibling does not shift away before receiving click.
     useEffect(() => {
         if (!open) return;
+        let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+        let releaseHandler: (() => void) | null = null;
+
+        const clearPendingClose = () => {
+            if (releaseHandler) {
+                document.removeEventListener("pointerup", releaseHandler, true);
+                document.removeEventListener(
+                    "pointercancel",
+                    releaseHandler,
+                    true,
+                );
+                releaseHandler = null;
+            }
+            if (pendingTimer !== null) {
+                globalThis.clearTimeout(pendingTimer);
+                pendingTimer = null;
+            }
+        };
+
         const handlePointerDown = (e: PointerEvent) => {
             const root = rootRef.current;
-            if (!root || root.contains(e.target as Node)) return;
+            const target = e.target as Node | null;
+            if (!root || !target || root.contains(target)) return;
             if (!trimmed) {
+                const headerRight = root.parentElement;
+                if (
+                    headerRight?.classList.contains("ask-header__right") &&
+                    headerRight.contains(target)
+                ) {
+                    clearPendingClose();
+                    releaseHandler = () => {
+                        if (releaseHandler) {
+                            document.removeEventListener(
+                                "pointerup",
+                                releaseHandler,
+                                true,
+                            );
+                            document.removeEventListener(
+                                "pointercancel",
+                                releaseHandler,
+                                true,
+                            );
+                            releaseHandler = null;
+                        }
+                        pendingTimer = globalThis.setTimeout(() => {
+                            pendingTimer = null;
+                            closeSearch(false);
+                        }, 0);
+                    };
+                    document.addEventListener(
+                        "pointerup",
+                        releaseHandler,
+                        true,
+                    );
+                    document.addEventListener(
+                        "pointercancel",
+                        releaseHandler,
+                        true,
+                    );
+                    return;
+                }
                 closeSearch(false);
             } else {
                 setResultsOpen(false);
             }
         };
         document.addEventListener("pointerdown", handlePointerDown);
-        return () =>
+        return () => {
+            clearPendingClose();
             document.removeEventListener("pointerdown", handlePointerDown);
+        };
     }, [open, trimmed, closeSearch]);
 
     // Scroll active result item into view when cycling with arrow keys
