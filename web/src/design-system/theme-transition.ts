@@ -134,9 +134,10 @@ function resolveOriginPoint(
  * - Unsupported browsers freeze CSS transitions for a single frame so controls
  *   switch synchronously without trailing 110ms background lag.
  *
- * `data-theme-switching` stays active for the full ViewTransition lifetime and is
- * removed once in `finally`, eliminating the full-DOM wildcard style recalc that
- * previously hit frame 0 of the animation right after `transition.ready`.
+ * `data-theme-switching` stays active for the full ViewTransition lifetime and,
+ * when `afterFrame` is available, clears after ViewTransition teardown paints so
+ * the full-DOM wildcard recalc does not collide with live `backdrop-filter`
+ * restoration or the trailing botanical ripple on the finishing frame.
  */
 export async function runThemeIrisTransition(
     origin: HTMLElement | null,
@@ -239,9 +240,18 @@ export async function runThemeIrisTransition(
         return "instant";
     } finally {
         if (activeTransitionToken === token) {
-            env.root.removeAttribute?.(THEME_SWITCHING_ATTR);
             env.root.classList.remove(THEME_IRIS_CLASS);
-            env.dispatchEnd?.();
+            const release = () => {
+                if (activeTransitionToken === token) {
+                    env.root.removeAttribute?.(THEME_SWITCHING_ATTR);
+                    env.dispatchEnd?.();
+                }
+            };
+            if (env.afterFrame) {
+                env.afterFrame(release);
+            } else {
+                release();
+            }
         }
     }
 }

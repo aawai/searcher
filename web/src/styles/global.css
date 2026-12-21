@@ -354,6 +354,7 @@
     }
     &::view-transition-new(root) {
         z-index: 1;
+        will-change: clip-path, opacity;
     }
 }
 

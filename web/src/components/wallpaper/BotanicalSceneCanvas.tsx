@@ -31,6 +31,7 @@ import {
     nextBotanicalWakeDelayMs,
     renderBotanicalFrame,
     resolveBotanicalBackdropAdaptation,
+    resolveBotanicalCanvasDpr,
     resolveBotanicalSpecies,
     resolveBotanicalViewport,
     resolveDiurnalWindScale,
@@ -69,6 +70,9 @@ export function resolveEffectiveSceneSide(
 const PLAYED_STORAGE_KEY = "searcher:botanical-played";
 const GROWTH_DURATION_SEC = 2.55;
 const AMBIENT_FRAME_INTERVAL_MS = 42;
+const DORMANT_SETTLE_DELAY_MS = 260;
+const DORMANT_WAKE_DELAY_MS = 240;
+const THEME_TRANSITION_GUARD_MS = 750;
 const TOUCH_TAP_COOLDOWN_MS = 900;
 const TOUCH_TAP_MAX_MS = 260;
 const TOUCH_TAP_MAX_DIST_PX = 10;
@@ -337,7 +341,12 @@ export default function BotanicalSceneCanvas({
         let speciesModule: BotanicalSpeciesModule | null = null;
         let width = 0;
         let height = 0;
-        let dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+        let dpr = resolveBotanicalCanvasDpr(
+            globalThis.innerWidth || 0,
+            globalThis.innerHeight || 0,
+            globalThis.devicePixelRatio || 1,
+            embedded,
+        );
         let viewport = resolveBotanicalViewport(0, 0, embedded);
         let scene: BotanicalScene | null = null;
         let effectiveSide = syncEffectiveSide();
@@ -353,12 +362,29 @@ export default function BotanicalSceneCanvas({
         let themeTransitionActive = false;
         let pendingThemeRipple = false;
         let transitionGuardTimerId: ReturnType<typeof setTimeout> | null = null;
+        let dormantTimerId: ReturnType<typeof setTimeout> | null = null;
+        let themeEndRafId: number | null = null;
+
+        const clearThemeEndRaf = () => {
+            if (themeEndRafId !== null) {
+                cancelAnimationFrame(themeEndRafId);
+                themeEndRafId = null;
+            }
+        };
+
+        const clearDormantTimer = () => {
+            if (dormantTimerId !== null) {
+                globalThis.clearTimeout(dormantTimerId);
+                dormantTimerId = null;
+            }
+        };
 
         const clearTransitionGuard = () => {
             if (transitionGuardTimerId !== null) {
                 globalThis.clearTimeout(transitionGuardTimerId);
                 transitionGuardTimerId = null;
             }
+            clearThemeEndRaf();
         };
 
         const syncPaletteSlot = (
@@ -599,7 +625,12 @@ export default function BotanicalSceneCanvas({
                     return;
                 }
             }
-            const nextDpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+            const nextDpr = resolveBotanicalCanvasDpr(
+                nextW,
+                nextH,
+                globalThis.devicePixelRatio || 1,
+                embedded,
+            );
             const nextInsets = readDockInsets(embedded, canvas.parentElement);
             const nextSide = syncEffectiveSide();
             if (
@@ -679,18 +710,47 @@ export default function BotanicalSceneCanvas({
         refreshThemeRef.current = refreshTheme;
 
         onDormantChangeRef.current = (isDormant: boolean) => {
+            clearDormantTimer();
             if (isDormant) {
+                const hadActiveMotion = rafId !== null ||
+                    wakeTimerId !== null ||
+                    runtime.lightMotes.length > 0;
+                let removedAmbient = false;
                 for (let i = drifters.length - 1; i >= 0; i--) {
-                    if (drifters[i].ambient) drifters.splice(i, 1);
+                    if (drifters[i].ambient) {
+                        drifters.splice(i, 1);
+                        removedAmbient = true;
+                    }
                 }
                 runtime.lightMotes.length = 0;
                 runtime.nextLightMoteSec = -999;
                 cancelLoop();
-                renderFrame(performance.now());
+                if (hadActiveMotion || removedAmbient) {
+                    dormantTimerId = globalThis.setTimeout(() => {
+                        dormantTimerId = null;
+                        if (
+                            !cancelled &&
+                            propsRef.current.dormant &&
+                            !themeTransitionActive
+                        ) {
+                            renderFrame(performance.now());
+                        }
+                    }, DORMANT_SETTLE_DELAY_MS);
+                }
             } else if (canAnimate()) {
-                runtime.breezeImpulseStartSec = performance.now() / 1000;
-                runtime.breezeImpulseStrength = 0.52;
-                scheduleRender();
+                dormantTimerId = globalThis.setTimeout(() => {
+                    dormantTimerId = null;
+                    if (
+                        !cancelled &&
+                        !propsRef.current.dormant &&
+                        canAnimate()
+                    ) {
+                        runtime.breezeImpulseStartSec = performance.now() /
+                            1000;
+                        runtime.breezeImpulseStrength = 0.52;
+                        scheduleRender();
+                    }
+                }, DORMANT_WAKE_DELAY_MS);
             }
         };
 
@@ -698,14 +758,26 @@ export default function BotanicalSceneCanvas({
             clearTransitionGuard();
             if (!themeTransitionActive) return;
             themeTransitionActive = false;
-            if (pendingThemeRipple) {
-                pendingThemeRipple = false;
-                if (canAnimate()) {
+            const runResume = () => {
+                if (cancelled || themeTransitionActive || !canAnimate()) {
+                    pendingThemeRipple = false;
+                    return;
+                }
+                if (pendingThemeRipple) {
+                    pendingThemeRipple = false;
                     fireResonance("theme-ripple");
                     scheduleRender();
+                } else if (rafId === null) {
+                    scheduleRender();
                 }
-            } else if (canAnimate() && rafId === null) {
-                scheduleRender();
+            };
+            if (typeof requestAnimationFrame === "function") {
+                themeEndRafId = requestAnimationFrame(() => {
+                    themeEndRafId = null;
+                    runResume();
+                });
+            } else {
+                runResume();
             }
         };
 
@@ -722,9 +794,10 @@ export default function BotanicalSceneCanvas({
             if (!changed && renderedPaletteKey === activePaletteKey) return;
             themeTransitionActive = true;
             clearTransitionGuard();
+            clearDormantTimer();
             transitionGuardTimerId = globalThis.setTimeout(
                 finishThemeTransition,
-                600,
+                THEME_TRANSITION_GUARD_MS,
             );
             if (!embedded && !reducedMotion && !propsRef.current.dormant) {
                 pendingThemeRipple = true;
@@ -1022,6 +1095,7 @@ export default function BotanicalSceneCanvas({
         return () => {
             cancelled = true;
             clearTransitionGuard();
+            clearDormantTimer();
             cancelLoop();
             cachePool.clear();
             activeCache = null;

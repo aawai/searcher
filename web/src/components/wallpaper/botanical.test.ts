@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { srgbToOklch } from "../../design-system/wallpaper-accent.ts";
 import {
     BOTANICAL_ARCHETYPE_NAMES,
+    BOTANICAL_MAX_CANVAS_PIXELS,
     type BotanicalArchetype,
     type BotanicalPalette,
     type BotanicalRuntimeState,
@@ -32,6 +33,7 @@ import {
     renderBotanicalFrame,
     resolveBotanicalArchetype,
     resolveBotanicalBackdropAdaptation,
+    resolveBotanicalCanvasDpr,
     resolveBotanicalSpecies,
     resolveBotanicalViewport,
     resolveBranchSpringParams,
@@ -4837,4 +4839,23 @@ Deno.test("BotanicalCachePool: keeps Light and Dark warm with 0 reallocations on
         rosePalette(false, false, 12, "plum")
     );
     assertEquals(pool.size(), 1);
+});
+
+Deno.test("resolveBotanicalCanvasDpr: caps 4K full-screen canvases to pixel budget while keeping compact/embedded sharp", () => {
+    assertEquals(BOTANICAL_MAX_CANVAS_PIXELS, 2560 * 1440);
+    // 1080P@1x and 1440P@1x keep native DPR
+    assertEquals(resolveBotanicalCanvasDpr(1920, 1080, 1, false), 1);
+    assertEquals(resolveBotanicalCanvasDpr(2560, 1440, 1, false), 1);
+    // 4K displays cap backing store near 1440p budget (floor 0.75 at 1x)
+    assertEquals(resolveBotanicalCanvasDpr(1920, 1080, 2, false), 1.33);
+    assertEquals(resolveBotanicalCanvasDpr(2560, 1440, 1.5, false), 1);
+    assertEquals(resolveBotanicalCanvasDpr(3840, 2160, 1, false), 0.75);
+    // Mobile high DPR caps at 2x
+    assertEquals(resolveBotanicalCanvasDpr(390, 844, 3, false), 2);
+    // Embedded previews always cap at 2x regardless of size
+    assertEquals(resolveBotanicalCanvasDpr(3840, 2160, 2, true), 2);
+    assertEquals(resolveBotanicalCanvasDpr(440, 248, 3, true), 2);
+    // Invalid dimensions or DPR fall back safely
+    assertEquals(resolveBotanicalCanvasDpr(0, 0, 2, false), 2);
+    assertEquals(resolveBotanicalCanvasDpr(1920, 1080, Number.NaN, false), 1);
 });

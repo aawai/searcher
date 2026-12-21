@@ -491,6 +491,32 @@ export function isCompactBotanicalViewport(
     return width < 768 || height < 540;
 }
 
+export const BOTANICAL_MAX_CANVAS_PIXELS = 2560 * 1440;
+
+/**
+ * Caps the backing-store DPR for full-screen botanical canvases so 4K displays
+ * stay within the 1440p pixel budget while compact/embedded canvases keep up to 2x.
+ */
+export function resolveBotanicalCanvasDpr(
+    width: number,
+    height: number,
+    rawDpr: number,
+    embedded: boolean,
+): number {
+    const clampedDpr = Math.min(
+        Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1,
+        2,
+    );
+    if (embedded || width <= 0 || height <= 0) {
+        return clampedDpr;
+    }
+    const maxDpr = Math.sqrt(BOTANICAL_MAX_CANVAS_PIXELS / (width * height));
+    if (clampedDpr <= maxDpr) {
+        return clampedDpr;
+    }
+    return Math.max(0.75, Math.min(clampedDpr, Math.floor(maxDpr * 100) / 100));
+}
+
 /**
  * Resolves the virtual coordinate space for botanical scene generation.
  * Embedded desktop previews render a full desktop-proportioned scene (1440px wide)

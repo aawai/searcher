@@ -3,6 +3,7 @@
     --wallpaper-previous-image: none;
     --wallpaper-safe-bottom: env(safe-area-inset-bottom, 0px);
     container-type: size;
+    contain: paint;
     z-index: var(--elevation-wallpaper);
     background: var(--background);
     &.wallpaper-surface--embedded {
@@ -34,6 +35,7 @@
     }
     & .wallpaper-surface__grain {
         z-index: var(--elevation-local-1);
+        contain: strict;
         opacity: 0;
         /* Pure neutral-cool matte micro-grain prevents 8-bit gradient banding without warm cast. */
         mix-blend-mode: soft-light;
