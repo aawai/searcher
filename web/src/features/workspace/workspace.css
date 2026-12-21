@@ -20,3 +20,27 @@
         }
     }
 }
+/* Apps defaults to 640px (< BREAKPOINTS.medium), so gate its desktop island by viewport width rather than :not([data-host-narrow="true"]). */
+@media (min-width: 768px) {
+    .window-frame[data-window-id="apps"] .workspace-body {
+        margin: 0 var(--window-island-inset) var(--window-island-inset);
+        background: var(--surface-l3);
+        border: var(--space-hairline) solid var(--window-island-border);
+        border-radius: var(--window-island-radius);
+        box-shadow: var(--window-island-shadow);
+    }
+}
+@media (max-width: 767px) {
+    .window-frame[data-window-id="apps"] .workspace-body {
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        background: var(--surface-l3);
+    }
+}
+@media (forced-colors: active) and (min-width: 768px) {
+    .window-frame[data-window-id="apps"] .workspace-body {
+        border-color: CanvasText;
+    }
+}

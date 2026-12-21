@@ -272,8 +272,7 @@ function DocumentSummaryRow(p: {
                     <Button
                         variant="ghost"
                         className="documents-summary-open"
-                        onClick={() =>
-                            p.onOpenDocument(item.id)}
+                        onClick={() => p.onOpenDocument(item.id)}
                         aria-label={`打开笔记：${item.displayTitle}`}
                         aria-current={p.selected ? "page" : undefined}
                     >
@@ -1121,8 +1120,7 @@ export function DocumentsSidebar({
                     <Button
                         variant="outline"
                         size="sm"
-                        onClick={() =>
-                            void handleLoadMore()}
+                        onClick={() => void handleLoadMore()}
                     >
                         加载更多
                     </Button>
@@ -1141,7 +1139,7 @@ export function DocumentsSidebar({
                 <div className="min-w-0 flex-1">
                     <WorkspaceSearch
                         ariaLabel="搜索笔记"
-                        placeholder="搜索笔记"
+                        placeholder="搜索"
                         value={query}
                         onChange={onQueryChange}
                     />

@@ -8,6 +8,7 @@ import { AskHeaderNavControls } from "./ConversationHeader.tsx";
 export function AskNoModelsWorkspace({
     isAdmin,
     desktopSidebarCollapsed,
+    hideDesktopSidebarToggle = false,
     onOpenDrawer,
     onExpandSidebar,
     Link,
@@ -16,6 +17,7 @@ export function AskNoModelsWorkspace({
 }: {
     isAdmin: boolean;
     desktopSidebarCollapsed: boolean;
+    hideDesktopSidebarToggle?: boolean;
     onOpenDrawer: () => void;
     onExpandSidebar: () => void;
     Link: PageHost["Link"];
@@ -33,6 +35,7 @@ export function AskNoModelsWorkspace({
             <div className="ask-header__left flex min-w-0 items-center gap-2">
                 <AskHeaderNavControls
                     sidebarCollapsed={desktopSidebarCollapsed}
+                    hideDesktopSidebarToggle={hideDesktopSidebarToggle}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
                 />

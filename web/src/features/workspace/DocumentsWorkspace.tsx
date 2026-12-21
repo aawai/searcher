@@ -7,13 +7,13 @@ import {
     useCallback,
     useContext,
     useEffect,
-    useLayoutEffect,
     useRef,
     useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import type { DocumentDto } from "@shared/documents.ts";
-import { PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
     EmptyState,
     LoadingState,
@@ -81,6 +81,8 @@ export interface DocumentsWorkspaceProps {
     sidebarOpen: boolean;
     onSidebarOpenChange: (open: boolean) => void;
     sidebarTriggerRef: RefObject<HTMLButtonElement | null>;
+    /** Leading titlebar mount point for the unified desktop sidebar toggle. */
+    windowLeading?: HTMLElement | null;
     /** Full screen hides the navigation and every control that opens it. */
     fullScreen?: boolean;
     /** True while the notes window is still resolving its initial note (e.g. last-opened). */
@@ -201,8 +203,12 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         setOutlineOpen(open);
     };
 
+    const useLeadingToggle = Boolean(
+        props.sidebarPersistent && !props.fullScreen && props.windowLeading,
+    );
+
     useEffect(() => {
-        if (!props.sidebarPersistent) return;
+        if (!props.sidebarPersistent || useLeadingToggle) return;
         const target = toggleFocus.current;
         toggleFocus.current = null;
         if (target === "expand" && props.sidebarOpen) {
@@ -210,7 +216,12 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         } else if (target === "collapse" && !props.sidebarOpen) {
             props.sidebarTriggerRef.current?.focus();
         }
-    }, [props.sidebarOpen, props.sidebarPersistent, props.sidebarTriggerRef]);
+    }, [
+        props.sidebarOpen,
+        props.sidebarPersistent,
+        props.sidebarTriggerRef,
+        useLeadingToggle,
+    ]);
     useEffect(() => {
         if (props.sidebarOpen) setRestoreDrawerFocus(true);
     }, [props.sidebarOpen]);
@@ -223,46 +234,46 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         if (!props.narrow) setOutlineOpen(false);
     }, [props.narrow]);
 
-    const sidebarToggle =
-        props.fullScreen || (props.sidebarPersistent && props.sidebarOpen)
-            ? null
-            : (
-                <Tooltip>
-                    <TooltipTrigger
-                        render={
-                            <Button
-                                ref={setSidebarTrigger}
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label="笔记侧栏"
-                                aria-expanded={props.sidebarOpen}
-                                aria-pressed={props.sidebarOpen}
-                                aria-controls="notes-sidebar"
-                                // While the drawer is open its own collapse button is the
-                                // control; this one sits on the inert card underneath.
-                                aria-hidden={!props.sidebarPersistent &&
-                                        props.sidebarOpen
-                                    ? true
-                                    : undefined}
-                                onClick={() => {
-                                    setRestoreDrawerFocus(true);
-                                    toggleFocus.current = "expand";
-                                    if (!props.sidebarOpen) {
-                                        setOutline(false, false);
-                                    }
-                                    props.onSidebarOpenChange(
-                                        !props.sidebarOpen,
-                                    );
-                                }}
-                            />
-                        }
-                    >
-                        <PanelLeftOpen size="1em" className="icon-md" />
-                    </TooltipTrigger>
-                    <TooltipContent>展开侧栏</TooltipContent>
-                </Tooltip>
-            );
+    const sidebarToggle = useLeadingToggle || props.fullScreen ||
+            (props.sidebarPersistent && props.sidebarOpen)
+        ? null
+        : (
+            <Tooltip>
+                <TooltipTrigger
+                    render={
+                        <Button
+                            ref={setSidebarTrigger}
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="笔记侧栏"
+                            aria-expanded={props.sidebarOpen}
+                            aria-pressed={props.sidebarOpen}
+                            aria-controls="notes-sidebar"
+                            // While the drawer is open its own collapse button is the
+                            // control; this one sits on the inert card underneath.
+                            aria-hidden={!props.sidebarPersistent &&
+                                    props.sidebarOpen
+                                ? true
+                                : undefined}
+                            onClick={() => {
+                                setRestoreDrawerFocus(true);
+                                toggleFocus.current = "expand";
+                                if (!props.sidebarOpen) {
+                                    setOutline(false, false);
+                                }
+                                props.onSidebarOpenChange(
+                                    !props.sidebarOpen,
+                                );
+                            }}
+                        />
+                    }
+                >
+                    <PanelLeftOpen size="1em" className="icon-md" />
+                </TooltipTrigger>
+                <TooltipContent>展开侧栏</TooltipContent>
+            </Tooltip>
+        );
 
     const openDocument = async (id: string) => {
         const opened = await props.onOpenDocument(id);
@@ -290,21 +301,47 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         setOutlineOpen(false);
     }, [editorKey]);
 
-    useLayoutEffect(() => {
-        const frame = layoutRef.current?.closest<HTMLElement>(".window-frame");
-        if (!frame) return;
-        if (props.sidebarPersistent) {
-            frame.style.setProperty(
-                "--notes-sidebar-width",
-                `${effectiveSidebarWidth}px`,
-            );
-        } else {
-            frame.style.removeProperty("--notes-sidebar-width");
-        }
-        return () => {
-            frame.style.removeProperty("--notes-sidebar-width");
-        };
-    }, [props.sidebarPersistent, effectiveSidebarWidth]);
+    const leadingToggle = useLeadingToggle && props.windowLeading
+        ? createPortal(
+            <Tooltip>
+                <TooltipTrigger
+                    render={
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="window-frame__button touch-target"
+                            aria-label="笔记侧栏"
+                            aria-expanded={props.sidebarOpen}
+                            aria-controls="notes-sidebar"
+                            onClick={() =>
+                                props.onSidebarOpenChange(!props.sidebarOpen)}
+                        />
+                    }
+                >
+                    {props.sidebarOpen
+                        ? (
+                            <PanelLeftClose
+                                size="1em"
+                                className="icon-md"
+                                aria-hidden="true"
+                            />
+                        )
+                        : (
+                            <PanelLeftOpen
+                                size="1em"
+                                className="icon-md"
+                                aria-hidden="true"
+                            />
+                        )}
+                </TooltipTrigger>
+                <TooltipContent>
+                    {props.sidebarOpen ? "收起侧栏" : "展开侧栏"}
+                </TooltipContent>
+            </Tooltip>,
+            props.windowLeading,
+        )
+        : null;
 
     return (
         <div
@@ -325,6 +362,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 ? outlineOpen ? "open" : "closed"
                 : undefined}
         >
+            {leadingToggle}
             <WindowOverlay
                 open={props.sidebarOpen}
                 modal={!props.sidebarPersistent}
@@ -362,7 +400,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         onDocumentTrashed={props.onDocumentTrashed}
                         onOpenTrash={props.onOpenTrash}
                         noteNotebooks={noteNotebooks}
-                        onCollapse={() => {
+                        onCollapse={useLeadingToggle ? undefined : () => {
                             if (props.sidebarPersistent) {
                                 toggleFocus.current = "collapse";
                                 props.onSidebarOpenChange(false);

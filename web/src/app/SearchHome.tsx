@@ -1307,6 +1307,7 @@ export function DesktopHost(
                         sidebarOpen: visibleSidebar,
                         onSidebarOpenChange: changeSidebar,
                         sidebarTriggerRef,
+                        windowLeading: slot.leading,
                         fullScreen: noteFullScreen,
                         restoring: !notesRestoreSettled,
                         narrow: slot.narrow,

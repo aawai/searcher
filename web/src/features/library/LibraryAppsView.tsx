@@ -311,7 +311,7 @@ export function LibraryAppsView({
                         if (value.trim()) setManaging(false);
                         setQuery(value);
                     }}
-                    placeholder="搜索应用或文件夹"
+                    placeholder="搜索"
                     ariaLabel="搜索应用"
                 />
                 <DropdownMenu>

@@ -63,20 +63,53 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {
+}
+[data-contrast="more"] .documents-sidebar {
+    --documents-sidebar-bg: var(--surface-grouped-canvas);
+}
+/* Desktop window floating-island layout (all glass, contrast & forced-colors modes) */
+@media (min-width: 768px) {
+    .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {
         & > .documents-sidebar:not([hidden]) {
             --documents-sidebar-bg: transparent;
             --vibrancy-sidebar-bg: transparent;
             --vibrancy-sidebar-filter: none;
-            border-inline-end-color: transparent;
+            background: transparent;
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            border-inline-end: 0;
+            & .documents-sidebar-header {
+                background: transparent;
+            }
+            & > nav > .documents-workspace {
+                padding-block-start: var(--space-half);
+            }
+            & :is(
+                .documents-sidebar-header,
+                .documents-sidebar-alerts,
+                .documents-fixed-entries,
+                .documents-tags-section,
+                .documents-notebooks-row,
+                .documents-sidebar-scroll,
+                .documents-sidebar-footer
+            ) {
+                padding-inline-end: var(--space-1);
+            }
         }
         & > .documents-editor-pane {
+            height: auto;
+            align-self: stretch;
+            margin: 0 var(--window-island-inset) var(--window-island-inset) 0;
             background: var(--surface-l3);
+            border: var(--space-hairline) solid var(--window-island-border);
+            border-radius: var(--window-island-radius);
+            box-shadow: var(--window-island-shadow);
+            overflow: hidden;
+        }
+        &:has(> .documents-sidebar[hidden]) > .documents-editor-pane {
+            margin-inline-start: var(--window-island-inset);
         }
     }
-}
-[data-contrast="more"] .documents-sidebar {
-    --documents-sidebar-bg: var(--surface-grouped-canvas);
 }
 .documents-sidebar--drawer,
 .documents-outline-drawer {
@@ -356,6 +389,9 @@
     }
 }
 @media (forced-colors: active) {
+    .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-editor-pane {
+        border-color: CanvasText;
+    }
     .documents-tree-row[data-drop-zone="inside"]:not([data-drop-invalid]) {
         outline: 2px solid Highlight;
         outline-offset: -2px;

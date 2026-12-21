@@ -187,6 +187,10 @@ export interface WindowFrameProps {
     onClose: () => void;
     /** An apps or notes window: marks the frame while it is open. */
     libraryView?: "apps" | "notes";
+    /** Host width is below the medium breakpoint. */
+    narrow?: boolean;
+    /** Receives the leading mount point in the title bar, before the title. */
+    leadingRef?: (node: HTMLElement | null) => void;
     /** Receives the mount point for the view's own controls in the title bar. */
     toolbarRef?: (node: HTMLElement | null) => void;
     onHostWidthChange: (width: number) => void;
@@ -210,6 +214,8 @@ export function WindowFrame(
         onMinimize,
         onClose,
         libraryView,
+        narrow,
+        leadingRef,
         toolbarRef,
         onHostWidthChange,
         onVisibleRectChange,
@@ -460,7 +466,11 @@ export function WindowFrame(
     useBackgroundTabSkip(frame, inBackground, (target) => {
         lastFocus.current = target;
     });
-    useWindowPointerActivation(frame, open && !minimized && !active, onActivate);
+    useWindowPointerActivation(
+        frame,
+        open && !minimized && !active,
+        onActivate,
+    );
 
     useLayoutEffect(() => {
         if (!active || !open || minimized) return;
@@ -802,7 +812,16 @@ export function WindowFrame(
                 delete node.dataset.originMotion;
             }
         }
-    }, [visible, open, id, minimized, rect?.x, rect?.y, rect?.width, rect?.height]);
+    }, [
+        visible,
+        open,
+        id,
+        minimized,
+        rect?.x,
+        rect?.y,
+        rect?.width,
+        rect?.height,
+    ]);
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
         if (!from || !rect || !visible || drag.current) {
@@ -887,6 +906,7 @@ export function WindowFrame(
                 className="window-frame fixed box-border flex min-h-0 min-w-0 flex-col text-[var(--foreground)]"
                 data-window-id={id}
                 data-active={active ? "true" : "false"}
+                data-host-narrow={narrow ? "true" : undefined}
                 data-ending-style={presence.ending ? "" : undefined}
                 inert={presence.ending || undefined}
                 {...backgroundLayer(inBackground)}
@@ -925,7 +945,14 @@ export function WindowFrame(
                         if (geometry?.wide && !operation) toggleMaximize();
                     }}
                 >
-                    <span className="window-frame__title min-w-0 flex-1 truncate text-[length:var(--font-body-size)] font-semibold">
+                    {leadingRef && (
+                        <div
+                            ref={leadingRef}
+                            className="window-frame__leading contents cursor-default"
+                            onDoubleClick={(event) => event.stopPropagation()}
+                        />
+                    )}
+                    <span className="window-frame__title min-w-0 flex-1 truncate">
                         {title}
                     </span>
                     {toolbarRef && (
@@ -1010,7 +1037,9 @@ export function WindowFrame(
                         <div
                             key={direction}
                             aria-hidden="true"
-                            className={`window-frame__resize window-frame__resize--${direction} absolute touch-none ${RESIZE_DIR_CLASS[direction]}`}
+                            className={`window-frame__resize window-frame__resize--${direction} absolute touch-none ${
+                                RESIZE_DIR_CLASS[direction]
+                            }`}
                             onPointerDown={(event) => {
                                 if (event.pointerType !== "touch") {
                                     beginPointer(event, direction);

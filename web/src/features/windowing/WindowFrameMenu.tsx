@@ -9,7 +9,6 @@ import {
     ArrowUpLeft,
     ArrowUpRight,
     LayoutTemplate,
-    MoreHorizontal,
     Move,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
@@ -91,7 +90,7 @@ export function WindowFrameMenu({
                         />
                     }
                 >
-                    <MoreHorizontal size="1em" className="icon-md" />
+                    <LayoutTemplate size="1em" className="icon-md" />
                 </TooltipTrigger>
                 <TooltipContent>窗口菜单</TooltipContent>
             </Tooltip>

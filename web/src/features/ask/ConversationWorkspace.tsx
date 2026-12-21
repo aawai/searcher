@@ -41,6 +41,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     onRegenerate: (messageId: string) => Promise<void>;
     onEditAndResend: (messageId: string, newContent: string) => Promise<void>;
     sidebarCollapsed?: boolean;
+    hideDesktopSidebarToggle?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
@@ -71,6 +72,7 @@ export function ConversationWorkspace({
     onRegenerate,
     onEditAndResend,
     sidebarCollapsed = false,
+    hideDesktopSidebarToggle = false,
     onExpandSidebar,
     onNewConversation,
     onOpenDrawer,
@@ -253,6 +255,7 @@ export function ConversationWorkspace({
                     activeTurnId={activeTurnId}
                     onSelectTurn={handleSelectMapTurn}
                     sidebarCollapsed={sidebarCollapsed}
+                    hideDesktopSidebarToggle={hideDesktopSidebarToggle}
                     onExpandSidebar={onExpandSidebar}
                     onNewConversation={onNewConversation}
                     onOpenDrawer={onOpenDrawer}

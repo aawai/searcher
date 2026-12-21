@@ -94,22 +94,36 @@
     --indicator-bg: var(--accent-soft);
     --indicator-radius: var(--control-radius);
 }
-@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) {
-        & .window-frame[data-window-id="settings"]:has([data-window-fullscreen]) .settings-nav {
-            --vibrancy-sidebar-bg: var(--surface-ink-1);
+@media (min-width: 768px) {
+    .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])) .settings-layout[data-host-window="true"]:not([data-host-narrow="true"]) {
+        & .settings-nav {
+            padding: var(--space-half) var(--space-2) var(--space-3) var(--space-3);
+            background: transparent;
+            --vibrancy-sidebar-bg: transparent;
             --vibrancy-sidebar-filter: none;
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            border-inline-end: 0;
         }
-        & .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])) .settings-layout[data-host-window="true"]:not([data-host-narrow="true"]) {
-            & .settings-nav {
-                --vibrancy-sidebar-bg: transparent;
-                --vibrancy-sidebar-filter: none;
-                border-inline-end-color: transparent;
-            }
-            & .settings-panel {
-                background: var(--surface-grouped-canvas);
-            }
+        & .settings-panel {
+            width: auto;
+            height: auto;
+            align-self: stretch;
+            margin: 0 var(--window-island-inset) var(--window-island-inset) 0;
+            background: var(--surface-grouped-canvas);
+            border: var(--space-hairline) solid var(--window-island-border);
+            border-radius: var(--window-island-radius);
+            box-shadow: var(--window-island-shadow);
+            overflow: hidden;
         }
+    }
+}
+.window-frame[data-window-id="settings"][data-host-narrow="true"] .window-frame__content {
+    background: var(--surface-grouped-canvas);
+}
+@media (max-width: 767px) {
+    .window-frame[data-window-id="settings"] .window-frame__content {
+        background: var(--surface-grouped-canvas);
     }
 }
 :is(.settings-nav-title, .settings-back, .settings-nav-chevron) {
@@ -230,6 +244,11 @@
         & .settings-nav-profile[aria-current="page"] :is(.settings-nav-profile-name, .settings-nav-profile-meta) {
             color: var(--accent-foreground);
         }
+    }
+}
+@media (forced-colors: active) and (min-width: 768px) {
+    .window-frame[data-window-id="settings"]:not(:has([data-window-fullscreen])) .settings-layout[data-host-window="true"]:not([data-host-narrow="true"]) .settings-panel {
+        border-color: CanvasText;
     }
 }
 @media (forced-colors: active) {

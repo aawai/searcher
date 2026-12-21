@@ -3,8 +3,15 @@ import type {
     PreferencesDto,
 } from "@shared/contracts.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "../components/ui/tooltip.tsx";
 import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import type {
     AiConversationDto,
@@ -115,6 +122,7 @@ export function AskContent(props: {
     aiModels?: AiModelDto[];
     aiModelsLoaded?: boolean;
     windowToolbar?: HTMLElement | null;
+    windowLeading?: HTMLElement | null;
 }) {
     const { user } = useAppState();
     return (
@@ -131,12 +139,14 @@ function AskWorkspaceContent(
         aiModels: sharedAiModels,
         aiModelsLoaded: sharedAiModelsLoaded,
         windowToolbar,
+        windowLeading = null,
     }: {
         host: PageHost;
         routeId?: string;
         aiModels?: AiModelDto[];
         aiModelsLoaded?: boolean;
         windowToolbar?: HTMLElement | null;
+        windowLeading?: HTMLElement | null;
     },
 ) {
     const { user, loadPreferences, updatePreferencesCache } = useAppState();
@@ -878,7 +888,11 @@ function AskWorkspaceContent(
 
     if (!user) {
         return (
-            <PageShell archetype="workbench" className="ask-page-shell">
+            <PageShell
+                archetype="workbench"
+                className="ask-page-shell"
+                data-host-narrow={host.narrow ? "true" : undefined}
+            >
                 <PageHeader title="AI" />
                 <div className="ask-guest__content">
                     <EmptyState
@@ -907,6 +921,9 @@ function AskWorkspaceContent(
             "服务商",
     }));
     const desktopSidebarCollapsed = !host.narrow && sidebarCollapsed;
+    const useLeadingToggle = Boolean(
+        host.inWindow && !host.narrow && user && windowLeading,
+    );
 
     return (
         <PageShell
@@ -918,6 +935,46 @@ function AskWorkspaceContent(
                 ? "true"
                 : undefined}
         >
+            {useLeadingToggle && windowLeading && createPortal(
+                <Tooltip>
+                    <TooltipTrigger
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="window-frame__button touch-target"
+                                aria-label={sidebarCollapsed
+                                    ? "展开历史侧栏"
+                                    : "收起历史侧栏"}
+                                aria-expanded={!sidebarCollapsed}
+                                onClick={() =>
+                                    setSidebarCollapsed((prev) => !prev)}
+                            />
+                        }
+                    >
+                        {sidebarCollapsed
+                            ? (
+                                <PanelLeftOpen
+                                    size="1em"
+                                    className="icon-md"
+                                    aria-hidden="true"
+                                />
+                            )
+                            : (
+                                <PanelLeftClose
+                                    size="1em"
+                                    className="icon-md"
+                                    aria-hidden="true"
+                                />
+                            )}
+                    </TooltipTrigger>
+                    <TooltipContent>
+                        {sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+                    </TooltipContent>
+                </Tooltip>,
+                windowLeading,
+            )}
             <div className="ask-workspace-layout">
                 <ConversationSidebar
                     history={history}
@@ -925,7 +982,9 @@ function AskWorkspaceContent(
                     activeId={conversation?.conversation.id ?? null}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
-                    onCollapse={() => setSidebarCollapsed(true)}
+                    onCollapse={useLeadingToggle
+                        ? undefined
+                        : () => setSidebarCollapsed(true)}
                     onSelectConversation={(id) => {
                         if (id === routeId) void openConversation(id);
                         else navigate(routes.askConversation(id));
@@ -943,6 +1002,7 @@ function AskWorkspaceContent(
                         <AskNoModelsWorkspace
                             isAdmin={user.role === "admin"}
                             desktopSidebarCollapsed={desktopSidebarCollapsed}
+                            hideDesktopSidebarToggle={useLeadingToggle}
                             onOpenDrawer={() => setDrawerOpen(true)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
                             Link={Link}
@@ -1027,6 +1087,7 @@ function AskWorkspaceContent(
                             }}
                             onOpenDrawer={() => setDrawerOpen(true)}
                             sidebarCollapsed={desktopSidebarCollapsed}
+                            hideDesktopSidebarToggle={useLeadingToggle}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
                             onNewConversation={() => {
                                 if (routeId) navigate(routes.ask);
