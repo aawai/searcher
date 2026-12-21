@@ -172,7 +172,8 @@
         top: var(--launcher-pad-t);
         left: calc((var(--launcher-col-w) - var(--launcher-icon)) / 2);
         width: var(--launcher-surface-size);
-        height: calc(var(--launcher-row-h) + var(--launcher-gap-y) + var(--launcher-icon));
+        height: calc(var(--launcher-row-h) + var(--launcher-gap-y) +
+            var(--launcher-icon));
         border-radius: calc(var(--radius-launcher-mini) + var(--folder-pad));
         @supports (corner-shape: squircle) {
             corner-shape: squircle;
@@ -282,7 +283,8 @@
         grid-row: span 2;
     }
     & .launcher-folder-surface {
-        background: color-mix(in srgb, var(--foreground) 4.5%, var(--surface-solid));
+        background: color-mix(in srgb, var(--foreground) 4.5%,
+            var(--surface-solid));
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         box-shadow: inset 0 0 0 0.5px var(--border), var(--icon-plate-shadow);
@@ -291,7 +293,8 @@
         background: transparent;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        border: 1.5px dashed color-mix(in srgb, var(--foreground) 20%, transparent);
+        border: 1.5px dashed color-mix(in srgb, var(--foreground) 20%,
+            transparent);
         box-shadow: none;
         transition: border-color var(--motion-fast) var(--ease-standard),
             background var(--motion-fast) var(--ease-standard),
@@ -302,7 +305,8 @@
             background: transparent;
         }
         & .launcher-folder-item:hover .launcher-folder-surface {
-            background: color-mix(in srgb, var(--foreground) 4.5%, var(--surface-solid));
+            background: color-mix(in srgb, var(--foreground) 4.5%,
+                var(--surface-solid));
         }
     }
 }
@@ -355,7 +359,8 @@
     }
     .launcher-grid--library {
         & .launcher-folder-item:hover .launcher-folder-surface {
-            background: color-mix(in srgb, var(--foreground) 7.5%, var(--surface-solid));
+            background: color-mix(in srgb, var(--foreground) 7.5%,
+                var(--surface-solid));
         }
         & .launcher-action-cell:hover .launcher-action-glyph {
             border-color: var(--accent);
