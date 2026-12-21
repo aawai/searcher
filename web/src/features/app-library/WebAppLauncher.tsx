@@ -92,9 +92,9 @@ function SortableTile({
             },
         }
         : undefined;
-    const className = `launcher-tile relative min-w-0 min-h-0 size-full${managing ? " is-managing" : ""}${
-        isDragging ? " is-dragging" : ""
-    }${isOver ? " is-over" : ""}${
+    const className = `launcher-tile relative min-w-0 min-h-0 size-full${
+        managing ? " is-managing" : ""
+    }${isDragging ? " is-dragging" : ""}${isOver ? " is-over" : ""}${
         isFolderDropTarget ? " is-folder-drop-target" : ""
     }`;
     const motionStyle = {
