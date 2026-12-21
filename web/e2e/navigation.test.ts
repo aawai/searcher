@@ -512,35 +512,46 @@ Deno.test("production navigation contracts", async (t) => {
 
             await visit("/trash");
             await openSettings(page);
-            assertEquals(await viewTransitions(page, 1), 1, "user menu entry");
+            assertEquals(
+                await viewTransitions(page, 0),
+                0,
+                "desktop window switch",
+            );
             for (const label of ["外观", "账户"]) {
                 await link(nav, label).click();
                 await heading1(page, label).waitFor();
             }
             assertEquals(
-                await viewTransitions(page, 1),
-                1,
+                await viewTransitions(page, 0),
+                0,
                 "settings navigation",
             );
+            await visit("/admin");
             await openSettings(page);
-            assertEquals(await viewTransitions(page, 2), 2, "user menu again");
+            assertEquals(
+                await viewTransitions(page, 1),
+                1,
+                "user menu from full page",
+            );
             await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
-            assertEquals(await viewTransitions(page, 3), 3, "home wordmark");
+            assertEquals(await viewTransitions(page, 2), 2, "home wordmark");
 
             await harness.withPage({}, async (guest, guestContext) => {
                 await trackViewTransitions(guestContext);
+                await visit("/", guest);
+                await link(guest, "设置").click();
+                await at("/settings", guest);
+                await settingsNav(guest).waitFor();
+                assertEquals(
+                    await viewTransitions(guest, 0),
+                    0,
+                    "desktop guest settings window",
+                );
                 const cases: ReadonlyArray<
                     [string, string, string, () => Promise<void>, string]
                 > = [
-                    [
-                        "/",
-                        "设置",
-                        "/settings",
-                        () => settingsNav(guest).waitFor(),
-                        "top bar link",
-                    ],
                     [
                         "/missing",
                         "返回首页",

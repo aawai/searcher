@@ -36,8 +36,9 @@
         contain: layout style;
         will-change: transform, opacity;
     }
-    &[data-origin-motion="true"] {
-        pointer-events: none;
+    &[data-origin-motion="true"],
+    &[data-origin-motion="true"] * {
+        pointer-events: none !important;
     }
     &[data-active="false"] {
         box-shadow: var(--shadow-l2-framed);
