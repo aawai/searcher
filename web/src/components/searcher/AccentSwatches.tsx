@@ -11,13 +11,24 @@ export function accentLabel(id: AccentPreference): string {
     return ACCENTS.find((accent) => accent.id === id)?.label ?? id;
 }
 
+export function accentSwatchTitle(
+    id: AccentPreference,
+    hasWallpaper?: boolean,
+): string {
+    if (id === "wallpaper" && hasWallpaper === false) {
+        return "跟随壁纸（无壁纸时使用墨蓝）";
+    }
+    return accentLabel(id);
+}
+
 /**
- * The accent choice: "跟随壁纸" first, then the nine presets, in two sets of
- * five so a narrow host wraps whole rows instead of leaving one dot alone.
+ * The accent choice: "跟随壁纸" first, followed by the six curated presets
+ * in a single balanced row.
  */
 export function AccentSwatches(
-    { value, onValueChange }: {
+    { value, hasWallpaper, onValueChange }: {
         value: AccentPreference;
+        hasWallpaper?: boolean;
         onValueChange: (next: AccentPreference) => void;
     },
 ) {
@@ -31,28 +42,21 @@ export function AccentSwatches(
             }}
             aria-label="强调色"
         >
-            {[
-                ACCENT_PREFERENCES.slice(0, 5),
-                ACCENT_PREFERENCES.slice(5),
-            ].map((group) => (
-                <span className="accent-swatch-set" key={group[0]}>
-                    {group.map((id) => (
-                        <RadioGroupItem
-                            key={id}
-                            value={id}
-                            aria-label={accentLabel(id)}
-                            title={accentLabel(id)}
-                        >
-                            <span
-                                className="accent-swatch-color"
-                                data-accent={id}
-                                aria-hidden="true"
-                            >
-                                {id === "wallpaper" && <ImageIcon />}
-                            </span>
-                        </RadioGroupItem>
-                    ))}
-                </span>
+            {ACCENT_PREFERENCES.map((id) => (
+                <RadioGroupItem
+                    key={id}
+                    value={id}
+                    aria-label={accentLabel(id)}
+                    title={accentSwatchTitle(id, hasWallpaper)}
+                >
+                    <span
+                        className="accent-swatch-color"
+                        data-accent={id}
+                        aria-hidden="true"
+                    >
+                        {id === "wallpaper" && <ImageIcon />}
+                    </span>
+                </RadioGroupItem>
             ))}
         </RadioGroup>
     );

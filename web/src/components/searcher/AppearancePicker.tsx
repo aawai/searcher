@@ -1,4 +1,12 @@
-import { lazy, Suspense, useState, useSyncExternalStore } from "react";
+import {
+    lazy,
+    Suspense,
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import type { ThemeId } from "@shared/contracts.ts";
 import {
     resolvedThemeId,
@@ -82,22 +90,68 @@ export type AppearancePickerProps = Omit<
 
 /**
  * Top-bar appearance entry: a palette chip (accent, its pressed shade,
- * foreground and muted ink) that opens the theme tiles, accent swatches,
- * botanical illustration toggle, and quick wallpaper switcher.
+ * foreground and muted ink) that opens the quick mode toggle, accent swatches,
+ * botanical illustration controls, and quick wallpaper switcher.
  */
+const DOCK_POPOVER_GAP_PX = 12;
+
+export function computeDockAlignOffset(input: {
+    rightInset: number;
+    innerWidth: number;
+    triggerRight: number;
+    gap?: number;
+}): number {
+    if (input.rightInset <= 0) return 0;
+    const desiredRight = input.innerWidth - input.rightInset -
+        (input.gap ?? DOCK_POPOVER_GAP_PX);
+    return Math.max(0, Math.round(input.triggerRight - desiredRight));
+}
+
 export function AppearancePicker(props: AppearancePickerProps) {
     const [open, setOpen] = useState(false);
     const [hasOpened, setHasOpened] = useState(false);
-    const label = `外观：${THEME_LABELS[props.theme]}，${
+    const [dockAlignOffset, setDockAlignOffset] = useState(0);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    const popoverContentRef = useRef<HTMLDivElement | null>(null);
+    const label = `外观：${THEME_LABELS[props.theme]} · ${
         accentLabel(props.accent)
     }`;
+
+    const measureDockAlignOffset = useCallback(() => {
+        if (typeof globalThis.getComputedStyle !== "function") return 0;
+        const rightInset = Number.parseFloat(
+            globalThis.getComputedStyle(document.documentElement)
+                .getPropertyValue("--dock-inset-right"),
+        ) || 0;
+        const trigger = triggerRef.current;
+        if (!trigger) return 0;
+        return computeDockAlignOffset({
+            rightInset,
+            innerWidth: globalThis.innerWidth,
+            triggerRight: trigger.getBoundingClientRect().right,
+        });
+    }, []);
+
+    useEffect(() => {
+        if (!open) return;
+        const handleResize = () => {
+            setDockAlignOffset(measureDockAlignOffset());
+        };
+        globalThis.addEventListener("resize", handleResize);
+        return () => {
+            globalThis.removeEventListener("resize", handleResize);
+        };
+    }, [open, measureDockAlignOffset]);
 
     return (
         <Popover
             open={open}
             onOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                    setDockAlignOffset(measureDockAlignOffset());
+                    setHasOpened(true);
+                }
                 setOpen(nextOpen);
-                if (nextOpen) setHasOpened(true);
             }}
         >
             <Tooltip>
@@ -106,6 +160,7 @@ export function AppearancePicker(props: AppearancePickerProps) {
                         <PopoverTrigger
                             render={
                                 <Button
+                                    ref={triggerRef}
                                     type="button"
                                     variant="ghost"
                                     size="icon"
@@ -134,16 +189,20 @@ export function AppearancePicker(props: AppearancePickerProps) {
                 <TooltipContent>{label}</TooltipContent>
             </Tooltip>
             <PopoverContent
+                ref={popoverContentRef}
                 className="appearance-picker"
                 side="bottom"
                 align="end"
+                alignOffset={dockAlignOffset}
                 collisionPadding={16}
+                initialFocus="content"
             >
                 {(open || hasOpened) && (
                     <Suspense fallback={null}>
                         <LazyAppearancePickerBody
                             {...props}
                             open={open}
+                            maxHeightSourceRef={popoverContentRef}
                             onClose={() => setOpen(false)}
                         />
                     </Suspense>

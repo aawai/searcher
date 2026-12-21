@@ -12,6 +12,7 @@ export interface BotanicalSceneChoicesProps {
     value: BotanicalSpecies | null;
     onValueChange: (next: BotanicalSpecies) => void;
     onPreviewSpecies?: (species: BotanicalSpecies | null) => void;
+    showCaptions?: boolean;
     className?: string;
     label?: string;
     testId?: string;
@@ -305,6 +306,7 @@ export function BotanicalSceneChoices({
     value,
     onValueChange,
     onPreviewSpecies,
+    showCaptions = true,
     className,
     label = "插画枝型",
     testId,
@@ -346,12 +348,14 @@ export function BotanicalSceneChoices({
                     >
                         <BotanicalSpeciesGlyph species={id} />
                     </span>
-                    <span
-                        className="botanical-choice-caption"
-                        aria-hidden="true"
-                    >
-                        {caption}
-                    </span>
+                    {showCaptions && (
+                        <span
+                            className="botanical-choice-caption"
+                            aria-hidden="true"
+                        >
+                            {caption}
+                        </span>
+                    )}
                 </RadioGroupItem>
             ))}
         </RadioGroup>

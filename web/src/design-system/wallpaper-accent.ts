@@ -2,7 +2,7 @@
  * Wallpaper-derived accent: pick the dominant hue of the full wallpaper with
  * gentle centre weighting (decoupled from wallpaper composition focal point),
  * then solve a light and a dark accent palette in OKLCH whose lightness meets
- * the same contrast pairs as the nine preset accents, plus a high contrast
+ * the same contrast pairs as the six preset accents, plus a high contrast
  * pair that holds the high contrast themes' 7:1 accent floor.
  *
  * Pure and deterministic: identical pixels give an identical palette, so every

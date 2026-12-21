@@ -419,6 +419,9 @@
                 color: var(--foreground);
                 box-shadow: var(--shadow-control-thumb);
             }
+            &:focus-visible {
+                outline-offset: -1px;
+            }
         }
     }
     &[data-variant="swatch"] {

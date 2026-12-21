@@ -229,14 +229,14 @@ Deno.test("preferences: subsequent partial updates preserve existing accent and 
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("preserve_user");
         const init = await patchPrefs(ctx, token, {
-            accent: "emerald",
+            accent: "teal",
             wallpaperPresentations: {
                 "https://example.com/wall-1.jpg": {
                     composition: { focalX: 0.4, focalY: 0.6 },
                 },
             },
         });
-        assertEquals(init.accent, "emerald");
+        assertEquals(init.accent, "teal");
         assertEquals(
             init.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
                 ?.composition,
@@ -250,7 +250,7 @@ Deno.test("preferences: subsequent partial updates preserve existing accent and 
                 },
             },
         });
-        assertEquals(patched.accent, "emerald");
+        assertEquals(patched.accent, "teal");
         assertEquals(
             patched.wallpaperPresentations?.["https://example.com/wall-1.jpg"]
                 ?.composition,
@@ -491,7 +491,7 @@ Deno.test("preferences: registration inherits guest scalar preferences, respects
                 displayName: "Guest Off",
                 password: TEST_PASSWORD,
                 initialPreferences: {
-                    accent: "emerald",
+                    accent: "teal",
                     botanicalScene: null,
                 },
             },
@@ -499,9 +499,19 @@ Deno.test("preferences: registration inherits guest scalar preferences, respects
         assertEquals(offRes.status, 200);
         const offToken = extractCookie(offRes)!;
         assertObjectMatch(await getPrefs(ctx, offToken), {
-            accent: "emerald",
+            accent: "teal",
             botanicalScene: null,
         });
+
+        // Removed accents are rejected by API validation.
+        for (const removed of ["cyan", "emerald", "amber"]) {
+            const rejected = await ctx.request("/api/preferences", {
+                method: "PATCH",
+                token: offToken,
+                body: { accent: removed },
+            });
+            assertEquals(rejected.status, 400);
+        }
 
         // 3. Regular login never overwrites an existing account's cloud preferences.
         const existing = await ctx.registerUser("existing_cloud_user");
