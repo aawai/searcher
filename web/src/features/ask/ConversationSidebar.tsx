@@ -3,7 +3,7 @@ import {
     MoreHorizontal,
     PanelLeftClose,
     Pencil,
-    Plus,
+    SquarePen,
     Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
@@ -245,7 +245,7 @@ export function ConversationSidebar({
             <div className="ask-sidebar__top flex shrink-0 flex-col gap-2">
                 <div className="ask-sidebar__top-row flex min-w-0 items-center gap-1">
                     <Button
-                        variant="outline"
+                        variant="ghost"
                         data-ask-action="new"
                         className="ask-sidebar__new-btn min-w-0 flex-1 font-medium"
                         onClick={() => {
@@ -253,7 +253,11 @@ export function ConversationSidebar({
                             onDrawerOpenChange(false);
                         }}
                     >
-                        <Plus size="1em" className="icon-md" />
+                        <SquarePen
+                            size="1em"
+                            className="ask-sidebar__new-icon icon-md"
+                            aria-hidden="true"
+                        />
                         <span>新建对话</span>
                     </Button>
                     {!isSheet && onCollapse && (

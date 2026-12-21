@@ -1762,10 +1762,10 @@ Deno.test("desktop windows contracts", async (t) => {
                     notesSearch.backgroundColor,
                     "AI and Notes sidebar search inputs should share computed backgroundColor",
                 );
-                assertEquals(
-                    appsSearch.backgroundColor,
-                    notesSearch.backgroundColor,
-                    "Apps search input should share computed glass well backgroundColor with Notes",
+                assert(
+                    appsSearch.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+                        appsSearch.backgroundColor !== "transparent",
+                    `apps search input backgroundColor should be visibly filled, got ${appsSearch.backgroundColor}`,
                 );
                 assert(
                     notesSearch.backgroundColor !== "rgba(0, 0, 0, 0)" &&
@@ -1793,10 +1793,12 @@ Deno.test("desktop windows contracts", async (t) => {
                     notesSearchGlassOff.backgroundColor,
                     "AI and Notes sidebar search bg should match under data-glass=off",
                 );
-                assertEquals(
-                    appsSearchGlassOff.backgroundColor,
-                    notesSearchGlassOff.backgroundColor,
-                    "Apps and Notes search bg should match under data-glass=off",
+                assert(
+                    appsSearchGlassOff.backgroundColor !==
+                            appsSearchGlassOff.frameBg &&
+                        appsSearchGlassOff.backgroundColor !==
+                            "rgba(0, 0, 0, 0)",
+                    `apps search bg (${appsSearchGlassOff.backgroundColor}) must be distinct from solid apps canvas (${appsSearchGlassOff.frameBg})`,
                 );
                 assert(
                     notesSearchGlassOff.backgroundColor !==

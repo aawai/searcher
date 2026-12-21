@@ -812,13 +812,6 @@
         background: var(--window-sidebar-field-bg);
         box-shadow: var(--window-sidebar-field-shadow);
     }
-    @media (min-width: 768px) {
-        .window-frame[data-window-id="apps"]:not(:has([data-window-fullscreen])) .cn-input[data-variant="search"] {
-            border-color: var(--window-sidebar-field-border);
-            background: var(--window-sidebar-field-bg);
-            box-shadow: var(--window-sidebar-field-shadow);
-        }
-    }
     .cn-textarea {
         min-height: 80px;
         padding: var(--space-2) var(--space-3);
@@ -869,13 +862,6 @@
     border-color: var(--ring);
     background: var(--surface-solid);
     box-shadow: var(--shadow-field-focus);
-}
-@media (min-width: 768px) {
-    .window-frame[data-window-id="apps"]:not(:has([data-window-fullscreen])) .cn-input[data-variant="search"]:focus-visible {
-        border-color: var(--ring);
-        background: var(--surface-solid);
-        box-shadow: var(--shadow-field-focus);
-    }
 }
 .select-trigger-indicator {
     display: inline-flex;
@@ -1282,11 +1268,6 @@
     :is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"]:hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
         background: var(--window-sidebar-field-bg-hover);
     }
-    @media (min-width: 768px) {
-        .window-frame[data-window-id="apps"]:not(:has([data-window-fullscreen])) .cn-input[data-variant="search"]:hover:not(:disabled, [data-disabled], :focus-visible, [aria-invalid="true"]) {
-            background: var(--window-sidebar-field-bg-hover);
-        }
-    }
     [data-slot="tabs-tab"]:hover {
         color: var(--foreground);
     }
@@ -1424,12 +1405,6 @@
         & :is(.window-frame:not(:has([data-window-fullscreen])) .documents-sidebar, .documents-sidebar--drawer, .ask-sidebar) .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
             border-color: var(--field-border);
             box-shadow: none;
-        }
-        @media (min-width: 768px) {
-            & .window-frame[data-window-id="apps"]:not(:has([data-window-fullscreen])) .cn-input[data-variant="search"]:not(:focus-visible, [aria-invalid="true"]) {
-                border-color: var(--field-border);
-                box-shadow: none;
-            }
         }
         & :is(.menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], [data-slot="popover-content"], .sheet) {
             border-color: var(--border-control);
