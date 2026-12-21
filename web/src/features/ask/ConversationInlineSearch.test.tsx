@@ -286,3 +286,62 @@ Deno.test("ConversationInlineSearch: switching conversation resets query and clo
         assertEquals(input.value, "");
     });
 });
+
+Deno.test("ConversationInlineSearch: defers empty-search close on sibling pointerdown inside .ask-header__right so sibling clicks fire", async () => {
+    await withMounted(async (ctx) => {
+        let siblingClicks = 0;
+        await ctx.render(
+            <EscapeLayerProvider>
+                <div className="ask-header__right">
+                    <button
+                        type="button"
+                        className="sibling-action"
+                        onClick={() => {
+                            siblingClicks += 1;
+                        }}
+                    >
+                        sibling
+                    </button>
+                    <Harness
+                        initialOpen
+                        onSelectMessage={() => {}}
+                    />
+                </div>
+            </EscapeLayerProvider>,
+        );
+        await ctx.actFlush(() => {}, 40);
+
+        const root = ctx.mustQuery<HTMLDivElement>(
+            ".ask-inline-search",
+            ctx.host,
+        );
+        const sibling = ctx.mustQuery<HTMLButtonElement>(
+            ".sibling-action",
+            ctx.host,
+        );
+        assertEquals(root.dataset.open, "true");
+
+        // pointerdown on sibling inside .ask-header__right must NOT close search immediately
+        await ctx.actFlush(() => {
+            sibling.dispatchEvent(
+                new ctx.env.win.Event("pointerdown", {
+                    bubbles: true,
+                }) as unknown as Event,
+            );
+        }, 5);
+        assertEquals(root.dataset.open, "true");
+
+        // pointerup + click on sibling fires its handler, then empty search closes
+        await ctx.actFlush(() => {
+            sibling.dispatchEvent(
+                new ctx.env.win.Event("pointerup", {
+                    bubbles: true,
+                }) as unknown as Event,
+            );
+            sibling.click();
+        }, 20);
+
+        assertEquals(siblingClicks, 1);
+        assertEquals(root.dataset.open, undefined);
+    });
+});

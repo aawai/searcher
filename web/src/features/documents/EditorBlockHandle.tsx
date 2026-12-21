@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
     ArrowDown,
@@ -17,6 +17,14 @@ import {
     listTopLevelBlocks,
     moveTopLevelBlock,
 } from "../markdown-editor/block-ops.ts";
+import {
+    resolveBlockMenuPosition,
+    resolveClippedBlockHandleTop,
+} from "./editor-overlay-position.ts";
+
+const HANDLE_HEIGHT = 24;
+const DEFAULT_MENU_HEIGHT = 208;
+const MENU_WIDTH = 164;
 
 export interface EditorBlockHandleProps {
     enabled: boolean;
@@ -65,9 +73,27 @@ export function EditorBlockHandle({
     const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(
         null,
     );
+    const [menuHeight, setMenuHeight] = useState(DEFAULT_MENU_HEIGHT);
     const draggingIndexRef = useRef<number | null>(null);
     const handleRef = useRef<HTMLButtonElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
+
+    useLayoutEffect(() => {
+        if (!menuOpen) {
+            if (menuHeight !== DEFAULT_MENU_HEIGHT) {
+                setMenuHeight(DEFAULT_MENU_HEIGHT);
+            }
+            return;
+        }
+        if (!menuRef.current) return;
+        const measured = Math.max(
+            menuRef.current.scrollHeight,
+            menuRef.current.offsetHeight,
+        );
+        if (measured > 0 && Math.abs(measured - menuHeight) > 1) {
+            setMenuHeight(measured);
+        }
+    }, [menuOpen, menuHeight]);
 
     useEffect(() => {
         if (!enabled) {
@@ -84,13 +110,28 @@ export function EditorBlockHandle({
         if (!root) return;
         const editorContainer = root.closest(".document-editor-container") ??
             root;
+        const scrollParent = root.closest(".document-editor-scroll-area");
 
         const handleMouseMove = (event: MouseEvent) => {
             if (menuOpen || draggingIndexRef.current !== null) return;
             const targetNode = event.target;
+            if (!(targetNode instanceof Node)) {
+                setHovered(null);
+                return;
+            }
+            if (handleRef.current?.contains(targetNode)) return;
             if (
-                !(targetNode instanceof Node) ||
-                !editorContainer.contains(targetNode)
+                !editorContainer.contains(targetNode) ||
+                (scrollParent && !scrollParent.contains(targetNode))
+            ) {
+                setHovered(null);
+                return;
+            }
+            const clipRect = scrollParent?.getBoundingClientRect();
+            if (
+                clipRect &&
+                (event.clientY < clipRect.top ||
+                    event.clientY > clipRect.bottom)
             ) {
                 setHovered(null);
                 return;
@@ -117,17 +158,36 @@ export function EditorBlockHandle({
                 const dom = view.nodeDOM(block.pos);
                 if (!(dom instanceof HTMLElement)) continue;
                 const rect = dom.getBoundingClientRect();
+                const visTop = clipRect
+                    ? Math.max(rect.top, clipRect.top)
+                    : rect.top;
+                const visBottom = clipRect
+                    ? Math.min(rect.bottom, clipRect.bottom)
+                    : rect.bottom;
+                if (visBottom <= visTop) continue;
                 if (
-                    event.clientY >= rect.top - 6 &&
-                    event.clientY <= rect.bottom + 6
+                    event.clientY >= visTop - 4 &&
+                    event.clientY <= visBottom + 4
                 ) {
+                    const viewportTop = clipRect
+                        ? resolveClippedBlockHandleTop(
+                            rect,
+                            clipRect,
+                            HANDLE_HEIGHT,
+                            2,
+                        )
+                        : rect.top + 2;
+                    if (viewportTop === null) {
+                        setHovered(null);
+                        return;
+                    }
                     const hostRect = portalContainer?.getBoundingClientRect();
                     const left = hostRect
                         ? Math.max(4, pmRect.left - hostRect.left - 28)
                         : Math.max(8, pmRect.left - 28);
                     const top = hostRect
-                        ? rect.top - hostRect.top + 2
-                        : rect.top + 2;
+                        ? viewportTop - hostRect.top
+                        : viewportTop;
                     setHovered((prev) =>
                         prev &&
                             prev.index === block.index &&
@@ -161,7 +221,6 @@ export function EditorBlockHandle({
             }
         };
 
-        const scrollParent = root.closest(".document-editor-scroll-area");
         editorContainer.addEventListener("mousemove", handleMouseMove);
         editorContainer.addEventListener("mouseleave", handleMouseLeave);
         scrollParent?.addEventListener("scroll", handleScroll, {
@@ -211,6 +270,7 @@ export function EditorBlockHandle({
 
         const view = getView();
         if (!view || view.isDestroyed) return;
+        let lastChosenTarget: number | null = null;
 
         const onDragOver = (dragEvent: DragEvent) => {
             if (draggingIndexRef.current === null) return;
@@ -218,6 +278,9 @@ export function EditorBlockHandle({
             const blocks = listTopLevelBlocks(view.state.doc);
             const pmRect = view.dom.getBoundingClientRect();
             const hostRect = portalContainer?.getBoundingClientRect();
+            const clipRect = editorRootRef.current
+                ?.closest(".document-editor-scroll-area")
+                ?.getBoundingClientRect();
             const offsetTop = hostRect?.top ?? 0;
             const offsetLeft = hostRect?.left ?? 0;
             let chosen: DropIndicator | null = null;
@@ -225,6 +288,13 @@ export function EditorBlockHandle({
                 const dom = resolveTopLevelBlockDom(view, block.index);
                 if (!dom) continue;
                 const rect = dom.getBoundingClientRect();
+                if (
+                    clipRect &&
+                    (rect.bottom <= clipRect.top ||
+                        rect.top >= clipRect.bottom)
+                ) {
+                    continue;
+                }
                 const mid = rect.top + rect.height / 2;
                 if (dragEvent.clientY < mid) {
                     chosen = {
@@ -242,6 +312,22 @@ export function EditorBlockHandle({
                     width: pmRect.width,
                 };
             }
+            if (chosen && clipRect) {
+                const minIndicatorTop = clipRect.top - offsetTop;
+                const maxIndicatorTop = clipRect.bottom - offsetTop - 2;
+                if (maxIndicatorTop < minIndicatorTop) {
+                    chosen = null;
+                } else {
+                    chosen = {
+                        ...chosen,
+                        top: Math.max(
+                            minIndicatorTop,
+                            Math.min(maxIndicatorTop, chosen.top),
+                        ),
+                    };
+                }
+            }
+            lastChosenTarget = chosen ? chosen.targetIndex : null;
             setDropIndicator(chosen);
         };
 
@@ -250,6 +336,7 @@ export function EditorBlockHandle({
             document.removeEventListener("drop", onDrop);
             document.removeEventListener("dragend", cleanup);
             draggingIndexRef.current = null;
+            lastChosenTarget = null;
             setDropIndicator(null);
         };
 
@@ -260,15 +347,30 @@ export function EditorBlockHandle({
                 cleanup();
                 return;
             }
-            const blocks = listTopLevelBlocks(view.state.doc);
-            let rawTarget = blocks.length;
-            for (const block of blocks) {
-                const dom = resolveTopLevelBlockDom(view, block.index);
-                if (!dom) continue;
-                const rect = dom.getBoundingClientRect();
-                if (dropEvent.clientY < rect.top + rect.height / 2) {
-                    rawTarget = block.index;
-                    break;
+            let rawTarget: number;
+            if (lastChosenTarget !== null) {
+                rawTarget = lastChosenTarget;
+            } else {
+                const blocks = listTopLevelBlocks(view.state.doc);
+                const clipRect = editorRootRef.current
+                    ?.closest(".document-editor-scroll-area")
+                    ?.getBoundingClientRect();
+                rawTarget = blocks.length;
+                for (const block of blocks) {
+                    const dom = resolveTopLevelBlockDom(view, block.index);
+                    if (!dom) continue;
+                    const rect = dom.getBoundingClientRect();
+                    if (
+                        clipRect &&
+                        (rect.bottom <= clipRect.top ||
+                            rect.top >= clipRect.bottom)
+                    ) {
+                        continue;
+                    }
+                    if (dropEvent.clientY < rect.top + rect.height / 2) {
+                        rawTarget = block.index;
+                        break;
+                    }
                 }
             }
             const adjustedTarget = rawTarget > fromIndex
@@ -297,6 +399,32 @@ export function EditorBlockHandle({
         setHovered(null);
     };
 
+    const menuPosition = (() => {
+        if (!hovered || !menuOpen) return null;
+        const hostRect = portalContainer?.getBoundingClientRect();
+        const hostWidth = hostRect?.width || (globalThis.innerWidth || 1200);
+        const hostHeight = hostRect?.height || (globalThis.innerHeight || 800);
+        const scrollRect = editorRootRef.current
+            ?.closest(".document-editor-scroll-area")
+            ?.getBoundingClientRect();
+        const bottomLimit = scrollRect
+            ? (hostRect ? scrollRect.bottom - hostRect.top : scrollRect.bottom) -
+                8
+            : hostHeight - 8;
+        return resolveBlockMenuPosition({
+            anchorTop: hovered.top,
+            anchorLeft: hovered.left,
+            menuWidth: MENU_WIDTH,
+            menuHeight,
+            hostWidth,
+            hostHeight,
+            bottomLimit,
+            handleHeight: HANDLE_HEIGHT,
+            gap: 4,
+            padding: 8,
+        });
+    })();
+
     return createPortal(
         <>
             {hovered && (
@@ -322,15 +450,15 @@ export function EditorBlockHandle({
                     />
                 </button>
             )}
-            {hovered && menuOpen && (
+            {hovered && menuOpen && menuPosition && (
                 <div
                     ref={menuRef}
-                    className="editor-block-menu flex min-w-[156px] flex-col gap-[2px] rounded bg-[var(--surface-l3)] p-1"
+                    className="editor-block-menu flex max-h-[calc(100%-16px)] min-w-[156px] flex-col gap-[2px] overflow-y-auto rounded bg-[var(--surface-l3)] p-1"
                     role="menu"
                     aria-label="块操作菜单"
                     style={{
-                        top: `${hovered.top + 28}px`,
-                        left: `${Math.max(12, hovered.left)}px`,
+                        top: `${menuPosition.top}px`,
+                        left: `${menuPosition.left}px`,
                     }}
                     onPointerDown={(e) => e.preventDefault()}
                 >
