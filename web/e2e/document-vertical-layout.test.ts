@@ -1093,7 +1093,11 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         repeatedTallCell.repeat(160) +
         " |\n| NEXT_ROW_147 | Text after the tall row |\n\nEND_DOCUMENT_147";
     await loadSourceInPageMode(tallRowBody);
-    assertEquals(await win.locator(".ProseMirror table tr").count(), 3);
+    assertEquals(
+        await win.locator(".ProseMirror table tr:not(.pagination-gap-row)")
+            .count(),
+        3,
+    );
     const renderedTallText = await win.locator(".ProseMirror td")
         .filter({ hasText: repeatedTallCell.trim() }).textContent() ?? "";
     assertEquals(
