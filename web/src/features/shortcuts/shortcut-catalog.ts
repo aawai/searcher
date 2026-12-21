@@ -130,6 +130,14 @@ export const SHORTCUTS = {
         description: "需配置 AI 模型",
         binding: { key: "j", modifiers: ["mod"] },
     },
+    noteTableToolbar: {
+        id: "note-table-toolbar",
+        kind: "keyboard",
+        section: "documents",
+        action: "聚焦表格工具栏",
+        context: "表格单元格内",
+        binding: { key: "F10", modifiers: ["alt"] },
+    },
 } as const satisfies Record<string, KeyboardShortcutDefinition>;
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcutDefinition[] = Object
     .values(SHORTCUTS);

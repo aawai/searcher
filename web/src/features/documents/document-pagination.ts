@@ -5,7 +5,10 @@ import {
     DecorationSet,
     type EditorView,
 } from "@milkdown/prose/view";
+import type { Node as ProseNode } from "@milkdown/prose/model";
+import { TableMap } from "@milkdown/prose/tables";
 import { $prose } from "@milkdown/utils";
+import { applyTableColumnWidthLayout } from "../markdown-editor/extensions/table-view.ts";
 
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
 import {
@@ -127,6 +130,86 @@ function restoreVisibleSelection(
     } catch {
         // Headless DOMs may not expose selection coordinates.
     }
+}
+
+export interface TableRowGroup {
+    readonly startRow: number;
+    readonly endRow: number;
+}
+
+/** Groups table rows linked by `rowspan > 1` and keeps an initial header row with the first data group. */
+export function computeTableRowGroups(
+    tableNode: ProseNode,
+): { columns: number; groups: TableRowGroup[] } {
+    try {
+        const map = TableMap.get(tableNode);
+        if (map.height === 0) return { columns: map.width || 1, groups: [] };
+
+        const maxEndByRow = Array.from({ length: map.height }, (_, r) => r);
+        const seen = new Set<number>();
+        for (let r = 0; r < map.height; r++) {
+            for (let c = 0; c < map.width; c++) {
+                const pos = map.map[r * map.width + c];
+                if (seen.has(pos)) continue;
+                seen.add(pos);
+                const cell = tableNode.nodeAt(pos);
+                if (!cell) continue;
+                const rowspan = Math.max(1, Number(cell.attrs.rowspan) || 1);
+                const endRow = Math.min(map.height - 1, r + rowspan - 1);
+                if (endRow > maxEndByRow[r]) maxEndByRow[r] = endRow;
+            }
+        }
+
+        const groups: TableRowGroup[] = [];
+        let start = 0;
+        while (start < map.height) {
+            let end = maxEndByRow[start];
+            let cursor = start + 1;
+            while (cursor <= end) {
+                if (maxEndByRow[cursor] > end) end = maxEndByRow[cursor];
+                cursor++;
+            }
+            groups.push({ startRow: start, endRow: end });
+            start = end + 1;
+        }
+
+        // Prevent a lone header row from staying orphaned at the bottom of a page.
+        if (
+            groups.length > 1 && groups[0].startRow === 0 &&
+            groups[0].endRow === 0
+        ) {
+            const firstRow = tableNode.firstChild;
+            let allHeader = Boolean(firstRow && firstRow.childCount > 0);
+            firstRow?.forEach((cell) => {
+                if (cell.type.name !== "table_header") allHeader = false;
+            });
+            if (allHeader) {
+                groups[0] = { startRow: 0, endRow: groups[1].endRow };
+                groups.splice(1, 1);
+            }
+        }
+
+        return { columns: map.width || 1, groups };
+    } catch {
+        const count = tableNode.childCount;
+        const groups = Array.from({ length: count }, (_, i) => ({
+            startRow: i,
+            endRow: i,
+        }));
+        return {
+            columns: tableNode.firstChild?.childCount || 1,
+            groups,
+        };
+    }
+}
+
+/** Applies percentage widths in page mode and restores pixel widths in continuous mode. */
+function syncPageTableColumnWidths(
+    root: HTMLElement,
+    mode: PaginationMode,
+): void {
+    root.querySelectorAll<HTMLTableElement>('table[data-has-colwidth="true"]')
+        .forEach((table) => applyTableColumnWidthLayout(table, mode));
 }
 
 function createGapWidget(
@@ -521,14 +604,22 @@ export function createDocumentPagination(
                 return false;
             }
 
-            if (node.type.name === "table_row") {
-                const measured = measureNode(pos);
-                if (!measured) return false;
-                const { el: row, rect } = measured;
-                if (rect.height > maxBlockHeight) {
+            if (node.type.name === "table") {
+                const { columns, groups } = computeTableRowGroups(node);
+                const rowPositions: number[] = [];
+                let offset = 1;
+                node.forEach((row) => {
+                    rowPositions.push(pos + offset);
+                    offset += row.nodeSize;
+                });
+
+                const pushRowFlow = (rowNode: ProseNode, rowPos: number) => {
+                    const measured = measureNode(rowPos);
+                    if (!measured) return;
+                    const { rect } = measured;
                     const cells: TableCellFlow[] = [];
-                    node.forEach((cellNode, offset) => {
-                        const cellPos = pos + 1 + offset;
+                    rowNode.forEach((cellNode, cellOffset) => {
+                        const cellPos = rowPos + 1 + cellOffset;
                         const cellMeasured = measureNode(cellPos);
                         if (!cellMeasured) return;
                         const cellEvents: FlowEvent[] = [];
@@ -563,26 +654,73 @@ export function createDocumentPagination(
                     });
                     events.push({
                         kind: "table-row-flow",
-                        pos,
+                        pos: rowPos,
                         top: rect.top,
                         cells,
                     });
-                } else {
-                    const firstRow = row.closest("table")?.querySelector("tr");
-                    const columns =
-                        row.querySelectorAll(":scope > th, :scope > td")
-                            .length ||
-                        firstRow?.querySelectorAll(":scope > th, :scope > td")
-                            .length ||
-                        1;
-                    events.push({
-                        kind: "table-row",
-                        pos,
-                        top: rect.top,
-                        height: rect.height,
-                        columns,
-                    });
-                }
+                };
+
+                groups.forEach((group, groupIdx) => {
+                    const firstRowPos = rowPositions[group.startRow];
+                    const lastRowPos = rowPositions[group.endRow];
+                    const firstMeasured = measureNode(firstRowPos);
+                    const lastMeasured = measureNode(lastRowPos);
+                    if (!firstMeasured || !lastMeasured) return;
+                    const groupTop = firstMeasured.rect.top;
+                    const groupBottom = lastMeasured.rect.top +
+                        lastMeasured.rect.height;
+                    const groupHeight = Math.max(
+                        firstMeasured.rect.height,
+                        groupBottom - groupTop,
+                    );
+
+                    if (groupHeight <= maxBlockHeight) {
+                        if (groupIdx === 0) {
+                            // Push the entire table before inserting an inside gap to avoid orphaned top borders.
+                            events.push({
+                                kind: "block",
+                                pos,
+                                top: groupTop,
+                                height: groupHeight,
+                            });
+                        } else {
+                            events.push({
+                                kind: "table-row",
+                                pos: firstRowPos,
+                                top: groupTop,
+                                height: groupHeight,
+                                columns,
+                            });
+                        }
+                        return;
+                    }
+
+                    // Oversized group: fall back to row-level flow without forcing a gap before row 0.
+                    for (let r = group.startRow; r <= group.endRow; r++) {
+                        const rPos = rowPositions[r];
+                        const rNode = node.child(r);
+                        const rMeasured = measureNode(rPos);
+                        if (!rMeasured) continue;
+                        if (rMeasured.rect.height > maxBlockHeight) {
+                            pushRowFlow(rNode, rPos);
+                        } else if (r === 0) {
+                            events.push({
+                                kind: "block",
+                                pos,
+                                top: rMeasured.rect.top,
+                                height: rMeasured.rect.height,
+                            });
+                        } else {
+                            events.push({
+                                kind: "table-row",
+                                pos: rPos,
+                                top: rMeasured.rect.top,
+                                height: rMeasured.rect.height,
+                                columns,
+                            });
+                        }
+                    }
+                });
                 return false;
             }
 
@@ -623,6 +761,7 @@ export function createDocumentPagination(
     function performReflow(): void {
         if (destroyed || !editorHandle) return;
         const view = editorHandle.view;
+        syncPageTableColumnWidths(view.dom, mode);
         if (isComposing || view.composing) {
             hasPendingReflow = true;
             return;

@@ -16,13 +16,13 @@ import {
     type EditorView,
     type NodeView,
 } from "@milkdown/prose/view";
+import { columnResizingPluginKey } from "@milkdown/prose/tables";
 import { type Node as ProseNode, Slice } from "@milkdown/prose/model";
 
 import type { MarkdownEditorHandle } from "../markdown-editor/types.ts";
 import { originMetaKey } from "../markdown-editor/runtime.ts";
 import { taskListControls } from "../markdown-editor/extensions/task-list.ts";
 import { codeBlockViewPlugin } from "../markdown-editor/extensions/code-block-view.ts";
-import { tableViewPlugin } from "../markdown-editor/extensions/table-view.ts";
 import { codeBlockHighlightPlugin } from "../markdown-editor/extensions/code-highlight.ts";
 import { placeholderPlugin } from "../markdown-editor/extensions/placeholder.ts";
 import {
@@ -152,10 +152,18 @@ function createDocumentToolbarStatePlugin(
                 onToolbarStateChange(view);
                 return {
                     update(view, prev) {
+                        const prevDragging = Boolean(
+                            columnResizingPluginKey.getState(prev)?.dragging,
+                        );
+                        const nextDragging = Boolean(
+                            columnResizingPluginKey.getState(view.state)
+                                ?.dragging,
+                        );
                         if (
                             view.state.selection.eq(prev.selection) &&
                             view.state.doc.eq(prev.doc) &&
-                            view.state.storedMarks === prev.storedMarks
+                            view.state.storedMarks === prev.storedMarks &&
+                            prevDragging === nextDragging
                         ) return;
                         onToolbarStateChange(view);
                     },
@@ -265,7 +273,10 @@ export class DocumentImageView implements NodeView {
         const containerWidth = this.view.dom.getBoundingClientRect().width;
         const maxWidth = Math.min(
             MAX_IMAGE_WIDTH,
-            Math.max(MIN_IMAGE_WIDTH, Math.round(containerWidth || MAX_IMAGE_WIDTH)),
+            Math.max(
+                MIN_IMAGE_WIDTH,
+                Math.round(containerWidth || MAX_IMAGE_WIDTH),
+            ),
         );
 
         let latestWidth = Math.round(
@@ -276,7 +287,10 @@ export class DocumentImageView implements NodeView {
         const onMove = (moveEvent: PointerEvent) => {
             const delta = moveEvent.clientX - startX;
             latestWidth = Math.round(
-                Math.max(MIN_IMAGE_WIDTH, Math.min(maxWidth, startWidth + delta)),
+                Math.max(
+                    MIN_IMAGE_WIDTH,
+                    Math.min(maxWidth, startWidth + delta),
+                ),
             );
             this.img.style.width = `${latestWidth}px`;
             this.img.setAttribute("width", String(latestWidth));
@@ -710,7 +724,10 @@ export function createAiSelectionHighlightPlugin(): MilkdownPlugin {
                     const range = aiSelectionHighlightKey.getState(state);
                     if (!range) return null;
                     const docSize = state.doc.content.size;
-                    if (range.from < 0 || range.from >= range.to || range.to > docSize) {
+                    if (
+                        range.from < 0 || range.from >= range.to ||
+                        range.to > docSize
+                    ) {
                         return null;
                     }
                     return DecorationSet.create(state.doc, [
@@ -975,7 +992,6 @@ export function createDocumentExtensions(
         createDocumentImageNodeViewPlugin(() => options.documentId),
         createDocumentImageUploadPlugin(options),
         codeBlockViewPlugin,
-        tableViewPlugin,
         codeBlockHighlightPlugin,
         placeholderPlugin,
         createAiSelectionHighlightPlugin(),

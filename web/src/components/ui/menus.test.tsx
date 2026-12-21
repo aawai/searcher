@@ -215,12 +215,19 @@ Deno.test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and r
                 ".document-mode-trigger",
                 host,
             );
+            // Trigger omits native title tooltip to avoid overlapping the expanded inline pill.
+            assertEquals(trigger.hasAttribute("title"), false);
+            assertEquals(
+                trigger.getAttribute("aria-label"),
+                "视图模式，当前：连续",
+            );
             editorEl.focus();
             assertEquals(document.activeElement, editorEl);
 
-            // Mouse hover opens non-modal menu after 60ms without stealing editor focus.
+            // Mouse hover opens non-modal inline pill after 60ms without stealing editor focus.
             await actFlush(() => hoverMouse(trigger), 90);
-            mustQuery(".document-view-switch");
+            const popup = mustQuery<HTMLElement>(".document-view-switch");
+            assertEquals(popup.dataset.docModeLayout, "inline");
             assertEquals(document.activeElement, editorEl);
 
             // Selecting "分页" closes menu and preserves focus on editorEl.
@@ -235,12 +242,26 @@ Deno.test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and r
             assertEquals(query(".document-view-switch"), null);
             assertEquals(document.activeElement, editorEl);
 
-            // Opening via keyboard ArrowDown and closing via Escape returns focus to trigger.
+            // Opening via keyboard ArrowDown supports ArrowRight/ArrowLeft navigation and Escape restores focus.
             await actFlush(() => {
                 trigger.focus();
                 keyDown(trigger, "ArrowDown");
             }, 20);
-            mustQuery(".document-view-switch");
+            const reopened = mustQuery<HTMLElement>(".document-view-switch");
+            const navRadios = Array.from(
+                reopened.querySelectorAll<HTMLElement>(
+                    '[role="menuitemradio"]',
+                ),
+            );
+            await actFlush(() => {
+                navRadios[0].focus();
+                keyDown(navRadios[0], "ArrowRight");
+            }, 20);
+            assertEquals(document.activeElement, navRadios[1]);
+            await actFlush(() => {
+                keyDown(navRadios[1], "ArrowLeft");
+            }, 20);
+            assertEquals(document.activeElement, navRadios[0]);
             await actFlush(() => {
                 keyDown(document, "Escape");
             }, 30);
@@ -255,6 +276,43 @@ Deno.test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and r
                 mousePointer(trigger, "pointerout");
             }, 180);
             mustQuery(".document-view-switch");
+        },
+    ));
+
+Deno.test("Phase 3 menus: DocumentModeSwitch falls back to vertical top menu when compact", () =>
+    withUi(
+        async ({ document, host, render, actFlush, mustQuery }, ui) => {
+            const { DocumentModeSwitch } = await import(
+                "../../features/documents/DocumentModeSwitch.tsx"
+            );
+            await render(
+                <ui.EscapeLayerProvider>
+                    <DocumentModeSwitch
+                        mode="continuous"
+                        pageDisabled={false}
+                        compact
+                        editorOwner="doc-compact"
+                        hasRichEditorFocus={() => false}
+                        getRichEditorElement={() => null}
+                        onChange={() => {}}
+                    />
+                </ui.EscapeLayerProvider>,
+            );
+            const trigger = mustQuery<HTMLButtonElement>(
+                ".document-mode-trigger",
+                host,
+            );
+            await actFlush(() => trigger.click(), 30);
+            const popup = mustQuery<HTMLElement>(".document-view-switch");
+            assertEquals(popup.dataset.docModeLayout, "menu");
+            assertEquals(
+                popup.classList.contains("document-view-switch--inline"),
+                false,
+            );
+            assertEquals(
+                document.querySelectorAll('[role="menuitemradio"]').length,
+                3,
+            );
         },
     ));
 

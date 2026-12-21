@@ -6,6 +6,7 @@ import {
 } from "@std/assert";
 import type { Node } from "@milkdown/prose/model";
 import { TextSelection } from "@milkdown/prose/state";
+import { CellSelection } from "@milkdown/prose/tables";
 import type { EditorView } from "@milkdown/prose/view";
 
 import { withHappyDomRoot } from "../../testing/helpers.ts";
@@ -528,3 +529,202 @@ Deno.test("commands - textColor and textBackground preserve opposite channel, cl
             '<span style="background-color: #fef08a">高亮测试</span>',
         );
     }));
+
+Deno.test("rich-table - fresh 3x3 table supports header deleteRow, deleteCol, addRowBefore, and 1-row/1-col guards", () =>
+    withEditor("intro", (handle) => {
+        setSelection(handle.view, 1, 1);
+        assert(handle.executeCommand("table", { rows: 3, cols: 3 }));
+
+        // Newly inserted 3x3 table places cursor in header row (row 0, col 0)
+        const inserted = getActiveTableInfo(handle.view.state);
+        assert(inserted !== null);
+        assertEquals(inserted.rowIndex, 0);
+        assertEquals(inserted.rowCount, 3);
+        assertEquals(inserted.colCount, 3);
+        assertEquals(inserted.isHeaderRow, true);
+        assertEquals(inserted.canDeleteRow, true);
+        assertEquals(inserted.canDeleteCol, true);
+
+        // addRowBefore on row 0 keeps a single unified table (no split!)
+        assert(handle.executeTableCommand("addRowBefore"));
+        const afterInsertBefore = getActiveTableInfo(handle.view.state);
+        assertEquals(afterInsertBefore?.rowCount, 4);
+        assertEquals(afterInsertBefore?.colCount, 3);
+        let tableCount = 0;
+        handle.view.state.doc.forEach((n) => {
+            if (n.type.name === "table") tableCount++;
+        });
+        assertEquals(tableCount, 1);
+
+        // deleteRow on row 0 actually removes the row (4 -> 3 -> 2 -> 1)
+        assert(handle.executeTableCommand("deleteRow"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 3);
+        assert(handle.executeTableCommand("deleteRow"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 2);
+        assert(handle.executeTableCommand("deleteRow"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.rowCount, 1);
+        // 1-row guard refuses deleting the last row
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.canDeleteRow,
+            false,
+        );
+        assertFalse(handle.executeTableCommand("deleteRow"));
+
+        // deleteCol removes columns (3 -> 2 -> 1), then refuses deleting last col
+        assert(handle.executeTableCommand("deleteCol"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.colCount, 2);
+        assert(handle.executeTableCommand("deleteCol"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.colCount, 1);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.canDeleteCol,
+            false,
+        );
+        assertFalse(handle.executeTableCommand("deleteCol"));
+    }));
+
+Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, headers, col widths, and clearSelectedCells", () =>
+    withEditor("| A | B |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |", (handle) => {
+        const findCellPos = (text: string): number => {
+            let cellPos = -1;
+            handle.view.state.doc.descendants((node, pos) => {
+                if (
+                    (node.type.name === "table_cell" ||
+                        node.type.name === "table_header") &&
+                    node.textContent === text
+                ) {
+                    cellPos = pos;
+                    return false;
+                }
+            });
+            assert(cellPos >= 0, `Cell "${text}" not found`);
+            return cellPos;
+        };
+
+        // Initially standard GFM pipe table (no <table> HTML)
+        assertFalse(handle.getMarkdown().includes("<table>"));
+
+        // Merge cells "1" and "2" via CellSelection
+        const pos1 = findCellPos("1");
+        const pos2 = findCellPos("2");
+        handle.view.dispatch(
+            handle.view.state.tr.setSelection(
+                CellSelection.create(handle.view.state.doc, pos1, pos2),
+            ),
+        );
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.canMergeCells,
+            true,
+        );
+        assert(handle.executeTableCommand("mergeCells"));
+
+        const mergedMd = handle.getMarkdown();
+        assertStringIncludes(mergedMd, "<table>");
+        assertStringIncludes(mergedMd, 'colspan="2"');
+
+        // Round-trip through replaceMarkdown preserves colspan & content
+        handle.replaceMarkdown(mergedMd);
+        const reloadedMerged = getActiveTableInfo(handle.view.state);
+        assert(reloadedMerged !== null);
+        // Move cursor into merged cell (hardbreak renders between "1" and "2")
+        let mergedPos = -1;
+        handle.view.state.doc.descendants((node, pos) => {
+            if (
+                node.type.name === "table_cell" &&
+                node.attrs.colspan === 2 &&
+                node.textContent.includes("1") &&
+                node.textContent.includes("2")
+            ) {
+                mergedPos = pos;
+                return false;
+            }
+        });
+        assert(mergedPos >= 0, "Merged cell with colspan=2 not found");
+        setSelection(handle.view, mergedPos + 2, mergedPos + 2);
+        assertEquals(getActiveTableInfo(handle.view.state)?.canSplitCell, true);
+
+        // Split cell restores plain GFM pipe table!
+        assert(handle.executeTableCommand("splitCell"));
+        assertFalse(handle.getMarkdown().includes("<table>"));
+        assertStringIncludes(handle.getMarkdown(), "|");
+
+        // Header column toggle switches to HTML and back
+        const pA = findCellPos("A");
+        setSelection(handle.view, pA + 2, pA + 2);
+        assert(handle.executeTableCommand("toggleHeaderCol"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.isHeaderCol, true);
+        assertStringIncludes(handle.getMarkdown(), "<table>");
+        assert(handle.undo());
+        assertFalse(handle.getMarkdown().includes("<table>"));
+
+        // Header row toggle works and undoes cleanly
+        assert(handle.executeTableCommand("toggleHeaderRow"));
+        assertEquals(getActiveTableInfo(handle.view.state)?.isHeaderRow, false);
+        assert(handle.undo());
+        assertEquals(getActiveTableInfo(handle.view.state)?.isHeaderRow, true);
+
+        // Column width widen / narrow / reset and persistence round-trip
+        assert(handle.executeTableCommand("widenCol"));
+        const widened = getActiveTableInfo(handle.view.state);
+        assertEquals(widened?.hasCustomColWidths, true);
+        assertEquals(widened?.currentColWidth, 164); // 140 + 24
+        const widthMd = handle.getMarkdown();
+        assertStringIncludes(widthMd, '<col style="width: 164px" />');
+        handle.replaceMarkdown(widthMd);
+        const reloadedColPos = findCellPos("A");
+        setSelection(handle.view, reloadedColPos + 2, reloadedColPos + 2);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.currentColWidth,
+            164,
+        );
+        assert(handle.executeTableCommand("narrowCol"));
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.currentColWidth,
+            140,
+        );
+        assert(handle.executeTableCommand("resetColWidths"));
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.hasCustomColWidths,
+            false,
+        );
+        assertFalse(handle.getMarkdown().includes("<table>"));
+
+        // Clear selected cell content
+        const p3 = findCellPos("3");
+        setSelection(handle.view, p3 + 2, p3 + 2);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.canClearCells,
+            true,
+        );
+        assert(handle.executeTableCommand("clearSelectedCells"));
+        assertFalse(handle.getMarkdown().includes("| 3 |"));
+    }));
+
+Deno.test("rich-table - parses whitelisted HTML table with rowspan, colspan, colgroup widths, inline marks, and asset:// image losslessly", () => {
+    const htmlTable = [
+        "<table>",
+        '<colgroup><col style="width: 180px" /><col /><col style="width: 240px" /></colgroup>',
+        "<tbody>",
+        '<tr><th scope="colgroup" colspan="2" style="text-align: center">合并标题</th><th scope="col" style="text-align: right">备注</th></tr>',
+        '<tr><th scope="rowgroup" rowspan="2">分组</th><td><strong>加粗</strong> <strong><code>code</code></strong> <a href="https://example.com">链接</a></td><td><img src="asset://tbl-img-1" alt="图" width="160" /></td></tr>',
+        '<tr><td colspan="2"><span style="color: #dc2626">重点</span></td></tr>',
+        "</tbody>",
+        "</table>",
+    ].join("\n");
+
+    return withEditor(htmlTable, (handle) => {
+        const md = handle.getMarkdown();
+        assertStringIncludes(md, "<table>");
+        assertStringIncludes(
+            md,
+            '<col style="width: 180px" /><col /><col style="width: 240px" />',
+        );
+        assertStringIncludes(md, 'colspan="2"');
+        assertStringIncludes(md, 'rowspan="2"');
+        assertStringIncludes(md, 'scope="rowgroup"');
+        assertStringIncludes(md, "<strong>加粗</strong>");
+        assertStringIncludes(md, "<strong><code>code</code></strong>");
+        assertStringIncludes(md, '<a href="https://example.com">链接</a>');
+        assertStringIncludes(md, 'src="asset://tbl-img-1"');
+        assertStringIncludes(md, "color: #dc2626");
+    });
+});

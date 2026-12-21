@@ -17,6 +17,7 @@ import {
     trailingPageBreakNormalizerPlugin,
 } from "./editor-extensions.ts";
 import {
+    computeTableRowGroups,
     createDocumentPagination,
     type PaginationMode,
     type PaginationSnapshot,
@@ -289,3 +290,58 @@ Deno.test("insertPageBreak writes a pagebreak marker and destroy removes the she
             assertEquals(viewport.querySelector(".pagination-sheets"), null);
         },
     ));
+
+Deno.test("computeTableRowGroups counts colspan width, merges rowspan groups, and keeps header row with first data group", () =>
+    withPaginationEditor(
+        [
+            "<table>",
+            "<tbody>",
+            '<tr><th colspan="2">H1</th><th>H2</th></tr>',
+            '<tr><td rowspan="2">Span</td><td>A</td><td>B</td></tr>',
+            "<tr><td>C</td><td>D</td></tr>",
+            "<tr><td>E</td><td>F</td><td>G</td></tr>",
+            "</tbody>",
+            "</table>",
+        ].join("\n"),
+        ({ editor }) => {
+            const tableNode = editor.view.state.doc.firstChild;
+            assert(tableNode !== null && tableNode.type.name === "table");
+            const result = computeTableRowGroups(tableNode);
+            assertEquals(result.columns, 3);
+            // Row 0 (header) kept with rows 1-2 (rowspan=2 group); row 3 is separate.
+            assertEquals(result.groups, [
+                { startRow: 0, endRow: 2 },
+                { startRow: 3, endRow: 3 },
+            ]);
+        },
+    ));
+
+Deno.test("applyTableColumnWidthLayout restores pixel total width when switching back to continuous mode", () => {
+    const waiter = createSnapshotWaiter();
+    return withPaginationEditor(
+        [
+            "<table>",
+            '<colgroup><col style="width: 300px" /><col style="width: 500px" /></colgroup>',
+            "<tbody>",
+            "<tr><th>A</th><th>B</th></tr>",
+            "<tr><td>1</td><td>2</td></tr>",
+            "</tbody>",
+            "</table>",
+        ].join("\n"),
+        async ({ root, setMode }) => {
+            const table = root.querySelector("table") as HTMLTableElement;
+            const cols = table.querySelectorAll("col");
+            assertEquals(table.style.width, "100%");
+            assertEquals((cols[0] as HTMLElement).style.width, "37.50%");
+            assertEquals((cols[1] as HTMLElement).style.width, "62.50%");
+
+            const continuousSnapshot = waiter.waitForNextSnapshot();
+            setMode("continuous");
+            assertEquals((await continuousSnapshot).mode, "continuous");
+            assertEquals(table.style.width, "800px");
+            assertEquals((cols[0] as HTMLElement).style.width, "300px");
+            assertEquals((cols[1] as HTMLElement).style.width, "500px");
+        },
+        { onLayout: waiter.onLayout },
+    );
+});

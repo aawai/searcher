@@ -483,7 +483,7 @@ Deno.test("insertMarkdownAtPosition, insertMarkdownAfterBlock, and appendMarkdow
             const afterBlockMd = editor.getMarkdown();
             assert(
                 afterBlockMd.indexOf("第一段内容") <
-                    afterBlockMd.indexOf("## 中间小结") &&
+                        afterBlockMd.indexOf("## 中间小结") &&
                     afterBlockMd.indexOf("补充段落") <
                         afterBlockMd.indexOf("第二段内容"),
                 `Expected inserted block between paragraphs, got: ${afterBlockMd}`,
@@ -538,7 +538,9 @@ Deno.test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and 
                 to: 6,
             });
             assert(
-                editor.view.dom.querySelector(".document-ai-locked-selection") !==
+                editor.view.dom.querySelector(
+                    ".document-ai-locked-selection",
+                ) !==
                     null,
                 "Expected locked selection decoration in DOM",
             );
@@ -685,3 +687,55 @@ Deno.test("editor-extensions: placeholderPlugin decorates empty doc and prepareD
             }
         },
     ));
+
+Deno.test("prepareDocumentPrint strips table resize handles, selectedCell classes, and converts col widths to %", () =>
+    withHappyDomRoot(async ({ document }) => {
+        const container = document.createElement("div");
+        container.className = "ProseMirror";
+        container.innerHTML =
+            '<div class="document-table-wrap" data-resizing="true">' +
+            '<div class="document-table-scroll">' +
+            '<table data-has-colwidth="true" data-has-spans="true" style="width: 400px; min-width: 400px">' +
+            '<colgroup><col data-col-width="100" style="width: 100px" /><col data-col-width="300" style="width: 300px" /></colgroup>' +
+            '<tbody><tr><td class="selectedCell">A<div class="column-resize-handle"></div></td><td>B</td></tr></tbody>' +
+            "</table></div>" +
+            '<span class="document-table-resize-badge" data-editor-chrome="true">100px</span>' +
+            "</div>";
+        document.body.appendChild(container);
+
+        const prepared = await prepareDocumentPrint(
+            container,
+            "Table Print",
+            {
+                paperSize: "a4",
+                orientation: "portrait",
+                marginTopMm: 20,
+                marginRightMm: 20,
+                marginBottomMm: 20,
+                marginLeftMm: 20,
+            },
+        );
+        try {
+            const printRoot = document.querySelector(".document-print-root")!;
+            assertEquals(
+                printRoot.querySelector(".column-resize-handle"),
+                null,
+            );
+            assertEquals(
+                printRoot.querySelector(".document-table-resize-badge"),
+                null,
+            );
+            assertEquals(printRoot.querySelector(".selectedCell"), null);
+            assertEquals(
+                printRoot.querySelector(".document-table-wrap[data-resizing]"),
+                null,
+            );
+            const table = printRoot.querySelector("table") as HTMLTableElement;
+            assertEquals(table.style.width, "100%");
+            const cols = printRoot.querySelectorAll("col");
+            assertEquals((cols[0] as HTMLElement).style.width, "25.00%");
+            assertEquals((cols[1] as HTMLElement).style.width, "75.00%");
+        } finally {
+            prepared.dispose();
+        }
+    }));

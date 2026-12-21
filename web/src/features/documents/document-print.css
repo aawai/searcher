@@ -67,6 +67,12 @@
             break-inside: auto;
             font-variant-numeric: tabular-nums;
             border-block: 1.5px solid var(--foreground-document-print);
+            &[data-has-colwidth="true"] {
+                table-layout: fixed;
+            }
+            &[data-has-spans="true"] :is(th, td) {
+                border: 1px solid var(--border-document-print);
+            }
         }
         & :is(th, td) {
             border: 0;

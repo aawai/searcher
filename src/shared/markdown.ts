@@ -1,5 +1,10 @@
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
+import {
+    collectRichTableAssetIds,
+    extractRichTablePlainText,
+    parseSafeRichTableHtml,
+} from "./rich-table.ts";
 
 // Pre-create the processor for performance
 const processor = remark().use(remarkGfm);
@@ -44,10 +49,16 @@ function extractNodeText(node: MdastNode): string {
         return node.value ?? "";
     }
     if (node.type === "html") {
-        return (node.value ?? "")
+        const raw = node.value ?? "";
+        const richTable = parseSafeRichTableHtml(raw);
+        if (richTable) {
+            return extractRichTablePlainText(richTable);
+        }
+        return raw
             .replace(/<!--[\s\S]*?(-->|$)/g, "")
             .replace(/<style[\s\S]*?(<\/style>|$)/gi, "")
             .replace(/<script[\s\S]*?(<\/script>|$)/gi, "")
+            .replace(/<(?:\/(?:td|th|tr|p|div|li|h[1-6])|br\s*\/?)>/gi, " ")
             .replace(/<[^>]*>?/g, "");
     }
     if (node.type === "image" || node.type === "imageReference") {
@@ -115,6 +126,9 @@ function addAssetUrl(url: string | undefined, refs: Set<string>): void {
     if (id.length > 0) refs.add(id);
 }
 
+const HTML_IMG_SRC_RE =
+    /<img\b[^>]*\bsrc\s*=\s*(?:"(asset:\/\/[^"]+)"|'(asset:\/\/[^']+)'|(asset:\/\/[^\s"'=<>`]+))/gi;
+
 function walkAstForAssets(
     node: MdastNode,
     definitions: Map<string, string>,
@@ -129,6 +143,18 @@ function walkAstForAssets(
         addAssetUrl(node.url, refs);
     } else if (node.type === "imageReference" && node.identifier) {
         imageRefs.push(node.identifier.toLowerCase().trim());
+    } else if (node.type === "html" && typeof node.value === "string") {
+        const richTable = parseSafeRichTableHtml(node.value);
+        if (richTable) {
+            for (const id of collectRichTableAssetIds(richTable)) {
+                refs.add(id);
+            }
+        } else {
+            HTML_IMG_SRC_RE.lastIndex = 0;
+            for (const match of node.value.matchAll(HTML_IMG_SRC_RE)) {
+                addAssetUrl(match[1] ?? match[2] ?? match[3], refs);
+            }
+        }
     }
 
     for (const child of node.children ?? []) {
