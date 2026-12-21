@@ -295,12 +295,15 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     ]);
     await closeMenu();
 
-    // Menu actions reuse the notebook dialogs: rename through the node menu.
+    // Menu actions use inline rename on the tree node (no modal dialog).
     await ui.item("读书").click({ button: "right" });
     await page.locator('[data-notes-action="rename"]').click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("textbox").fill("阅读");
-    await dialog.locator('button[type="submit"]').click();
+    const renameInput = ui.tree.locator("[data-inline-rename-input]");
+    await renameInput.waitFor({ state: "visible" });
+    assertEquals(await page.locator('[role="dialog"]:visible').count(), 0);
+    await renameInput.fill("阅读");
+    await renameInput.press("Enter");
+    await renameInput.waitFor({ state: "detached" });
     await ui.item("阅读").waitFor();
     await ui.item("读书").waitFor({ state: "detached" });
 

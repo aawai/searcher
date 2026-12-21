@@ -45,6 +45,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
+import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { parseSseBlock } from "../ask/useAskStream.ts";
 import { useAiModels } from "../omnibox/useAiModels.ts";
 import {
@@ -302,6 +303,7 @@ export function EditorAiAssistPanel({
     onApplyTitle,
     onAskWithNote,
 }: EditorAiAssistPanelProps) {
+    const windowSurface = useWindowSurface();
     const models = useResolvedAiModels(signedIn, modelsOverride);
     const [preferredModelId, setPreferredModelId] = useState<string | null>(
         () => readPreferredEditorAiModelId(getSafeStorage(), userId),
@@ -873,7 +875,9 @@ export function EditorAiAssistPanel({
             const startY = event.clientY;
             const startOffset = dragOffset;
             const panelRect = panel.getBoundingClientRect();
-            const boundsRect = dragBoundsRef?.current?.getBoundingClientRect();
+            const boundsRect =
+                (windowSurface?.overlayHost ?? dragBoundsRef?.current)
+                    ?.getBoundingClientRect();
             const pad = 8;
 
             const minLeft = boundsRect ? boundsRect.left + pad : pad;
@@ -916,7 +920,7 @@ export function EditorAiAssistPanel({
             win.addEventListener("pointercancel", finish);
             cleanupDragRef.current = finish;
         },
-        [dragOffset, dragBoundsRef],
+        [dragOffset, dragBoundsRef, windowSurface?.overlayHost],
     );
 
     if (!activeModel) return null;
@@ -944,6 +948,7 @@ export function EditorAiAssistPanel({
         <Popover
             open={open}
             modal={false}
+            container={windowSurface?.overlayHost ?? undefined}
             onOpenChange={(nextOpen, details) => {
                 if (nextOpen) return;
                 if (details.reason === "focus-out") {

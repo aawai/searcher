@@ -336,6 +336,8 @@ export function NotesTreeRow({
     menu,
     actionLabel,
     after,
+    disableDrag = false,
+    onRenameShortcut,
 }: {
     entry: TreeEntry;
     /** The treeitem's accessible name; its visible ⋯ keeps its own label. */
@@ -346,9 +348,13 @@ export function NotesTreeRow({
     actionLabel?: string;
     /** Rendered after the row, e.g. dialogs owned by the node. */
     after?: ReactNode;
+    /** Disables drag sensors while editing inline. */
+    disableDrag?: boolean;
+    /** Invoked on F2 when this treeitem is focused. */
+    onRenameShortcut?: () => void;
 }) {
     const tree = useContext(TreeContext)!;
-    const draggable = !tree.disabled &&
+    const draggable = !tree.disabled && !disableDrag &&
         (entry.kind === "note" || entry.kind === "notebook");
     const { setNodeRef: setDragRef, listeners } = useDraggable({
         id: entry.id,
@@ -442,11 +448,26 @@ export function NotesTreeRow({
             if (event.target === event.currentTarget) tree.setActive(entry.id);
         },
         onClick: (event: ReactMouseEvent<HTMLElement>) => {
-            if ((event.target as HTMLElement).closest("[data-tree-action]")) {
+            if (
+                (event.target as HTMLElement).closest(
+                    "[data-tree-action], .inline-rename",
+                )
+            ) {
                 return;
             }
             tree.setActive(entry.id);
             tree.activate(entry);
+        },
+        onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+            if (
+                event.key === "F2" &&
+                onRenameShortcut &&
+                !(event.target as HTMLElement).closest("input, textarea")
+            ) {
+                event.preventDefault();
+                event.stopPropagation();
+                onRenameShortcut();
+            }
         },
     };
     const action = menu && (

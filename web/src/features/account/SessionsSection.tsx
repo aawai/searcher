@@ -324,7 +324,7 @@ export function SessionsSection({
             )}
 
             <SessionConfirmDialog
-                open={host.active && revokeDeviceId !== null}
+                open={revokeDeviceId !== null}
                 pending={revokeDevicePending}
                 title="退出该设备"
                 description="该设备需重新登录。"
@@ -333,7 +333,7 @@ export function SessionsSection({
                 onConfirm={handleConfirmRevokeDevice}
             />
             <SessionConfirmDialog
-                open={host.active && logoutCurrentOpen}
+                open={logoutCurrentOpen}
                 pending={logoutCurrentPending}
                 title="退出当前设备"
                 pendingLabel="退出中…"
@@ -341,7 +341,7 @@ export function SessionsSection({
                 onConfirm={handleConfirmLogoutCurrent}
             />
             <SessionConfirmDialog
-                open={host.active && revokeOthersOpen}
+                open={revokeOthersOpen}
                 pending={revokeOthersPending}
                 title="退出其他设备"
                 description="其他设备均需重新登录。"

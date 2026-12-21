@@ -294,16 +294,16 @@ function SvgCodeBlock({
                 )}
 
             <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
-                <DialogContent className="ask-svg-lightbox">
-                    <DialogHeader>
+                <DialogContent className="ask-svg-lightbox flex flex-col gap-3">
+                    <DialogHeader className="flex-none">
                         <DialogTitle>SVG 图像预览</DialogTitle>
                     </DialogHeader>
-                    <div className="ask-svg-lightbox__body flex max-h-[76vh] items-center justify-center overflow-auto rounded p-4">
+                    <div className="ask-svg-lightbox__body flex min-h-0 flex-1 items-center justify-center overflow-auto rounded p-4">
                         {blobUrl && (
                             <img
                                 src={blobUrl}
                                 alt="SVG 图像放大预览"
-                                className="ask-svg-lightbox__img block h-auto max-h-[70vh] max-w-full object-contain"
+                                className="ask-svg-lightbox__img block h-auto max-h-full max-w-full object-contain"
                             />
                         )}
                     </div>

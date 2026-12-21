@@ -27,6 +27,7 @@ import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { emitBotanicalResonance } from "../components/wallpaper/botanical-resonance.ts";
 import type { Reachability } from "../components/searcher/SearcherSearchInput.tsx";
+import { WindowSurfaceProvider } from "../components/ui/window-surface.tsx";
 import { StatusBanner, UndoToast } from "../components/searcher/semantic.tsx";
 import {
     AlertDialog,
@@ -1399,12 +1400,14 @@ export function DesktopHost(
                     slot.toolbar,
                 )}
                 {slot.node && createPortal(
-                    <LibraryWindowBody
-                        fullScreen={isNotes && noteFullScreen}
-                        editor={isNotes && editor}
-                    >
-                        {content}
-                    </LibraryWindowBody>,
+                    <WindowSurfaceProvider value={slot.surface}>
+                        <LibraryWindowBody
+                            fullScreen={isNotes && noteFullScreen}
+                            editor={isNotes && editor}
+                        >
+                            {content}
+                        </LibraryWindowBody>
+                    </WindowSurfaceProvider>,
                     slot.node,
                 )}
             </>
@@ -1475,12 +1478,28 @@ export function DesktopHost(
             )}
         </>
     );
+    const visibleLibrarySurface = (id: "apps" | "notes") => {
+        const slot = libraryWindows[id];
+        return slot && !slot.minimized ? slot.surface : null;
+    };
+    const undoOriginLibraryRef = useRef<"apps" | "notes" | null | undefined>(
+        undefined,
+    );
+    if (currentUndoQueue.length === 0) {
+        undoOriginLibraryRef.current = undefined;
+    } else if (undoOriginLibraryRef.current === undefined) {
+        undoOriginLibraryRef.current = activeLibrary;
+    }
+    const activeUndoHost = undoOriginLibraryRef.current
+        ? (visibleLibrarySurface(undoOriginLibraryRef.current)?.overlayHost ??
+            null)
+        : null;
     const undoFeedback = (
         <UndoToast
             open={currentUndoQueue.length > 0}
             message={undoErrors ? `${undoText} ${undoErrors}` : undoText}
             hidden={overlayActive}
-            host={null}
+            host={activeUndoHost}
             placement="floating"
             onUndo={() =>
                 void restoreUndoItems(
@@ -1497,7 +1516,7 @@ export function DesktopHost(
             open={taskConflictId !== null}
             message="笔记已在别处更新"
             hidden={overlayActive}
-            host={null}
+            host={visibleLibrarySurface("notes")?.overlayHost ?? null}
             placement="floating"
             onUndo={() => {
                 if (taskConflictId) openDocumentRef.current(taskConflictId);
@@ -1507,30 +1526,39 @@ export function DesktopHost(
             undoLabel="打开笔记"
         />
     );
+    const pendingActionSurface = pendingAction?.kind === "appForm"
+        ? visibleLibrarySurface("apps")
+        : pendingAction?.kind === "closeNotes"
+        ? visibleLibrarySurface("notes")
+        : activeLibrary
+        ? visibleLibrarySurface(activeLibrary)
+        : null;
     const confirmDialog = (
-        <AlertDialog
-            open={Boolean(pendingAction)}
-            onOpenChange={(open) => {
-                if (!open) cancelPendingAction();
-            }}
-        >
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel onClick={cancelPendingAction}>
-                        继续编辑
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                        data-agent-confirm="放弃当前未保存的修改"
-                        onClick={confirmPendingAction}
-                    >
-                        放弃
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
+        <WindowSurfaceProvider value={pendingActionSurface}>
+            <AlertDialog
+                open={Boolean(pendingAction)}
+                onOpenChange={(open) => {
+                    if (!open) cancelPendingAction();
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel onClick={cancelPendingAction}>
+                            继续编辑
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            data-agent-confirm="放弃当前未保存的修改"
+                            onClick={confirmPendingAction}
+                        >
+                            放弃
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </WindowSurfaceProvider>
     );
     return (
         <PageHostProvider host={host}>
@@ -1610,10 +1638,14 @@ export function DesktopHost(
                     />
                     {renderLibraryWindow("apps")}
                     {renderLibraryWindow("notes")}
-                    <AppFormDialog
-                        target={user && ownsCurrentUserData ? appForm : null}
-                        onRequestClose={requestCloseAppForm}
-                    />
+                    <WindowSurfaceProvider
+                        value={visibleLibrarySurface("apps")}
+                    >
+                        <AppFormDialog
+                            target={user && ownsCurrentUserData ? appForm : null}
+                            onRequestClose={requestCloseAppForm}
+                        />
+                    </WindowSurfaceProvider>
                     {undoFeedback}
                     {taskConflictFeedback}
                     {confirmDialog}

@@ -29,8 +29,6 @@ export interface DocumentNotebookOperationsProps {
 
 type NotebookModal =
     | { kind: "create"; name: string; parentId: string }
-    | { kind: "rename"; target: DocumentNotebookDto; name: string }
-    | { kind: "move"; target: DocumentNotebookDto; parentId: string }
     | { kind: "delete"; target: DocumentNotebookDto };
 
 const isValidName = (name: string) => {
@@ -38,7 +36,7 @@ const isValidName = (name: string) => {
     return trimmed.length > 0 && trimmed.length <= 100;
 };
 
-/** Notebook management shared by every tree entry point: operations plus their dialogs. */
+/** Notebook management shared by every tree entry point: operations plus create/delete dialogs. */
 export function useDocumentNotebookOperations({
     notebooks,
     onChanged,
@@ -49,7 +47,7 @@ export function useDocumentNotebookOperations({
     const [pending, setPending] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     const [reorderingId, setReorderingId] = useState<string | null>(null);
-    const [reorderError, setReorderError] = useState<string | null>(null);
+    const [opError, setOpError] = useState<string | null>(null);
 
     const isPending = pending || reorderingId !== null;
     // Notebooks are at most two levels deep; the tree owns order and labels.
@@ -88,38 +86,51 @@ export function useDocumentNotebookOperations({
 
     const handleFormSubmit = (event: FormEvent) => {
         event.preventDefault();
-        if (!modal || pending) return;
-        if (modal.kind === "create") {
-            if (!isValidName(modal.name)) return;
-            const parentId = modal.parentId || null;
-            void runModalAction(
-                "创建笔记本失败",
-                () =>
-                    api(
-                        "/api/document-notebooks",
-                        json("POST", { name: modal.name.trim(), parentId }),
-                    ),
-                () => onNotebookCreated?.(parentId),
+        if (!modal || pending || modal.kind !== "create") return;
+        if (!isValidName(modal.name)) return;
+        const parentId = modal.parentId || null;
+        void runModalAction(
+            "创建笔记本失败",
+            () =>
+                api(
+                    "/api/document-notebooks",
+                    json("POST", { name: modal.name.trim(), parentId }),
+                ),
+            () => onNotebookCreated?.(parentId),
+        );
+    };
+
+    const renameCommit = async (
+        target: DocumentNotebookDto,
+        nextName: string,
+    ) => {
+        if (!isValidName(nextName)) {
+            throw new Error("笔记本名称须为 1-100 字");
+        }
+        await api(
+            `/api/document-notebooks/${target.id}`,
+            json("PATCH", { name: nextName.trim() }),
+        );
+        onChanged();
+    };
+
+    const moveTo = async (
+        target: DocumentNotebookDto,
+        parentId: string | null,
+    ) => {
+        if (isPending || (target.parentId ?? null) === parentId) return;
+        setReorderingId(target.id);
+        setOpError(null);
+        try {
+            await api(
+                `/api/document-notebooks/${target.id}/move`,
+                json("POST", { parentId }),
             );
-        } else if (modal.kind === "rename") {
-            if (!isValidName(modal.name)) return;
-            void runModalAction(
-                "重命名笔记本失败",
-                () =>
-                    api(
-                        `/api/document-notebooks/${modal.target.id}`,
-                        json("PATCH", { name: modal.name.trim() }),
-                    ),
-            );
-        } else if (modal.kind === "move") {
-            void runModalAction(
-                "移动笔记本失败",
-                () =>
-                    api(
-                        `/api/document-notebooks/${modal.target.id}/move`,
-                        json("POST", { parentId: modal.parentId || null }),
-                    ),
-            );
+            onChanged();
+        } catch (err) {
+            setOpError(errorText(err, "移动笔记本失败"));
+        } finally {
+            setReorderingId(null);
         }
     };
 
@@ -149,7 +160,7 @@ export function useDocumentNotebookOperations({
         ];
 
         setReorderingId(item.notebook.id);
-        setReorderError(null);
+        setOpError(null);
         try {
             await api(
                 "/api/document-notebooks/reorder",
@@ -160,25 +171,17 @@ export function useDocumentNotebookOperations({
             );
             onChanged();
         } catch (err) {
-            setReorderError(errorText(err, "笔记本排序失败"));
+            setOpError(errorText(err, "笔记本排序失败"));
         } finally {
             setReorderingId(null);
         }
     };
 
-    const moveTarget = modal?.kind === "move" ? modal.target : null;
-    const moveTargetHasChildren = moveTarget !== null &&
-        notebooks.some((n) => n.parentId === moveTarget.id);
-    const availableMoveParents = useMemo(() => {
-        if (!moveTarget || moveTargetHasChildren) return [];
-        return rootNotebooks.filter((r) => r.id !== moveTarget.id);
-    }, [moveTarget, moveTargetHasChildren, rootNotebooks]);
-
     const dialogs = (
         <>
-            {reorderError && (
+            {opError && (
                 <StatusBanner tone="error" density="compact">
-                    {reorderError}
+                    {opError}
                 </StatusBanner>
             )}
 
@@ -238,73 +241,6 @@ export function useDocumentNotebookOperations({
                 </FormFields>
             </WorkspaceFormDialog>
 
-            <WorkspaceFormDialog
-                open={modal?.kind === "rename"}
-                onOpenChange={closeModal}
-                title="重命名"
-                error={modal?.kind === "rename" ? modalError : null}
-                pending={pending}
-                submitLabel="保存"
-                pendingLabel="保存中…"
-                submitDisabled={modal?.kind !== "rename" ||
-                    !isValidName(modal.name)}
-                onSubmit={handleFormSubmit}
-            >
-                <Input
-                    id="rename-notebook-name"
-                    aria-label="笔记本名称"
-                    autoFocus
-                    value={modal?.kind === "rename" ? modal.name : ""}
-                    onChange={(e) =>
-                        setModal((cur) =>
-                            cur?.kind === "rename"
-                                ? { ...cur, name: e.target.value }
-                                : cur
-                        )}
-                    disabled={pending}
-                    maxLength={100}
-                />
-            </WorkspaceFormDialog>
-
-            <WorkspaceFormDialog
-                open={modal?.kind === "move"}
-                onOpenChange={closeModal}
-                title="移动到"
-                error={modal?.kind === "move" ? modalError : null}
-                pending={pending}
-                submitLabel="移动"
-                pendingLabel="移动中…"
-                submitDisabled={moveTargetHasChildren}
-                onSubmit={handleFormSubmit}
-            >
-                <FormField
-                    label="上级"
-                    labelFor={moveTargetHasChildren
-                        ? undefined
-                        : "move-notebook-parent"}
-                    hint={moveTargetHasChildren
-                        ? "含子笔记本，无法移动。"
-                        : undefined}
-                >
-                    {!moveTargetHasChildren && (
-                        <NotebookSelect
-                            id="move-notebook-parent"
-                            ariaLabel="上级笔记本"
-                            emptyLabel="顶层"
-                            notebooks={availableMoveParents}
-                            value={modal?.kind === "move" ? modal.parentId : ""}
-                            disabled={pending}
-                            onValueChange={(parentId) =>
-                                setModal((cur) =>
-                                    cur?.kind === "move"
-                                        ? { ...cur, parentId }
-                                        : cur
-                                )}
-                        />
-                    )}
-                </FormField>
-            </WorkspaceFormDialog>
-
             <WorkspaceConfirmDialog
                 open={modal?.kind === "delete"}
                 onOpenChange={closeModal}
@@ -328,17 +264,12 @@ export function useDocumentNotebookOperations({
 
     return {
         isPending,
+        rootNotebooks,
         dialogs,
         createNotebook: (parentId: string) =>
             openModal({ kind: "create", name: "", parentId }),
-        rename: (target: DocumentNotebookDto) =>
-            openModal({ kind: "rename", target, name: target.name }),
-        move: (target: DocumentNotebookDto) =>
-            openModal({
-                kind: "move",
-                target,
-                parentId: target.parentId ?? "",
-            }),
+        renameCommit,
+        moveTo,
         remove: (target: DocumentNotebookDto) =>
             openModal({ kind: "delete", target }),
         reorder: (node: DocumentNotebookNode, direction: "up" | "down") =>

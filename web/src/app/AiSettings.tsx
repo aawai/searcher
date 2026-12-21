@@ -495,7 +495,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             </SettingsGroup>
 
             <ProviderDialog
-                open={host.active && isModalOpen}
+                open={isModalOpen}
                 editingProvider={editingProvider}
                 isAdmin={user.role === "admin"}
                 working={working}
@@ -506,7 +506,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             />
 
             <ReasoningConfigDialog
-                open={host.active && configuringModel !== null}
+                open={configuringModel !== null}
                 model={configuringModel}
                 providerDiscoveryMode={configuringModel
                     ? providers.find((p) =>
@@ -539,7 +539,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             />
 
             <ConfirmAlertDialog
-                open={host.active && deleteTarget !== null}
+                open={deleteTarget !== null}
                 onOpenChange={(open) => {
                     if (!open) handleCloseDelete();
                 }}

@@ -921,6 +921,76 @@
     font-size: var(--font-body-size);
     text-align: center;
 }
+.inline-rename {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    cursor: text;
+}
+.inline-rename__input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: var(--control-radius);
+    background: var(--surface-l3);
+    color: var(--foreground);
+    font: inherit;
+    line-height: 28px;
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    outline: none;
+    transition: box-shadow var(--motion-fast) var(--ease-standard);
+    &:focus-visible,
+    &:focus {
+        box-shadow: inset 0 0 0 1.5px var(--accent);
+    }
+    &[aria-invalid="true"] {
+        box-shadow: inset 0 0 0 1.5px var(--danger);
+    }
+    &:disabled {
+        opacity: var(--opacity-disabled);
+    }
+    &[data-variant="titlebar"] {
+        height: 28px;
+        line-height: 28px;
+        font-size: var(--font-body-size);
+        font-weight: var(--font-title-weight);
+    }
+    &[data-variant="heading"] {
+        height: 32px;
+        line-height: 32px;
+        font-size: var(--font-body-size);
+        font-weight: var(--font-title-weight);
+    }
+    &[data-variant="tile"] {
+        height: 32px;
+        line-height: 32px;
+        font-size: var(--font-body-size);
+    }
+}
+.inline-rename__error {
+    margin-top: 2px;
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    color: var(--danger);
+}
+@media (forced-colors: active) {
+    .inline-rename__input:focus {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .inline-rename__input {
+        transition: none;
+    }
+}
+
 .status-banner {
     padding: var(--space-2) var(--space-3);
     border-radius: var(--control-radius);
@@ -966,6 +1036,16 @@
     backdrop-filter: var(--material-thick-filter);
     box-shadow: var(--shadow-elevation-floating);
     z-index: var(--elevation-toast);
+}
+.status-banner[data-presentation="floating"][data-window-toast],
+.undo-toast[data-window-toast] {
+    position: absolute;
+    inset-block-end: var(--space-4);
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 2 * var(--space-4));
+    pointer-events: auto;
+    z-index: 30;
 }
 .status-banner[data-presentation="floating"] {
     padding: var(--space-2) var(--space-4);

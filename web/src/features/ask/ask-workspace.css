@@ -99,12 +99,11 @@
         color: var(--muted);
     }
 }
-.sheet.ask-history-sheet {
-    --sheet-width: 560px;
+.ask-history-drawer {
     .ask-sidebar__content {
         flex: 1;
         height: auto;
-        padding: 0;
+        padding: 0 var(--space-3) var(--space-3);
     }
 }
 
@@ -833,9 +832,6 @@
 }
 
 /* Dialogs & inline conversation search */
-.dialog-panel.ask-rename-dialog {
-    width: min(calc(100vw - var(--space-6)), 400px);
-}
 @keyframes ask-inline-search-panel-in {
     from {
         opacity: 0;
@@ -948,6 +944,9 @@
         grid-template-columns: repeat(2, 1fr);
     }
 }
+.window-popover .ask-message-details__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 
 /* Conversation map */
 .ask-map-rail {
@@ -1043,6 +1042,12 @@
 .dialog-panel.ask-image-lightbox {
     width: min(94vw, 980px);
     max-width: min(94vw, 980px);
+    overflow: hidden;
+}
+.window-frame__overlays .dialog-panel.ask-image-lightbox {
+    width: min(calc(100% - var(--space-6)), 980px);
+    max-width: calc(100% - var(--space-4));
+    max-height: calc(100% - var(--space-6));
 }
 .ask-image-lightbox__stage {
     background-image:

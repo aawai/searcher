@@ -135,7 +135,7 @@ export function SecurityPasswordSection({
             </SettingsGroup>
 
             <Dialog
-                open={host.active && passwordDialogOpen}
+                open={passwordDialogOpen}
                 onOpenChange={handlePasswordDialogOpenChange}
             >
                 <DialogPortal>

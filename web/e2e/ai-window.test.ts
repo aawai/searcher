@@ -533,9 +533,22 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
                         );
                         await drawerToggle.waitFor({ state: "visible" });
                         await drawerToggle.click();
-                        await page.locator(".ask-history-sheet").waitFor({
+                        const drawer = aiWindow(page).locator("[data-ask-drawer]");
+                        await drawer.waitFor({
                             state: "visible",
                         });
+                        const frameBox = await aiWindow(page).boundingBox();
+                        const drawerBox = await drawer.boundingBox();
+                        assert(
+                            frameBox !== null && drawerBox !== null &&
+                                drawerBox.x >= frameBox.x - 1 &&
+                                drawerBox.y >= frameBox.y - 1 &&
+                                drawerBox.x + drawerBox.width <=
+                                    frameBox.x + frameBox.width + 1 &&
+                                drawerBox.y + drawerBox.height <=
+                                    frameBox.y + frameBox.height + 1,
+                            `AI history drawer must stay inside AI window: drawer=${JSON.stringify(drawerBox)} frame=${JSON.stringify(frameBox)}`,
+                        );
                     } finally {
                         await harness.app.store.run((db) =>
                             db.update(aiModels).set({ enabled: true }).run()

@@ -56,7 +56,7 @@ interface ProfileSectionProps {
 }
 
 export function ProfileSection({
-    host,
+    host: _host,
     user,
     authSession,
     updateProfile,
@@ -453,7 +453,7 @@ export function ProfileSection({
             </form>
 
             <AvatarCropDialog
-                open={host.active && cropDialogOpen}
+                open={cropDialogOpen}
                 mode={cropMode}
                 imageUrl={cropPreviewUrl}
                 initialCrop={cropMode === "recrop" ? avatarMeta?.crop : null}
@@ -466,7 +466,7 @@ export function ProfileSection({
             />
 
             <AlertDialog
-                open={host.active && removeAvatarOpen}
+                open={removeAvatarOpen}
                 onOpenChange={(next) => {
                     if (!next && !removeAvatarPending) {
                         setRemoveAvatarOpen(false);

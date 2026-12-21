@@ -1,3 +1,5 @@
+import type { WindowSurface } from "../../components/ui/window-surface.tsx";
+
 export type LibraryWindowId = "apps" | "notes";
 
 /**
@@ -11,6 +13,8 @@ export interface LibraryWindowSlot {
     leading: HTMLElement | null;
     /** Mount point in the title bar for the view's back control and actions. */
     toolbar: HTMLElement | null;
+    /** Overlay surface for confining dialogs, popovers, drawers, and toasts to this frame. */
+    surface: WindowSurface | null;
     minimized: boolean;
     /** The focused window: owns Escape and shortcut priority. */
     active: boolean;

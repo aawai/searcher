@@ -497,6 +497,9 @@
     inset-block-end: calc(var(--space-4) + var(--dock-inset-bottom, 0px));
     pointer-events: none;
 }
+.settings-toast[data-presentation="floating"][data-window-toast] {
+    inset-block-end: var(--space-4);
+}
 
 /* Wallpaper */
 .wallpaper-source-editor {

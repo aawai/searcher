@@ -274,6 +274,7 @@
     --window-min-width: 320px;
     --window-min-height: 240px;
     --window-margin: var(--space-4);
+    --window-titlebar-height: 36px;
     --window-island-inset: var(--space-1-5);
     --window-island-radius: calc(var(--radius-lg) - 1px - var(--window-island-inset));
     --window-shell-solid-bg: var(--surface-soft);

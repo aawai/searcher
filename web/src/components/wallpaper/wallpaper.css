@@ -164,6 +164,10 @@
     width: min(94vw, 860px);
     max-height: min(90dvh, 780px);
 }
+.window-frame__overlays .dialog-panel.wallpaper-composition-dialog {
+    width: min(calc(100% - var(--space-6)), 860px);
+    max-height: calc(100% - var(--space-6));
+}
 .wallpaper-stage-context-preview__placeholder,
 .wallpaper-composition-preview-card__header,
 .wallpaper-composition-hint {

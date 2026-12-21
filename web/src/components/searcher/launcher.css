@@ -210,6 +210,9 @@
 .dialog-panel.launcher-folder-dialog {
     width: min(calc(100vw - var(--space-6)), var(--layout-auth-max));
 }
+.window-frame__overlays .dialog-panel.launcher-folder-dialog {
+    width: min(calc(100% - var(--space-6)), var(--layout-auth-max));
+}
 .launcher-grid--library {
     grid-template-columns: repeat(auto-fill, var(--launcher-col-w));
     grid-auto-flow: row dense;

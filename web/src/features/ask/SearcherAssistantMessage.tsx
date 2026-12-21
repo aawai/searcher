@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import {
     ActionBarPrimitive,
@@ -111,6 +111,7 @@ export function SearcherAssistantMessage() {
     const copied = useAuiState((s) => s.message.isCopied);
     const { navigate } = usePageHost();
     const [detailsOpen, setDetailsOpen] = useState(false);
+    const detailsAnchorRef = useRef<HTMLElement | null>(null);
     const [saveNoteOpen, setSaveNoteOpen] = useState(false);
     const [toolsExpanded, setToolsExpanded] = useState(false);
 
@@ -514,17 +515,27 @@ export function SearcherAssistantMessage() {
                         />
                     )}
                     {rawMessage && (isStreamingMessage || !messageMetrics) && (
-                        <AssistantActionButton
-                            label="消息详情"
-                            icon={<Info size="1em" className="icon-sm" />}
-                            onClick={() => setDetailsOpen(true)}
-                        />
+                        <span
+                            ref={(node) => {
+                                detailsAnchorRef.current = node;
+                            }}
+                            className="inline-flex"
+                        >
+                            <AssistantActionButton
+                                label="消息详情"
+                                icon={<Info size="1em" className="icon-sm" />}
+                                onClick={() => setDetailsOpen((prev) => !prev)}
+                            />
+                        </span>
                     )}
                     {!isStreamingMessage && messageMetrics && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
                                     <button
+                                        ref={(node) => {
+                                            detailsAnchorRef.current = node;
+                                        }}
                                         type="button"
                                         className="ask-duration-meta"
                                         aria-label={`耗时 ${
@@ -532,7 +543,8 @@ export function SearcherAssistantMessage() {
                                                 messageMetrics.durationMs,
                                             )
                                         }，点击查看消息详情`}
-                                        onClick={() => setDetailsOpen(true)}
+                                        onClick={() =>
+                                            setDetailsOpen((prev) => !prev)}
                                     >
                                         {formatDurationMs(
                                             messageMetrics.durationMs,
@@ -553,6 +565,7 @@ export function SearcherAssistantMessage() {
                     message={rawMessage}
                     open={detailsOpen}
                     onOpenChange={setDetailsOpen}
+                    anchorRef={detailsAnchorRef}
                 />
             )}
 

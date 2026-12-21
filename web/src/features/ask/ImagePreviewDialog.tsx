@@ -152,7 +152,7 @@ export function ImagePreviewDialog({
                     </div>
                 </DialogHeader>
 
-                <div className="ask-image-lightbox__stage relative flex max-h-[76vh] min-h-[220px] items-center justify-center overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--surface-soft)] p-4">
+                <div className="ask-image-lightbox__stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--surface-soft)] p-4">
                     {hasMultiple && (
                         <Button
                             type="button"
@@ -183,7 +183,7 @@ export function ImagePreviewDialog({
                             <img
                                 src={activeImage.src}
                                 alt={activeImage.name}
-                                className="ask-image-lightbox__img block h-auto max-h-[70vh] max-w-full rounded-[var(--radius-sm)] object-contain"
+                                className="ask-image-lightbox__img block h-auto max-h-full max-w-full rounded-[var(--radius-sm)] object-contain"
                                 onError={() => setLoadError(true)}
                             />
                         )}

@@ -54,7 +54,6 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
-import { Input } from "../../components/ui/input.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import {
     type EditorState,
@@ -63,13 +62,6 @@ import {
 } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import type { Node as ProseMirrorNode } from "@milkdown/prose/model";
-import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "../../components/ui/dialog.tsx";
 import {
     LoadingState,
     StatusBanner,
@@ -673,8 +665,6 @@ export function DocumentEditor({
 
     // 3. UI states (outline, toolbar, dialogs, errors, paper/pagination)
     const mergeTextareaId = useId();
-    const [linkOpen, setLinkOpen] = useState(false);
-    const [linkHref, setLinkHref] = useState("");
     const [devicePreferences, setDevicePreferences] = useState(() =>
         readDevicePreferences(deviceStorage(), userId)
     );
@@ -1378,8 +1368,20 @@ export function DocumentEditor({
                 },
             });
         } catch {
-            setLinkHref(activeLink?.href ?? "");
-            setLinkOpen(true);
+            const fallbackRect = editorContainerRef.current
+                ?.getBoundingClientRect();
+            setSelectionTriggerPos(null);
+            setLinkPopover({
+                mode: "edit",
+                href: activeLink?.href ?? "",
+                from,
+                to,
+                hasExistingLink: Boolean(activeLink),
+                position: {
+                    top: fallbackRect ? fallbackRect.top + 80 : 120,
+                    left: fallbackRect ? fallbackRect.left + 24 : 24,
+                },
+            });
         }
     };
 
@@ -2288,10 +2290,14 @@ export function DocumentEditor({
                             pressed={visibleOutline}
                             disabled={viewMode === "source"}
                             icon={<BookOpen size="1em" className="icon-sm" />}
-                            onClick={() =>
-                                narrow
-                                    ? onOutlineDrawerChange(!outlineDrawerOpen)
-                                    : updateOutline(!showOutline)}
+                            onClick={() => {
+                                if (narrow) {
+                                    if (!outlineDrawerOpen) setPaperOpen(false);
+                                    onOutlineDrawerChange(!outlineDrawerOpen);
+                                } else {
+                                    updateOutline(!showOutline);
+                                }
+                            }}
                         />
                         <EditorIconButton
                             label="历史版本"
@@ -2391,7 +2397,12 @@ export function DocumentEditor({
                                 <DropdownMenuItem
                                     data-notes-action="page-setup"
                                     disabled={snapshot.loading}
-                                    onClick={() => setPaperOpen(true)}
+                                    onClick={() => {
+                                        if (narrow && outlineDrawerOpen) {
+                                            onOutlineDrawerChange(false);
+                                        }
+                                        setPaperOpen(true);
+                                    }}
                                 >
                                     <Settings
                                         className="icon-sm"
@@ -2817,52 +2828,6 @@ export function DocumentEditor({
                 onApplyTitle={handleAiApplyTitle}
                 onAskWithNote={onAskWithNote ? handleAiAskWithNote : undefined}
             />
-            <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
-                <DialogContent aria-describedby={undefined}>
-                    <DialogHeader>
-                        <DialogTitle>插入链接</DialogTitle>
-                    </DialogHeader>
-                    <form
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            editorHandleRef.current?.executeCommand("link", {
-                                href: linkHref.trim(),
-                            });
-                            setLinkOpen(false);
-                            editorHandleRef.current?.focus();
-                        }}
-                    >
-                        <label
-                            className="sr-only"
-                            htmlFor={`document-link-${documentId}`}
-                        >
-                            链接地址
-                        </label>
-                        <Input
-                            id={`document-link-${documentId}`}
-                            autoFocus
-                            type="url"
-                            required
-                            value={linkHref}
-                            onChange={(event) =>
-                                setLinkHref(event.target.value)}
-                            placeholder="https://example.com"
-                        />
-                        <DialogFooter>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={() => setLinkOpen(false)}
-                            >
-                                取消
-                            </Button>
-                            <Button type="submit" variant="default">
-                                插入
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
             <DocumentHistoryDialog
                 open={historyOpen}
                 onOpenChange={setHistoryOpen}
