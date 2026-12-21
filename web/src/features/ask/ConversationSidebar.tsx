@@ -326,7 +326,9 @@ export function ConversationSidebar({
                                             }}
                                             onStartRename={() =>
                                                 setRenamingId(item.id)}
-                                            onCommitRename={async (nextTitle) => {
+                                            onCommitRename={async (
+                                                nextTitle,
+                                            ) => {
                                                 await onRenameConversation(
                                                     item.id,
                                                     nextTitle,
