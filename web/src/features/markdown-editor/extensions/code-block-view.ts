@@ -66,7 +66,11 @@ class DocumentCodeBlockView implements NodeView {
         this.bodyWrap.className = "document-code-block__body";
         const pre = doc.createElement("pre");
         pre.className = "document-code-block__pre";
+        pre.setAttribute("spellcheck", "false");
         const code = doc.createElement("code");
+        code.setAttribute("spellcheck", "false");
+        code.setAttribute("autocorrect", "off");
+        code.setAttribute("autocapitalize", "off");
         pre.appendChild(code);
         this.pre = pre;
         this.bodyWrap.appendChild(pre);

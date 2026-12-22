@@ -8,7 +8,11 @@ import {
     rootCtx,
     serializerCtx,
 } from "@milkdown/core";
-import { commonmark } from "@milkdown/preset-commonmark";
+import {
+    codeBlockAttr,
+    commonmark,
+    inlineCodeAttr,
+} from "@milkdown/preset-commonmark";
 import {
     autoInsertSpanPlugin,
     extendListItemSchemaForTask,
@@ -221,6 +225,15 @@ export async function createMarkdownEditor(
                         textStyle: textStyleRemarkHandler as any,
                     },
                 }));
+                ctx.set(codeBlockAttr.key, () => ({
+                    pre: { spellcheck: "false" },
+                    code: {
+                        spellcheck: "false",
+                        autocorrect: "off",
+                        autocapitalize: "off",
+                    },
+                }));
+                ctx.set(inlineCodeAttr.key, () => ({ spellcheck: "false" }));
             })
             .use(commonmark)
             .use(resizableImageSchema)

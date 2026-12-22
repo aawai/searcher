@@ -12,7 +12,9 @@ import remarkBreaks from "remark-breaks";
 import { withHappyDomRoot } from "../../testing/helpers.ts";
 import { markdownFixtures } from "./fixtures/markdown-fixtures.ts";
 import {
+    activateEditorTrailingLine,
     createMarkdownEditor,
+    getActiveTableInfo,
     type MarkdownEditorEvent,
     type MarkdownEditorHandle,
     originMetaKey,
@@ -25,6 +27,7 @@ import {
     detectSlashQuery,
     filterSlashMenuItems,
 } from "../documents/slash-menu.ts";
+import { codeBlockViewPlugin } from "./extensions/code-block-view.ts";
 
 function stripPositions(node: unknown): unknown {
     if (typeof node !== "object" || node === null) return node;
@@ -357,6 +360,269 @@ Deno.test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+E
             );
             assertEquals(editor.view.state.doc.childCount, 2);
         });
+    }));
+
+Deno.test("Table exit: click below/above, ArrowDown on last row, ArrowUp on first row, Mod+Enter, and activateEditorTrailingLine", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const tableMd = "| A | B |\n| - | - |\n| 1 | 2 |";
+
+        const dispatchKey = (
+            view: MarkdownEditorHandle["view"],
+            key: string,
+            init?: KeyboardEventInit,
+        ) => {
+            const EventCtor = view.dom.ownerDocument.defaultView!.KeyboardEvent;
+            const event = new EventCtor("keydown", {
+                key,
+                bubbles: true,
+                cancelable: true,
+                ...init,
+            });
+            view.someProp("handleKeyDown", (fn) => fn(view, event));
+        };
+
+        const dispatchMouseDownOnEditor = (
+            view: MarkdownEditorHandle["view"],
+            clientY: number,
+        ) => {
+            const EventCtor = view.dom.ownerDocument.defaultView!.MouseEvent;
+            const event = new EventCtor("mousedown", {
+                button: 0,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+            });
+            Object.defineProperty(event, "target", { value: view.dom });
+            let handled = false;
+            view.someProp("handleDOMEvents", (handlers) => {
+                if (handlers.mousedown?.(view, event)) {
+                    handled = true;
+                    return true;
+                }
+                return false;
+            });
+            return { event, handled };
+        };
+
+        const mockTableRect = (
+            view: MarkdownEditorHandle["view"],
+            pos: number,
+            top: number,
+            bottom: number,
+        ) => {
+            const dom = view.nodeDOM(pos);
+            const HtmlEl = view.dom.ownerDocument.defaultView!.HTMLElement;
+            assert(dom instanceof HtmlEl);
+            Object.defineProperty(dom, "getBoundingClientRect", {
+                configurable: true,
+                value: () => ({
+                    top,
+                    bottom,
+                    left: 0,
+                    right: 400,
+                    width: 400,
+                    height: bottom - top,
+                    x: 0,
+                    y: top,
+                    toJSON: () => ({}),
+                }),
+            });
+        };
+
+        const findCellTextPos = (
+            view: MarkdownEditorHandle["view"],
+            text: string,
+            edge: "start" | "end",
+        ): number => {
+            let found = -1;
+            view.state.doc.descendants((node, pos) => {
+                if (node.isText && node.text === text) {
+                    found = edge === "start" ? pos : pos + node.text.length;
+                    return false;
+                }
+            });
+            assert(found >= 0, `Cell text "${text}" not found`);
+            return found;
+        };
+
+        // 1. Click below table inserts trailing paragraph and leaves table
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                mockTableRect(editor.view, 0, 100, 220);
+
+                // Click inside table Y range -> ignored
+                const inside = dispatchMouseDownOnEditor(editor.view, 160);
+                assertEquals(inside.handled, false);
+                assertEquals(editor.view.state.doc.childCount, 1);
+
+                // Click below table -> inserts paragraph after table
+                const below = dispatchMouseDownOnEditor(editor.view, 260);
+                assertEquals(below.handled, true);
+                assertEquals(below.event.defaultPrevented, true);
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.lastChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+                assertEquals(
+                    editor.view.state.selection.$from.parent.type.name,
+                    "paragraph",
+                );
+            } finally {
+                await editor.destroy();
+            }
+        }
+
+        // 2. Click above table inserts leading paragraph and leaves table
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                mockTableRect(editor.view, 0, 100, 220);
+
+                const above = dispatchMouseDownOnEditor(editor.view, 40);
+                assertEquals(above.handled, true);
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.firstChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+            } finally {
+                await editor.destroy();
+            }
+        }
+
+        // 3. ArrowDown on last row and ArrowUp on first row exit table
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                const bottomPos = findCellTextPos(editor.view, "2", "end");
+                editor.view.dispatch(
+                    editor.view.state.tr.setSelection(
+                        TextSelection.create(editor.view.state.doc, bottomPos),
+                    ),
+                );
+                dispatchKey(editor.view, "ArrowDown");
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.lastChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+            } finally {
+                await editor.destroy();
+            }
+        }
+
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                const topPos = findCellTextPos(editor.view, "A", "start");
+                editor.view.dispatch(
+                    editor.view.state.tr.setSelection(
+                        TextSelection.create(editor.view.state.doc, topPos),
+                    ),
+                );
+                dispatchKey(editor.view, "ArrowUp");
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.firstChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+            } finally {
+                await editor.destroy();
+            }
+        }
+
+        // 4. activateEditorTrailingLine inserts once after table, never duplicates empty paragraphs
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                assertEquals(editor.view.state.doc.childCount, 1);
+                assertEquals(activateEditorTrailingLine(editor.view), true);
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.lastChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+
+                // Calling again keeps childCount at 2
+                assertEquals(activateEditorTrailingLine(editor.view), true);
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.selection.$from.parent.type.name,
+                    "paragraph",
+                );
+            } finally {
+                await editor.destroy();
+            }
+        }
+
+        // 5. Mod+Enter (ExitRichTable) inserts paragraph below table
+        {
+            const editor = await createMarkdownEditor(root, tableMd);
+            try {
+                const pos = findCellTextPos(editor.view, "1", "start");
+                editor.view.dispatch(
+                    editor.view.state.tr.setSelection(
+                        TextSelection.create(editor.view.state.doc, pos),
+                    ),
+                );
+                dispatchKey(editor.view, "Enter", { ctrlKey: true });
+                assertEquals(editor.view.state.doc.childCount, 2);
+                assertEquals(
+                    editor.view.state.doc.lastChild?.type.name,
+                    "paragraph",
+                );
+                assertEquals(getActiveTableInfo(editor.view.state), null);
+            } finally {
+                await editor.destroy();
+            }
+        }
+    }));
+
+Deno.test("Spellcheck: disabled on code blocks and inline code, preserved on paragraphs and root", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const md = "普通文本 `deno task dev:api`\n\n```sh\ndeno task check:ui\n```";
+
+        for (const useCodeBlockView of [false, true]) {
+            const editor = await createMarkdownEditor(
+                root,
+                md,
+                undefined,
+                useCodeBlockView
+                    ? { plugins: [codeBlockViewPlugin] }
+                    : undefined,
+            );
+            try {
+                const pm = editor.view.dom;
+                assertEquals(pm.getAttribute("spellcheck"), null);
+
+                const p = pm.querySelector("p");
+                assert(p);
+                assertEquals(p.getAttribute("spellcheck"), null);
+
+                const inlineCode = pm.querySelector("p code");
+                assert(inlineCode);
+                assertEquals(inlineCode.getAttribute("spellcheck"), "false");
+
+                const pre = pm.querySelector("pre");
+                assert(pre);
+                assertEquals(pre.getAttribute("spellcheck"), "false");
+
+                const blockCode = pm.querySelector("pre code");
+                assert(blockCode);
+                assertEquals(blockCode.getAttribute("spellcheck"), "false");
+                assertEquals(blockCode.getAttribute("autocorrect"), "off");
+                assertEquals(blockCode.getAttribute("autocapitalize"), "off");
+            } finally {
+                await editor.destroy();
+            }
+        }
     }));
 
 Deno.test("Resizable image schema: unresized stays standard Markdown; resized round-trips via safe HTML width", () =>

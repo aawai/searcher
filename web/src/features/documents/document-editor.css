@@ -297,6 +297,12 @@
     }
 }
 .document-continuous-editor {
+    &:not([data-mode="page"]) > .milkdown {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+    }
     &:not([data-mode="page"]) .ProseMirror {
         font-feature-settings: "cv02", "cv03", "cv04", "cv05", "palt";
         line-height: var(--font-prose-line-height);
@@ -803,6 +809,21 @@
     padding-inline: 6px;
     gap: 3px;
     font-size: var(--font-metadata-size);
+    white-space: nowrap;
+}
+.editor-table-toolbar {
+    max-width: calc(100% - 16px);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+        display: none;
+    }
+    & > * {
+        flex-shrink: 0;
+    }
 }
 .editor-table-toolbar__accent-btn {
     background-color: var(--accent-soft);

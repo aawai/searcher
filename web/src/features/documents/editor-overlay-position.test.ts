@@ -2,6 +2,7 @@ import { assertEquals } from "@std/assert";
 import {
     resolveBlockMenuPosition,
     resolveClippedBlockHandleTop,
+    resolveFloatingBarPosition,
     toLocalAnchorBox,
     toLocalOverlayPosition,
 } from "./editor-overlay-position.ts";
@@ -193,5 +194,93 @@ Deno.test("resolveBlockMenuPosition: opens below, flips above near bottom, and c
             bottomLimit: 180,
         }),
         { top: 8, left: 24, flippedAbove: true },
+    );
+});
+
+Deno.test("resolveFloatingBarPosition: respects scroll clipRect above, below, tall table, narrow host, and center alignment", () => {
+    const host = fakeHost({ top: 100, left: 200, width: 800, height: 600 });
+    const clipRect = { top: 220, bottom: 660, left: 200, right: 1000 };
+
+    // Anchor in middle of scroll area -> placed above anchor
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 340, bottom: 480, left: 260, right: 760 },
+            host,
+            clipRect,
+            overlaySize: { width: 460, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "left",
+        }),
+        { top: 196, left: 60 },
+    );
+
+    // Anchor near top of scroll area (below main toolbar) -> flips below anchor, never overlaps clipRect.top
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 236, bottom: 400, left: 260, right: 760 },
+            host,
+            clipRect,
+            overlaySize: { width: 460, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "left",
+        }),
+        { top: 306, left: 60 },
+    );
+
+    // Tall table overflowing both top and bottom of clipRect -> pinned to safeTop (clipRect.top + padding)
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 180, bottom: 720, left: 260, right: 760 },
+            host,
+            clipRect,
+            overlaySize: { width: 460, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "left",
+        }),
+        { top: 128, left: 60 },
+    );
+
+    // Narrow host smaller than bar width -> effectiveWidth clamped to hostWidth - 16, left pinned at padding (8)
+    const narrowHost = fakeHost({ top: 100, left: 50, width: 360, height: 600 });
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 340, bottom: 480, left: 70, right: 390 },
+            host: narrowHost,
+            clipRect: { top: 220, bottom: 660, left: 50, right: 410 },
+            overlaySize: { width: 460, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "left",
+        }),
+        { top: 196, left: 8 },
+    );
+
+    // Horizontal center alignment inside bounds and clamped near right edge
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 340, bottom: 360, left: 400, right: 600 },
+            host,
+            clipRect,
+            overlaySize: { width: 200, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "center",
+        }),
+        { top: 196, left: 200 },
+    );
+    assertEquals(
+        resolveFloatingBarPosition({
+            anchorRect: { top: 340, bottom: 360, left: 950, right: 990 },
+            host,
+            clipRect,
+            overlaySize: { width: 200, height: 38 },
+            gap: 6,
+            padding: 8,
+            horizontalAlign: "center",
+        }),
+        { top: 196, left: 592 },
     );
 });

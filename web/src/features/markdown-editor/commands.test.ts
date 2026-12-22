@@ -19,6 +19,7 @@ import {
     getActiveTableInfo,
     getActiveTextStyle,
     insertParagraphNearBlock,
+    isCellSelection,
     type MarkdownEditorHandle,
     moveTopLevelBlock,
     removeLinkAtRange,
@@ -582,6 +583,46 @@ Deno.test("rich-table - fresh 3x3 table supports header deleteRow, deleteCol, ad
         assertFalse(handle.executeTableCommand("deleteCol"));
     }));
 
+Deno.test("rich-table - isCellSelection distinguishes TextSelection in cell from multi-cell selection", () =>
+    withEditor("| A | B |\n| - | - |\n| hello | world |", (handle) => {
+        const range = findTextRange(handle.view.state.doc, "hello");
+        // Collapsed cursor inside cell
+        setSelection(handle.view, range.from, range.from);
+        assertEquals(isCellSelection(handle.view.state.selection), false);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.isCellSelection,
+            false,
+        );
+
+        // Text selection inside a single cell
+        setSelection(handle.view, range.from, range.to);
+        assertEquals(isCellSelection(handle.view.state.selection), false);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.isCellSelection,
+            false,
+        );
+
+        // Multi-cell CellSelection
+        let pos1 = -1;
+        let pos2 = -1;
+        handle.view.state.doc.descendants((node, pos) => {
+            if (node.type.name === "table_cell") {
+                if (node.textContent === "hello") pos1 = pos;
+                if (node.textContent === "world") pos2 = pos;
+            }
+        });
+        assert(pos1 >= 0 && pos2 >= 0);
+        handle.view.dispatch(
+            handle.view.state.tr.setSelection(
+                CellSelection.create(handle.view.state.doc, pos1, pos2),
+            ),
+        );
+        assertEquals(isCellSelection(handle.view.state.selection), true);
+        const info = getActiveTableInfo(handle.view.state);
+        assertEquals(info?.isCellSelection, true);
+        assertEquals(info?.canMergeCells, true);
+    }));
+
 Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, headers, col widths, and clearSelectedCells", () =>
     withEditor("| A | B |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |", (handle) => {
         const findCellPos = (text: string): number => {
@@ -615,6 +656,11 @@ Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, 
             getActiveTableInfo(handle.view.state)?.canMergeCells,
             true,
         );
+        assertEquals(isCellSelection(handle.view.state.selection), true);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.isCellSelection,
+            true,
+        );
         assert(handle.executeTableCommand("mergeCells"));
 
         const mergedMd = handle.getMarkdown();
@@ -640,6 +686,11 @@ Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, 
         });
         assert(mergedPos >= 0, "Merged cell with colspan=2 not found");
         setSelection(handle.view, mergedPos + 2, mergedPos + 2);
+        assertEquals(isCellSelection(handle.view.state.selection), false);
+        assertEquals(
+            getActiveTableInfo(handle.view.state)?.isCellSelection,
+            false,
+        );
         assertEquals(getActiveTableInfo(handle.view.state)?.canSplitCell, true);
 
         // Split cell restores plain GFM pipe table!
