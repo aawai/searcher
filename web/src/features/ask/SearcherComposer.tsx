@@ -113,7 +113,7 @@ const TOOL_OPTIONS: readonly {
     {
         key: "documents",
         id: "tool-documents",
-        label: "搜索笔记",
+        label: "搜索文档",
         capability: "documents",
     },
     { key: "apps", id: "tool-apps", label: "搜索应用" },
@@ -387,7 +387,7 @@ export function SearcherComposer({
             aui.composer.send();
         } catch (err: unknown) {
             setMentionError(
-                err instanceof Error ? err.message : "读取笔记失败，请重试",
+                err instanceof Error ? err.message : "读取文档失败，请重试",
             );
         } finally {
             setIsResolvingMentions(false);
@@ -600,7 +600,7 @@ export function SearcherComposer({
     const sendTooltip = hasPendingAttachments
         ? "文档解析中…"
         : isResolvingMentions
-        ? "读取笔记中…"
+        ? "读取文档中…"
         : "发送（Enter）";
     const sendTrigger = (
         <TooltipTrigger
@@ -677,7 +677,7 @@ export function SearcherComposer({
                 <div
                     className="ask-composer__context-tray flex flex-wrap items-center gap-1.5 px-1 pb-1.5"
                     role="group"
-                    aria-label="已添加的附件与引用笔记"
+                    aria-label="已添加的附件与引用文档"
                 >
                     <ComposerAttachmentPreviewContext.Provider
                         value={setPreviewImageId}
@@ -724,7 +724,7 @@ export function SearcherComposer({
                             <button
                                 type="button"
                                 className="ask-composer__note-chip-remove inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-pill)] border-0 bg-transparent p-0 text-inherit"
-                                aria-label={`移除引用笔记：${note.displayTitle}`}
+                                aria-label={`移除引用文档：${note.displayTitle}`}
                                 disabled={isResolvingMentions}
                                 onClick={() =>
                                     handleRemoveMentionedNote(note.id)}

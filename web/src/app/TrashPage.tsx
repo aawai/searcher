@@ -356,7 +356,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                     source: "trash",
                     itemId: deleteTarget.id,
                 });
-                setStatus("笔记已彻底删除");
+                setStatus("文档已彻底删除");
                 setDocuments((prev) =>
                     prev.filter((item) => item.id !== deleteTarget.id)
                 );
@@ -392,7 +392,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                 source: "trash",
                 itemId: id,
             });
-            setStatus("笔记已恢复");
+            setStatus("文档已恢复");
             setDocuments((prev) => prev.filter((item) => item.id !== id));
             void loadTrash();
         } catch (e) {
@@ -497,7 +497,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                             应用 {webapps.length}
                         </TabsTrigger>
                         <TabsTrigger value="documents">
-                            笔记 {documents.length}
+                            文档 {documents.length}
                         </TabsTrigger>
                     </TabsList>
                     {host.inWindow && refreshButton}
@@ -523,9 +523,9 @@ export function TrashContent({ host }: { host: PageHost }) {
                 </TabsContent>
                 <TabsContent value="documents">
                     <TrashSection
-                        label="已删除的笔记"
-                        emptyTitle="暂无笔记"
-                        columnTitle="笔记"
+                        label="已删除的文档"
+                        emptyTitle="暂无文档"
+                        columnTitle="文档"
                         rows={documentRows}
                         loading={pending}
                     />

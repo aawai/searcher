@@ -39,7 +39,9 @@ export interface DocumentSession {
     ): boolean;
     setComposing(composing: boolean): void;
     save(origin?: "autosave" | "manual"): Promise<boolean>;
-    updatePresentation(change: { isHomeFixed?: boolean }): Promise<boolean>;
+    updatePresentation(
+        change: { isHomeFixed?: boolean; kind?: "doc" | "snippet" },
+    ): Promise<boolean>;
     applyDraft(): void;
     discardDraft(): Promise<void>;
     resolveConflict(choice: "server" | "local" | "new"): Promise<string | null>;
@@ -50,7 +52,11 @@ export interface DocumentSession {
 export interface DocumentSessionOptions {
     userId: string;
     documentId?: string;
-    target?: { notebookId: string | null; isHomeFixed: boolean };
+    target?: {
+        notebookId: string | null;
+        isHomeFixed: boolean;
+        kind?: "doc" | "snippet";
+    };
     onCreated?: (id: string) => void;
     onDocumentUpdated?: (document: DocumentDto) => void;
     takePendingTasks?: (

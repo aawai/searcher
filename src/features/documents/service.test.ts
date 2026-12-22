@@ -8,6 +8,7 @@ import {
 import {
     DOCUMENT_BODY_MAX_LENGTH,
     DOCUMENT_PAGE_MAX_LIMIT,
+    DOCUMENT_SNAPSHOT_INTERVAL_MS,
     DOCUMENT_TITLE_MAX_LENGTH,
     type DocumentUpdatedEvent,
 } from "../../shared/documents.ts";
@@ -81,7 +82,7 @@ Deno.test("DocumentsService - create: version 1, initial snapshot, validation li
         await assertRejects(
             () => service.create("user-1", { title: "Doc", notebookId }),
             DocumentNotFoundError,
-            "笔记本不存在",
+            "文件夹不存在",
         );
     }
 });
@@ -1296,4 +1297,186 @@ Deno.test("DocumentsService: restore on an already-live document is a no-op (kee
     } finally {
         unsubscribe();
     }
+});
+
+Deno.test("DocumentsService: concurrent ensureInbox is idempotent and legacy null metadata backfills lazily", async () => {
+    await using ctx = await openDocsService();
+    const { service, store } = ctx;
+
+    const [a, b, c] = await Promise.all([
+        service.ensureInbox("user-1"),
+        service.ensureInbox("user-1"),
+        service.ensureInbox("user-1"),
+    ]);
+    assertEquals(a.id, b.id);
+    assertEquals(b.id, c.id);
+    assertEquals(a.kind, "inbox");
+
+    // Simulate a legacy row whose total_task_count is NULL.
+    const legacy = await service.create("user-1", {
+        title: "Legacy",
+        body: "- [ ] 待回填\n\n```ts\nconsole.log(1)\n```",
+    });
+    await store.exclusiveNative((native) => {
+        native.exec(
+            `UPDATE documents SET open_task_count = 0, total_task_count = NULL, primary_command = NULL, primary_command_lang = NULL WHERE id = '${legacy.id}'`,
+        );
+        return Promise.resolve();
+    });
+
+    const overview = await service.tasksOverview("user-1");
+    assertEquals(overview.items.map((item) => item.id), [legacy.id]);
+    assertEquals(overview.items[0].openTaskCount, 1);
+    assertEquals(overview.items[0].totalTaskCount, 1);
+    assertEquals(overview.items[0].primaryCommandLang, "ts");
+
+    const snippets = await service.list("user-1", {
+        scope: { type: "snippets" },
+    });
+    assertEquals(snippets.items.map((item) => item.id), [legacy.id]);
+});
+
+Deno.test("DocumentsService: quickAddTask enforces body max length and records throttled snapshots", async () => {
+    await using ctx = await openDocsService();
+    const { service, advanceTime } = ctx;
+
+    const fullDoc = await service.create("user-1", {
+        title: "Full",
+        body: "a".repeat(DOCUMENT_BODY_MAX_LENGTH - 4),
+    });
+    await assertRejects(
+        () =>
+            service.quickAddTask("user-1", {
+                text: "overflow",
+                targetDocumentId: fullDoc.id,
+            }),
+        DocumentValidationError,
+    );
+
+    const target = await service.create("user-1", {
+        title: "Tasks",
+        body: "- [ ] 初始任务",
+    });
+    const initialVersions = await service.versions("user-1", target.id);
+    assertEquals(initialVersions.length, 1);
+
+    // Within snapshot interval: no new snapshot created.
+    advanceTime(1_000);
+    await service.quickAddTask("user-1", {
+        text: "间隔内任务",
+        targetDocumentId: target.id,
+    });
+    assertEquals((await service.versions("user-1", target.id)).length, 1);
+
+    // Past snapshot interval: a snapshot version is recorded.
+    advanceTime(DOCUMENT_SNAPSHOT_INTERVAL_MS);
+    const afterInterval = await service.quickAddTask("user-1", {
+        text: "间隔后任务",
+        targetDocumentId: target.id,
+    });
+    const versions = await service.versions("user-1", target.id);
+    assertEquals(versions.length, 2);
+    assertEquals(versions[0].version, afterInterval.document.version);
+    assertEquals(versions[0].reason, "snapshot");
+    assertEquals(versions[0].body, afterInterval.document.body);
+});
+
+Deno.test("DocumentsService: clearCompletedInboxTasks preserves completed parent with open subtasks", async () => {
+    await using ctx = await openDocsService();
+    const { service } = ctx;
+
+    const inbox = await service.ensureInbox("user-1");
+    const seeded = await service.update("user-1", inbox.id, {
+        version: inbox.version,
+        body: [
+            "- [x] 父任务已完成",
+            "  - [ ] 子任务仍未完成",
+            "  - [x] 子任务已完成",
+            "- [x] 独立已完成任务",
+            "- [ ] 独立未完成任务",
+        ].join("\n"),
+    });
+
+    const cleared = await service.clearCompletedInboxTasks(
+        "user-1",
+        seeded.version,
+    );
+    assertEquals(
+        cleared.body,
+        [
+            "- [x] 父任务已完成",
+            "  - [ ] 子任务仍未完成",
+            "- [ ] 独立未完成任务",
+        ].join("\n"),
+    );
+    assertEquals(cleared.openTaskCount, 2);
+    assertEquals(cleared.totalTaskCount, 3);
+});
+
+Deno.test("DocumentsService: tasksSummary, tasksOverview dedupe, snippetLangs, and snippets lang filter", async () => {
+    await using ctx = await openDocsService();
+    const { service } = ctx;
+
+    assertEquals(await service.tasksSummary("user-1"), {
+        inboxId: null,
+        inboxTitle: null,
+        inboxOpenCount: 0,
+        totalOpenCount: 0,
+    });
+
+    const added = await service.quickAddTask("user-1", { text: "速记任务" });
+    const renamedInbox = await service.update("user-1", added.document.id, {
+        version: added.document.version,
+        title: "灵感箱",
+    });
+    const otherTaskDoc = await service.create("user-1", {
+        title: "项目清单",
+        body: "- [ ] 任务 A\n- [ ] 任务 B\n- [x] 任务 C",
+    });
+
+    assertEquals(await service.tasksSummary("user-1"), {
+        inboxId: renamedInbox.id,
+        inboxTitle: "灵感箱",
+        inboxOpenCount: 1,
+        totalOpenCount: 3,
+    });
+
+    const overview = await service.tasksOverview("user-1");
+    assertEquals(overview.inbox?.id, renamedInbox.id);
+    assertEquals(overview.items.map((item) => item.id), [otherTaskDoc.id]);
+
+    const bashSnippet = await service.create("user-1", {
+        title: "部署脚本",
+        kind: "snippet",
+        body: "```bash\necho deploy\n```",
+    });
+    const tsSnippet = await service.create("user-1", {
+        title: "TS 工具",
+        kind: "snippet",
+        body: "```ts\nconsole.log(1)\n```",
+    });
+    const docWithBash = await service.create("user-1", {
+        title: "含命令文档",
+        body: "说明\n\n```bash\nls -la\n```",
+    });
+
+    assertEquals(await service.snippetLangs("user-1"), {
+        items: [
+            { lang: "bash", count: 2 },
+            { lang: "ts", count: 1 },
+        ],
+    });
+
+    const bashList = await service.list("user-1", {
+        scope: { type: "snippets", lang: "BASH" },
+    });
+    assertEquals(
+        bashList.items.map((item) => item.id).sort(),
+        [bashSnippet.id, docWithBash.id].sort(),
+    );
+
+    const tsList = await service.list("user-1", {
+        scope: { type: "snippets", lang: "ts" },
+    });
+    assertEquals(tsList.items.map((item) => item.id), [tsSnippet.id]);
 });

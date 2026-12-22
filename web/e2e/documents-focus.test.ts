@@ -88,7 +88,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             const narrowFrame = libraryWindow(narrow, "notes");
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const toggle = narrowFrame.getByRole("button", {
-                name: "笔记侧栏",
+                name: "文档侧栏",
                 exact: true,
             });
             const drawerState = (state: "open" | "closed") =>
@@ -104,7 +104,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
             await drawerState("closed");
             await narrow.waitForFunction(() =>
                 document.activeElement?.getAttribute("aria-label") ===
-                    "笔记侧栏"
+                    "文档侧栏"
             );
             assertEquals(await isFocused(toggle), true);
             assertEquals(await isFocused(titleInput(narrowFrame)), false);

@@ -88,6 +88,7 @@ import {
     MoreHorizontal,
     Paperclip,
     Pin,
+    Terminal,
     Printer,
     RefreshCw,
     Settings,
@@ -400,7 +401,11 @@ function EditorErrorBanner(p: {
 
 export interface DocumentEditorProps {
     documentId?: string;
-    target?: { notebookId: string | null; isHomeFixed: boolean };
+    target?: {
+        notebookId: string | null;
+        isHomeFixed: boolean;
+        kind?: "doc" | "snippet";
+    };
     onCreated?: (id: string) => void;
     userId: string;
     onOpenDocument?: (id: string) => void;
@@ -496,11 +501,12 @@ export function DocumentEditor({
     }
     const notebookId = targetRef.current?.notebookId ?? null;
     const isHomeFixed = targetRef.current?.isHomeFixed ?? false;
+    const kind = targetRef.current?.kind;
     const session = useMemo(() =>
         createDocumentSession({
             userId,
             documentId: sessionDocumentId,
-            target: { notebookId, isHomeFixed },
+            target: { notebookId, isHomeFixed, ...(kind ? { kind } : {}) },
             onCreated: (id) => {
                 createdIdRef.current = id;
                 callbacksRef.current.onCreated?.(id);
@@ -518,6 +524,7 @@ export function DocumentEditor({
         sessionDocumentId,
         notebookId,
         isHomeFixed,
+        kind,
         eventSubscriptions,
     ]);
 
@@ -553,7 +560,7 @@ export function DocumentEditor({
         void session.load().catch((error: unknown) => {
             if (error instanceof ApiError && error.code === 404) return;
             setInitError(
-                error instanceof Error ? error.message : "加载笔记失败",
+                error instanceof Error ? error.message : "加载文档失败",
             );
         });
         return () => {
@@ -1273,7 +1280,7 @@ export function DocumentEditor({
             throw new Error("图片不能超过 10 MB");
         }
         const id = session.getSnapshot().document?.id;
-        if (!id) throw new Error("请先输入笔记内容再上传图片");
+        if (!id) throw new Error("请先输入文档内容再上传图片");
         const result = await uploadDocumentAsset(id, file, "image");
         return result.assetId;
     }, [session]);
@@ -1326,7 +1333,7 @@ export function DocumentEditor({
     const handleUploadAttachment = useCallback(
         async (file: File): Promise<DocumentAssetDto> => {
             const id = session.getSnapshot().document?.id;
-            if (!id) throw new Error("请先输入笔记内容再上传附件");
+            if (!id) throw new Error("请先输入文档内容再上传附件");
             const queueId = `q_${Date.now()}_${
                 Math.random().toString(36).slice(2, 7)
             }`;
@@ -2568,7 +2575,7 @@ export function DocumentEditor({
                                         setInitError(
                                             err instanceof Error
                                                 ? err.message
-                                                : "加载笔记失败",
+                                                : "加载文档失败",
                                         )
                                     );
                                 }}
@@ -2737,14 +2744,14 @@ export function DocumentEditor({
                 className="document-editor-header flex shrink-0 flex-row flex-wrap items-center gap-[var(--space-control-gap)] bg-transparent"
             >
                 {leading}
-                <div className="document-title-wrapper min-w-0 max-w-[var(--editor-readable-width)]">
+                <div className="document-title-wrapper flex min-w-0 max-w-[var(--editor-readable-width)] items-center gap-[var(--space-2)]">
                     <input
                         ref={setTitleInput}
                         type="text"
                         className="document-title-input"
                         data-notes-field="title"
-                        placeholder="无标题笔记"
-                        aria-label="笔记标题"
+                        placeholder="无标题文档"
+                        aria-label="文档标题"
                         value={snapshot.title}
                         onPointerDown={(e) => {
                             e.currentTarget.dataset.focusOrigin = "pointer";
@@ -2767,6 +2774,11 @@ export function DocumentEditor({
                             }
                         }}
                     />
+                    {snapshot.document?.kind === "snippet" && (
+                        <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-[var(--space-1-5)] py-[2px] text-[length:var(--font-metadata-size)] leading-none text-[var(--muted)]">
+                            片段
+                        </span>
+                    )}
                 </div>
                 <div className="document-editor-header-main flex min-w-0 items-center gap-[var(--space-control-gap)]">
                     <div className="document-editor-header-actions flex flex-wrap items-center gap-[var(--space-control-gap)]">
@@ -2897,6 +2909,34 @@ export function DocumentEditor({
                                             : "固定到首页"}
                                     </span>
                                 </DropdownMenuItem>
+                                {snapshot.document?.kind !== "inbox" && (
+                                    <DropdownMenuItem
+                                        data-notes-action="toggle-snippet"
+                                        onClick={() => {
+                                            const nextKind =
+                                                snapshot.document?.kind ===
+                                                        "snippet"
+                                                    ? "doc"
+                                                    : "snippet";
+                                            void session.updatePresentation({
+                                                kind: nextKind,
+                                            }).then((saved) => {
+                                                if (saved) onChanged?.();
+                                            });
+                                        }}
+                                    >
+                                        <Terminal
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                        <span>
+                                            {snapshot.document?.kind ===
+                                                    "snippet"
+                                                ? "转为普通文档"
+                                                : "设为片段"}
+                                        </span>
+                                    </DropdownMenuItem>
+                                )}
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                     onClick={() => void handleCopyMarkdown()}
@@ -3024,7 +3064,7 @@ export function DocumentEditor({
                     className="document-editor-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth"
                     tabIndex={0}
                     role="region"
-                    aria-label="笔记内容"
+                    aria-label="文档内容"
                     onScroll={() => {
                         setSelectionTriggerPos(null);
                         setActiveTableUi(null);

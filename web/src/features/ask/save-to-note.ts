@@ -10,7 +10,7 @@ import type { SourceCitation } from "./types.ts";
 
 export type SaveToNoteMode = "create" | "append";
 
-const DEFAULT_NOTE_TITLE = "AI 问答笔记";
+const DEFAULT_NOTE_TITLE = "AI 问答文档";
 const SUGGESTED_TITLE_MAX_LENGTH = 80;
 
 function normalizeSingleLine(text: string): string {
@@ -72,8 +72,8 @@ function escapeMarkdownLinkLabel(label: string): string {
 
 function formatSourceLine(source: SourceCitation): string | null {
     if (source.type === "document") {
-        const title = normalizeSingleLine(source.title) || "无标题笔记";
-        return `- 笔记：${title}`;
+        const title = normalizeSingleLine(source.title) || "无标题文档";
+        return `- 文档：${title}`;
     }
     const url = source.url.trim();
     const title = normalizeSingleLine(source.title);
@@ -136,10 +136,10 @@ export function formatSaveToNoteError(
 ): string {
     if (error instanceof ApiError) {
         if (error.code === 409) {
-            return "笔记已被修改，请重试";
+            return "文档已被修改，请重试";
         }
         if (error.code === 404) {
-            return "笔记不存在或已删除，请重选";
+            return "文档不存在或已删除，请重选";
         }
         if (error.message) {
             return error.message;

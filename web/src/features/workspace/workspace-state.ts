@@ -1,11 +1,20 @@
 export type DocumentsRoute =
     | { view: "documents/root" }
-    | { view: "documents/new"; target: { notebookId: string | null; isHomeFixed: boolean } }
+    | {
+        view: "documents/new";
+        target: {
+            notebookId: string | null;
+            isHomeFixed: boolean;
+            kind?: "doc" | "snippet";
+        };
+    }
     | { view: "documents/edit"; id: string };
 
-/** What the notes sidebar shows: the notebook tree, or the flat list of a fixed entry. */
+/** What the documents sidebar/workspace shows: the tree, an overview pane, or a flat list. */
 export type DocumentsScope =
     | { type: "tree" }
+    | { type: "tasks" }
+    | { type: "snippets" }
     | { type: "recent" }
     | { type: "favorite" }
     | { type: "tag"; tag: string };
@@ -46,7 +55,8 @@ export function areWorkspaceRoutesEqual(
     }
     if (a.view === "documents/new" && b.view === "documents/new") {
         return a.target.notebookId === b.target.notebookId &&
-            a.target.isHomeFixed === b.target.isHomeFixed;
+            a.target.isHomeFixed === b.target.isHomeFixed &&
+            (a.target.kind ?? "doc") === (b.target.kind ?? "doc");
     }
     return true;
 }

@@ -118,9 +118,12 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
     await ui.search.waitFor();
     await ui.newNote.waitFor();
     await ui.newNotebook.waitFor();
-    for (const name of ["最近", "收藏", "笔记本", "回收站"]) {
+    for (const name of ["待办", "片段", "最近", "收藏", "回收站"]) {
         await ui.button(name).waitFor();
     }
+    await ui.frame.locator("[data-notes-inbox]").waitFor();
+    assertEquals(await ui.button("笔记本").count(), 0);
+    assertEquals(await ui.button("文件夹").count(), 0);
     assertEquals(await ui.frame.getByRole("radio").count(), 0);
     assertEquals(await ui.frame.getByRole("combobox").count(), 0);
     assertEquals(await ui.button("管理笔记本").count(), 0);
@@ -243,8 +246,8 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     // One menu, four doors: right click, visible ⋯, ContextMenu key, Shift+F10.
     await ui.item("工作").click();
     const notebookMenu = [
-        "新建笔记",
-        "新建子笔记本",
+        "新建文档",
+        "新建子文件夹",
         "重命名",
         "移动",
         "上移",
@@ -255,7 +258,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
         () => ui.item("工作").click({ button: "right" }),
         async () => {
             await ui.item("工作").hover();
-            await ui.button("笔记本操作：工作").click();
+            await ui.button("文件夹操作：工作").click();
         },
         async () => {
             await ui.item("工作").focus();
@@ -279,7 +282,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     // A sub-notebook cannot have children; a note offers the note actions, not 新建.
     await ui.item("周报").click({ button: "right" });
     await menu.waitFor();
-    assertEquals((await menuNames()).includes("新建子笔记本"), false);
+    assertEquals((await menuNames()).includes("新建子文件夹"), false);
     await closeMenu();
 
     await ui.item("工作笔记").click({ button: "right" });
@@ -311,18 +314,18 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.item("工作").click(); // selected and collapsed
     await ui.item("周报").waitFor({ state: "detached" });
     await ui.item("工作").click(); // expanded again, still selected
-    await expectTooltip(ui.newNote, "在“工作”中新建笔记");
-    await expectTooltip(ui.newNotebook, "在“工作”下新建子笔记本");
+    await expectTooltip(ui.newNote, "在“工作”中新建文档");
+    await expectTooltip(ui.newNotebook, "在“工作”下新建子文件夹");
     await ui.item("周报").click();
-    await expectTooltip(ui.newNote, "在“周报”中新建笔记");
-    await expectTooltip(ui.newNotebook, "新建笔记本");
+    await expectTooltip(ui.newNote, "在“周报”中新建文档");
+    await expectTooltip(ui.newNotebook, "新建文件夹");
     await ui.item("工作笔记").click();
     assertEquals(await ui.title.inputValue(), "工作笔记");
-    await expectTooltip(ui.newNote, "在“工作”中新建笔记");
+    await expectTooltip(ui.newNote, "在“工作”中新建文档");
 
     // Deferred creation lands in the tree: expanded, selected, no home-fix.
     await ui.item("阅读").click();
-    await expectTooltip(ui.newNote, "在“阅读”中新建笔记");
+    await expectTooltip(ui.newNote, "在“阅读”中新建文档");
     const created = page.waitForResponse((res) =>
         res.request().method() === "POST" &&
         new URL(res.url()).pathname === "/api/documents" && res.ok()
@@ -341,13 +344,13 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     assertEquals(await ui.mode(), "list");
     assertEquals(await ui.tree.count(), 0);
     assertEquals(await ui.button("最近").getAttribute("aria-pressed"), "true");
-    await ui.button(/^打开笔记：/).first().waitFor();
-    await expectTooltip(ui.newNote, "新建笔记");
+    await ui.button(/^打开文档：/).first().waitFor();
+    await expectTooltip(ui.newNote, "新建文档");
 
     await ui.button("收藏").click();
-    await ui.button("打开笔记：散记置顶").waitFor();
-    await ui.button("打开笔记：新读书笔记").waitFor({ state: "detached" });
-    assertEquals(await ui.button(/^打开笔记：/).count(), 1);
+    await ui.button("打开文档：散记置顶").waitFor();
+    await ui.button("打开文档：新读书笔记").waitFor({ state: "detached" });
+    assertEquals(await ui.button(/^打开文档：/).count(), 1);
     assertEquals(
         await ui.frame.locator("[data-document-id] [data-pinned]").count(),
         1,
@@ -356,16 +359,16 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
 
     // Search is list mode too; clearing restores the previous mode (收藏).
     await ui.search.fill("读书笔记");
-    await ui.button("打开笔记：新读书笔记").waitFor();
+    await ui.button("打开文档：新读书笔记").waitFor();
     assertEquals(await ui.mode(), "list");
-    await expectTooltip(ui.newNote, "新建笔记");
+    await expectTooltip(ui.newNote, "新建文档");
     await ui.search.fill("");
-    await ui.button("打开笔记：散记置顶").waitFor();
+    await ui.button("打开文档：散记置顶").waitFor();
     assertEquals(await ui.button("收藏").getAttribute("aria-pressed"), "true");
 
     // In list mode the heading row shows the scope name and keeps create buttons;
     // returning to the tree keeps its expansion and selection.
-    const backToTree = ui.button(/^返回笔记本/);
+    const backToTree = ui.button(/^返回全部文档/);
     assertEquals(await backToTree.textContent(), "收藏");
     await ui.newNote.waitFor();
     await ui.newNotebook.waitFor();
@@ -377,7 +380,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
 
     // Opening a note from the list reveals it in the tree.
     await ui.search.fill("工作笔记");
-    await ui.button("打开笔记：工作笔记").click();
+    await ui.button("打开文档：工作笔记").click();
     await page.waitForFunction(
         (name) =>
             document.querySelector<HTMLInputElement>(
@@ -386,7 +389,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
         "工作笔记",
     );
     await ui.search.fill("");
-    await ui.button("笔记本").click();
+    await ui.tree.waitFor();
     await ui.item("工作笔记").waitFor();
     await ui.selected("工作笔记");
 
@@ -405,7 +408,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
             .count(),
         0,
     );
-    await expectTooltip(ui.newNote, "新建笔记");
+    await expectTooltip(ui.newNote, "新建文档");
     await ui.button("回收站").click();
     await page.waitForURL(origin + "/trash");
 });
@@ -444,7 +447,7 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
     await menu.waitFor();
     assertMatch(
         (await menu.getByRole("menuitem").allTextContents()).join(","),
-        /新建笔记.*新建子笔记本.*删除/,
+        /新建文档.*新建子文件夹.*删除/,
     );
     await page.waitForTimeout(400); // the delayed compatibility click
     assertEquals(
@@ -458,7 +461,7 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
     await ui.item("工作").tap();
     assertEquals(await expanded(ui.item("工作")), "true");
     await ui.item("工作笔记").waitFor();
-    await ui.button("笔记操作：工作笔记").tap();
+    await ui.button("文档操作：工作笔记").tap();
     await menu.waitFor();
     assertEquals(
         await menu.locator('[data-notes-action="trash"]').count(),

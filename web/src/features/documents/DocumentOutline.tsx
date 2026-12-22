@@ -25,7 +25,7 @@ export function DocumentOutline({
     return (
         <aside
             className="document-outline-sidebar box-border flex h-full flex-none flex-col gap-[var(--space-control-gap)] overflow-y-auto bg-[var(--surface-l3)] p-[var(--space-3)]"
-            aria-label="笔记大纲"
+            aria-label="文档大纲"
         >
             <div className="flex min-h-[var(--control-height)] items-center justify-between gap-2">
                 <h3 className="m-0 text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold tracking-[var(--tracking-heading)] text-[var(--foreground)]">

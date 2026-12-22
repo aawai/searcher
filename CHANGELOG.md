@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- 完成刊头、速记、片段与文档工作区长期架构及视觉升级（M1–M5）：
+  - **首页刊头排印与待办分组精修**：恢复 `十二月` 的 `Noto Serif SC 600` 衬线字重并补齐窄屏收起态低饱和展开箭头；待办按来源文档分组（单来源隐藏组头保留 `sr-only`）、历史已完成项默认折叠为「已完成 N 项」、恢复划线 `scaleX(0→1)` 墨迹动效并修复来源次行双重降暗；无框刊头代码块改用半透墨雾底带（`.home-masthead__code-band`，浅色 `3.8%` / 深色 `6%` + 左侧强调色细线、语言角标与行内一键复制，高对比/强纹理照片壁纸自动强制单色墨字）；增加底部滚动渐隐留白，移动端抽屉「收起」按钮改为无框 `--surface-chip` 胶囊。
+  - **单一受保护「速记」与确定性快速待办**：数据库 `documents` 表新增 `kind`（`doc` / `inbox` / `snippet`）与事务同步衍生字段（`openTaskCount`、`totalTaskCount`、`primaryCommand`、`primaryCommandLang`），配合迁移 `0054`（恢复 `documents_fts` 触发器）与每用户唯一局部索引；新增 `GET /api/documents/inbox`、`POST /api/documents/inbox/ensure`、`POST /api/documents/inbox/clear-completed`、`GET /api/documents/tasks/overview`、`POST /api/documents/tasks/quick-add` 接口，速记禁止删除、禁止移入文件夹且禁止更改 `kind`；刊头快速添加待办默认落入「速记」（聚焦显现切换胶囊，提交呈现墨线扫过反馈）。
+  - **「片段」双通道一键复制与全站语法高亮**：`Cmd+K` 与 Omnibox 将 `片段` 独立置顶为专属分组（紧随计算器、位于文档之上），`Enter`/点击直接复制命令并提示 `✓ 已复制`，`Shift+Enter` 打开编辑；文档编辑器新增「设为片段 / 转为普通文档」菜单与无框 `片段` 标识；共享 `.hljs-*` 语法高亮令牌扩展至刊头墨雾代码带与文档片段库卡片，提取零依赖 `command-preview.ts` 与共享 `HighlightedCode.tsx` 保持首屏零额外重依赖。
+  - **无标题双层文档侧栏与待办/片段视图**：移除侧栏静态「笔记本 / 文件夹」标题，顶部收口为 4 个智能视图（`待办` 含未完成计数、`片段`、`最近`、`收藏`），分隔线下方首行置顶「速记」（与 `+` / 新建文件夹共享一行，树模式中隐藏常规速记防重复，列表模式切换为 `< 全部` 返回键）；新增懒加载的纸感三线 `待办总览`（支持快捷录入速记、未完成/全部筛选、清理已完成 `AlertDialog` 与墨迹划线）及响应式双列 `--surface-code-well` 瓷井 `片段库`（按语言筛选、语法高亮与一键复制）。
+  - **全站术语统一为「文档」与「文件夹」**：将用户可见界面、无障碍标签、快捷命令提示、文档/AI 交互文案统一为 `文档` 与 `文件夹`（同时保留内部路由 `/?view=notes`、`data-notes-*`、`/notes` 别名与历史 AI 对话 `[引用笔记 N]` 协议兼容）。
+
 - 修复旧版移动端浏览器内核兼容报错并前置首帧主题色脚本：将前端生产代码中 14 处 `Promise.withResolvers` 替换为兼容 Chrome 114 / Safari 17 的 `createDeferred` 工具函数，并将 `ConversationSidebar` 的 `Object.groupBy` 改为标准分组循环（新增防回潮静态测试），解决夸克等低版本内核首屏报错 `Promise.withResolvers is not a function` 的问题；同时将首帧外观内联脚本前置至 `<title>` 与样式表之前、静态双 `media` `theme-color` 移入 `<noscript>`（使用回调替换防 `$` 转义），避免 Via 等 WebView 浏览器在样式加载前提前锁死浅色 `#F4F4F6`。
 
 - 修复手机浏览器操作栏自适应色彩并补齐安全区适配：首帧保留双 `media` `<meta name="theme-color">`，运行时收敛为单条无 `media` 标签并在换色时替换节点触发重绘（兼容安卓第三方/国产浏览器与站内深浅色手动切换）；首页图片壁纸态采集顶边 8% OKLab 均色并同步至 `--chrome-edge-bg` / `html` / `body`（兼容新版 Safari 等按 CSS 背景自动采样的浏览器及回弹底色），高对比度模式与全屏窗口自动回退主题底色；同时启用 `viewport-fit=cover` 并补齐顶栏、页面壳体、横屏非对称刘海居中容器、全屏窗口标题栏与弹窗/抽屉的 `env(safe-area-inset-*)` 安全区留白（内嵌壁纸预览不受影响）。

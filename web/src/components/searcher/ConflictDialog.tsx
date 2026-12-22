@@ -61,7 +61,7 @@ function ConflictSnapshot({
     return (
         <>
             <div className="conflict-field">
-                <p className="conflict-value">{title || "无标题笔记"}</p>
+                <p className="conflict-value">{title || "无标题文档"}</p>
             </div>
             <div className="conflict-field">
                 <pre className="conflict-preview">{body || "无正文"}</pre>

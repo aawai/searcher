@@ -24,6 +24,7 @@ export const SUPPORTED_CODE_LANGUAGES: readonly CodeLanguageOption[] = [
     { value: "dockerfile", label: "Dockerfile" },
     { value: "http", label: "HTTP" },
     { value: "ini", label: "INI / TOML" },
+    { value: "nginx", label: "Nginx" },
 ];
 
 const LANGUAGE_ALIASES: Record<string, string> = {
@@ -73,6 +74,8 @@ const LANGUAGE_ALIASES: Record<string, string> = {
     http: "http",
     ini: "ini",
     toml: "ini",
+    nginx: "nginx",
+    conf: "nginx",
     text: "plaintext",
     txt: "plaintext",
     plaintext: "plaintext",

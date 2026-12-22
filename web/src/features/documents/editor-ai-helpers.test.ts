@@ -67,7 +67,7 @@ Deno.test("editor-ai-helpers: selection prompt includes surrounding read-only co
     });
     assertEquals(sel.truncated, false);
     assertStringIncludes(sel.prompt, "<note_context>");
-    assertStringIncludes(sel.prompt, "笔记标题：系统架构");
+    assertStringIncludes(sel.prompt, "文档标题：系统架构");
     assertStringIncludes(sel.prompt, "前文背景");
     assertStringIncludes(sel.prompt, "后文结论");
     assertStringIncludes(sel.prompt, "<target_selection>\n目标句子");
@@ -163,6 +163,6 @@ Deno.test("editor-ai-helpers: parseTagAndLinkSuggestions enforces tag rules, ded
     assertEquals(parsed.links, [{ title: "设计规范" }]);
     assertEquals(
         formatTagsAndLinksInsert(["前端", "新主题"], ["设计规范"]),
-        "#前端 #新主题\n相关笔记：[[设计规范]]",
+        "#前端 #新主题\n相关文档：[[设计规范]]",
     );
 });

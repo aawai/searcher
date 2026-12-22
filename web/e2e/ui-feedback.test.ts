@@ -523,12 +523,12 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 },
                 {
                     viewport: { width: 390, height: 844 },
-                    tab: /^笔记/,
+                    tab: /^文档/,
                     itemSelector:
                         ".trash-mobile-card:has-text('Trash Test Note')",
                     routePattern: "**/api/documents/trash-note-1/permanent",
-                    banner: "笔记已彻底删除",
-                    empty: "暂无笔记",
+                    banner: "文档已彻底删除",
+                    empty: "暂无文档",
                 },
             ] as const;
 

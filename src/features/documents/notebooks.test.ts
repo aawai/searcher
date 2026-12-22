@@ -39,11 +39,11 @@ Deno.test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move re
         ],
         [
             () => service.move(userA, root1.id, root2.id),
-            "包含子笔记本的笔记本不能再移入其他笔记本",
+            "包含子文件夹的文件夹不能再移入其他文件夹",
         ],
         [
             () => service.move(userA, root1.id, root1.id),
-            "不能将笔记本移动到自身",
+            "不能将文件夹移动到自身",
         ],
     ];
     for (const [op, msg] of invalidMoves) {
@@ -64,19 +64,19 @@ Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations
                     name: "User A Child",
                     parentId: notebookB.id,
                 }),
-            "上级笔记本不存在",
+            "上级文件夹不存在",
         ],
         [
             () => service.rename(userA, notebookB.id, "Hacked Name"),
-            "笔记本不存在",
+            "文件夹不存在",
         ],
-        [() => service.delete(userA, notebookB.id), "笔记本不存在"],
-        [() => service.move(userA, notebookB.id, null), "笔记本不存在"],
+        [() => service.delete(userA, notebookB.id), "文件夹不存在"],
+        [() => service.move(userA, notebookB.id, null), "文件夹不存在"],
         [
             () => service.move(userA, notebookA.id, notebookB.id),
-            "上级笔记本不存在",
+            "上级文件夹不存在",
         ],
-        [() => service.reorder(userA, notebookB.id, []), "上级笔记本不存在"],
+        [() => service.reorder(userA, notebookB.id, []), "上级文件夹不存在"],
     ];
     for (const [op, msg] of hiddenOps) {
         await assertRejects(op, DocumentNotFoundError, msg);
@@ -96,7 +96,7 @@ Deno.test("notebooks name: trim nonempty and duplicate name allowed in same pare
     await assertRejects(
         () => service.create(userA, { name: "   " }),
         DocumentValidationError,
-        "笔记本名称不能为空",
+        "文件夹名称不能为空",
     );
     const nb1 = await service.create(userA, { name: "  Original  " });
     assertEquals(nb1.name, "Original");
@@ -104,7 +104,7 @@ Deno.test("notebooks name: trim nonempty and duplicate name allowed in same pare
     await assertRejects(
         () => service.rename(userA, nb1.id, "   "),
         DocumentValidationError,
-        "笔记本名称不能为空",
+        "文件夹名称不能为空",
     );
     assertEquals(
         (await service.rename(userA, nb1.id, "  Updated  ")).name,
@@ -132,15 +132,15 @@ Deno.test("notebooks reorder: exact siblings coverage, rejects duplicate/missing
     });
 
     const invalidOrders: [string[], string][] = [
-        [[root1.id, root1.id, root3.id], "排序列表中存在重复笔记本 ID"],
-        [[root1.id, root2.id], "排序列表必须精确包含该层级的全部笔记本"],
+        [[root1.id, root1.id, root3.id], "排序列表中存在重复文件夹 ID"],
+        [[root1.id, root2.id], "排序列表必须精确包含该层级的全部文件夹"],
         [
             [root1.id, root2.id, "non-existent-id"],
-            "排序列表中包含不属于当前层级的笔记本 ID",
+            "排序列表中包含不属于当前层级的文件夹 ID",
         ],
         [
             [root1.id, root2.id, child1.id],
-            "排序列表中包含不属于当前层级的笔记本 ID",
+            "排序列表中包含不属于当前层级的文件夹 ID",
         ],
     ];
     for (const [ids, msg] of invalidOrders) {
@@ -369,6 +369,6 @@ Deno.test("notebooks delete: detaches active/trash docs, promotes children witho
     await assertRejects(
         () => service.delete(userA, "non-existent-id"),
         DocumentNotFoundError,
-        "笔记本不存在",
+        "文件夹不存在",
     );
 });

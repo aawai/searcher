@@ -279,6 +279,12 @@ export const documents = sqliteTable("documents", {
         onDelete: "set null",
     }),
     title: text("title"),
+    kind: text("kind", { enum: ["doc", "inbox", "snippet"] }).notNull()
+        .default("doc"),
+    openTaskCount: integer("open_task_count").notNull().default(0),
+    totalTaskCount: integer("total_task_count"),
+    primaryCommand: text("primary_command"),
+    primaryCommandLang: text("primary_command_lang"),
     currentBody: text("current_body").notNull().default(""),
     currentVersion: integer("current_version").notNull().default(1),
     isFavorite: integer("is_favorite", { mode: "boolean" }).notNull().default(
@@ -302,6 +308,19 @@ export const documents = sqliteTable("documents", {
         t.userId,
         t.notebookId,
         t.sortOrder,
+    ),
+    index("documents_user_kind_idx").on(t.userId, t.kind, t.deletedAt),
+    index("documents_user_pending_meta_idx").on(t.userId).where(
+        sql`${t.totalTaskCount} is null and ${t.deletedAt} is null`,
+    ),
+    uniqueIndex("documents_user_inbox_unique").on(t.userId).where(
+        sql`${t.kind} = 'inbox' and ${t.deletedAt} is null`,
+    ),
+    check("documents_kind_check", sql`${t.kind} in ('doc','inbox','snippet')`),
+    check("documents_open_task_count_check", sql`${t.openTaskCount} >= 0`),
+    check(
+        "documents_total_task_count_check",
+        sql`${t.totalTaskCount} is null or ${t.totalTaskCount} >= 0`,
     ),
 ]);
 

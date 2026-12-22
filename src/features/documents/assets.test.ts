@@ -170,7 +170,7 @@ Deno.test("assets: 10 MiB boundary checks (0 bytes, exact 10 MiB allowed, 10 MiB
                 pngInput("empty.png", new Uint8Array(0)),
             ),
         DocumentValidationError,
-        "笔记图片不能为空",
+        "文档图片不能为空",
     );
 
     const exact10MiB = new Uint8Array(DOCUMENT_ASSET_MAX_BYTES);
@@ -192,7 +192,7 @@ Deno.test("assets: 10 MiB boundary checks (0 bytes, exact 10 MiB allowed, 10 MiB
                 pngInput("too-large.png", oversized),
             ),
         DocumentValidationError,
-        "笔记图片大小不能超过 10 MB",
+        "文档图片大小不能超过 10 MB",
     );
 });
 
@@ -238,7 +238,7 @@ Plain text: See asset://${assetCode.assetId} for details.
         await assertRejects(
             () => service.delete("user-1", "doc-ref", id),
             DocumentValidationError,
-            "该图片正在被笔记引用，无法删除",
+            "该图片正在被文档引用，无法删除",
         );
     }
     for (const id of [assetCode.assetId, assetOrphan.assetId]) {
@@ -362,7 +362,7 @@ Deno.test("assets: generic file attachments validate magic bytes, block dangerou
     await assertRejects(
         () => service.delete("user-1", "doc-files", pdf.assetId),
         DocumentValidationError,
-        "该附件正在被笔记正文引用",
+        "该附件正在被文档正文引用",
     );
 
     // Unreferenced attachment can be deleted

@@ -430,7 +430,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await page.getByRole("button", { name: "固定" })
                         .click();
                     // e2e-copy-ok: dynamic fixture entity text
-                    await page.getByText("已固定笔记“快速记录二”")
+                    await page.getByText("已固定文档“快速记录二”")
                         .waitFor();
                     const pinned = (await documentTotals(page, origin)).active
                         .find((item) => item.displayTitle === "快速记录二");
@@ -589,7 +589,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                     await libraryWindow(page, "notes").locator(
                         ".window-frame__title",
                         // e2e-copy-ok: legacy UI control pending dedicated hook
-                        { hasText: /^笔记$/ },
+                        { hasText: /^文档$/ },
                     ).waitFor();
                     await libraryView(page, "notes").waitFor();
                     assertEquals(

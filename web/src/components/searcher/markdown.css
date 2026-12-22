@@ -1,4 +1,6 @@
 /* Markdown Stylesheet - Canonical typography for rendered markdown */
+@import "./highlighted-code.css";
+
 :is(.markdown, .markdown-editor) {
     --task-box-border: color-mix(in srgb, var(--muted) 62%, var(--foreground));
     --task-box-fill: var(--accent);
@@ -275,41 +277,6 @@
 :is(.markdown li.task-list-item:has(> input:checked), .markdown-editor li[data-item-type="task"][data-checked="true"] > .markdown-list-item-content) {
     color: var(--task-done-text);
     text-decoration-line: line-through;
-}
-
-/* Shared syntax highlighting tokens for both read-only markdown/AI and Milkdown editor. */
-:is(.markdown pre code, .ProseMirror) {
-    :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-link) {
-        color: var(--syntax-keyword);
-    }
-    :is(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-template-variable) {
-        color: var(--syntax-string);
-    }
-    :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable) {
-        color: var(--syntax-number);
-    }
-    :is(.hljs-comment, .hljs-quote) {
-        color: var(--syntax-comment);
-        font-style: italic;
-    }
-    :is(.hljs-title, .hljs-type, .hljs-class, .hljs-function) {
-        color: var(--syntax-title);
-    }
-    :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-selector-attr, .hljs-selector-class) {
-        color: var(--syntax-attr);
-    }
-    :is(.hljs-built_in, .hljs-name, .hljs-tag) {
-        color: var(--syntax-builtin);
-    }
-    :is(.hljs-meta, .hljs-doctag) {
-        color: var(--syntax-meta);
-    }
-    .hljs-addition {
-        color: var(--syntax-addition);
-    }
-    .hljs-deletion {
-        color: var(--syntax-deletion);
-    }
 }
 
 .editor-text-style[data-bg-color] {

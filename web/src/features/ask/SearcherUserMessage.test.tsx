@@ -114,7 +114,7 @@ Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips a
             ".ask-user-ref-notes__toggle",
             ctx.host,
         );
-        assertStringIncludes(toggleBtn.textContent ?? "", "引用 2 篇笔记");
+        assertStringIncludes(toggleBtn.textContent ?? "", "引用 2 篇文档");
         assertStringIncludes(toggleBtn.textContent ?? "", "季度规划");
         assertStringIncludes(toggleBtn.textContent ?? "", "复盘报告");
         assertEquals(toggleBtn.getAttribute("aria-expanded"), "false");
@@ -180,7 +180,7 @@ Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips a
             editBtn2.click();
         });
         const removeFirstBtn = ctx.mustQuery<HTMLButtonElement>(
-            'button[aria-label="移除引用笔记：季度规划"]',
+            'button[aria-label="移除引用文档：季度规划"]',
             ctx.host,
         );
         await ctx.actFlush(() => {

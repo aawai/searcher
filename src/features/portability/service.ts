@@ -505,7 +505,7 @@ export class PortabilityService {
                 : null;
             visiting.delete(notebookId);
 
-            const baseSegment = sanitizePathSegment(nb.name, "未命名笔记本");
+            const baseSegment = sanitizePathSegment(nb.name, "未命名文件夹");
             const prefix = parentDir ? `${parentDir}/` : "";
             const candidate = allocateUniquePath(
                 usedNotebookDirs,
@@ -543,7 +543,7 @@ export class PortabilityService {
                 doc.title,
                 doc.currentBody,
             );
-            const safeTitle = sanitizePathSegment(displayTitle, "无标题笔记");
+            const safeTitle = sanitizePathSegment(displayTitle, "无标题文档");
             const notePath = allocateUniquePath(
                 usedPaths,
                 noteDir,

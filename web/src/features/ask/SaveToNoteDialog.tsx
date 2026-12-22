@@ -86,7 +86,7 @@ export function SaveToNoteDialog({
             setRecentError(
                 err instanceof Error && err.message
                     ? err.message
-                    : "加载最近笔记失败，请重试。",
+                    : "加载最近文档失败，请重试。",
             );
         } finally {
             setLoadingRecent(false);
@@ -152,7 +152,7 @@ export function SaveToNoteDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="ask-save-note-dialog">
                 <DialogHeader>
-                    <DialogTitle>存为笔记</DialogTitle>
+                    <DialogTitle>存为文档</DialogTitle>
                 </DialogHeader>
 
                 {savedResult
@@ -171,8 +171,8 @@ export function SaveToNoteDialog({
                                 <div className="ask-save-note-dialog__success-body flex min-w-0 flex-col gap-1">
                                     <p className="ask-save-note-dialog__success-title m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
                                         {savedResult.mode === "create"
-                                            ? "已存为新笔记"
-                                            : "已追加到笔记"}
+                                            ? "已存为新文档"
+                                            : "已追加到文档"}
                                     </p>
                                     <p
                                         className="ask-save-note-dialog__success-doc m-0 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
@@ -198,7 +198,7 @@ export function SaveToNoteDialog({
                                     onClick={handleOpenSavedNote}
                                 >
                                     <FileText size="1em" className="icon-sm" />
-                                    打开笔记
+                                    打开文档
                                 </Button>
                             </DialogFooter>
                         </>
@@ -215,10 +215,10 @@ export function SaveToNoteDialog({
                             >
                                 <TabsList className="ask-save-note-dialog__tabs-list w-full">
                                     <TabsTrigger value="create">
-                                        新建笔记
+                                        新建文档
                                     </TabsTrigger>
                                     <TabsTrigger value="append">
-                                        追加到笔记
+                                        追加到文档
                                     </TabsTrigger>
                                 </TabsList>
 
@@ -277,14 +277,14 @@ export function SaveToNoteDialog({
                                             : recentNotes.length === 0
                                             ? (
                                                 <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-transparent px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                    暂无笔记
+                                                    暂无文档
                                                 </div>
                                             )
                                             : (
                                                 <div className="ask-save-note-dialog__recent-wrap max-h-[min(240px,40dvh)] overflow-y-auto p-0.5">
                                                     <RadioGroup
                                                         variant="rows"
-                                                        aria-label="选择目标笔记"
+                                                        aria-label="选择目标文档"
                                                         value={selectedDocumentId}
                                                         onValueChange={(
                                                             val,

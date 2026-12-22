@@ -43,6 +43,13 @@
         color: var(--success);
     }
 }
+.command-palette-lang {
+    font-size: 0.6875rem;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-chip);
+}
 .command-palette-kbd {
     background: var(--surface-solid);
     border-radius: var(--radius-sm);

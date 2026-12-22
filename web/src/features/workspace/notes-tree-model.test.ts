@@ -28,11 +28,20 @@ const notebook = (
     createdAt: 0,
     updatedAt: 0,
 });
-const note = (id: string, notebookId: string | null): DocumentSummaryDto => ({
+const note = (
+    id: string,
+    notebookId: string | null,
+    kind: DocumentSummaryDto["kind"] = "doc",
+): DocumentSummaryDto => ({
     id,
     title: id,
     displayTitle: id,
     snippet: "",
+    kind,
+    openTaskCount: 0,
+    totalTaskCount: 0,
+    primaryCommand: null,
+    primaryCommandLang: null,
     notebookId,
     isFavorite: false,
     isHomeFixed: false,
@@ -98,9 +107,9 @@ Deno.test("create target: list mode ignores the selection and never pins to home
     });
     assertEquals(
         createTargetTitle(create({ kind: "notebook", id: "w" })),
-        "在“工作”中新建笔记",
+        "在“工作”中新建文档",
     );
-    assertEquals(createTargetTitle(create(null)), "新建笔记");
+    assertEquals(createTargetTitle(create(null)), "新建文档");
 });
 
 Deno.test("new notebook parent: only a selected root notebook, never a third level", () => {
@@ -219,7 +228,7 @@ Deno.test("root page status and load-more rows appear at root level", () => {
         empty.map((e) =>
             e.kind === "status" && [e.text, e.level, e.posInSet, e.setSize]
         ),
-        [["暂无笔记", 1, 1, 1]],
+        [["暂无文档", 1, 1, 1]],
     );
     const more = rows(
         new Map([[
@@ -244,4 +253,26 @@ Deno.test("note index maps loaded notes to their notebook or root", () => {
     assertEquals(index.get("a"), "w");
     assertEquals(index.get("u"), null);
     assertEquals(index.has("zzz"), false);
+});
+
+Deno.test("tree entries: inbox documents are filtered out of regular tree rows", () => {
+    const withInbox = buildTreeEntries(
+        documentNotebookTree([]),
+        new Set(),
+        new Map([[
+            ROOT_KEY,
+            page([note("inbox-1", null, "inbox"), note("doc-1", null)]),
+        ]]),
+    );
+    assertEquals(withInbox.map((e) => e.id), ["note:doc-1"]);
+
+    const inboxOnly = buildTreeEntries(
+        documentNotebookTree([]),
+        new Set(),
+        new Map([[ROOT_KEY, page([note("inbox-1", null, "inbox")])]]),
+    );
+    assertEquals(
+        inboxOnly.map((e) => e.kind === "status" && e.text),
+        ["暂无文档"],
+    );
 });

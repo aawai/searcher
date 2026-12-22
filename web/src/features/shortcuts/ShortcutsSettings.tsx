@@ -29,7 +29,7 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionConfig[] = [
     { id: "global", title: "全局" },
     { id: "search", title: "搜索" },
     { id: "ask", title: "AI" },
-    { id: "documents", title: "笔记编辑" },
+    { id: "documents", title: "文档编辑" },
 ];
 
 interface GroupedShortcutRow {

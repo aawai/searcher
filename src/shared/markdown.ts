@@ -12,22 +12,157 @@ const processor = remark().use(remarkGfm);
 interface MdastNode {
     type: string;
     value?: string;
+    lang?: string | null;
     alt?: string | null;
     url?: string;
     identifier?: string;
     label?: string | null;
+    position?: {
+        start?: { offset?: number };
+        end?: { offset?: number };
+    };
     children?: MdastNode[];
     checked?: boolean | null;
 }
 
+import {
+    firstCommandPreviewLine,
+    normalizeCodeLang,
+    PRIMARY_COMMAND_LANG_MAX_LENGTH,
+    PRIMARY_COMMAND_MAX_LENGTH,
+} from "./command-preview.ts";
+export {
+    firstCommandPreviewLine,
+    normalizeCodeLang,
+    PRIMARY_COMMAND_LANG_MAX_LENGTH,
+    PRIMARY_COMMAND_MAX_LENGTH,
+};
+
 /** 仅统计 Markdown 任务列表节点，避免把代码示例误当作待办。 */
-export function countOpenTasks(body: string): number {
-    const count = (node: MdastNode): number => {
-        let open = node.type === "listItem" && node.checked === false ? 1 : 0;
-        for (const child of node.children ?? []) open += count(child);
-        return open;
+export function analyzeDocumentTasks(
+    body: string,
+): { open: number; total: number } {
+    if (!body || typeof body !== "string") return { open: 0, total: 0 };
+    let open = 0;
+    let total = 0;
+    const walk = (node: MdastNode): void => {
+        if (node.type === "listItem" && typeof node.checked === "boolean") {
+            total += 1;
+            if (!node.checked) open += 1;
+        }
+        for (const child of node.children ?? []) walk(child);
     };
-    return count(processor.parse(body) as MdastNode);
+    walk(processor.parse(body) as MdastNode);
+    return { open, total };
+}
+
+export function countOpenTasks(body: string): number {
+    return analyzeDocumentTasks(body).open;
+}
+
+export interface PrimaryCommandInfo {
+    command: string;
+    preview: string;
+    lang: string | null;
+}
+
+/**
+ * Extracts the first meaningful fenced code block or standalone inline-code
+ * paragraph from a Markdown document (leading prose/headings are allowed).
+ */
+export function extractPrimaryCommand(
+    body: string,
+): PrimaryCommandInfo | null {
+    if (!body || typeof body !== "string") return null;
+    const root = processor.parse(body) as MdastNode;
+    const find = (nodes: readonly MdastNode[]): PrimaryCommandInfo | null => {
+        for (const node of nodes) {
+            if (node.type === "code" && typeof node.value === "string") {
+                const command = node.value.replace(/\r\n/gu, "\n").trim();
+                if (command.length > 0) {
+                    const lang = normalizeCodeLang(node.lang);
+                    return {
+                        command: command.slice(0, PRIMARY_COMMAND_MAX_LENGTH),
+                        preview: firstCommandPreviewLine(command, lang),
+                        lang,
+                    };
+                }
+            }
+            if (node.type === "paragraph") {
+                const meaningful = (node.children ?? []).filter((child) =>
+                    !(child.type === "text" &&
+                        (!child.value || !child.value.trim()))
+                );
+                if (
+                    meaningful.length === 1 &&
+                    meaningful[0].type === "inlineCode" &&
+                    typeof meaningful[0].value === "string"
+                ) {
+                    const command = meaningful[0].value.trim();
+                    if (command.length > 0) {
+                        return {
+                            command: command.slice(
+                                0,
+                                PRIMARY_COMMAND_MAX_LENGTH,
+                            ),
+                            preview: firstCommandPreviewLine(command, null),
+                            lang: null,
+                        };
+                    }
+                }
+            }
+        }
+        return null;
+    };
+    return find(root.children ?? []);
+}
+
+export function normalizeTaskText(rawText: string): string {
+    return rawText.replace(/[\r\n]+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+
+function nodeContainsTask(node: MdastNode): boolean {
+    if (node.type === "listItem" && typeof node.checked === "boolean") {
+        return true;
+    }
+    return (node.children ?? []).some(nodeContainsTask);
+}
+
+/**
+ * Inserts `- [ ] <text>` at the end of the last top-level task list in `body`,
+ * preserving trailing sections (pagebreaks, references, attachments). Falls
+ * back to appending at the end when the document has no task list yet.
+ */
+export function insertTaskIntoMarkdown(
+    body: string,
+    rawText: string,
+): string | null {
+    const clean = normalizeTaskText(rawText);
+    if (!clean) return null;
+    const line = `- [ ] ${clean}`;
+    if (body.length === 0) return line;
+
+    const root = processor.parse(body) as MdastNode;
+    let lastTaskList: MdastNode | null = null;
+    for (const child of root.children ?? []) {
+        if (child.type === "list" && nodeContainsTask(child)) {
+            lastTaskList = child;
+        }
+    }
+
+    const endOffset = lastTaskList?.position?.end?.offset;
+    if (typeof endOffset === "number" && endOffset > 0 && endOffset <= body.length) {
+        const before = body.slice(0, endOffset).replace(/[ \t\r]+$/u, "");
+        const after = body.slice(endOffset);
+        const sepBefore = before.endsWith("\n") ? "" : "\n";
+        const sepAfter = after.length > 0 && !after.startsWith("\n") &&
+                !after.startsWith("\r")
+            ? "\n"
+            : "";
+        return `${before}${sepBefore}${line}${sepAfter}${after}`;
+    }
+
+    return body.endsWith("\n") ? `${body}${line}` : `${body}\n${line}`;
 }
 
 const BLOCK_CONTAINERS: Record<string, true> = {
@@ -117,7 +252,7 @@ export function documentDisplayTitle(
         }
         return "";
     };
-    return firstReadable(processor.parse(body) as MdastNode) || "无标题笔记";
+    return firstReadable(processor.parse(body) as MdastNode) || "无标题文档";
 }
 
 function addAssetUrl(url: string | undefined, refs: Set<string>): void {

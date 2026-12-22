@@ -282,7 +282,7 @@ export function InlineAnswerCard(
                                                             )}
                                                     >
                                                         <span className="inline-ai-source-kind shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
-                                                            笔记
+                                                            文档
                                                         </span>
                                                         <span className="inline-ai-source-title min-w-0 flex-1 truncate">
                                                             {source.title}
@@ -354,7 +354,7 @@ export function InlineAnswerCard(
                         onClick={() => setSaveNoteOpen(true)}
                     >
                         <FilePlus2 size="1em" className="icon-sm" />
-                        存为笔记
+                        存为文档
                     </Button>
                 </div>
                 <Button

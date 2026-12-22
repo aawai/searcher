@@ -416,7 +416,7 @@ function toolError(
 }
 
 const TOOL_LABELS: Record<CanonicalToolName, string> = {
-    documents: "搜索笔记",
+    documents: "搜索文档",
     apps: "搜索应用",
     webSearch: "联网搜索",
 };
@@ -449,7 +449,7 @@ export async function executeToolCall(
                     ? args.documentId.trim()
                     : "";
                 if (!documentId) {
-                    return toolError("documents", "缺少有效的笔记 ID");
+                    return toolError("documents", "缺少有效的文档 ID");
                 }
 
                 const rawOffset = typeof args.offset === "number" &&

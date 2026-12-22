@@ -30,7 +30,7 @@ function extractTurnPreview(message: AiMessageDto): string {
     }
 
     if (parsed.hasReferencedNotes) {
-        return `引用 ${parsed.notes.length} 篇笔记`;
+        return `引用 ${parsed.notes.length} 篇文档`;
     }
 
     const attachmentCount = (message.parts ?? []).filter(

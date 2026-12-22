@@ -1,0 +1,1 @@
+CREATE INDEX `documents_user_pending_meta_idx` ON `documents` (`user_id`) WHERE "documents"."total_task_count" is null and "documents"."deleted_at" is null;

@@ -255,7 +255,7 @@ export function DataPortabilitySection({
                 </SettingsRow>
                 <SettingsRow
                     title="导出数据"
-                    description="含笔记、应用与 AI 对话"
+                    description="含文档、应用与 AI 对话"
                 >
                     <Button
                         type="button"

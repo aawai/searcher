@@ -27,7 +27,7 @@ const ROOT_CREATE_TARGET: CreateTarget = {
     notebookName: null,
 };
 
-/** Where 「新建笔记」 lands: the selected notebook, the selected note's notebook, else the root. */
+/** Where 「新建文档」 lands: the selected folder, the selected document's folder, else the root. */
 export function resolveCreateTarget(input: {
     selection: SidebarSelection;
     /** False in list mode (最近 / 收藏 / search). */
@@ -55,11 +55,11 @@ export function resolveCreateTarget(input: {
 
 export function createTargetTitle(target: CreateTarget): string {
     return target.notebookName === null
-        ? "新建笔记"
-        : `在“${target.notebookName}”中新建笔记`;
+        ? "新建文档"
+        : `在“${target.notebookName}”中新建文档`;
 }
 
-/** 「新建笔记本」: a child of the selected root notebook, otherwise a root; never a third level. */
+/** 「新建文件夹」: a child of the selected root folder, otherwise a root; never a third level. */
 export function resolveNewNotebookParent(
     selection: SidebarSelection,
     notebooks: readonly DocumentNotebookDto[],
@@ -143,16 +143,17 @@ export function buildTreeEntries(
             });
             return;
         }
-        if (page.items.length === 0 && !hasChildNotebooks) {
+        const visibleItems = page.items.filter((note) => note.kind !== "inbox");
+        if (visibleItems.length === 0 && !hasChildNotebooks) {
             pushLeaf(`status:${nodeKey}`, parentId, level, {
                 kind: "status",
                 nodeKey,
-                text: "暂无笔记",
+                text: "暂无文档",
                 retry: false,
             });
             return;
         }
-        for (const note of page.items) {
+        for (const note of visibleItems) {
             pushLeaf(noteItemId(note.id), parentId, level, {
                 kind: "note",
                 note,

@@ -17,6 +17,9 @@ import { CSS } from "@dnd-kit/utilities";
 import {
     ArrowDown,
     ArrowUp,
+    Check,
+    ChevronDown,
+    ChevronUp,
     Copy,
     ExternalLink,
     MoreHorizontal,
@@ -34,10 +37,16 @@ import {
 } from "react";
 import type { DocumentDto } from "@shared/documents.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
+import { HighlightedCode } from "../../components/searcher/HighlightedCode.tsx";
 import { pointerDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
 import { getSortableTransition } from "../../components/searcher/drag-motion.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "../../components/ui/tooltip.tsx";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -51,7 +60,10 @@ import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
 import { formatRelativeNoteTime } from "./masthead-layout.ts";
 import {
     aggregateMastheadTasks,
+    groupMastheadTasks,
     type MastheadEntrySummary,
+    type MastheadTaskRow,
+    partitionMastheadTasks,
     summarizeMastheadEntry,
 } from "./masthead-notes.ts";
 import {
@@ -70,6 +82,9 @@ export type QuickAddTaskResult =
 
 export interface MastheadSectionsProps {
     notes: readonly HomeNoteItem[];
+    inboxNote?: HomeNoteItem | null;
+    taskSources?: readonly HomeNoteItem[];
+    defaultTodoTarget?: "inbox" | "first-note";
     now: Date;
     onOpenNote: (note: HomeNoteItem, origin?: HTMLElement | null) => void;
     onToggleTask: (note: HomeNoteItem, index: number, checked: boolean) => void;
@@ -84,10 +99,37 @@ export interface MastheadSectionsProps {
     onTasksCleared?: () => void;
 }
 
+const SYNTHETIC_INBOX_ID = "__inbox__";
 const TASKS_CLEARED_NOTICE_MS = 2800;
+
+function makeSyntheticInbox(now: Date): HomeNoteItem {
+    const ts = now.getTime();
+    return {
+        id: SYNTHETIC_INBOX_ID,
+        title: "速记",
+        displayTitle: "速记",
+        snippet: "",
+        kind: "inbox",
+        openTaskCount: 0,
+        totalTaskCount: 0,
+        primaryCommand: null,
+        primaryCommandLang: null,
+        notebookId: null,
+        isFavorite: false,
+        isHomeFixed: false,
+        homeSortOrder: -1,
+        createdAt: ts,
+        updatedAt: ts,
+        body: "",
+        version: 0,
+    };
+}
 
 export function MastheadSections({
     notes,
+    inboxNote = null,
+    taskSources,
+    defaultTodoTarget = "first-note",
     now,
     onOpenNote,
     onToggleTask,
@@ -99,9 +141,20 @@ export function MastheadSections({
     onTasksCleared,
 }: MastheadSectionsProps) {
     const [copyTick, setCopyTick] = useState(0);
+    const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null);
     const [tasksClearedPulse, setTasksClearedPulse] = useState(false);
     const clearedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [justCompletedKeys, setJustCompletedKeys] = useState<Set<string>>(
+        () => new Set(),
+    );
+    const [completedExpanded, setCompletedExpanded] = useState(false);
+    const [todoSweepKey, setTodoSweepKey] = useState(0);
+    const todoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [quickTodoText, setQuickTodoText] = useState("");
+    const [todoInputFocused, setTodoInputFocused] = useState(false);
+    const [selectedTodoTargetId, setSelectedTodoTargetId] = useState<
+        string | null
+    >(null);
     const [quickTodoError, setQuickTodoError] = useState<
         { message: string; conflict?: boolean } | null
     >(null);
@@ -109,8 +162,9 @@ export function MastheadSections({
         OptimisticQuickTodoEntry[]
     >([]);
     const quickTodoSeqRef = useRef(0);
-    const notesRef = useRef(notes);
-    notesRef.current = notes;
+    const rawSources = taskSources ?? notes;
+    const sourcesRef = useRef(rawSources);
+    sourcesRef.current = rawSources;
     const mountedRef = useRef(true);
     useEffect(() => {
         mountedRef.current = true;
@@ -120,38 +174,92 @@ export function MastheadSections({
                 globalThis.clearTimeout(clearedTimerRef.current);
                 clearedTimerRef.current = null;
             }
+            if (todoSweepTimerRef.current !== null) {
+                globalThis.clearTimeout(todoSweepTimerRef.current);
+                todoSweepTimerRef.current = null;
+            }
         };
     }, []);
     useEffect(() => {
-        setOptimisticTodos((prev) => pruneReconciledQuickTodos(notes, prev));
-    }, [notes]);
+        setOptimisticTodos((prev) => pruneReconciledQuickTodos(rawSources, prev));
+    }, [rawSources]);
 
-    const { notes: effectiveNotes, pendingCountsByNoteId } = useMemo(
-        () => applyOptimisticQuickTodos(notes, optimisticTodos),
-        [notes, optimisticTodos],
+    const normalizedOptimisticTodos = useMemo(
+        () =>
+            inboxNote
+                ? optimisticTodos.map((entry) =>
+                    entry.noteId === SYNTHETIC_INBOX_ID
+                        ? { ...entry, noteId: inboxNote.id }
+                        : entry
+                )
+                : optimisticTodos,
+        [inboxNote, optimisticTodos],
     );
-    const targetTodoNote = effectiveNotes[0] ?? null;
+    const hasSyntheticPending = !inboxNote &&
+        normalizedOptimisticTodos.some(
+            (entry) => entry.noteId === SYNTHETIC_INBOX_ID,
+        );
+    const optimisticInputSources = useMemo(
+        () =>
+            hasSyntheticPending
+                ? [makeSyntheticInbox(now), ...rawSources]
+                : rawSources,
+        [hasSyntheticPending, now, rawSources],
+    );
+    const { notes: effectiveSources, pendingCountsByNoteId } = useMemo(
+        () =>
+            applyOptimisticQuickTodos(
+                optimisticInputSources,
+                normalizedOptimisticTodos,
+            ),
+        [optimisticInputSources, normalizedOptimisticTodos],
+    );
+    const useInboxByDefault = defaultTodoTarget === "inbox";
+    const resolvedPinnedTarget = selectedTodoTargetId
+        ? notes.find((n) => n.id === selectedTodoTargetId) ?? null
+        : null;
+    const targetTodoNote = useInboxByDefault
+        ? (resolvedPinnedTarget ?? inboxNote ?? null)
+        : (resolvedPinnedTarget ?? effectiveSources[0] ?? null);
+    const targetTodoLabel = useInboxByDefault
+        ? (resolvedPinnedTarget?.displayTitle ?? "速记")
+        : (targetTodoNote?.displayTitle ?? "待办");
 
     const handleQuickTodoSubmit = async () => {
-        if (!onQuickAddTask || !targetTodoNote) return;
+        if (!onQuickAddTask) return;
+        if (!useInboxByDefault && !targetTodoNote) return;
         const clean = normalizeQuickTodoText(quickTodoText);
         if (!clean) return;
         const entryId = `quick-todo-${++quickTodoSeqRef.current}`;
+        const optimisticNoteId = useInboxByDefault && !resolvedPinnedTarget
+            ? (inboxNote?.id ?? SYNTHETIC_INBOX_ID)
+            : targetTodoNote!.id;
         const entry: OptimisticQuickTodoEntry = {
             id: entryId,
-            noteId: targetTodoNote.id,
+            noteId: optimisticNoteId,
             text: clean,
-            baseVersion: targetTodoNote.version,
-            baseBody: targetTodoNote.body,
+            baseVersion: targetTodoNote?.version ?? 0,
+            baseBody: targetTodoNote?.body ?? "",
             status: "pending",
         };
         setQuickTodoText("");
         setQuickTodoError(null);
         setOptimisticTodos((prev) => [...prev, entry]);
+        if (todoSweepTimerRef.current !== null) {
+            globalThis.clearTimeout(todoSweepTimerRef.current);
+        }
+        setTodoSweepKey((prev) => prev + 1);
+        todoSweepTimerRef.current = globalThis.setTimeout(() => {
+            todoSweepTimerRef.current = null;
+            if (mountedRef.current) setTodoSweepKey(0);
+        }, 380);
 
+        const apiTargetId = useInboxByDefault && !resolvedPinnedTarget
+            ? ""
+            : targetTodoNote!.id;
         let result: QuickAddTaskResult;
         try {
-            result = await onQuickAddTask(targetTodoNote.id, clean);
+            result = await onQuickAddTask(apiTargetId, clean);
         } catch (cause: unknown) {
             result = {
                 ok: false,
@@ -162,20 +270,28 @@ export function MastheadSections({
         }
         if (!mountedRef.current) return;
         if (result.ok) {
-            setOptimisticTodos((prev) =>
-                pruneReconciledQuickTodos(
-                    notesRef.current,
-                    prev.map((item) =>
-                        item.id === entryId
-                            ? {
-                                ...item,
-                                status: "settled",
-                                savedDocument: result.document,
-                            }
-                            : item
-                    ),
-                )
-            );
+            if (optimisticNoteId === SYNTHETIC_INBOX_ID && !result.document) {
+                setOptimisticTodos((prev) =>
+                    prev.filter((item) => item.id !== entryId)
+                );
+            } else {
+                const settledDoc = result.document;
+                setOptimisticTodos((prev) =>
+                    pruneReconciledQuickTodos(
+                        sourcesRef.current,
+                        prev.map((item) =>
+                            item.id === entryId
+                                ? {
+                                    ...item,
+                                    noteId: settledDoc?.id ?? item.noteId,
+                                    status: "settled",
+                                    savedDocument: settledDoc,
+                                }
+                                : item
+                        ),
+                    )
+                );
+            }
         } else {
             setOptimisticTodos((prev) =>
                 prev.filter((item) => item.id !== entryId)
@@ -192,13 +308,14 @@ export function MastheadSections({
         if (copyTick === 0) return;
         const timer = globalThis.setTimeout(() => {
             setCopyTick(0);
+            setCopiedNoteId(null);
         }, 2200);
         return () => globalThis.clearTimeout(timer);
     }, [copyTick]);
 
     const tasksModel = useMemo(
-        () => aggregateMastheadTasks(effectiveNotes),
-        [effectiveNotes],
+        () => aggregateMastheadTasks(effectiveSources),
+        [effectiveSources],
     );
 
     const pendingTaskKeys = useMemo(() => {
@@ -250,12 +367,12 @@ export function MastheadSections({
     const summaries = useMemo(
         () =>
             new Map<string, MastheadEntrySummary>(
-                effectiveNotes.map((note) => [
+                notes.map((note) => [
                     note.id,
                     summarizeMastheadEntry(note),
                 ]),
             ),
-        [effectiveNotes],
+        [notes],
     );
 
     const sensors = useSensors(
@@ -265,9 +382,10 @@ export function MastheadSections({
         }),
     );
 
-    const handleCopyCode = async (code: string) => {
+    const handleCopyCode = async (noteId: string, code: string) => {
         try {
             await navigator.clipboard?.writeText(code);
+            setCopiedNoteId(noteId);
             setCopyTick((n) => n + 1);
         } catch {
             // Ignore clipboard permission denial quietly.
@@ -291,16 +409,117 @@ export function MastheadSections({
         void onReorder(arrayMove(noteIds, index, target));
     };
 
+    const { activeItems, completedItems } = useMemo(
+        () => partitionMastheadTasks(tasksModel.items, justCompletedKeys),
+        [tasksModel.items, justCompletedKeys],
+    );
+    const activeGroups = useMemo(
+        () => groupMastheadTasks(activeItems),
+        [activeItems],
+    );
+    const completedGroups = useMemo(
+        () => groupMastheadTasks(completedItems),
+        [completedItems],
+    );
     const distinctTaskNoteCount = useMemo(
         () => new Set(tasksModel.items.map((task) => task.noteId)).size,
         [tasksModel.items],
     );
-    const hideTaskSourceVisually = distinctTaskNoteCount <= 1;
+    const showGroupHeaders = distinctTaskNoteCount > 1;
+
+    const renderTaskRow = (task: MastheadTaskRow) => {
+        const isOptimistic = pendingTaskKeys.has(task.key);
+        return (
+            <li
+                key={task.key}
+                className="home-masthead__task flex items-center gap-[var(--space-3)] py-[var(--space-half)]"
+                data-note-id={task.noteId}
+                data-task-index={task.index}
+                data-checked={task.checked ? "true" : undefined}
+                data-optimistic={isOptimistic ? "true" : undefined}
+            >
+                <span className="home-masthead__task-check-hit inline-flex items-center justify-center shrink-0 min-h-[var(--font-body-line-height)]">
+                    <Checkbox
+                        checked={task.checked}
+                        disabled={isOptimistic}
+                        aria-label={task.text}
+                        onCheckedChange={(nextChecked) => {
+                            const checked = Boolean(nextChecked);
+                            if (!task.checked && checked) {
+                                setJustCompletedKeys((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(task.key);
+                                    return next;
+                                });
+                                const clearingLast = tasksModel.open === 1;
+                                emitBotanicalResonance(
+                                    clearingLast
+                                        ? "tasks-cleared"
+                                        : "task-completed",
+                                );
+                                if (clearingLast) {
+                                    triggerTasksClearedPulse();
+                                }
+                            } else if (task.checked && !checked) {
+                                setJustCompletedKeys((prev) => {
+                                    if (!prev.has(task.key)) return prev;
+                                    const next = new Set(prev);
+                                    next.delete(task.key);
+                                    return next;
+                                });
+                            }
+                            onToggleTask(task.note, task.index, checked);
+                        }}
+                    />
+                </span>
+                <span className="home-masthead__task-text min-w-0 flex-1 truncate">
+                    <span className="home-masthead__task-label relative inline-block max-w-full overflow-hidden text-ellipsis align-bottom">
+                        {task.text}
+                    </span>
+                </span>
+                <span className="home-masthead__task-source sr-only">
+                    {task.noteTitle}
+                </span>
+            </li>
+        );
+    };
+
+    const renderTaskGroups = (
+        groups: ReturnType<typeof groupMastheadTasks>,
+    ) => (
+        <ul
+            className="home-masthead__tasks m-0 mt-[var(--space-2)] p-0 list-none"
+            data-masthead-tasks=""
+            aria-label="待办"
+        >
+            {groups.map((group) => (
+                <li
+                    key={group.noteId}
+                    className="home-masthead__task-group list-none"
+                    data-task-group-note={group.noteId}
+                >
+                    {showGroupHeaders && (
+                        <button
+                            type="button"
+                            className="home-masthead__task-group-head ui-focus-ring"
+                            onClick={(event) =>
+                                onOpenNote(group.note, event.currentTarget)}
+                        >
+                            {group.noteTitle}
+                        </button>
+                    )}
+                    <ul className="m-0 p-0 list-none">
+                        {group.items.map(renderTaskRow)}
+                    </ul>
+                </li>
+            ))}
+        </ul>
+    );
 
     const tasksSection = (tasksModel.total > 0 ||
-        (notes.length > 0 && onQuickAddTask)) && (
+        (Boolean(onQuickAddTask) && (useInboxByDefault || notes.length > 0))) && (
         <section className="home-masthead__section mt-[var(--space-6)]" aria-label="待办">
-            <div className="home-masthead__section-head flex items-baseline gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+            <div className="home-masthead__section-head flex items-center gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                 <span className="home-masthead__section-title">待办</span>
                 {tasksModel.total > 0 && (
                     <span
@@ -322,75 +541,81 @@ export function MastheadSections({
                     </span>
                 )}
             </div>
-            {tasksModel.total > 0 && (
-                <ul
-                    className="home-masthead__tasks m-0 mt-[var(--space-2)] p-0 list-none"
-                    data-masthead-tasks=""
-                    aria-label="待办"
-                >
-                    {tasksModel.items.map((task) => {
-                        const isOptimistic = pendingTaskKeys.has(task.key);
-                        return (
-                            <li
-                                key={task.key}
-                                className="home-masthead__task flex items-start gap-[var(--space-3)] py-[var(--space-1)]"
-                                data-note-id={task.noteId}
-                                data-task-index={task.index}
-                                data-checked={task.checked ? "true" : undefined}
-                                data-optimistic={isOptimistic
-                                    ? "true"
-                                    : undefined}
-                            >
-                                <span className="home-masthead__task-check-hit inline-flex items-center justify-center shrink-0 min-h-[var(--font-body-line-height)]">
-                                    <Checkbox
-                                        checked={task.checked}
-                                        disabled={isOptimistic}
-                                        aria-label={task.text}
-                                        onCheckedChange={(nextChecked) => {
-                                            const checked = Boolean(
-                                                nextChecked,
-                                            );
-                                            if (!task.checked && checked) {
-                                                const clearingLast =
-                                                    tasksModel.open === 1;
-                                                emitBotanicalResonance(
-                                                    clearingLast
-                                                        ? "tasks-cleared"
-                                                        : "task-completed",
-                                                );
-                                                if (clearingLast) {
-                                                    triggerTasksClearedPulse();
-                                                }
-                                            }
-                                            onToggleTask(
-                                                task.note,
-                                                task.index,
-                                                checked,
-                                            );
-                                        }}
-                                    />
-                                </span>
-                                <span className="home-masthead__task-body flex flex-1 flex-col min-w-0 gap-[var(--space-half)]">
-                                    <span className="home-masthead__task-text min-w-0 truncate">
-                                        <span className="home-masthead__task-label relative inline-block max-w-full overflow-hidden text-ellipsis align-bottom">
-                                            {task.text}
-                                        </span>
-                                    </span>
-                                    <span
-                                        className={hideTaskSourceVisually
-                                            ? "home-masthead__task-source max-w-full truncate font-normal text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] sr-only"
-                                            : "home-masthead__task-source max-w-full truncate font-normal text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"}
-                                    >
-                                        {task.noteTitle}
-                                    </span>
-                                </span>
-                            </li>
-                        );
-                    })}
-                </ul>
+            {activeItems.length > 0 && renderTaskGroups(activeGroups)}
+            {completedItems.length > 0 && (
+                <div className="home-masthead__completed mt-[var(--space-1)]">
+                    <button
+                        type="button"
+                        className="home-masthead__completed-toggle ui-focus-ring"
+                        data-masthead-action="toggle-completed"
+                        aria-expanded={completedExpanded}
+                        onClick={() =>
+                            setCompletedExpanded((prev) => !prev)}
+                    >
+                        <span>已完成 {completedItems.length} 项</span>
+                        {completedExpanded
+                            ? (
+                                <ChevronUp
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                            )
+                            : (
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                            )}
+                    </button>
+                    {completedExpanded && (
+                        <div
+                            className="home-masthead__completed-list"
+                            data-masthead-completed=""
+                        >
+                            {completedGroups.map((group) => (
+                                <div
+                                    key={group.noteId}
+                                    className="home-masthead__task-group"
+                                    data-task-group-note={group.noteId}
+                                >
+                                    {showGroupHeaders && (
+                                        <button
+                                            type="button"
+                                            className="home-masthead__task-group-head ui-focus-ring"
+                                            onClick={(event) =>
+                                                onOpenNote(
+                                                    group.note,
+                                                    event.currentTarget,
+                                                )}
+                                        >
+                                            {group.noteTitle}
+                                        </button>
+                                    )}
+                                    <ul className="m-0 p-0 list-none">
+                                        {group.items.map(renderTaskRow)}
+                                    </ul>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
             )}
-            {onQuickAddTask && targetTodoNote && (
-                <div className="home-masthead__quick-todo flex items-center gap-[var(--space-2)] mt-[var(--space-2)] pb-[var(--space-1)]">
+            {onQuickAddTask && (useInboxByDefault || targetTodoNote) && (
+                <div
+                    className="home-masthead__quick-todo relative flex items-center gap-[var(--space-2)] mt-[var(--space-2)] pb-[var(--space-1)]"
+                    onFocusCapture={() => setTodoInputFocused(true)}
+                    onBlurCapture={(event) => {
+                        if (
+                            !event.currentTarget.contains(
+                                event.relatedTarget as Node | null,
+                            )
+                        ) {
+                            setTodoInputFocused(false);
+                        }
+                    }}
+                >
                     <Plus
                         size="1em"
                         className="icon-sm home-masthead__quick-todo-icon shrink-0 text-[var(--muted)] opacity-[0.72]"
@@ -421,6 +646,77 @@ export function MastheadSections({
                             }
                         }}
                     />
+                    {useInboxByDefault &&
+                        (todoInputFocused || quickTodoText.length > 0) &&
+                        (notes.length > 0
+                            ? (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger
+                                        type="button"
+                                        className="home-masthead__todo-target ui-focus-ring"
+                                        data-masthead-todo-target=""
+                                        aria-label={`目标文档：${targetTodoLabel}`}
+                                    >
+                                        <span className="truncate max-w-[76px]">
+                                            {targetTodoLabel}
+                                        </span>
+                                        <ChevronDown
+                                            size="1em"
+                                            className="icon-sm shrink-0 opacity-70"
+                                            aria-hidden="true"
+                                        />
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                        sideOffset={6}
+                                        align="end"
+                                    >
+                                        <DropdownMenuItem
+                                            onClick={() =>
+                                                setSelectedTodoTargetId(null)}
+                                        >
+                                            <span>速记</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        {notes.map((note) => (
+                                            <DropdownMenuItem
+                                                key={note.id}
+                                                onClick={() =>
+                                                    setSelectedTodoTargetId(
+                                                        note.id,
+                                                    )}
+                                            >
+                                                <span className="truncate max-w-[180px]">
+                                                    {note.displayTitle}
+                                                </span>
+                                            </DropdownMenuItem>
+                                        ))}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )
+                            : (
+                                <span
+                                    className="home-masthead__todo-target home-masthead__todo-target--static"
+                                    data-masthead-todo-target=""
+                                >
+                                    速记
+                                </span>
+                            ))}
+                    {todoSweepKey > 0 && (
+                        <span
+                            key={todoSweepKey}
+                            className="home-masthead__quick-todo-sweep"
+                            aria-hidden="true"
+                            onAnimationEnd={() => {
+                                if (todoSweepTimerRef.current !== null) {
+                                    globalThis.clearTimeout(
+                                        todoSweepTimerRef.current,
+                                    );
+                                    todoSweepTimerRef.current = null;
+                                }
+                                setTodoSweepKey(0);
+                            }}
+                        />
+                    )}
                 </div>
             )}
             {quickTodoError && (
@@ -435,7 +731,7 @@ export function MastheadSections({
                             onClick={(event) =>
                                 onOpenNote(targetTodoNote, event.currentTarget)}
                         >
-                            打开笔记
+                            打开文档
                         </Button>
                     )}
                 </div>
@@ -446,11 +742,11 @@ export function MastheadSections({
     const notesSection = notes.length > 0 && (
         <section
             className="home-masthead__section mt-[var(--space-6)]"
-            aria-label="固定笔记"
+            aria-label="固定文档"
             {...focusContainer}
         >
-            <div className="home-masthead__section-head flex items-baseline gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                <span className="home-masthead__section-title">固定笔记</span>
+            <div className="home-masthead__section-head flex items-center gap-[var(--space-2)] font-semibold tracking-[0.16em] text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                <span className="home-masthead__section-title">固定文档</span>
             </div>
             <DndContext
                 accessibility={pointerDragAccessibility}
@@ -464,7 +760,7 @@ export function MastheadSections({
                 >
                     <ol
                         className="home-masthead__entries m-0 mt-[var(--space-1)] p-0 list-none"
-                        aria-label="固定笔记"
+                        aria-label="固定文档"
                     >
                         {notes.map((note, index) => (
                             <SortableMastheadEntry
@@ -483,7 +779,10 @@ export function MastheadSections({
                                     : undefined}
                                 onUnpin={() => onUnpin(note)}
                                 onDelete={() => void onDelete(note)}
-                                onCopyCode={handleCopyCode}
+                                copied={copiedNoteId === note.id &&
+                                    copyTick > 0}
+                                onCopyCode={(code) =>
+                                    handleCopyCode(note.id, code)}
                             />
                         ))}
                     </ol>
@@ -517,6 +816,7 @@ function SortableMastheadEntry({
     onMoveDown,
     onUnpin,
     onDelete,
+    copied,
     onCopyCode,
 }: {
     note: HomeNoteItem;
@@ -528,6 +828,7 @@ function SortableMastheadEntry({
     onMoveDown?: () => void;
     onUnpin: () => void;
     onDelete: () => void;
+    copied: boolean;
     onCopyCode: (code: string) => Promise<void>;
 }) {
     const {
@@ -595,15 +896,81 @@ function SortableMastheadEntry({
         },
         { id: "unpin", label: "取消固定", icon: PinOff, action: onUnpin },
     ];
-    const summaryContent = summary.kind === "code" && summary.text.length > 0
-        ? <code>{summary.text}</code>
-        : summary.kind === "tasks-only"
+    const summaryContent = summary.kind === "tasks-only"
         ? summary.text
         : summary.kind === "text" && summary.segments.length > 0
         ? summary.segments.map((segment, i) =>
             segment.code ? <code key={i}>{segment.text}</code> : segment.text
         )
         : null;
+
+    const codeBand = summary.kind === "code" && summary.text.length > 0 && (() => {
+        const band = (
+            <div className="home-masthead__code-band flex items-center gap-[var(--space-1-5)] mt-[6px] min-w-0">
+                {summary.lang && (
+                    <span className="home-masthead__code-lang shrink-0 font-mono" aria-hidden="true">
+                        {summary.lang}
+                    </span>
+                )}
+                <p className="home-masthead__entry-summary m-0 min-w-0 flex-1 truncate">
+                    {summary.lang
+                        ? (
+                            <HighlightedCode
+                                lang={summary.lang}
+                                code={summary.text}
+                            />
+                        )
+                        : <code>{summary.text}</code>}
+                </p>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="home-masthead__copy-btn ui-focus-ring touch-target shrink-0"
+                    data-copied={copied ? "true" : undefined}
+                    aria-label={copied ? "已复制命令" : "复制命令"}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        void onCopyCode(summary.code);
+                    }}
+                >
+                    {copied
+                        ? (
+                            <Check
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        )
+                        : (
+                            <Copy
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                        )}
+                </Button>
+            </div>
+        );
+        const needsPreview = summary.code.includes("\n") ||
+            summary.code.length > 34;
+        if (!needsPreview) return band;
+        return (
+            <Tooltip>
+                <TooltipTrigger render={band} />
+                <TooltipContent
+                    side="top"
+                    align="start"
+                    className="home-masthead__code-tooltip"
+                >
+                    <pre className="m-0 max-w-[320px] whitespace-pre-wrap break-all font-mono text-[length:var(--font-metadata-size)] leading-[1.45]">
+                        {summary.code}
+                    </pre>
+                </TooltipContent>
+            </Tooltip>
+        );
+    })();
 
     const entryMenu = (
         <DropdownMenu>
@@ -658,18 +1025,26 @@ function SortableMastheadEntry({
                         <span>{label}</span>
                     </DropdownMenuItem>
                 ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                    variant="destructive"
-                    data-masthead-action="trash"
-                    onClick={(e) => {
-                        e?.stopPropagation();
-                        onDelete();
-                    }}
-                >
-                    <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
-                    <span>移至回收站</span>
-                </DropdownMenuItem>
+                {note.kind !== "inbox" && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            variant="destructive"
+                            data-masthead-action="trash"
+                            onClick={(e) => {
+                                e?.stopPropagation();
+                                onDelete();
+                            }}
+                        >
+                            <Trash2
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>移至回收站</span>
+                        </DropdownMenuItem>
+                    </>
+                )}
             </DropdownMenuContent>
         </DropdownMenu>
     );
@@ -715,6 +1090,7 @@ function SortableMastheadEntry({
                         </div>
                     </div>
 
+                    {codeBand}
                     {summaryContent && (
                         <p className="home-masthead__entry-summary m-0 mt-[5px] text-[length:var(--font-body-size)] leading-[1.56] line-clamp-2">
                             {summaryContent}
@@ -730,25 +1106,6 @@ function SortableMastheadEntry({
                             >
                                 {relativeTime}
                             </time>
-                        )}
-                        {summary.kind === "code" && (
-                            <Button
-                                type="button"
-                                variant="link"
-                                className="home-masthead__copy-btn ui-focus-ring touch-target"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    void onCopyCode(summary.code);
-                                }}
-                            >
-                                <Copy
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>复制</span>
-                            </Button>
                         )}
                     </div>
                 </div>

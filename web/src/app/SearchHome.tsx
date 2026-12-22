@@ -53,6 +53,7 @@ import {
     fetchHomeNote,
     fetchHomeNotes,
     fetchHomeNotesWithFallback,
+    fetchInboxNote,
     patchNote,
     reorderHomeNotes,
     restoreNote,
@@ -234,6 +235,10 @@ export function DesktopHost(
     const [homeNotes, setHomeNotes] = useState<HomeNoteItem[]>([]);
     const notesRef = useRef(homeNotes);
     notesRef.current = homeNotes;
+    const [inboxNote, setInboxNote] = useState<HomeNoteItem | null>(null);
+    const inboxRef = useRef<HomeNoteItem | null>(null);
+    inboxRef.current = inboxNote;
+    const inboxFetchInFlightRef = useRef(false);
     const [notesLoading, setHomeNotesLoading] = useState(true);
     const [notesError, setHomeNotesError] = useState("");
     const [appsStatus, setAppsStatus] = useState<
@@ -568,6 +573,7 @@ export function DesktopHost(
         setApps([]);
         setGroups([]);
         setHomeNotes([]);
+        setInboxNote(null);
         setLoadedUserId(null);
         setAppsOwnerId(user?.id ?? null);
         setAppsStatus("loading");
@@ -655,6 +661,23 @@ export function DesktopHost(
             editorDraftRef.current = draft;
             if (draft) {
                 setHomeNotes((items) => applyEditorDraft(items));
+                if (draft.document.kind === "inbox") {
+                    setInboxNote((existing) => ({
+                        ...(existing && existing.id === draft.document.id
+                            ? existing
+                            : draft.document),
+                        ...draft.document,
+                        version: Math.max(
+                            existing?.id === draft.document.id
+                                ? existing.version
+                                : 0,
+                            draft.document.version,
+                        ),
+                        title: draft.title,
+                        displayTitle: draft.displayTitle,
+                        body: draft.body,
+                    }));
+                }
             }
         },
         [applyEditorDraft],
@@ -666,7 +689,31 @@ export function DesktopHost(
             preserveOrder = false,
         ) => {
             const pinned = document?.isHomeFixed ? document : null;
-            syncServerNoteToEditorDraft(documentId, pinned);
+            syncServerNoteToEditorDraft(
+                documentId,
+                document?.kind === "inbox" ? document : pinned,
+            );
+            if (document?.kind === "inbox") {
+                setInboxNote((existing) => {
+                    const draft = editorDraftRef.current;
+                    if (draft && draft.document.id === document.id) {
+                        return {
+                            ...document,
+                            version: Math.max(
+                                document.version,
+                                draft.document.version,
+                            ),
+                            title: draft.title,
+                            displayTitle: draft.displayTitle,
+                            body: draft.body,
+                        };
+                    }
+                    return existing && existing.id === document.id &&
+                            existing.version > document.version
+                        ? existing
+                        : document;
+                });
+            }
             setHomeNotes((items) => {
                 const existing = preserveOrder && pinned
                     ? items.find((item) => item.id === documentId)
@@ -696,7 +743,10 @@ export function DesktopHost(
     const [taskSaver] = useState(() => {
         const deps: HomeNoteTaskSaverDeps = {
             save: (paper, body) => patchNote(paper, { body }),
-            render: (paper) =>
+            render: (paper) => {
+                if (paper.kind === "inbox") {
+                    setInboxNote(paper);
+                }
                 setHomeNotes((items) => {
                     const current = items.find((item) => item.id === paper.id);
                     return applyEditorDraft(
@@ -706,13 +756,18 @@ export function DesktopHost(
                             paper.isHomeFixed && current ? paper : null,
                         ),
                     );
-                }),
-            show: (id, body) =>
+                });
+            },
+            show: (id, body) => {
+                setInboxNote((current) =>
+                    current?.id === id ? { ...current, body } : current
+                );
                 setHomeNotes((items) =>
                     items.map((item) =>
                         item.id === id ? { ...item, body } : item
                     )
-                ),
+                );
+            },
             conflict: (latest) => setTaskConflictId(latest.id),
             failed: (cause) => setError(errorMessage(cause)),
             schedule: (run, delayMs) => {
@@ -835,6 +890,10 @@ export function DesktopHost(
         });
         setHomeNotesLoading(true);
         setHomeNotesError("");
+        fetchInboxNote().then((doc) => {
+            if (!active) return;
+            setInboxNote(doc);
+        }).catch(() => {});
         fetchHomeNotesWithFallback(userId).then(({ items, fromSnapshot }) => {
             if (!active) return;
             setHomeNotes(applyEditorDraft(items));
@@ -902,6 +961,29 @@ export function DesktopHost(
         ) return;
         const userId = user.id;
         return authSession.documentEvents.subscribeAll((event) => {
+            if (inboxRef.current?.id === event.documentId) {
+                if (needsNoteRefresh(inboxRef.current, event.version)) {
+                    fetchInboxNote().then((doc) => {
+                        if (currentUserIdRef.current !== userId) return;
+                        setInboxNote(doc);
+                    }).catch(() => {});
+                }
+            } else if (
+                inboxRef.current === null &&
+                !notesRef.current.some((paper) =>
+                    paper.id === event.documentId
+                ) &&
+                !inboxFetchInFlightRef.current
+            ) {
+                inboxFetchInFlightRef.current = true;
+                fetchInboxNote().then((doc) => {
+                    if (currentUserIdRef.current === userId && doc) {
+                        setInboxNote(doc);
+                    }
+                }).catch(() => {}).finally(() => {
+                    inboxFetchInFlightRef.current = false;
+                });
+            }
             const current = notesRef.current.find((paper) =>
                 paper.id === event.documentId
             );
@@ -1316,6 +1398,8 @@ export function DesktopHost(
                         },
                         onNewDocument: (target) =>
                             navDocuments({ view: "documents/new", target }),
+                        onNavigateRoot: () =>
+                            navDocuments({ view: "documents/root" }),
                         onCreated: (createdId) =>
                             dispatchDocuments({
                                 type: "created",
@@ -1487,7 +1571,7 @@ export function DesktopHost(
     const taskConflictFeedback = (
         <UndoToast
             open={taskConflictId !== null}
-            message="笔记已在别处更新"
+            message="文档已在别处更新"
             hidden={overlayActive}
             host={visibleLibrarySurface("notes")?.overlayHost ?? null}
             placement="floating"
@@ -1496,7 +1580,7 @@ export function DesktopHost(
                 setTaskConflictId(null);
             }}
             onClose={() => setTaskConflictId(null)}
-            undoLabel="打开笔记"
+            undoLabel="打开文档"
         />
     );
     const pendingActionSurface = pendingAction?.kind === "appForm"
@@ -1572,7 +1656,10 @@ export function DesktopHost(
                         apps={currentApps}
                         groups={currentGroups}
                         homeNotes={currentNotes}
+                        inboxNote={ownsCurrentUserData ? inboxNote : null}
                         notesLoading={currentNotesLoading}
+                        onTaskDocumentUpdated={(doc) =>
+                            applyServerHomeNote(doc.id, doc, true)}
                         openApp={openApp}
                         openFolder={openAppFolder}
                         openNote={(paper, origin) =>

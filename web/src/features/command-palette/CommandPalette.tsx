@@ -1,4 +1,5 @@
 import {
+    type MutableRefObject,
     useCallback,
     useEffect,
     useId,
@@ -27,6 +28,7 @@ import {
     Search,
     Settings,
     Sparkles,
+    Terminal,
     Trash2,
 } from "lucide-react";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
@@ -35,6 +37,8 @@ import { useAppState } from "../../app/state.tsx";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
 import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
+import { splitSuggestionLabel } from "../omnibox/split-label.ts";
+import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import {
     Dialog,
     DialogContent,
@@ -43,12 +47,7 @@ import {
 } from "../../components/ui/dialog.tsx";
 import { api, ApiError } from "../../lib/api.ts";
 import type { AiConversationDto, AiModelDto } from "../ask/types.ts";
-import {
-    isEditableShortcutTarget,
-    matchesShortcut,
-    type SearchQuickCommand,
-    SHORTCUTS,
-} from "../shortcuts/shortcut-catalog.ts";
+import { type SearchQuickCommand } from "../shortcuts/shortcut-catalog.ts";
 import {
     useWindowManager,
     type WindowId,
@@ -69,6 +68,10 @@ const COPIED_CLOSE_DELAY_MS = 550;
 
 export interface CommandPaletteProps {
     aiModels: readonly AiModelDto[];
+    open: boolean;
+    restoreFocusOnClose: boolean;
+    onOpenChange: (nextOpen: boolean, restoreFocus?: boolean) => void;
+    previousFocusRef: MutableRefObject<HTMLElement | null>;
 }
 
 function isImeComposing(
@@ -102,6 +105,7 @@ const WINDOW_TARGET_ICONS = {
 
 const SIMPLE_PALETTE_ICONS = {
     calculator: Calculator,
+    snippet: Terminal,
     document: FileText,
     conversation: MessageSquare,
 } as const;
@@ -131,7 +135,13 @@ function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
     return <Icon size="1em" className="icon-md" aria-hidden="true" />;
 }
 
-export function CommandPalette({ aiModels }: CommandPaletteProps) {
+export function CommandPalette({
+    aiModels,
+    open,
+    restoreFocusOnClose,
+    onOpenChange,
+    previousFocusRef,
+}: CommandPaletteProps) {
     const navigate = useNavigate();
     const location = useLocation();
     const windowManager = useWindowManager();
@@ -139,7 +149,6 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
     const signedIn = Boolean(user);
     const aiAvailable = signedIn && aiModels.length > 0;
 
-    const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [personal, setPersonal] = useState<PersonalSearchDto | null>(null);
     const [personalDenied, setPersonalDenied] = useState(false);
@@ -154,9 +163,8 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
     const [copiedValue, setCopiedValue] = useState<string | null>(null);
 
     const inputRef = useRef<HTMLInputElement | null>(null);
-    const previousFocusRef = useRef<HTMLElement | null>(null);
-    const [restoreFocusOnClose, setRestoreFocusOnClose] = useState(true);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const wasOpenRef = useRef(open);
     const listboxId = useId();
     const optionIdPrefix = useId();
 
@@ -169,46 +177,21 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 
     const closePalette = useCallback((restoreFocus = true) => {
         clearCopiedTimer();
-        setRestoreFocusOnClose(restoreFocus);
-        setOpen(false);
-    }, [clearCopiedTimer]);
+        onOpenChange(false, restoreFocus);
+    }, [clearCopiedTimer, onOpenChange]);
 
-    const openPalette = useCallback(() => {
-        clearCopiedTimer();
-        previousFocusRef.current = document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null;
-        setRestoreFocusOnClose(true);
-        setQuery("");
-        setPersonal(null);
-        setCopiedValue(null);
-        setSelectedId(null);
-        setSelectionSource("keyboard");
-        setOpen(true);
-    }, [clearCopiedTimer]);
-
-    // Global Mod+K listener on document.body (bubbles after React tree listeners
-    // like DocumentEditor, before document listeners like SearcherSearchInput).
+    // Reset transient query/selection state each time the palette reopens.
     useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (isImeComposing(event)) return;
-            if (!matchesShortcut(event, SHORTCUTS.commandPalette.binding)) {
-                return;
-            }
-            if (open) {
-                event.preventDefault();
-                closePalette(true);
-                return;
-            }
-            if (isEditableShortcutTarget(event.target)) return;
-            event.preventDefault();
-            openPalette();
-        };
-        document.body.addEventListener("keydown", handleKeyDown);
-        return () => {
-            document.body.removeEventListener("keydown", handleKeyDown);
-        };
-    }, [open, openPalette, closePalette]);
+        if (open && !wasOpenRef.current) {
+            clearCopiedTimer();
+            setQuery("");
+            setPersonal(null);
+            setCopiedValue(null);
+            setSelectedId(null);
+            setSelectionSource("keyboard");
+        }
+        wasOpenRef.current = open;
+    }, [open, clearCopiedTimer]);
 
     // Reset account-scoped state on sign-out / account switch.
     useEffect(() => {
@@ -388,15 +371,35 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
         }
     }, [closePalette, executeWindowTarget, navigate, setAppearance]);
 
-    const executeItem = useCallback((item: CommandPaletteItem) => {
+    const executeItem = useCallback((
+        item: CommandPaletteItem,
+        options?: { openDocument?: boolean },
+    ) => {
         switch (item.kind) {
             case "calculator": {
                 const value = item.result.formatted;
                 clearCopiedTimer();
-                if (typeof navigator !== "undefined" && navigator.clipboard) {
-                    void navigator.clipboard.writeText(value).catch(() => {});
+                void copyTextToClipboard(value);
+                setCopiedValue(`calc:${value}`);
+                copiedTimerRef.current = setTimeout(() => {
+                    copiedTimerRef.current = null;
+                    closePalette(true);
+                }, COPIED_CLOSE_DELAY_MS);
+                return;
+            }
+            case "snippet": {
+                if (options?.openDocument) {
+                    recordPaletteOrigin("notes");
+                    closePalette(false);
+                    navigate(routes.home, {
+                        state: { openDocumentId: item.document.id },
+                    });
+                    return;
                 }
-                setCopiedValue(value);
+                const id = paletteItemId(item);
+                clearCopiedTimer();
+                void copyTextToClipboard(item.command);
+                setCopiedValue(id);
                 copiedTimerRef.current = setTimeout(() => {
                     copiedTimerRef.current = null;
                     closePalette(true);
@@ -471,6 +474,24 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
     ) => {
         if (isImeComposing(event.nativeEvent) && event.key === "Escape") {
             event.stopPropagation();
+            return;
+        }
+        if (
+            event.key === "Enter" &&
+            event.shiftKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !isImeComposing(event.nativeEvent)
+        ) {
+            const activeItem = flatItems.find(
+                (item) => paletteItemId(item) === activeItemId,
+            );
+            if (activeItem?.kind === "snippet") {
+                event.preventDefault();
+                event.stopPropagation();
+                executeItem(activeItem, { openDocument: true });
+            }
         }
     };
 
@@ -480,7 +501,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
             onOpenChange={(nextOpen) => {
                 if (!nextOpen) {
                     clearCopiedTimer();
-                    setOpen(false);
+                    onOpenChange(false, true);
                 }
             }}
         >
@@ -497,7 +518,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
             >
                 <DialogTitle className="sr-only">全局快速启动器</DialogTitle>
                 <DialogDescription className="sr-only">
-                    搜索笔记、应用、最近 AI
+                    搜索文档、应用、最近 AI
                     对话、切换工作区窗口、执行快捷命令或计算算术表达式
                 </DialogDescription>
 
@@ -508,6 +529,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                     onQueryChange={(nextQuery, details) => {
                         if (details.reason === "escape-key") {
                             details.cancel();
+                            closePalette(true);
                             return;
                         }
                         clearCopiedTimer();
@@ -537,10 +559,10 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                         />
                         <CommandInput
                             ref={inputRef}
-                            aria-label="搜索笔记、应用、对话、命令或输入算式"
+                            aria-label="搜索文档、应用、对话、命令或输入算式"
                             className="command-palette-input flex-1 min-w-0 border-0 bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted)]"
                             placeholder={signedIn
-                                ? "搜索笔记、应用、命令或算式…"
+                                ? "搜索文档、应用、命令或算式…"
                                 : "搜索窗口、命令或算式…"}
                             onKeyDown={handleInputKeyDown}
                         />
@@ -585,6 +607,7 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
                                             <PaletteItemContent
                                                 item={item}
                                                 copiedValue={copiedValue}
+                                                matchingQuery={query.trim()}
                                             />
                                         </CommandItem>
                                     );
@@ -596,7 +619,9 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 
                 <span className="sr-only" role="status" aria-live="polite">
                     {copiedValue
-                        ? `已复制计算结果：${copiedValue}`
+                        ? copiedValue.startsWith("snippet:")
+                            ? "已复制片段命令"
+                            : `已复制计算结果：${copiedValue.slice("calc:".length)}`
                         : `共 ${flatItems.length} 项结果`}
                 </span>
             </DialogContent>
@@ -607,12 +632,14 @@ export function CommandPalette({ aiModels }: CommandPaletteProps) {
 function PaletteItemContent({
     item,
     copiedValue,
+    matchingQuery,
 }: {
     item: CommandPaletteItem;
     copiedValue: string | null;
+    matchingQuery: string;
 }) {
     if (item.kind === "calculator") {
-        const copied = copiedValue === item.result.formatted;
+        const copied = copiedValue === `calc:${item.result.formatted}`;
         return (
             <>
                 <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -625,7 +652,7 @@ function PaletteItemContent({
                 </span>
                 <span
                     className={copied
-                        ? "command-palette-badge command-palette-badge--copied px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
+                        ? "command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
                         : "command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"}
                 >
                     {copied
@@ -640,6 +667,69 @@ function PaletteItemContent({
                             </>
                         )
                         : "复制"}
+                </span>
+            </>
+        );
+    }
+    if (item.kind === "snippet") {
+        const copied = copiedValue === paletteItemId(item);
+        return (
+            <>
+                <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                    <span className="flex items-center gap-2 min-w-0">
+                        <span className="truncate font-medium">
+                            {splitSuggestionLabel(
+                                item.document.displayTitle,
+                                matchingQuery,
+                            ).map((seg, i) => (
+                                <span
+                                    key={i}
+                                    className={seg.kind === "match"
+                                        ? "font-semibold text-[var(--accent)]"
+                                        : undefined}
+                                >
+                                    {seg.text}
+                                </span>
+                            ))}
+                        </span>
+                        {item.lang && (
+                            <span className="command-palette-lang shrink-0 font-[family-name:var(--font-mono)] text-[var(--muted)]">
+                                {item.lang}
+                            </span>
+                        )}
+                    </span>
+                    <code className="command-palette-option-subtitle command-palette-snippet-preview font-[family-name:var(--font-mono)] truncate">
+                        {splitSuggestionLabel(item.preview, matchingQuery).map(
+                            (seg, i) => (
+                                <span
+                                    key={i}
+                                    className={seg.kind === "match"
+                                        ? "font-semibold text-[var(--foreground)]"
+                                        : undefined}
+                                >
+                                    {seg.text}
+                                </span>
+                            ),
+                        )}
+                    </code>
+                </span>
+                <span
+                    className={copied
+                        ? "command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
+                        : "command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"}
+                >
+                    {copied
+                        ? (
+                            <>
+                                <Check
+                                    size="1em"
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />{" "}
+                                已复制
+                            </>
+                        )
+                        : "↵ 复制"}
                 </span>
             </>
         );
@@ -687,3 +777,5 @@ function PaletteItemContent({
         </>
     );
 }
+
+export default CommandPalette;

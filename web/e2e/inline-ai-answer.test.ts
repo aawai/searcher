@@ -343,7 +343,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                         const texts = await sources.allTextContents();
                         assertEquals(texts.length, 2);
                         assert(
-                            texts[0].includes("笔记") &&
+                            texts[0].includes("文档") &&
                                 texts[0].includes(NOTE_TITLE),
                             `the note comes first: ${texts[0]}`,
                         );
@@ -540,7 +540,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                     const cards = await workspace.locator(".ask-source-card")
                         .allInnerTexts();
                     assertEquals(cards.length, 2);
-                    assert(cards[0].includes("笔记"), "note first in Ask too");
+                    assert(cards[0].includes("文档"), "note first in Ask too");
                     const { data } = await (await page.request.get(
                         `${origin}/api/ai/conversations/${conversationId}`,
                     )).json();

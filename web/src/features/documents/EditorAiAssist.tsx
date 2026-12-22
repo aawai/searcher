@@ -1176,7 +1176,7 @@ export function EditorAiAssistPanel({
                         className="rounded-[var(--control-radius)] bg-[var(--warning-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--warning)]"
                         role="status"
                     >
-                        长笔记已按大纲与摘要范围截断
+                        长文档已按大纲与摘要范围截断
                     </div>
                 )}
 
@@ -1299,7 +1299,7 @@ export function EditorAiAssistPanel({
                                                 0
                                         ? (
                                             <div className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                未找到可新增的合法标签或已有笔记关联。
+                                                未找到可新增的合法标签或已有文档关联。
                                             </div>
                                         )
                                         : (
@@ -1367,7 +1367,7 @@ export function EditorAiAssistPanel({
                                                                 className="icon-xs"
                                                                 aria-hidden="true"
                                                             />
-                                                            关联笔记
+                                                            关联文档
                                                         </span>
                                                         <div className="flex flex-wrap gap-1">
                                                             {tagLinkSuggestions

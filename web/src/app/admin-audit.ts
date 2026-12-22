@@ -215,7 +215,7 @@ const METADATA_FIELDS: Readonly<
     snapshotCreated: { label: "还原前快照", format: yesNo },
     snapshotPath: { label: "快照位置" },
     users: { label: "用户数", format: withUnit("位") },
-    documents: { label: "笔记数", format: withUnit("篇") },
+    documents: { label: "文档数", format: withUnit("篇") },
     webapps: { label: "应用数", format: withUnit("个") },
     name: { label: "名称" },
     modelsEnabled: {

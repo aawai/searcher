@@ -59,7 +59,7 @@ export const BACKUP_UPLOAD_POLICY: BodyPolicy = {
 
 export const DOCUMENT_JSON_POLICY: BodyPolicy = {
     maxSize: DOCUMENT_JSON_MAX_BYTES,
-    limitMessage: "笔记内容超过 8 MB 上限",
+    limitMessage: "文档内容超过 8 MB 上限",
     bodyType: "json",
 };
 export const DOCUMENT_ASSET_UPLOAD_POLICY: BodyPolicy = {

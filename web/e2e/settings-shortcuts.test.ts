@@ -30,11 +30,11 @@ const PLATFORM_CASES = [
                 heading: "全局",
                 texts: [
                     "首页 · 输入文字时不触发",
-                    "笔记正文中用于插入链接",
+                    "文档正文中用于插入链接",
                 ],
             },
             {
-                heading: "笔记编辑",
+                heading: "文档编辑",
                 texts: ["插入链接"],
             },
         ],
@@ -74,7 +74,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
                     "全局",
                     "搜索",
                     "AI",
-                    "笔记编辑",
+                    "文档编辑",
                     "快捷命令",
                 ],
             );

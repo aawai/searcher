@@ -222,7 +222,7 @@ Deno.test("SearcherComposer: resets mention state on draftKey change while prese
 
         // Removing the note immediately restores compact form
         const removeNoteBtn = ctx.mustQuery<HTMLButtonElement>(
-            'button[aria-label="移除引用笔记：旧笔记"]',
+            'button[aria-label="移除引用文档：旧笔记"]',
             ctx.host,
         );
         await ctx.actFlush(() => {

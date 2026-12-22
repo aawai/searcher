@@ -8,6 +8,8 @@ import {
     type DocumentNotebookDto,
     type DocumentPageDto,
     type DocumentSettingsDto,
+    type DocumentSnippetLangsDto,
+    type DocumentTasksSummaryDto,
     type DocumentVersionDto,
     type HomeOrderDto,
 } from "../../shared/documents.ts";
@@ -843,4 +845,146 @@ Deno.test("Documents HTTP: includeBody=1|true returns body and version while def
             version: updated.version,
         });
     }
+});
+
+Deno.test("Documents HTTP: inbox ensure, quick-add task, tasks overview, snippets scope, and owner 404 isolation", async () => {
+    await using env = await openDocsHttp();
+    assertEquals(
+        (await expectEnvelope<DocumentDto | null>(
+            await env.req("/api/documents/inbox"),
+            200,
+        )).data,
+        null,
+    );
+
+    // Quick-add without targetDocumentId creates inbox idempotently.
+    const added1 = await env.ok<{ document: DocumentDto }>(
+        "/api/documents/tasks/quick-add",
+        "POST",
+        { text: "买咖啡豆" },
+    );
+    assertEquals(added1.document.kind, "inbox");
+    assertEquals(added1.document.body, "- [ ] 买咖啡豆");
+    assertEquals(added1.document.openTaskCount, 1);
+    assertEquals(added1.document.totalTaskCount, 1);
+
+    const ensured = await env.ok<DocumentDto>(
+        "/api/documents/inbox/ensure",
+        "POST",
+    );
+    assertEquals(ensured.id, added1.document.id);
+
+    // Inbox cannot be deleted or moved into a folder or changed in kind.
+    assertEquals(
+        (await env.req(
+            `/api/documents/${ensured.id}?version=${ensured.version}`,
+            "DELETE",
+        )).status,
+        400,
+    );
+    assertEquals(
+        await env.status(`/api/documents/${ensured.id}`, "PATCH", {
+            version: ensured.version,
+            kind: "doc",
+        }),
+        400,
+    );
+
+    // User 2 cannot quick-add into User 1's inbox or view it.
+    assertEquals(
+        await env.status(
+            "/api/documents/tasks/quick-add",
+            "POST",
+            { text: "越权待办", targetDocumentId: ensured.id },
+            1,
+        ),
+        404,
+    );
+
+    // Create a snippet document and verify scope=snippets and search metadata.
+    const snippet = await env.createDoc({
+        title: "隧道命令",
+        kind: "snippet",
+        body: "说明文字\n\n```sh\n# 注释\nssh -L 8080:localhost:8080 host\n```",
+    });
+    assertEquals(snippet.kind, "snippet");
+    assertEquals(snippet.primaryCommandLang, "sh");
+    assertEquals(
+        snippet.primaryCommand,
+        "# 注释\nssh -L 8080:localhost:8080 host",
+    );
+
+    const snippetsPage = await env.ok<DocumentPageDto>(
+        "/api/documents?scope=snippets",
+    );
+    assertEquals(snippetsPage.items.map((item) => item.id), [snippet.id]);
+
+    const snippetLangs = await env.ok<DocumentSnippetLangsDto>(
+        "/api/documents/snippets/langs",
+    );
+    assertEquals(snippetLangs, { items: [{ lang: "sh", count: 1 }] });
+    assertEquals(
+        (await env.ok<DocumentPageDto>("/api/documents?scope=snippets&lang=sh"))
+            .items.map((item) => item.id),
+        [snippet.id],
+    );
+    assertEquals(
+        (await env.ok<DocumentPageDto>("/api/documents?scope=snippets&lang=py"))
+            .items,
+        [],
+    );
+    assertEquals(
+        await env.ok<DocumentSnippetLangsDto>(
+            "/api/documents/snippets/langs",
+            "GET",
+            undefined,
+            1,
+        ),
+        { items: [] },
+    );
+
+    const summary = await env.ok<DocumentTasksSummaryDto>(
+        "/api/documents/tasks/summary",
+    );
+    assertEquals(summary, {
+        inboxId: ensured.id,
+        inboxTitle: "速记",
+        inboxOpenCount: 1,
+        totalOpenCount: 1,
+    });
+    assertEquals(
+        await env.ok<DocumentTasksSummaryDto>(
+            "/api/documents/tasks/summary",
+            "GET",
+            undefined,
+            1,
+        ),
+        {
+            inboxId: null,
+            inboxTitle: null,
+            inboxOpenCount: 0,
+            totalOpenCount: 0,
+        },
+    );
+
+    const overview = await env.ok<{
+        inbox: DocumentDto | null;
+        items: DocumentDto[];
+    }>("/api/documents/tasks/overview");
+    assertEquals(overview.inbox?.id, ensured.id);
+    assertEquals(overview.items, []);
+
+    // Check off task then clear completed.
+    const checked = await env.patchDoc(ensured.id, {
+        version: ensured.version,
+        body: "- [x] 买咖啡豆",
+    });
+    const cleared = await env.ok<DocumentDto>(
+        "/api/documents/inbox/clear-completed",
+        "POST",
+        { version: checked.version },
+    );
+    assertEquals(cleared.body, "");
+    assertEquals(cleared.openTaskCount, 0);
+    assertEquals(cleared.totalTaskCount, 0);
 });

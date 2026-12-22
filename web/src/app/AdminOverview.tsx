@@ -296,7 +296,7 @@ export function AdminOverview() {
                                     {overview.totalDocuments}
                                 </span>
                                 <span className="admin-kpi-dual-label text-[var(--muted)]">
-                                    笔记
+                                    文档
                                 </span>
                             </div>
                         </div>

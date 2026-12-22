@@ -52,7 +52,7 @@ Deno.test("NoteMentionPicker: renders trigger button, loads recent notes, toggle
         );
         await ctx.actFlush(() => {}, 30);
 
-        ctx.mustQuery('button[aria-label="引用笔记"]', ctx.host);
+        ctx.mustQuery('button[aria-label="引用文档"]', ctx.host);
         assertEquals(
             requested.includes("/api/documents?scope=recent&limit=8"),
             true,

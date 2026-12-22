@@ -18,11 +18,11 @@ Deno.test("deletion feedback names one item or lists several", () => {
 Deno.test("capture feedback reports the new note and whether it was pinned", () => {
     assertEquals(
         undoMessage([{ kind: "capture", name: "散步路线" }]),
-        "已记为笔记：“散步路线”",
+        "已记为文档：“散步路线”",
     );
     assertEquals(
         undoMessage([{ kind: "capture", name: "散步路线", pinned: true }]),
-        "已固定笔记“散步路线”",
+        "已固定文档“散步路线”",
     );
     assertEquals(
         undoMessage([{ kind: "capture", name: "a" }, {

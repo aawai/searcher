@@ -169,6 +169,7 @@ Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reco
             });
 
             // Optimistic UI appears immediately before the network promise resolves.
+            // Historical completed task starts collapsed; active list shows open + new optimistic task.
             assertEquals(addCalls, [["note-1", "购买手冲滤纸"]]);
             assertEquals(input.value, "");
             assertEquals(
@@ -176,17 +177,22 @@ Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reco
                 "1 / 3",
             );
             assertEquals(openCounts.at(-1), 2);
+            assertEquals(
+                mustQuery('[data-masthead-action="toggle-completed"]')
+                    .textContent,
+                "已完成 1 项",
+            );
             const optimisticItems = Array.from(
                 document.querySelectorAll(".home-masthead__task"),
             );
-            assertEquals(optimisticItems.length, 3);
+            assertEquals(optimisticItems.length, 2);
             assertEquals(
-                optimisticItems[2].querySelector(".home-masthead__task-text")
+                optimisticItems[1].querySelector(".home-masthead__task-text")
                     ?.textContent,
                 "购买手冲滤纸",
             );
             assertEquals(
-                optimisticItems[2].getAttribute("data-optimistic"),
+                optimisticItems[1].getAttribute("data-optimistic"),
                 "true",
             );
 
@@ -202,8 +208,8 @@ Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reco
             const settledItems = Array.from(
                 document.querySelectorAll(".home-masthead__task"),
             );
-            assertEquals(settledItems.length, 3);
-            assertEquals(settledItems[2].getAttribute("data-optimistic"), null);
+            assertEquals(settledItems.length, 2);
+            assertEquals(settledItems[1].getAttribute("data-optimistic"), null);
             assertEquals(
                 mustQuery(".home-masthead__section-count").textContent,
                 "1 / 3",
@@ -213,7 +219,7 @@ Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reco
             await renderSections([savedNote]);
             assertEquals(
                 document.querySelectorAll(".home-masthead__task").length,
-                3,
+                2,
             );
             assertEquals(
                 mustQuery(".home-masthead__section-count").textContent,
@@ -265,10 +271,10 @@ Deno.test("MastheadSections quick-todo: rolls back optimistic task, restores inp
                 keyDown(input, "Enter");
             });
 
-            // Optimistically rendered while in flight.
+            // Optimistically rendered while in flight (1 existing open + 1 pending).
             assertEquals(
                 document.querySelectorAll(".home-masthead__task").length,
-                3,
+                2,
             );
             assertEquals(
                 mustQuery(".home-masthead__section-count").textContent,
@@ -285,12 +291,12 @@ Deno.test("MastheadSections quick-todo: rolls back optimistic task, restores inp
             const afterRollback = Array.from(
                 document.querySelectorAll(".home-masthead__task"),
             );
-            assertEquals(afterRollback.length, 2);
+            assertEquals(afterRollback.length, 1);
             assertEquals(
                 afterRollback.map((el) =>
                     el.querySelector(".home-masthead__task-text")?.textContent
                 ),
-                ["已完成事项", "现有待办"],
+                ["现有待办"],
             );
             assertEquals(
                 mustQuery(".home-masthead__section-count").textContent,
@@ -346,11 +352,11 @@ Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label 
 
             assertEquals(
                 document.querySelectorAll(".home-masthead__task-label").length,
-                2,
+                1,
             );
             assertEquals(
                 document.querySelectorAll(".checkbox-check-path").length,
-                1,
+                0,
             );
             assertEquals(
                 mustQuery(".home-masthead__section-count").getAttribute(
@@ -373,7 +379,7 @@ Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label 
             }) as typeof globalThis.dispatchEvent;
             try {
                 await actFlush(() => {
-                    checkboxes[1].click();
+                    checkboxes[0].click();
                 });
                 await renderSections();
             } finally {
@@ -387,7 +393,12 @@ Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label 
             assertEquals(counter.textContent, "今日已清零 · 2 / 2");
             assertEquals(
                 document.querySelectorAll(".checkbox-check-path").length,
-                2,
+                1,
+            );
+            assertEquals(
+                mustQuery('[data-masthead-action="toggle-completed"]')
+                    .textContent,
+                "已完成 1 项",
             );
         },
     ));

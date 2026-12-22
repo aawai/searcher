@@ -756,7 +756,7 @@ function AskWorkspaceContent(
         handledNoteHandoffIdRef.current = incomingNoteHandoff.id;
 
         if (streamingRef.current || handedOverStreaming) {
-            setError("当前回答生成中，请在完成后再带入笔记。");
+            setError("当前回答生成中，请在完成后再带入文档。");
             return;
         }
         if (convRef.current !== null) {

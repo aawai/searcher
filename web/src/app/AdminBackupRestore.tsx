@@ -324,7 +324,7 @@ export function AdminBackupRestore() {
             },
             { label: "用户", value: zip.manifest.counts.users },
             { label: "应用", value: zip.manifest.counts.webapps },
-            { label: "笔记", value: zip.manifest.counts.documents },
+            { label: "文档", value: zip.manifest.counts.documents },
             {
                 label: "AI 服务商 · 模型",
                 value:

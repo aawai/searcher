@@ -76,7 +76,7 @@ Deno.test("save-to-note helpers: title suggestion, markdown sources, append sepa
         ),
         "架构设计 概览",
     );
-    assertEquals(deriveSuggestedNoteTitle("   \n---\n   "), "AI 问答笔记");
+    assertEquals(deriveSuggestedNoteTitle("   \n---\n   "), "AI 问答文档");
 
     const sources: SourceCitation[] = [
         { type: "web", title: "Deno Docs [v2]", url: "https://docs.deno.com" },
@@ -89,7 +89,7 @@ Deno.test("save-to-note helpers: title suggestion, markdown sources, append sepa
     ];
     assertEquals(
         buildNoteMarkdown("核心结论如下。\n\n", sources),
-        "核心结论如下。\n\n## 参考来源\n\n- 笔记：本地架构笔记\n- [Deno Docs \\[v2\\]](https://docs.deno.com)",
+        "核心结论如下。\n\n## 参考来源\n\n- 文档：本地架构笔记\n- [Deno Docs \\[v2\\]](https://docs.deno.com)",
     );
     assertEquals(buildNoteMarkdown("纯正文  \n", []), "纯正文");
 
@@ -180,10 +180,10 @@ Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape l
             }]);
             assertStringIncludes(
                 ctx.mustQuery('[role="status"]').textContent ?? "",
-                "已存为新笔记",
+                "已存为新文档",
             );
 
-            await clickButton(ctx, "打开笔记");
+            await clickButton(ctx, "打开文档");
             assertEquals(openedIds, ["doc-new-1"]);
             assertEquals(openState, false);
         }));
@@ -252,7 +252,7 @@ Deno.test("SaveToNoteDialog: appends to an existing recent note with separator a
                 </EscapeLayerProvider>,
             );
 
-            await clickButton(ctx, "追加到笔记", '[role="tab"]');
+            await clickButton(ctx, "追加到文档", '[role="tab"]');
             assertEquals(
                 requests[0].url,
                 "/api/documents?scope=recent&limit=30",
@@ -278,10 +278,10 @@ Deno.test("SaveToNoteDialog: appends to an existing recent note with separator a
             });
             assertStringIncludes(
                 ctx.mustQuery('[role="status"]').textContent ?? "",
-                "已追加到笔记",
+                "已追加到文档",
             );
 
-            await clickButton(ctx, "打开笔记");
+            await clickButton(ctx, "打开文档");
             assertEquals(openedIds, ["doc-recent-1"]);
         }));
 });
