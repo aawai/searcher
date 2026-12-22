@@ -9,11 +9,17 @@ export async function assertLargeFolderGeometry(
     const metrics = await tile.evaluate((node) => {
         const grid = node.closest(".launcher-grid")!;
         const style = getComputedStyle(grid);
-        const cell = parseFloat(style.getPropertyValue("--launcher-col-w"));
-        const gap = parseFloat(style.getPropertyValue("--launcher-gap-x"));
-        const icon = parseFloat(style.getPropertyValue("--launcher-icon"));
+        const app = grid.querySelector<HTMLElement>(".webapp-icon");
+        const glyph = app?.querySelector<HTMLElement>(".webapp-glyph");
+        const cell = app
+            ? app.getBoundingClientRect().width
+            : parseFloat(style.getPropertyValue("--launcher-col-w"));
+        const gap = parseFloat(style.columnGap) ||
+            parseFloat(style.getPropertyValue("--launcher-gap-x"));
+        const icon = glyph
+            ? glyph.getBoundingClientRect().width
+            : parseFloat(style.getPropertyValue("--launcher-icon"));
         // The token may be a calc(); a rendered app reports it in px.
-        const app = grid.querySelector(".webapp-icon");
         const pad = app
             ? parseFloat(getComputedStyle(app).paddingTop)
             : parseFloat(style.getPropertyValue("--launcher-pad-t"));

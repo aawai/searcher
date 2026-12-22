@@ -156,10 +156,10 @@ export function WebAppIcon({
                         <WebAppGlyph app={app} />
                         {movable && (
                             <span
-                                className="launcher-drag-cue absolute top-0.5 right-0.5 grid place-items-center size-[22px] rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] pointer-events-none"
+                                className="launcher-drag-cue absolute top-0.5 right-0.5 grid place-items-center size-3.5 text-[var(--muted)] pointer-events-none"
                                 aria-hidden="true"
                             >
-                                <GripVertical size="1em" className="icon-sm" />
+                                <GripVertical size="1em" className="size-3" />
                             </span>
                         )}
                         {showLabel && (
