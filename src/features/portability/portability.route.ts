@@ -68,7 +68,11 @@ export function registerPortabilityRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
 ): void {
-    const service = new PortabilityService(deps.store, deps.now);
+    const service = new PortabilityService(
+        deps.store,
+        deps.now,
+        deps.documentAssets,
+    );
 
     // POST /api/portability/bookmarks/preview
     routes.post("/api/portability/bookmarks/preview", async (c) => {

@@ -224,18 +224,18 @@ Deno.test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB 
     });
 });
 
-Deno.test("Contract: Admin backup upload: > 50 MiB rejected at bodyLimit level", async () => {
+Deno.test("Contract: Admin backup upload: > 500 MiB rejected at bodyLimit level", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/admin/backup/validate`, {
             method: "POST",
             cookie,
             headers: {
                 "content-type": "multipart/form-data; boundary=----boundary",
-                "content-length": String(50 * 1024 * 1024 + 1),
+                "content-length": String(500 * 1024 * 1024 + 1),
             },
             body: new Uint8Array(10),
         });
-        await assert413(res, "上传文件大小超过限制");
+        await assert413(res, "备份文件超过 500 MB 上限");
     });
 });
 

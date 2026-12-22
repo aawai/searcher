@@ -160,6 +160,14 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         null,
     );
     const outlineTriggerRef = useRef<HTMLButtonElement>(null);
+    const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+    const [attachmentsRestoreFocus, setAttachmentsRestoreFocus] = useState(
+        true,
+    );
+    const [attachmentsMount, setAttachmentsMount] = useState<
+        HTMLDivElement | null
+    >(null);
+    const attachmentsTriggerRef = useRef<HTMLButtonElement>(null);
     const [newSession, setNewSession] = useState(0);
     const createdId = useRef<string | null>(null);
     // Where notes the sidebar has not loaded live; a new note's notebook is known here.
@@ -201,8 +209,20 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         props.onSidebarOpenChange(false);
     };
     const setOutline = (open: boolean, restoreFocus = true) => {
+        if (open) {
+            setAttachmentsRestoreFocus(false);
+            setAttachmentsOpen(false);
+        }
         setOutlineRestoreFocus(restoreFocus);
         setOutlineOpen(open);
+    };
+    const setAttachments = (open: boolean, restoreFocus = true) => {
+        if (open) {
+            setOutlineRestoreFocus(false);
+            setOutlineOpen(false);
+        }
+        setAttachmentsRestoreFocus(restoreFocus);
+        setAttachmentsOpen(open);
     };
 
     const useLeadingToggle = Boolean(props.windowLeading);
@@ -228,10 +248,14 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     useEffect(() => {
         if (props.sidebarOpen && useDrawerMode) {
             setOutline(false, false);
+            setAttachments(false, false);
         }
     }, [props.sidebarOpen, useDrawerMode]);
     useEffect(() => {
-        if (!props.narrow) setOutlineOpen(false);
+        if (!props.narrow) {
+            setOutlineOpen(false);
+            setAttachmentsOpen(false);
+        }
     }, [props.narrow]);
 
     const sidebarToggle = useLeadingToggle ||
@@ -498,6 +522,26 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                     className="documents-outline-drawer-content min-w-0 bg-[var(--surface-grouped-canvas)]"
                 />
             </WindowOverlay>
+            <WindowOverlay
+                open={props.narrow && attachmentsOpen}
+                active={active}
+                onOpenChange={(open) => setAttachments(open, true)}
+                restoreFocus={attachmentsRestoreFocus}
+                restoreFocusRef={attachmentsTriggerRef}
+                label="笔记附件"
+                className="documents-outline-drawer"
+            >
+                <button
+                    type="button"
+                    className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
+                    aria-label="关闭笔记附件"
+                    onClick={() => setAttachments(false, true)}
+                />
+                <div
+                    ref={setAttachmentsMount}
+                    className="documents-outline-drawer-content min-w-0 bg-[var(--surface-grouped-canvas)]"
+                />
+            </WindowOverlay>
             <main className="documents-editor-pane box-border flex min-h-0 min-w-0 flex-1 overflow-hidden pt-[var(--space-4)]">
                 {props.state.view === "documents/root"
                     ? (
@@ -584,6 +628,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                 ) => {
                                     if (open) closeDrawer(false);
                                     setOutline(open, restoreFocus);
+                                }}
+                                attachmentsDrawerOpen={attachmentsOpen}
+                                attachmentsDrawerMount={attachmentsMount}
+                                attachmentsButtonRef={attachmentsTriggerRef}
+                                onAttachmentsDrawerChange={(
+                                    open,
+                                    restoreFocus = true,
+                                ) => {
+                                    if (open) closeDrawer(false);
+                                    setAttachments(open, restoreFocus);
                                 }}
                                 focusTitleSignal={props.state.view ===
                                         "documents/new"

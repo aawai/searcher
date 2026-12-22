@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BackupManifest } from "./types.ts";
+import { parseDocumentAssetFsFilename } from "../documents/asset-store.ts";
 import {
     MAX_USER_WALLPAPERS,
     validateRasterMagicBytes,
@@ -253,7 +254,65 @@ export function validateBackupConsistency(
         }
     }
 
-    // 6. Root manifest assets.wallpapersCount check
+    // 6. Document assets (fs-backed) consistency check
+    const docAssetFiles = Object.keys(files).filter((k) =>
+        k.startsWith("assets/document-assets/")
+    );
+    const expectedDocAssetPaths = new Set<string>();
+    const hasDocAssetsTable = db
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='document_assets'",
+        )
+        .all().length > 0;
+    if (hasDocAssetsTable) {
+        const docAssetRows = db
+            .prepare(
+                "SELECT id, storage_ref AS storageRef, byte_size AS byteSize FROM document_assets",
+            )
+            .all() as Array<{
+                id: string;
+                storageRef: string;
+                byteSize: number;
+            }>;
+        for (const row of docAssetRows) {
+            const filename = parseDocumentAssetFsFilename(row.storageRef);
+            if (!filename) {
+                throw new BackupValidationError(
+                    `笔记附件 ${row.id} 的存储路径非法: ${row.storageRef}`,
+                );
+            }
+            const payloadPath = `assets/document-assets/${filename}`;
+            const bytes = files[payloadPath];
+            if (!bytes) {
+                throw new BackupValidationError(
+                    `笔记附件 ${row.id} 对应的资源文件不存在: ${payloadPath}`,
+                );
+            }
+            if (bytes.length !== row.byteSize) {
+                throw new BackupValidationError(
+                    `笔记附件 ${row.id} 实际大小（${bytes.length}）与数据库记录（${row.byteSize}）不一致`,
+                );
+            }
+            expectedDocAssetPaths.add(payloadPath);
+        }
+    }
+    for (const path of docAssetFiles) {
+        if (!expectedDocAssetPaths.has(path)) {
+            throw new BackupValidationError(
+                `备份笔记附件目录包含未登记的文件: ${path}`,
+            );
+        }
+    }
+    if (
+        typeof manifest.assets.documentAssetsCount === "number" &&
+        manifest.assets.documentAssetsCount !== expectedDocAssetPaths.size
+    ) {
+        throw new BackupValidationError(
+            `备份清单笔记附件统计数量 (${manifest.assets.documentAssetsCount}) 与实际文件数量 (${expectedDocAssetPaths.size}) 不一致`,
+        );
+    }
+
+    // 7. Root manifest assets.wallpapersCount check
     if (
         typeof manifest.assets.wallpapersCount === "number" &&
         manifest.assets.wallpapersCount !== wallpaperMap.size

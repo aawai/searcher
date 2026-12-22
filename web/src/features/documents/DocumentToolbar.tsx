@@ -22,6 +22,7 @@ import {
     ListOrdered,
     type LucideIcon,
     Minus,
+    Paperclip,
     Quote,
     Redo2,
     SeparatorHorizontal,
@@ -46,6 +47,7 @@ export interface DocumentToolbarProps {
     onCommand: (command: MarkdownEditorCommand) => void;
     onInsertPageBreak: () => void;
     onUploadImage: () => void;
+    onUploadAttachment?: () => void;
     activeCommands?: Partial<
         Record<MarkdownEditorCommand, boolean | "mixed">
     >;
@@ -62,6 +64,7 @@ interface ToolbarButtonSpec {
     disabled: boolean;
     onAction: () => void;
     pressed?: boolean | "mixed";
+    dataAction?: string;
 }
 
 const preventPrimaryFocusLoss = (event: PointerEvent<HTMLButtonElement>) => {
@@ -76,6 +79,7 @@ export function DocumentToolbar({
     onCommand,
     onInsertPageBreak,
     onUploadImage,
+    onUploadAttachment,
     activeCommands,
     activeTextStyle,
     onTextColor,
@@ -237,6 +241,15 @@ export function DocumentToolbar({
                     disabled,
                     onAction: onUploadImage,
                 },
+                ...(onUploadAttachment
+                    ? [{
+                        label: "附件",
+                        Icon: Paperclip,
+                        disabled,
+                        onAction: onUploadAttachment,
+                        dataAction: "upload-attachment",
+                    }]
+                    : []),
             ],
         },
     ];
@@ -272,6 +285,7 @@ export function DocumentToolbar({
                                                     size="icon"
                                                     aria-label={b.label}
                                                     aria-pressed={b.pressed}
+                                                    data-notes-action={b.dataAction}
                                                     onPointerDown={preventPrimaryFocusLoss}
                                                     onClick={(event) => {
                                                         event.preventDefault();

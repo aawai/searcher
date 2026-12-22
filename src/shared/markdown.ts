@@ -132,17 +132,20 @@ const HTML_IMG_SRC_RE =
 function walkAstForAssets(
     node: MdastNode,
     definitions: Map<string, string>,
-    imageRefs: string[],
+    refIds: string[],
     refs: Set<string>,
 ): void {
     if (!node) return;
 
     if (node.type === "definition" && node.identifier && node.url) {
         definitions.set(node.identifier.toLowerCase().trim(), node.url);
-    } else if (node.type === "image") {
+    } else if (node.type === "image" || node.type === "link") {
         addAssetUrl(node.url, refs);
-    } else if (node.type === "imageReference" && node.identifier) {
-        imageRefs.push(node.identifier.toLowerCase().trim());
+    } else if (
+        (node.type === "imageReference" || node.type === "linkReference") &&
+        node.identifier
+    ) {
+        refIds.push(node.identifier.toLowerCase().trim());
     } else if (node.type === "html" && typeof node.value === "string") {
         const richTable = parseSafeRichTableHtml(node.value);
         if (richTable) {
@@ -158,14 +161,14 @@ function walkAstForAssets(
     }
 
     for (const child of node.children ?? []) {
-        walkAstForAssets(child, definitions, imageRefs, refs);
+        walkAstForAssets(child, definitions, refIds, refs);
     }
 }
 
 /**
- * Extracts asset IDs referenced as images from Markdown content.
- * Walks AST for direct `image` URLs and `imageReference` nodes resolved against definitions.
- * Ignores `asset://` occurrences inside code blocks, inline code, plain text, and non-image links.
+ * Extracts asset IDs referenced as images or attachment links from Markdown content.
+ * Walks AST for direct `image`/`link` URLs and `imageReference`/`linkReference` nodes resolved against definitions.
+ * Ignores `asset://` occurrences inside code blocks, inline code, and plain text.
  * Returns a Set of bare asset IDs (e.g. "uuid" without "asset://" prefix).
  */
 export function documentAssetReferences(body: string): Set<string> {
@@ -173,15 +176,15 @@ export function documentAssetReferences(body: string): Set<string> {
     if (!body || typeof body !== "string") return refs;
 
     const definitions = new Map<string, string>();
-    const imageRefs: string[] = [];
+    const refIds: string[] = [];
     walkAstForAssets(
         processor.parse(body) as MdastNode,
         definitions,
-        imageRefs,
+        refIds,
         refs,
     );
 
-    for (const refId of imageRefs) {
+    for (const refId of refIds) {
         addAssetUrl(definitions.get(refId), refs);
     }
 

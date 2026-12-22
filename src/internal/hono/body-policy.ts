@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { failResponse } from "./middleware/response.ts";
 import {
-    DOCUMENT_ASSET_MAX_BYTES,
+    DOCUMENT_ATTACHMENT_MAX_BYTES,
     DOCUMENT_JSON_MAX_BYTES,
 } from "../../shared/documents.ts";
 import { AVATAR_UPLOAD_MAX_BYTES } from "../../shared/avatar.ts";
@@ -21,6 +21,7 @@ export const AI_CHAT_STREAM_MAX_SIZE = 32 * 1024 * 1024; // 32 MiB
 export const WEBAPP_ICON_UPLOAD_MAX_SIZE = WEBAPP_ICON_UPLOAD_MAX_BYTES +
     64 * 1024;
 export const UPLOAD_LARGE_MAX_SIZE = 50 * 1024 * 1024; // 50 MiB
+export const BACKUP_UPLOAD_MAX_SIZE = 500 * 1024 * 1024; // 500 MiB
 
 export const MSG_JSON_LIMIT = "请求内容超过 64 KB 上限";
 export const MSG_AI_STREAM_LIMIT = "对话内容及附件超过 32 MB 上限";
@@ -50,14 +51,20 @@ export const LARGE_UPLOAD_POLICY: BodyPolicy = {
     bodyType: "multipart",
 };
 
+export const BACKUP_UPLOAD_POLICY: BodyPolicy = {
+    maxSize: BACKUP_UPLOAD_MAX_SIZE,
+    limitMessage: "备份文件超过 500 MB 上限",
+    bodyType: "multipart",
+};
+
 export const DOCUMENT_JSON_POLICY: BodyPolicy = {
     maxSize: DOCUMENT_JSON_MAX_BYTES,
     limitMessage: "笔记内容超过 8 MB 上限",
     bodyType: "json",
 };
 export const DOCUMENT_ASSET_UPLOAD_POLICY: BodyPolicy = {
-    maxSize: DOCUMENT_ASSET_MAX_BYTES + JSON_DEFAULT_MAX_SIZE,
-    limitMessage: "笔记图片超过 10 MB 上限",
+    maxSize: DOCUMENT_ATTACHMENT_MAX_BYTES + JSON_DEFAULT_MAX_SIZE,
+    limitMessage: "上传文件超过 25 MB 上限",
     bodyType: "multipart",
 };
 export const AVATAR_UPLOAD_POLICY: BodyPolicy = {
@@ -107,11 +114,11 @@ export function resolveBodyPolicy(method: string, path: string): BodyPolicy {
         ) {
             return BOOKMARKS_IMPORT_POLICY;
         }
-        if (
-            cleanPath === "/api/wallpaper" ||
-            cleanPath.startsWith("/api/admin/backup/")
-        ) {
+        if (cleanPath === "/api/wallpaper") {
             return LARGE_UPLOAD_POLICY;
+        }
+        if (cleanPath.startsWith("/api/admin/backup/")) {
+            return BACKUP_UPLOAD_POLICY;
         }
     }
 

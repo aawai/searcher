@@ -1,0 +1,379 @@
+import { Buffer } from "node:buffer";
+import { assert, assertEquals } from "@std/assert";
+import { openNoteRows } from "./helpers/library.ts";
+import {
+    apiRequest,
+    loginAndVisit,
+    openE2eHarness,
+} from "./helpers/production-app.ts";
+
+const PDF_BYTES = Buffer.from(
+    "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
+);
+
+Deno.test("Documents attachments: upload, inline card, panel, delete guard, AlertDialog, and theme/viewport layout", async (t) => {
+    await using harness = await openE2eHarness();
+    const credentials = await harness.app.seedAskFixtureUser({
+        username: "doc_attach_user",
+        password: "Doc-attach-pass-123!",
+    });
+    const { page } = await harness.newPage({
+        viewport: { width: 1440, height: 900 },
+    });
+    await loginAndVisit(page, harness.origin, "/", credentials);
+    const { id } = await apiRequest<{ id: string }>(
+        page,
+        "/api/documents",
+        "POST",
+        { title: "Attachment E2E", body: "Intro paragraph." },
+    );
+    await page.reload();
+    await openNoteRows(page);
+    await page.locator(`[data-document-id="${id}"] h4 button`).click();
+
+    const editor = page.locator(".document-editor-container .ProseMirror");
+    await editor.waitFor();
+
+    const toggleBtn = page.locator('[data-notes-action="toggle-attachments"]');
+    await toggleBtn.waitFor();
+    await toggleBtn.click();
+
+    const panel = page.locator('[data-notes-attachments-panel="true"]');
+    await panel.waitFor();
+
+    await t.step(
+        "upload PDF shows inline card and panel entry, blocks deleting referenced file",
+        async () => {
+            const fileInput = panel.locator('input[type="file"]');
+            await fileInput.setInputFiles({
+                name: "Q4-report.pdf",
+                mimeType: "application/pdf",
+                buffer: PDF_BYTES,
+            });
+
+            const card = page.locator('[data-notes-attachment-card="true"]');
+            await card.waitFor();
+            assert(
+                (await card.textContent() ?? "").includes("Q4-report.pdf"),
+            );
+
+            const item = panel.locator("[data-notes-attachment-item]");
+            await item.waitFor();
+            assert(
+                (await item.textContent() ?? "").includes("Q4-report.pdf"),
+            );
+
+            // Wait for autosave so referenced state persists
+            await page.locator('.document-save-status[data-status="saved"]')
+                .waitFor();
+
+            // Verify light and dark theme rendering and no horizontal overflow on desktop
+            await page.evaluate(() => {
+                document.documentElement.dataset.theme = "light";
+            });
+            await page.waitForTimeout(100);
+            const overflowLight = await panel.evaluate((el) =>
+                el.scrollWidth > el.clientWidth + 1
+            );
+            assertEquals(overflowLight, false);
+
+            await page.evaluate(() => {
+                document.documentElement.dataset.theme = "dark";
+            });
+            await page.waitForTimeout(100);
+            const overflowDesktop = await panel.evaluate((el) =>
+                el.scrollWidth > el.clientWidth + 1
+            );
+            assertEquals(overflowDesktop, false);
+
+            // Switch to narrow viewport and verify drawer opens cleanly
+            await page.setViewportSize({ width: 430, height: 860 });
+            await page.waitForTimeout(150);
+            await toggleBtn.click();
+            await panel.waitFor();
+            const overflowNarrow = await panel.evaluate((el) =>
+                el.scrollWidth > el.clientWidth + 1
+            );
+            assertEquals(overflowNarrow, false);
+            await page.keyboard.press("Escape");
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await page.waitForTimeout(150);
+
+            // Referenced item has delete disabled in menu
+            await item.locator('button[aria-haspopup="menu"]').click();
+            const deleteItem = page.locator(
+                '[data-notes-action="delete-attachment"]',
+            );
+            await deleteItem.waitFor();
+            assertEquals(
+                await deleteItem.getAttribute("aria-disabled"),
+                "true",
+            );
+            await page.keyboard.press("Escape");
+        },
+    );
+
+    await t.step(
+        "remove card from body enables delete via AlertDialog and persists in source mode",
+        async () => {
+            const card = page.locator('[data-notes-attachment-card="true"]');
+            await card.click();
+            const popover = page.locator(
+                '[data-notes-attachment-popover="true"]',
+            );
+            await popover.waitFor();
+            // Dismiss popover while keeping card selected, then re-click same card
+            await page.locator(".document-editor-scroll-area").evaluate((el) => {
+                el.dispatchEvent(new Event("scroll"));
+            });
+            await popover.waitFor({ state: "detached" });
+            // Verify Escape closes attachment popover even when focus stays in editor
+            await card.click();
+            await popover.waitFor();
+            await page.keyboard.press("Escape");
+            await popover.waitFor({ state: "detached" });
+
+            // Re-open PDF inline preview and confirm backend sends non-sandbox CSP
+            const item = panel.locator("[data-notes-attachment-item]");
+            const inlineRespPromise = page.waitForResponse((res) =>
+                res.url().includes("/assets/") &&
+                res.url().includes("disposition=inline")
+            );
+            await item.locator('button[aria-haspopup="menu"]').click();
+            await page.locator('[data-notes-action="preview-attachment"]')
+                .click();
+            const pdfPreviewDialog = page.locator(
+                '[data-notes-attachment-preview="true"]',
+            );
+            await pdfPreviewDialog.waitFor();
+            const inlineResp = await inlineRespPromise;
+            assertEquals(inlineResp.status(), 200);
+            assertEquals(
+                inlineResp.headers()["content-security-policy"]?.includes(
+                    "sandbox",
+                ),
+                false,
+            );
+            await page.keyboard.press("Escape");
+            await pdfPreviewDialog.waitFor({ state: "detached" });
+
+            // Remove card from body via semantic action attribute
+            await card.click();
+            await popover.waitFor();
+            await popover.locator(
+                '[data-notes-action="remove-attachment-from-body"]',
+            ).click();
+            await card.waitFor({ state: "detached" });
+
+            // Wait for autosave
+            await page.locator('.document-save-status[data-status="saved"]')
+                .waitFor();
+
+            // Panel remains accessible in source mode
+            await page.locator("[data-doc-mode-trigger]").hover();
+            await page.locator("[data-doc-mode-trigger]").click();
+            await page.locator('[data-doc-mode="source"]').click();
+            await page.locator('[data-notes-field="source"]').waitFor();
+            await panel.waitFor();
+
+            await item.locator('button[aria-haspopup="menu"]').click();
+            await page.locator('[data-notes-action="delete-attachment"]')
+                .click();
+
+            const confirmDialog = page.locator('[role="alertdialog"]');
+            await confirmDialog.waitFor();
+            await confirmDialog.locator(
+                '[data-notes-action="confirm-delete-attachment"]',
+            ).click();
+            await item.waitFor({ state: "detached" });
+        },
+    );
+
+    await t.step(
+        "long text preview dialog has a single inner scrollbar and fixed header",
+        async () => {
+            const longYaml = Buffer.from(
+                Array.from({ length: 120 }, (_, i) => `rule_${i}: "DOMAIN-SUFFIX,example-${i}.com,DIRECT"`).join("\n"),
+            );
+            const fileInput = panel.locator('input[type="file"]');
+            await fileInput.setInputFiles({
+                name: "clash.yaml",
+                mimeType: "application/yaml",
+                buffer: longYaml,
+            });
+            const yamlItem = panel.locator('[data-notes-attachment-item]').first();
+            await yamlItem.waitFor();
+
+            await yamlItem.locator('button[aria-haspopup="menu"]').click();
+            await page.locator('[data-notes-action="preview-attachment"]').click();
+
+            const previewDialog = page.locator('[data-notes-attachment-preview="true"]');
+            await previewDialog.waitFor();
+            const textScroll = previewDialog.locator(".document-attachment-preview-text");
+            await textScroll.locator("pre").waitFor();
+            await page.waitForTimeout(150);
+
+            const before = await previewDialog.evaluate((dialog) => {
+                const header = dialog.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
+                const scroller = dialog.querySelector<HTMLElement>(".document-attachment-preview-text")!;
+                return {
+                    dialogScrollOverflow: dialog.scrollHeight > dialog.clientHeight + 1,
+                    innerCanScroll: scroller.scrollHeight > scroller.clientHeight + 1,
+                    headerTop: Math.round(header.getBoundingClientRect().top),
+                };
+            });
+            assertEquals(before.dialogScrollOverflow, false);
+            assertEquals(before.innerCanScroll, true);
+
+            await textScroll.evaluate((el) => {
+                el.scrollTop = 400;
+            });
+            await page.waitForTimeout(50);
+
+            const afterHeaderTop = await previewDialog.evaluate((dialog) =>
+                Math.round(
+                    dialog.querySelector<HTMLElement>('[data-slot="dialog-header"]')!
+                        .getBoundingClientRect().top,
+                )
+            );
+            assertEquals(afterHeaderTop, before.headerTop);
+
+            await page.keyboard.press("Escape");
+            await previewDialog.waitFor({ state: "detached" });
+        },
+    );
+
+    await t.step(
+        "wide unresized table expands to content up to default max-width and keeps manual resize unbounded",
+        async () => {
+            const tableBody = [
+                "# 人员提成明细",
+                "",
+                "| 所属机构 | 部门 | 职务 | 姓名 | 一件代发业务量 | 一件代发提成点 | 一件代发提成金额 | 长备注说明 | 其他渠道业务量 | 其他渠道提成金额 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| 锦联华东区 | 华东直客 | 经理 | 陈经理 | 520.5 | 41.445992 | 5325.809999999995 | 这是一段非常非常长的备注说明文字，用于验证单元格超过默认最大宽度时会自动换行而不会无限拉宽表格。 | 860 | 14.6346 |",
+            ].join("\n");
+            const { id: tableDocId } = await apiRequest<{ id: string }>(
+                page,
+                "/api/documents",
+                "POST",
+                { title: "Wide Table E2E", body: tableBody },
+            );
+            await page.reload();
+            await openNoteRows(page);
+            await page.locator(`[data-document-id="${tableDocId}"] h4 button`)
+                .click();
+
+            const table = page.locator(
+                ".document-editor-container .document-table-scroll table",
+            ).first();
+            await table.waitFor();
+            await page.waitForTimeout(200);
+
+            const metrics = await table.evaluate((t) => {
+                const scroller = t.closest<HTMLElement>(
+                    ".document-table-scroll",
+                )!;
+                const cells = Array.from(
+                    t.querySelectorAll<HTMLElement>("tbody tr:nth-child(2) td"),
+                );
+                const measure = (idx: number) => {
+                    const td = cells[idx];
+                    const p = td.querySelector("p") ?? td;
+                    const range = document.createRange();
+                    range.selectNodeContents(p);
+                    const lines = Array.from(range.getClientRects()).filter((
+                        r,
+                    ) => r.width > 1 && r.height > 1);
+                    const uniqueTops = new Set(
+                        lines.map((r) => Math.round(r.top / 4)),
+                    );
+                    return {
+                        width: Math.round(td.getBoundingClientRect().width),
+                        lineCount: uniqueTops.size,
+                    };
+                };
+                return {
+                    tableWidth: Math.round(t.getBoundingClientRect().width),
+                    scrollerClientWidth: scroller.clientWidth,
+                    scrollerScrollWidth: scroller.scrollWidth,
+                    org: measure(0),
+                    amount: measure(6),
+                    note: measure(7),
+                };
+            });
+
+            assert(
+                metrics.scrollerScrollWidth > metrics.scrollerClientWidth + 10,
+                `Expected horizontal scroll: ${JSON.stringify(metrics)}`,
+            );
+            assertEquals(
+                metrics.org.lineCount,
+                1,
+                `Expected org cell on 1 line: ${JSON.stringify(metrics.org)}`,
+            );
+            assertEquals(
+                metrics.amount.lineCount,
+                1,
+                `Expected amount cell on 1 line: ${JSON.stringify(metrics.amount)}`,
+            );
+            assert(
+                metrics.note.width <= 265,
+                `Expected long note capped near 260px: ${JSON.stringify(metrics.note)}`,
+            );
+            assert(
+                metrics.note.lineCount >= 2,
+                `Expected long note to wrap: ${JSON.stringify(metrics.note)}`,
+            );
+
+            // Manually drag the first column handle past 260px (to ~340px)
+            const firstCell = table.locator("tbody tr:nth-child(2) td").first();
+            const cellBox = await firstCell.boundingBox();
+            assert(cellBox, "Expected bounding box for first cell");
+            const startX = cellBox.x + cellBox.width - 1;
+            const startY = cellBox.y + cellBox.height / 2;
+            await page.mouse.move(startX, startY);
+            await page.waitForTimeout(80);
+            const handle = table.locator(".column-resize-handle").first();
+            await handle.waitFor();
+            const handleBox = await handle.boundingBox();
+            assert(handleBox, "Expected bounding box for resize handle");
+            const dragFromX = handleBox.x + handleBox.width / 2;
+            const dragFromY = handleBox.y + handleBox.height / 2;
+            const dragDistance = 240;
+            await page.mouse.move(dragFromX, dragFromY);
+            await page.mouse.down();
+            await page.mouse.move(dragFromX + dragDistance, dragFromY, {
+                steps: 8,
+            });
+            await page.mouse.up();
+            await page.waitForTimeout(150);
+
+            const afterResize = await table.evaluate((t) => {
+                const cells = Array.from(
+                    t.querySelectorAll<HTMLElement>("tbody tr:nth-child(2) td"),
+                );
+                return {
+                    hasColwidth: t.getAttribute("data-has-colwidth"),
+                    colwidthMode: t.getAttribute("data-colwidth-mode"),
+                    firstWidth: Math.round(
+                        cells[0].getBoundingClientRect().width,
+                    ),
+                    amountWidth: Math.round(
+                        cells[6].getBoundingClientRect().width,
+                    ),
+                };
+            });
+            assertEquals(afterResize.hasColwidth, "true");
+            assertEquals(afterResize.colwidthMode, "partial");
+            assert(
+                afterResize.firstWidth > 300,
+                `Expected manually resized column > 300px: ${JSON.stringify(afterResize)}`,
+            );
+            assert(
+                afterResize.amountWidth > 120,
+                `Expected unresized amount column not crushed to 96px: ${JSON.stringify(afterResize)}`,
+            );
+        },
+    );
+});

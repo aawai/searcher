@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+import { tryParseLegacyOfficeTextToMarkdown } from "./legacy-office-parser.ts";
+
 type AnydocModule = typeof import("@firecrawl/anydoc-wasm");
 
 type WorkerRequest =
@@ -49,6 +51,33 @@ self.addEventListener("message", async (event: MessageEvent<WorkerRequest>) => {
         return;
     }
     const { id, bytes, fileName } = payload;
+    try {
+        const legacyMarkdown = tryParseLegacyOfficeTextToMarkdown(
+            bytes,
+            fileName,
+        );
+        if (legacyMarkdown !== null) {
+            const response: ParseResponse = {
+                id,
+                ok: true,
+                markdown: legacyMarkdown,
+            };
+            self.postMessage(response);
+            return;
+        }
+    } catch (err: unknown) {
+        const response: ParseResponse = {
+            id,
+            ok: false,
+            error: {
+                code: "malformed",
+                message: err instanceof Error ? err.message : String(err),
+            },
+        };
+        self.postMessage(response);
+        return;
+    }
+
     let mod: AnydocModule;
     try {
         mod = await loadAnydoc();

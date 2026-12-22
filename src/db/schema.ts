@@ -380,26 +380,40 @@ export const documentAssets = sqliteTable("document_assets", {
     userId: text("user_id").notNull().references(() => users.id, {
         onDelete: "cascade",
     }),
-    mimeType: text("mime_type", {
-        enum: ["image/png", "image/jpeg", "image/webp"],
-    }).notNull(),
+    kind: text("kind", {
+        enum: ["image", "file"],
+    }).notNull().default("image"),
+    mimeType: text("mime_type").notNull(),
     byteSize: integer("byte_size").notNull(),
     sha256: text("sha256").notNull(),
     originalName: text("original_name").notNull(),
+    // All document assets (images & files) are stored on disk under data/document-assets/ (`fs:<id>.bin`).
     storageRef: text("storage_ref").notNull(),
-    // SQLite-owned payload: backup and FK deletion include bytes atomically.
-    data: blob("data", { mode: "buffer" }).notNull(),
     createdAt: integer("created_at").notNull(),
 }, (t) => [
     index("document_assets_document_idx").on(t.documentId),
     index("document_assets_user_idx").on(t.userId),
+    index("document_assets_doc_kind_created_idx").on(
+        t.documentId,
+        t.kind,
+        t.createdAt,
+    ),
+    index("document_assets_user_kind_idx").on(t.userId, t.kind),
+    check(
+        "document_assets_kind_check",
+        sql`${t.kind} in ('image','file')`,
+    ),
     check(
         "document_assets_mime_check",
-        sql`${t.mimeType} in ('image/png','image/jpeg','image/webp')`,
+        sql`length(trim(${t.mimeType})) > 0`,
     ),
     check(
         "document_assets_size_check",
-        sql`${t.byteSize} between 1 and 10485760`,
+        sql`${t.byteSize} between 1 and 26214400`,
+    ),
+    check(
+        "document_assets_storage_ref_check",
+        sql`${t.storageRef} like 'fs:%'`,
     ),
 ]);
 

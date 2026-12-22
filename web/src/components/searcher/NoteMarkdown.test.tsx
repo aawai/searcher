@@ -150,3 +150,23 @@ Deno.test("NoteMarkdown: renders safe rich HTML tables with spans, colgroup widt
     assertEquals(html.includes("onclick"), false);
     assertEquals(html.includes("javascript:"), false);
 });
+
+Deno.test("NoteMarkdown: transforms safe asset:// links to download URLs when documentId provided and blocks traversal or dot segments", () => {
+    const html = ReactDOMServer.renderToStaticMarkup(
+        <NoteMarkdown
+            documentId="doc-42"
+            body='[report.pdf](asset://att-123 "attachment")\n\n[bad](asset://../secret)\n\n[dot](asset://.)'
+        />,
+    );
+    assertEquals(
+        html.includes('href="/api/documents/doc-42/assets/att-123"'),
+        true,
+    );
+    assertEquals(html.includes("download"), true);
+    assertEquals(html.includes("markdown-attachment-link"), true);
+    assertEquals(html.includes("secret"), false);
+    assertEquals(html.includes('/assets/."'), false);
+    assertEquals(html.includes('href="#"'), true);
+    assertEquals(html.includes('aria-disabled="true"'), true);
+    assertEquals(html.includes('target="_blank"'), false);
+});

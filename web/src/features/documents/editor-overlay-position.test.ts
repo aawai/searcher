@@ -1,8 +1,10 @@
 import { assertEquals } from "@std/assert";
 import {
+    resolveBlockHandleHorizontalBounds,
     resolveBlockMenuPosition,
     resolveClippedBlockHandleTop,
     resolveFloatingBarPosition,
+    resolveSlashMenuPosition,
     toLocalAnchorBox,
     toLocalOverlayPosition,
 } from "./editor-overlay-position.ts";
@@ -283,4 +285,140 @@ Deno.test("resolveFloatingBarPosition: respects scroll clipRect above, below, ta
         }),
         { top: 196, left: 592 },
     );
+});
+
+Deno.test("resolveBlockHandleHorizontalBounds: keeps continuous gutter and constrains page-mode handle inside paper margin", () => {
+    // Continuous mode: keeps exact pmRect.left - hostLeft - 28 gutter offset
+    assertEquals(
+        resolveBlockHandleHorizontalBounds({
+            pmRect: { left: 400, right: 1080, width: 680 },
+            hostLeft: 260,
+            inPageMode: false,
+        }),
+        {
+            handleLeft: 112,
+            contentLeft: 400,
+            contentRight: 1080,
+            hoverMinX: 356,
+            hoverMaxX: 1096,
+        },
+    );
+
+    // Page mode (scale = 1, 20mm ≈ 75.6px margin): handle stays inside paper margin
+    assertEquals(
+        resolveBlockHandleHorizontalBounds({
+            pmRect: { left: 514, right: 1637, width: 1123 },
+            hostLeft: 264,
+            inPageMode: true,
+            cssWidth: 1123,
+            cssPaddingLeft: 76,
+            cssPaddingRight: 76,
+        }),
+        {
+            handleLeft: 298, // 514 + 76 - 28 - 264 = 298 (562px viewport, strictly inside 514px paper edge)
+            contentLeft: 590,
+            contentRight: 1561,
+            hoverMinX: 506,
+            hoverMaxX: 1653,
+        },
+    );
+
+    // Page mode scaled (0.6x): scales padding accurately
+    const scaled = resolveBlockHandleHorizontalBounds({
+        pmRect: { left: 498, right: 1172, width: 674 },
+        hostLeft: 488,
+        inPageMode: true,
+        cssWidth: 1122.52,
+        cssPaddingLeft: 75.59,
+        cssPaddingRight: 75.59,
+    });
+    assertEquals(Math.round(scaled.contentLeft), 543);
+    assertEquals(Math.round(scaled.contentRight), 1127);
+    assertEquals(Math.round(scaled.handleLeft), 27); // 543 - 28 = 515px viewport (>= 498 + 4 = 502)
+
+    // Page mode tiny 5mm margin (≈ 19px < 28px handle offset): clamped inside paper edge
+    const tiny = resolveBlockHandleHorizontalBounds({
+        pmRect: { left: 500, right: 1294, width: 794 },
+        hostLeft: 300,
+        inPageMode: true,
+        cssWidth: 794,
+        cssPaddingLeft: 19,
+        cssPaddingRight: 19,
+    });
+    assertEquals(tiny.handleLeft, 204); // 500 + 4 - 300 = 204
+    assertEquals(tiny.contentLeft, 519);
+    assertEquals(tiny.contentRight, 1275);
+});
+
+Deno.test("resolveSlashMenuPosition: opens below when space fits and flips tightly above for both full and filtered menus", () => {
+    // Opens below when ample space exists
+    assertEquals(
+        resolveSlashMenuPosition({
+            anchorTop: 120,
+            anchorBottom: 146,
+            anchorLeft: 200,
+            menuWidth: 232,
+            menuHeight: 340,
+            hostWidth: 900,
+            hostHeight: 700,
+        }),
+        { top: 146, left: 200, maxHeight: 360, flippedAbove: false },
+    );
+
+    // Near bottom: full menu flips above tightly
+    assertEquals(
+        resolveSlashMenuPosition({
+            anchorTop: 620,
+            anchorBottom: 646,
+            anchorLeft: 200,
+            menuWidth: 232,
+            menuHeight: 340,
+            hostWidth: 900,
+            hostHeight: 700,
+        }),
+        { top: 274, left: 200, maxHeight: 360, flippedAbove: true },
+    );
+
+    // Near bottom: filtered 1-item menu (64px) anchors tightly above caret instead of floating 300px away
+    assertEquals(
+        resolveSlashMenuPosition({
+            anchorTop: 620,
+            anchorBottom: 646,
+            anchorLeft: 200,
+            menuWidth: 232,
+            menuHeight: 64,
+            hostWidth: 900,
+            hostHeight: 700,
+        }),
+        { top: 550, left: 200, maxHeight: 360, flippedAbove: true },
+    );
+
+    // Right edge horizontal clamping & constrained vertical maxHeight
+    assertEquals(
+        resolveSlashMenuPosition({
+            anchorTop: 160,
+            anchorBottom: 186,
+            anchorLeft: 800,
+            menuWidth: 232,
+            menuHeight: 340,
+            hostWidth: 900,
+            hostHeight: 300,
+        }),
+        { top: 8, left: 660, maxHeight: 146, flippedAbove: true },
+    );
+
+    // Short host where both spaceAbove (81) and spaceBelow (71) are < 120: must not cover caret
+    const shortPos = resolveSlashMenuPosition({
+        anchorTop: 95,
+        anchorBottom: 121,
+        anchorLeft: 100,
+        menuWidth: 232,
+        menuHeight: 340,
+        hostWidth: 800,
+        hostHeight: 200,
+    });
+    assertEquals(shortPos.flippedAbove, true);
+    assertEquals(shortPos.maxHeight, 81);
+    assertEquals(shortPos.top, 8);
+    assertEquals(shortPos.top + shortPos.maxHeight <= 95, true);
 });

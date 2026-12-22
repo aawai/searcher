@@ -22,7 +22,14 @@ import type {
     DocumentDto,
     DocumentSettingsDto,
 } from "@shared/documents.ts";
-import { documentDisplayTitle } from "@shared/markdown.ts";
+import {
+    DOCUMENT_ATTACHMENT_ACCEPT,
+    buildAttachmentMarkdown,
+} from "@shared/document-attachments.ts";
+import {
+    documentAssetReferences,
+    documentDisplayTitle,
+} from "@shared/markdown.ts";
 import type { DocumentPagination } from "./document-pagination.ts";
 import type { DocumentEventSubscriptions } from "./document-event-subscriptions.ts";
 import type {
@@ -31,6 +38,10 @@ import type {
     PendingTaskToggle,
 } from "./document-session-types.ts";
 import { DocumentPaperSettingsDialog } from "./DocumentPaperSettingsDialog.tsx";
+import {
+    DEFAULT_PAPER_SETTINGS,
+    type UpdateDocumentSettingsInput,
+} from "./paper.ts";
 import { prepareDocumentPrint } from "./document-print.ts";
 import {
     DocumentModeSwitch,
@@ -75,6 +86,7 @@ import {
     Download,
     History,
     MoreHorizontal,
+    Paperclip,
     Pin,
     Printer,
     RefreshCw,
@@ -101,17 +113,35 @@ import { createDocumentSession } from "./document-session.ts";
 import {
     appendMarkdownToEnd,
     createDocumentExtensions,
+    findDocumentAttachmentPosByAssetId,
     insertDocumentPageBreak,
+    insertExistingDocumentAttachment,
     insertMarkdownAfterBlock,
     insertMarkdownAtPosition,
+    insertMarkdownBlockAfterPos,
     MAX_DOCUMENT_ASSET_BYTES,
+    renameDocumentAttachmentNode,
     replaceImageWithFile,
     replaceSelectionWithMarkdown,
     setAiSelectionHighlight,
     updateImageNodeAttrs,
+    uploadAndInsertDocumentAttachment,
     uploadAndInsertDocumentImage,
     VALID_IMAGE_MIME_TYPES,
 } from "./editor-extensions.ts";
+import {
+    EditorAttachmentPopover,
+    type SelectedAttachmentState,
+} from "./EditorAttachmentPopover.tsx";
+import {
+    buildDocumentAssetUrl,
+    deleteDocumentAsset,
+    getCachedDocumentAsset,
+    listDocumentAssets,
+    triggerDocumentAssetDownload,
+    uploadDocumentAsset,
+} from "./document-attachments-api.ts";
+import type { UploadingAttachmentItem } from "./DocumentAttachmentsPanel.tsx";
 import { EditorSelectionToolbar } from "./EditorSelectionToolbar.tsx";
 import { EditorLinkPopover } from "./EditorLinkPopover.tsx";
 import { EditorTableToolbar } from "./EditorTableToolbar.tsx";
@@ -155,10 +185,20 @@ import { DocumentToolbar } from "./DocumentToolbar.tsx";
 import { DocumentHistoryDialog } from "./DocumentHistoryDialog.tsx";
 import { ConflictDialog } from "../../components/searcher/ConflictDialog.tsx";
 
-// Outline UI is loaded only when requested; it must not inflate the editor's initial chunk.
+// Outline and attachments UI are loaded only when requested; they must not inflate the editor's initial chunk.
 const DocumentOutline = lazy(() =>
     import("./DocumentOutline.tsx").then((m) => ({
         default: m.DocumentOutline,
+    }))
+);
+const DocumentAttachmentsPanel = lazy(() =>
+    import("./DocumentAttachmentsPanel.tsx").then((m) => ({
+        default: m.DocumentAttachmentsPanel,
+    }))
+);
+const DocumentAttachmentPreviewDialog = lazy(() =>
+    import("./DocumentAttachmentPreviewDialog.tsx").then((m) => ({
+        default: m.DocumentAttachmentPreviewDialog,
     }))
 );
 
@@ -309,6 +349,7 @@ function EditorIconButton(p: {
     pressed?: boolean;
     disabled?: boolean;
     className?: string;
+    dataAction?: string;
     icon: ReactNode;
     onClick: () => void;
 }) {
@@ -322,6 +363,7 @@ function EditorIconButton(p: {
                         variant="ghost"
                         size="icon"
                         className={p.className}
+                        data-notes-action={p.dataAction}
                         aria-label={p.label}
                         aria-pressed={p.pressed}
                         disabled={p.disabled}
@@ -380,6 +422,10 @@ export interface DocumentEditorProps {
     outlineDrawerMount: HTMLElement | null;
     outlineButtonRef: RefObject<HTMLButtonElement | null>;
     onOutlineDrawerChange: (open: boolean, restoreFocus?: boolean) => void;
+    attachmentsDrawerOpen?: boolean;
+    attachmentsDrawerMount?: HTMLElement | null;
+    attachmentsButtonRef?: RefObject<HTMLButtonElement | null>;
+    onAttachmentsDrawerChange?: (open: boolean, restoreFocus?: boolean) => void;
     focusTitleSignal?: number;
     eventSubscriptions?: DocumentEventSubscriptions;
     /** Leads the header row, before the title: the host's navigation toggle. */
@@ -410,6 +456,10 @@ export function DocumentEditor({
     outlineDrawerMount,
     outlineButtonRef,
     onOutlineDrawerChange,
+    attachmentsDrawerOpen = false,
+    attachmentsDrawerMount = null,
+    attachmentsButtonRef: externalAttachmentsButtonRef,
+    onAttachmentsDrawerChange,
     focusTitleSignal,
     leading,
     eventSubscriptions,
@@ -696,10 +746,40 @@ export function DocumentEditor({
         OUTLINE_WIDTH,
     );
     const [outlineHasFocus, setOutlineHasFocus] = useState(false);
-    const outlineFits =
-        editorWidth >= BREAKPOINTS.small + effectiveOutlineWidth;
     const showOutline = devicePreferences.outlineOpen;
     const visibleOutline = narrow ? outlineDrawerOpen : showOutline;
+    const [showAttachments, setShowAttachments] = useState(false);
+    const activeSidePanelWidth = showAttachments
+        ? Math.max(effectiveOutlineWidth, 268)
+        : effectiveOutlineWidth;
+    const outlineFits =
+        editorWidth >= BREAKPOINTS.small + activeSidePanelWidth;
+    const localAttachmentsButtonRef = useRef<HTMLButtonElement>(null);
+    const attachmentsButtonRef = externalAttachmentsButtonRef ??
+        localAttachmentsButtonRef;
+    const visibleAttachments = narrow
+        ? attachmentsDrawerOpen
+        : showAttachments;
+    const [attachments, setAttachments] = useState<DocumentAssetDto[]>([]);
+    const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+    const [attachmentsError, setAttachmentsError] = useState<string | null>(
+        null,
+    );
+    const [uploadingAttachments, setUploadingAttachments] = useState<
+        UploadingAttachmentItem[]
+    >([]);
+    const [previewAsset, setPreviewAsset] = useState<DocumentAssetDto | null>(
+        null,
+    );
+    const [extractingAssetId, setExtractingAssetId] = useState<string | null>(
+        null,
+    );
+    const [selectedAttachment, setSelectedAttachment] = useState<
+        SelectedAttachmentState | null
+    >(null);
+    const selectedAttachmentRef = useRef(selectedAttachment);
+    selectedAttachmentRef.current = selectedAttachment;
+    const attachmentInputRef = useRef<HTMLInputElement>(null);
     const showToolbar = !resolveToolbarCollapsed(
         devicePreferences.toolbarCollapsed,
         narrow ? 0 : BREAKPOINTS.medium,
@@ -758,12 +838,19 @@ export function DocumentEditor({
     }, [focusTitleSignal]);
 
     const updateOutline = (open: boolean) => {
+        if (open) setShowAttachments(false);
         writeOutlineOpen(deviceStorage(), userId, open);
         setDevicePreferences((prev) => ({ ...prev, outlineOpen: open }));
     };
+    const updateAttachments = (open: boolean) => {
+        if (open) updateOutline(false);
+        setShowAttachments(open);
+    };
     useEffect(() => {
         if (!narrow && outlineDrawerOpen) updateOutline(true);
+        if (!narrow && attachmentsDrawerOpen) updateAttachments(true);
         if (!narrow || !richMode) onOutlineDrawerChange(false);
+        if (!narrow) onAttachmentsDrawerChange?.(false);
     }, [narrow, richMode]);
 
     const closeOutline = () => {
@@ -773,10 +860,22 @@ export function DocumentEditor({
             outlineButtonRef.current?.focus();
         }
     };
+    const closeAttachments = () => {
+        if (narrow) onAttachmentsDrawerChange?.(false);
+        else {
+            updateAttachments(false);
+            attachmentsButtonRef.current?.focus();
+        }
+    };
     const escapeStack = useOptionalEscapeLayerStack();
     useEscapeLayer(
         !narrow && showOutline && !outlineFits && outlineHasFocus && richMode,
         closeOutline,
+        "overlay",
+    );
+    useEscapeLayer(
+        !narrow && showAttachments && !outlineFits && outlineHasFocus,
+        closeAttachments,
         "overlay",
     );
 
@@ -863,12 +962,12 @@ export function DocumentEditor({
     >(null);
     const hasVisibleOverlayRef = useRef(false);
     hasVisibleOverlayRef.current = Boolean(
-        activeTableUi || selectedImage || linkPopover,
+        activeTableUi || selectedImage || selectedAttachment || linkPopover,
     );
     const [slashState, setSlashState] = useState<
         {
             match: SlashQueryMatch;
-            position: { top: number; left: number };
+            position: { top: number; bottom: number; left: number };
         } | null
     >(null);
     const [slashActiveIndex, setSlashActiveIndex] = useState(0);
@@ -901,6 +1000,9 @@ export function DocumentEditor({
     const [paperSettings, setPaperSettings] = useState<
         DocumentSettingsDto | null
     >(null);
+    const [paperPreview, setPaperPreview] = useState<
+        UpdateDocumentSettingsInput | null
+    >(null);
     const [paperError, setPaperError] = useState<string | null>(null);
     const [paperOpen, setPaperOpen] = useState(false);
     const [pageCount, setPageCount] = useState(1);
@@ -908,32 +1010,52 @@ export function DocumentEditor({
     const [editorReady, setEditorReady] = useState(0);
     const paperSettingsRef = useRef(paperSettings);
     paperSettingsRef.current = paperSettings;
+    const loadedPaperDocIdRef = useRef<string | null>(null);
+    const paperLoadSeqRef = useRef(0);
+    const hasMountedRichRef = useRef(false);
     const paginationRef = useRef<DocumentPagination | null>(null);
     const paginationViewportRef = useRef<HTMLDivElement>(null);
 
-    const loadPaper = useCallback(async () => {
-        if (!documentId) return;
+    const loadPaper = useCallback(async (targetId: string) => {
+        if (!targetId) return;
+        const seq = ++paperLoadSeqRef.current;
         try {
             const settings = await api<DocumentSettingsDto>(
-                `/api/documents/${encodeURIComponent(documentId)}/settings`,
+                `/api/documents/${encodeURIComponent(targetId)}/settings`,
             );
+            if (seq !== paperLoadSeqRef.current) return;
+            loadedPaperDocIdRef.current = targetId;
             // Keep identity when unchanged so an open form does not reset over user edits.
             setPaperSettings((prev) =>
                 prev?.updatedAt === settings.updatedAt ? prev : settings
             );
             setPaperError(null);
         } catch (error) {
+            if (seq !== paperLoadSeqRef.current) return;
             setPaperError(
                 error instanceof Error ? error.message : "加载纸张设置失败",
             );
         }
-    }, [documentId]);
+    }, []);
 
     const needsPagination = viewMode === "page" || printRequested ||
         snapshot.body.includes("<!-- pagebreak -->");
     useEffect(() => {
-        if (needsPagination || paperOpen) void loadPaper();
-    }, [loadPaper, needsPagination, paperOpen]);
+        setPaperPreview(null);
+        loadedPaperDocIdRef.current = null;
+    }, [documentId]);
+    useEffect(() => {
+        if (!paperOpen) setPaperPreview(null);
+    }, [paperOpen]);
+    useEffect(() => {
+        if (
+            (needsPagination || paperOpen) &&
+            documentId &&
+            loadedPaperDocIdRef.current !== documentId
+        ) {
+            void loadPaper(documentId);
+        }
+    }, [documentId, loadPaper, needsPagination, paperOpen]);
 
     // 4. Refs for editor DOM and instances
     const editorRootRef = useRef<HTMLDivElement>(null);
@@ -1152,23 +1274,95 @@ export function DocumentEditor({
         }
         const id = session.getSnapshot().document?.id;
         if (!id) throw new Error("请先输入笔记内容再上传图片");
-        const formData = new FormData();
-        formData.append("file", file);
-        const result = await api<DocumentAssetDto>(
-            `/api/documents/${encodeURIComponent(id)}/assets`,
-            { method: "POST", body: formData },
-        );
+        const result = await uploadDocumentAsset(id, file, "image");
         return result.assetId;
     }, [session]);
+
+    const attachmentsLoadSeqRef = useRef(0);
+    const loadAttachments = useCallback(async (targetId: string) => {
+        const seq = ++attachmentsLoadSeqRef.current;
+        if (!targetId) {
+            setAttachments([]);
+            setAttachmentsError(null);
+            setAttachmentsLoading(false);
+            return;
+        }
+        setAttachmentsLoading(true);
+        setAttachmentsError(null);
+        try {
+            const items = await listDocumentAssets(targetId, "file");
+            if (seq !== attachmentsLoadSeqRef.current) return;
+            setAttachments(items);
+        } catch (error) {
+            if (seq !== attachmentsLoadSeqRef.current) return;
+            setAttachmentsError(
+                error instanceof Error ? error.message : "加载失败",
+            );
+        } finally {
+            if (seq === attachmentsLoadSeqRef.current) {
+                setAttachmentsLoading(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        const currentId = snapshot.document?.id ?? "";
+        void loadAttachments(currentId);
+    }, [snapshot.document?.id, loadAttachments]);
+
+    const referencedAssetIds = useMemo(
+        () => documentAssetReferences(snapshot.body),
+        [snapshot.body],
+    );
+    const attachmentsWithRef = useMemo(
+        () =>
+            attachments.map((item) => ({
+                ...item,
+                referencedInBody: referencedAssetIds.has(item.assetId),
+            })),
+        [attachments, referencedAssetIds],
+    );
+
+    const handleUploadAttachment = useCallback(
+        async (file: File): Promise<DocumentAssetDto> => {
+            const id = session.getSnapshot().document?.id;
+            if (!id) throw new Error("请先输入笔记内容再上传附件");
+            const queueId = `q_${Date.now()}_${
+                Math.random().toString(36).slice(2, 7)
+            }`;
+            setUploadingAttachments((prev) => [
+                ...prev,
+                { id: queueId, name: file.name || "附件", size: file.size },
+            ]);
+            try {
+                const uploaded = await uploadDocumentAsset(id, file, "file");
+                setAttachments((prev) => [
+                    uploaded,
+                    ...prev.filter((a) => a.assetId !== uploaded.assetId),
+                ]);
+                return uploaded;
+            } finally {
+                setUploadingAttachments((prev) =>
+                    prev.filter((item) => item.id !== queueId)
+                );
+            }
+        },
+        [session],
+    );
 
     const handleUploadError = useCallback((message: string) => {
         setUploadError(message);
     }, []);
 
     // 7. Dynamic import and mount of Milkdown in rich modes
+    useEffect(() => {
+        if (!richMode) hasMountedRichRef.current = false;
+    }, [richMode, initKey]);
+
     const isDocumentReady = !snapshot.loading &&
         (Boolean(snapshot.document) || isNewSession) &&
-        (!needsPagination || !documentId || Boolean(paperSettings));
+        (!needsPagination || !documentId || Boolean(paperSettings) ||
+            hasMountedRichRef.current || Boolean(paperError));
 
     useEffect(() => {
         if (!richMode || !isDocumentReady || !editorRootRef.current) return;
@@ -1188,6 +1382,12 @@ export function DocumentEditor({
                         return session.getSnapshot().document?.id ?? "";
                     },
                     onUpload: handleUpload,
+                    onUploadAttachment: handleUploadAttachment,
+                    getAssetMeta: (assetId) =>
+                        getCachedDocumentAsset(
+                            session.getSnapshot().document?.id ?? "",
+                            assetId,
+                        ),
                     onError: handleUploadError,
                     onToolbarStateChange: (view) => {
                         setActiveCommands(getDocumentToolbarState(view.state));
@@ -1197,7 +1397,8 @@ export function DocumentEditor({
                     onKeyDown: (view, event) =>
                         handleEditorKeyDownRef.current(view, event),
                 });
-                const paper = paperSettingsRef.current;
+                const paper = paperSettingsRef.current ??
+                    (needsPagination ? DEFAULT_PAPER_SETTINGS : null);
                 if (paper && paginationViewportRef.current) {
                     const { createDocumentPagination } = await import(
                         "./document-pagination.ts"
@@ -1244,6 +1445,7 @@ export function DocumentEditor({
                     void handle.destroy();
                 } else {
                     editorHandleRef.current = handle;
+                    hasMountedRichRef.current = true;
                     paginationRef.current?.attach(handle);
                     setEditorReady((value) => value + 1);
                 }
@@ -1289,7 +1491,9 @@ export function DocumentEditor({
     const analysis = useDeferredDocumentAnalysis(snapshot.body);
 
     useEffect(() => {
-        if (paperSettings) paginationRef.current?.setPaper(paperSettings);
+        const activePaper = paperPreview ?? paperSettings ??
+            (needsPagination ? DEFAULT_PAPER_SETTINGS : null);
+        if (activePaper) paginationRef.current?.setPaper(activePaper);
         if (richMode) paginationRef.current?.setMode(viewMode);
         if (viewMode === "continuous" && !paginationRef.current) {
             const raf = requestAnimationFrame(() =>
@@ -1298,6 +1502,7 @@ export function DocumentEditor({
             return () => cancelAnimationFrame(raf);
         }
     }, [
+        paperPreview,
         paperSettings,
         richMode,
         viewMode,
@@ -1438,6 +1643,9 @@ export function DocumentEditor({
             case "uploadImage":
                 fileInputRef.current?.click();
                 break;
+            case "uploadAttachment":
+                attachmentInputRef.current?.click();
+                break;
             case "pagebreak":
                 insertDocumentPageBreak(handle);
                 break;
@@ -1467,7 +1675,11 @@ export function DocumentEditor({
                     }
                     return {
                         match: slashMatch,
-                        position: { top: coords.bottom + 6, left: coords.left },
+                        position: {
+                            top: coords.top,
+                            bottom: coords.bottom + 6,
+                            left: coords.left,
+                        },
                     };
                 });
             } catch {
@@ -1513,6 +1725,44 @@ export function DocumentEditor({
             }
         } else {
             setSelectedImage(null);
+        }
+
+        // 2b. Selected attachment card detection
+        if (
+            state.selection instanceof NodeSelection &&
+            state.selection.node.type.name === "document_attachment"
+        ) {
+            const attNode = state.selection.node;
+            const pos = state.selection.from;
+            const dom = view.nodeDOM(pos);
+            if (dom instanceof HTMLElement) {
+                const rect = dom.getBoundingClientRect();
+                const clipRect = scrollAreaRef.current?.getBoundingClientRect();
+                const clipTop = clipRect ? clipRect.top + 8 : 12;
+                const clipBottom = clipRect
+                    ? clipRect.bottom - 56
+                    : (globalThis.innerHeight || 800) - 56;
+                const maxTop = Math.max(clipTop, clipBottom);
+                const rawTop = rect.top - 48;
+                const top = rawTop < clipTop
+                    ? Math.max(clipTop, Math.min(maxTop, rect.bottom + 8))
+                    : Math.min(maxTop, rawTop);
+                const assetId = String(attNode.attrs.assetId ?? "");
+                const meta = getCachedDocumentAsset(documentId, assetId);
+                setSelectedAttachment({
+                    pos,
+                    assetId,
+                    name: String(attNode.attrs.name ?? "未命名附件"),
+                    mimeType: meta?.mimeType ?? "",
+                    originalName: meta?.originalName ??
+                        String(attNode.attrs.name ?? ""),
+                    position: { top, left: rect.left },
+                });
+            } else {
+                setSelectedAttachment(null);
+            }
+        } else {
+            setSelectedAttachment(null);
         }
 
         // 3. Active table detection (hide floating bar during active column resize drag)
@@ -1593,8 +1843,16 @@ export function DocumentEditor({
         _view: EditorView,
         event: KeyboardEvent,
     ): boolean => {
+        if (event.isComposing) return false;
         const currentSlash = slashStateRef.current;
-        if (!currentSlash || event.isComposing) return false;
+        if (!currentSlash) {
+            if (event.key === "Escape" && selectedAttachmentRef.current) {
+                event.preventDefault();
+                setSelectedAttachment(null);
+                return true;
+            }
+            return false;
+        }
         const items = filterSlashMenuItems(currentSlash.match.query);
 
         if (event.key === "ArrowDown") {
@@ -1683,6 +1941,140 @@ export function DocumentEditor({
             );
         } finally {
             setIsUploading(false);
+        }
+    };
+
+    const handleUploadAttachmentFiles = async (files: File[]) => {
+        if (files.length === 0) return;
+        setUploadError(null);
+        for (const file of files) {
+            if (richMode && editorHandleRef.current) {
+                await uploadAndInsertDocumentAttachment(
+                    editorHandleRef.current.view,
+                    file,
+                    editorHandleRef.current.view.state.selection.to,
+                    {
+                        documentId,
+                        onUploadAttachment: handleUploadAttachment,
+                        onError: handleUploadError,
+                    },
+                );
+            } else {
+                try {
+                    const asset = await handleUploadAttachment(file);
+                    const ta = sourceTextareaRef.current;
+                    const start = ta?.selectionStart ??
+                        session.getSnapshot().body.length;
+                    const end = ta?.selectionEnd ?? start;
+                    spliceSource(
+                        start,
+                        end,
+                        `${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`,
+                        ta?.value ?? session.getSnapshot().body,
+                    );
+                } catch (err) {
+                    setUploadError(
+                        err instanceof Error ? err.message : "附件上传失败",
+                    );
+                }
+            }
+        }
+    };
+
+    const handleInsertAttachmentFromPanel = (asset: DocumentAssetDto) => {
+        if (richMode && editorHandleRef.current) {
+            insertExistingDocumentAttachment(editorHandleRef.current, asset);
+            editorHandleRef.current.focus();
+            return;
+        }
+        const ta = sourceTextareaRef.current;
+        const body = ta?.value ?? session.getSnapshot().body;
+        const start = ta?.selectionStart ?? body.length;
+        const end = ta?.selectionEnd ?? start;
+        const snippet = `\n${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`;
+        spliceSource(start, end, snippet, body, ta ?? undefined);
+    };
+
+    const handleDeleteAttachment = async (
+        asset: DocumentAssetDto,
+    ): Promise<boolean> => {
+        if (!documentId) return false;
+        try {
+            await deleteDocumentAsset(documentId, asset.assetId);
+            setAttachments((prev) =>
+                prev.filter((item) => item.assetId !== asset.assetId)
+            );
+            setSelectedAttachment((prev) =>
+                prev?.assetId === asset.assetId ? null : prev
+            );
+            return true;
+        } catch (err) {
+            setUploadError(
+                err instanceof Error ? err.message : "删除附件失败",
+            );
+            return false;
+        }
+    };
+
+    const handleExtractAttachmentToBody = async (
+        asset: { assetId: string; originalName: string },
+        afterCardPos?: number,
+    ) => {
+        const targetDocId = documentId;
+        if (!targetDocId || extractingAssetId) return;
+        setExtractingAssetId(asset.assetId);
+        setUploadError(null);
+        try {
+            const res = await fetch(
+                buildDocumentAssetUrl(targetDocId, asset.assetId),
+            );
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            const { parseDocumentBytesToMarkdown } = await import(
+                "../../lib/document-parser.ts"
+            );
+            const extracted = (
+                await parseDocumentBytesToMarkdown(bytes, asset.originalName)
+            ).trim();
+            if (session.getSnapshot().document?.id !== targetDocId) return;
+            if (!extracted) {
+                setUploadError("未能从该附件中提取出有效正文内容");
+                return;
+            }
+            if (richMode && editorHandleRef.current) {
+                const handle = editorHandleRef.current;
+                if (typeof afterCardPos === "number") {
+                    const currentCardPos = findDocumentAttachmentPosByAssetId(
+                        handle.view.state.doc,
+                        asset.assetId,
+                    );
+                    if (currentCardPos !== null) {
+                        insertMarkdownBlockAfterPos(
+                            handle,
+                            currentCardPos,
+                            extracted,
+                        );
+                    } else {
+                        appendMarkdownToEnd(handle, extracted);
+                    }
+                } else {
+                    appendMarkdownToEnd(handle, extracted);
+                }
+                handle.focus();
+            } else {
+                const body = session.getSnapshot().body;
+                session.edit({
+                    body: body.length > 0
+                        ? `${body}\n\n${extracted}`
+                        : extracted,
+                });
+            }
+        } catch (err) {
+            setUploadError(
+                err instanceof Error ? err.message : "提取正文失败",
+            );
+        } finally {
+            setExtractingAssetId(null);
         }
     };
 
@@ -2206,6 +2598,36 @@ export function DocumentEditor({
         </Suspense>
     );
 
+    const attachmentsView = (
+        <Suspense
+            fallback={<LoadingState density="compact">加载中…</LoadingState>}
+        >
+            <DocumentAttachmentsPanel
+                assets={attachmentsWithRef}
+                uploading={uploadingAttachments}
+                loading={attachmentsLoading}
+                error={attachmentsError}
+                disabled={!documentId}
+                extractingId={extractingAssetId}
+                onUploadFiles={(files) =>
+                    void handleUploadAttachmentFiles(files)}
+                onDownload={(asset) =>
+                    triggerDocumentAssetDownload(
+                        asset.documentId,
+                        asset.assetId,
+                        asset.originalName,
+                    )}
+                onInsert={handleInsertAttachmentFromPanel}
+                onPreview={(asset) => setPreviewAsset(asset)}
+                onExtract={(asset) =>
+                    void handleExtractAttachmentToBody(asset)}
+                onDelete={(asset) => handleDeleteAttachment(asset)}
+                onRetryLoad={() => void loadAttachments(documentId)}
+                onClose={closeAttachments}
+            />
+        </Suspense>
+    );
+
     const CopyIcon = copied ? Check : Copy;
 
     return (
@@ -2225,6 +2647,20 @@ export function DocumentEditor({
                 accept="image/png,image/jpeg,image/webp"
                 className="hidden"
                 onChange={(e) => void handleFileSelected(e)}
+            />
+            <input
+                ref={attachmentInputRef}
+                type="file"
+                multiple
+                accept={DOCUMENT_ATTACHMENT_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    if (files.length > 0) {
+                        void handleUploadAttachmentFiles(files);
+                    }
+                }}
             />
 
             {snapshot.draft && (
@@ -2292,7 +2728,7 @@ export function DocumentEditor({
                 <EditorErrorBanner
                     message={paperError}
                     actionLabel="重试"
-                    onAction={() => void loadPaper()}
+                    onAction={() => void loadPaper(documentId)}
                 />
             )}
 
@@ -2362,6 +2798,43 @@ export function DocumentEditor({
                                     onOutlineDrawerChange(!outlineDrawerOpen);
                                 } else {
                                     updateOutline(!showOutline);
+                                }
+                            }}
+                        />
+                        <EditorIconButton
+                            buttonRef={attachmentsButtonRef}
+                            label="附件"
+                            pressed={visibleAttachments}
+                            icon={
+                                <span className="relative inline-flex items-center justify-center">
+                                    <Paperclip
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    {attachments.length > 0 && (
+                                        <span
+                                            className="document-attachments-count tabular-nums"
+                                            aria-hidden="true"
+                                        >
+                                            {attachments.length > 99
+                                                ? "99+"
+                                                : attachments.length}
+                                        </span>
+                                    )}
+                                </span>
+                            }
+                            dataAction="toggle-attachments"
+                            onClick={() => {
+                                if (narrow) {
+                                    if (!attachmentsDrawerOpen) {
+                                        setPaperOpen(false);
+                                    }
+                                    onAttachmentsDrawerChange?.(
+                                        !attachmentsDrawerOpen,
+                                    );
+                                } else {
+                                    updateAttachments(!showAttachments);
                                 }
                             }}
                         />
@@ -2467,6 +2940,9 @@ export function DocumentEditor({
                                         if (narrow && outlineDrawerOpen) {
                                             onOutlineDrawerChange(false);
                                         }
+                                        if (narrow && attachmentsDrawerOpen) {
+                                            onAttachmentsDrawerChange?.(false);
+                                        }
                                         setPaperOpen(true);
                                     }}
                                 >
@@ -2528,6 +3004,8 @@ export function DocumentEditor({
                         }}
                         onInsertPageBreak={handleInsertPageBreak}
                         onUploadImage={() => fileInputRef.current?.click()}
+                        onUploadAttachment={() =>
+                            attachmentInputRef.current?.click()}
                     />
                     <EditorIconButton
                         buttonRef={toolbarCollapseRef}
@@ -2551,6 +3029,7 @@ export function DocumentEditor({
                         setSelectionTriggerPos(null);
                         setActiveTableUi(null);
                         setSelectedImage(null);
+                        setSelectedAttachment(null);
                         setLinkPopover((prev) =>
                             prev?.mode === "edit" ? prev : null
                         );
@@ -2608,7 +3087,7 @@ export function DocumentEditor({
                 >
                     <div
                         ref={paginationViewportRef}
-                        className="document-editor-readable-wrapper mx-auto flex min-h-full w-full max-w-[var(--editor-readable-width)] flex-1 flex-col"
+                        className="document-editor-readable-wrapper mx-auto flex w-full max-w-[var(--editor-readable-width)] flex-[1_0_auto] flex-col"
                         tabIndex={viewMode === "page" ? 0 : undefined}
                         role={viewMode === "page" ? "region" : undefined}
                         aria-label={viewMode === "page"
@@ -2617,7 +3096,7 @@ export function DocumentEditor({
                     >
                         <div
                             ref={editorRootRef}
-                            className={`document-continuous-editor min-h-0 flex-1 cursor-text flex-col ${
+                            className={`document-continuous-editor flex-[1_0_auto] cursor-text flex-col ${
                                 richMode ? "flex" : "hidden"
                             }`}
                             onMouseUp={updateSelectionTrigger}
@@ -2663,11 +3142,16 @@ export function DocumentEditor({
                     </div>
                 </div>
 
-                {!narrow && showOutline && richMode && (
+                {!narrow && ((showOutline && richMode) || showAttachments) && (
                     <div
                         className={outlineFits
                             ? "document-outline-panel"
                             : "document-outline-panel document-outline-panel--overlay"}
+                        style={showAttachments
+                            ? {
+                                "--document-outline-width": `${activeSidePanelWidth}px`,
+                            } as CSSProperties
+                            : undefined}
                         onFocus={() => setOutlineHasFocus(true)}
                         onBlur={(event) => {
                             if (
@@ -2681,9 +3165,11 @@ export function DocumentEditor({
                     >
                         <PaneResizeHandle
                             className="document-outline-resize"
-                            label="调整大纲宽度"
-                            value={effectiveOutlineWidth}
-                            min={OUTLINE_WIDTH.min}
+                            label={showAttachments
+                                ? "调整附件栏宽度"
+                                : "调整大纲宽度"}
+                            value={activeSidePanelWidth}
+                            min={showAttachments ? 268 : OUTLINE_WIDTH.min}
                             max={maxPaneWidth(
                                 editorWidth,
                                 BREAKPOINTS.small,
@@ -2705,7 +3191,7 @@ export function DocumentEditor({
                                     value,
                                 )}
                         />
-                        {outlineView}
+                        {showAttachments ? attachmentsView : outlineView}
                     </div>
                 )}
             </div>
@@ -2743,13 +3229,19 @@ export function DocumentEditor({
 
             {narrow && outlineDrawerOpen && richMode && outlineDrawerMount &&
                 createPortal(outlineView, outlineDrawerMount)}
+            {narrow && attachmentsDrawerOpen && attachmentsDrawerMount &&
+                createPortal(attachmentsView, attachmentsDrawerMount)}
 
             <DocumentPaperSettingsDialog
                 documentId={documentId}
                 settings={paperSettings}
                 open={paperOpen}
                 onOpenChange={setPaperOpen}
-                onSaved={setPaperSettings}
+                onSaved={(saved) => {
+                    setPaperSettings(saved);
+                    setPaperPreview(null);
+                }}
+                onPreview={setPaperPreview}
             />
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive &&
@@ -2889,6 +3381,97 @@ export function DocumentEditor({
                         editorHandleRef.current?.focus();
                     }}
                 />
+            )}
+            {richMode && !aiAssistOpen && !slashState &&
+                !notesWindowHiddenOrInactive && selectedAttachment && (() => {
+                const liveMeta = getCachedDocumentAsset(
+                    documentId,
+                    selectedAttachment.assetId,
+                ) ?? attachments.find((a) =>
+                    a.assetId === selectedAttachment.assetId
+                );
+                const resolvedAttachment: SelectedAttachmentState = liveMeta
+                    ? {
+                        ...selectedAttachment,
+                        mimeType: liveMeta.mimeType,
+                        originalName: liveMeta.originalName,
+                    }
+                    : selectedAttachment;
+                return (
+                    <EditorAttachmentPopover
+                        attachment={resolvedAttachment}
+                        portalContainer={overlayHost}
+                        extracting={extractingAssetId ===
+                            resolvedAttachment.assetId}
+                        onDownload={() =>
+                            triggerDocumentAssetDownload(
+                                documentId,
+                                resolvedAttachment.assetId,
+                                resolvedAttachment.originalName ||
+                                    resolvedAttachment.name,
+                            )}
+                        onPreview={() => {
+                            if (liveMeta) setPreviewAsset(liveMeta);
+                        }}
+                        onExtract={() =>
+                            void handleExtractAttachmentToBody(
+                                {
+                                    assetId: resolvedAttachment.assetId,
+                                    originalName:
+                                        resolvedAttachment.originalName ||
+                                        resolvedAttachment.name,
+                                },
+                                resolvedAttachment.pos,
+                            )}
+                        onRename={(nextName) => {
+                            const handle = editorHandleRef.current;
+                            if (!handle) return;
+                            renameDocumentAttachmentNode(
+                                handle.view,
+                                resolvedAttachment.pos,
+                                nextName,
+                            );
+                            setSelectedAttachment((prev) =>
+                                prev ? { ...prev, name: nextName } : null
+                            );
+                        }}
+                        onRemoveFromBody={() => {
+                            const handle = editorHandleRef.current;
+                            if (!handle) return;
+                            const { state, dispatch } = handle.view;
+                            const node = state.doc.nodeAt(
+                                resolvedAttachment.pos,
+                            );
+                            if (
+                                node && node.type.name === "document_attachment"
+                            ) {
+                                dispatch(
+                                    state.tr.delete(
+                                        resolvedAttachment.pos,
+                                        resolvedAttachment.pos + node.nodeSize,
+                                    ),
+                                );
+                                handle.focus();
+                            }
+                            setSelectedAttachment(null);
+                        }}
+                        onClose={() => {
+                            setSelectedAttachment(null);
+                            editorHandleRef.current?.focus();
+                        }}
+                    />
+                );
+            })()}
+            {previewAsset && (
+                <Suspense fallback={null}>
+                    <DocumentAttachmentPreviewDialog
+                        asset={previewAsset}
+                        open={Boolean(previewAsset)}
+                        onOpenChange={(open) => {
+                            if (!open) setPreviewAsset(null);
+                        }}
+                    />
+                </Suspense>
             )}
             {richMode && !aiAssistOpen && !notesWindowHiddenOrInactive &&
                 slashState && (

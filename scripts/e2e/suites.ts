@@ -21,6 +21,7 @@ export const suites = {
         "documents-tree-dnd",
         "documents-focus",
         "documents-live-editing",
+        "documents-attachments",
     ],
     wallpaper: ["wallpaper"],
     bundle: [

@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import {
+    documentAssets,
     documentNotebooks,
     documents,
     documentVersions,
@@ -57,6 +58,10 @@ import {
     normalizeTag,
 } from "./links-tags.ts";
 import { DocumentsEvents } from "./events.ts";
+import {
+    type DocumentAssetStore,
+    parseDocumentAssetFsFilename,
+} from "./asset-store.ts";
 
 // SQLite trim defaults to ASCII space; match ECMAScript String.trim for titles.
 const TITLE_WHITESPACE =
@@ -214,6 +219,7 @@ export class DocumentsService {
     constructor(
         private readonly store: DatabaseStore,
         private readonly now: () => number = Date.now,
+        private readonly assetStore?: DocumentAssetStore,
     ) {}
 
     #tx<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
@@ -955,17 +961,50 @@ export class DocumentsService {
     ): Promise<void> {
         if (version !== undefined) this.#assertVersion(version);
 
-        const event = await this.#tx(async (tx) => {
-            const existing = await this.#findDocWithNotebook(tx, userId, id);
-            if (version !== undefined) {
-                this.#assertCurrentVersion(existing, version);
+        const runDelete = async () => {
+            const { event, fsRefs } = await this.#tx(async (tx) => {
+                const existing = await this.#findDocWithNotebook(
+                    tx,
+                    userId,
+                    id,
+                );
+                if (version !== undefined) {
+                    this.#assertCurrentVersion(existing, version);
+                }
+                const assetRows = await tx
+                    .select({ storageRef: documentAssets.storageRef })
+                    .from(documentAssets)
+                    .where(
+                        and(
+                            eq(documentAssets.documentId, id),
+                            eq(documentAssets.userId, userId),
+                        ),
+                    )
+                    .all();
+                const fsRefs = assetRows
+                    .map((row) => row.storageRef)
+                    .filter((ref) =>
+                        parseDocumentAssetFsFilename(ref) !== null
+                    );
+                await tx.delete(documents).where(docWhere(userId, id)).run();
+                return {
+                    event: {
+                        version: existing.doc.currentVersion + 1,
+                        updatedAt: this.now(),
+                    },
+                    fsRefs,
+                };
+            });
+            if (this.assetStore) {
+                for (const ref of fsRefs) {
+                    await this.assetStore.remove(ref).catch(() => {});
+                }
             }
-            await tx.delete(documents).where(docWhere(userId, id)).run();
-            return {
-                version: existing.doc.currentVersion + 1,
-                updatedAt: this.now(),
-            };
-        });
+            return event;
+        };
+        const event = this.assetStore
+            ? await this.assetStore.withLock(runDelete)
+            : await runDelete();
         this.#emitUpdated(userId, id, event.version, event.updatedAt);
     }
 

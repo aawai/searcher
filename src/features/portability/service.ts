@@ -14,6 +14,14 @@ import {
     documentDisplayTitle,
 } from "../documents/markdown.ts";
 import {
+    type DocumentAssetStore,
+    parseDocumentAssetFsFilename,
+} from "../documents/asset-store.ts";
+import {
+    escapeMarkdownLinkLabel,
+    getFileExtensionLower,
+} from "../../shared/document-attachments.ts";
+import {
     exportBookmarksHtml,
     parseBookmarksHtml,
     validateAndNormalizeBookmarkUrl,
@@ -114,28 +122,75 @@ function mimeTypeToExtension(mimeType: string): string {
             return "jpg";
         case "image/webp":
             return "webp";
+        case "application/pdf":
+            return "pdf";
+        case "application/zip":
+            return "zip";
+        case "application/gzip":
+            return "gz";
+        case "application/x-tar":
+            return "tar";
+        case "application/x-7z-compressed":
+            return "7z";
+        case "application/vnd.rar":
+            return "rar";
+        case "application/msword":
+            return "doc";
+        case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            return "docx";
+        case "application/vnd.ms-excel":
+            return "xls";
+        case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+            return "xlsx";
+        case "application/vnd.ms-powerpoint":
+            return "ppt";
+        case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+            return "pptx";
+        case "application/rtf":
+            return "rtf";
+        case "text/plain":
+            return "txt";
+        case "text/markdown":
+            return "md";
+        case "text/csv":
+            return "csv";
+        case "application/json":
+            return "json";
+        case "application/yaml":
+        case "text/yaml":
+            return "yaml";
+        case "application/xml":
+        case "text/xml":
+            return "xml";
         default:
             return "bin";
     }
 }
 
-function toUint8Array(data: unknown): Uint8Array {
-    if (data instanceof Uint8Array) {
-        return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+function resolveExportAssetExtension(
+    originalName: string,
+    mimeType: string,
+): string {
+    const ext = getFileExtensionLower(originalName);
+    if (ext && /^\.[a-z0-9]{1,10}$/.test(ext)) {
+        return ext.slice(1);
     }
-    if (data instanceof ArrayBuffer) {
-        return new Uint8Array(data);
-    }
-    return new Uint8Array(0);
+    return mimeTypeToExtension(mimeType);
 }
 
 export class PortabilityService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
+    readonly #assetStore?: DocumentAssetStore;
 
-    constructor(store: DatabaseStore, now: () => number = () => Date.now()) {
+    constructor(
+        store: DatabaseStore,
+        now: () => number = () => Date.now(),
+        assetStore?: DocumentAssetStore,
+    ) {
         this.#store = store;
         this.#now = now;
+        this.#assetStore = assetStore;
     }
 
     async #loadExistingBookmarks(
@@ -498,24 +553,64 @@ export class PortabilityService {
 
             const docAssets = assetsByDoc.get(doc.id);
             let body = doc.currentBody;
+            const unreferencedAttachments: Array<{
+                name: string;
+                relPath: string;
+            }> = [];
 
             if (docAssets && docAssets.size > 0) {
                 const referencedIds = documentAssetReferences(body);
                 const rewrittenExtById = new Map<string, string>();
 
+                const readAssetBytes = async (
+                    asset: typeof snapshot.assets[number],
+                ): Promise<Uint8Array | null> => {
+                    if (
+                        !this.#assetStore ||
+                        !parseDocumentAssetFsFilename(asset.storageRef)
+                    ) {
+                        return null;
+                    }
+                    return await this.#assetStore.readBytes(asset.storageRef);
+                };
+
                 for (const assetId of referencedIds) {
                     const asset = docAssets.get(assetId);
                     if (!asset) continue;
-                    const ext = mimeTypeToExtension(asset.mimeType);
+                    const payload = await readAssetBytes(asset);
+                    if (!payload) continue;
+                    const ext = resolveExportAssetExtension(
+                        asset.originalName,
+                        asset.mimeType,
+                    );
                     rewrittenExtById.set(assetId, ext);
                     const assetZipPath = `${noteDir}assets/${assetId}.${ext}`;
                     if (!usedPaths.has(assetZipPath.toLowerCase())) {
                         usedPaths.add(assetZipPath.toLowerCase());
-                        zipFiles[assetZipPath] = [
-                            toUint8Array(asset.data),
-                            { level: 0 },
-                        ];
+                        zipFiles[assetZipPath] = [payload, { level: 0 }];
                     }
+                }
+
+                // Also export note-level attachments (`kind === 'file'`) not referenced in body.
+                for (const asset of docAssets.values()) {
+                    if (asset.kind !== "file" || referencedIds.has(asset.id)) {
+                        continue;
+                    }
+                    const payload = await readAssetBytes(asset);
+                    if (!payload) continue;
+                    const ext = resolveExportAssetExtension(
+                        asset.originalName,
+                        asset.mimeType,
+                    );
+                    const assetZipPath = `${noteDir}assets/${asset.id}.${ext}`;
+                    if (!usedPaths.has(assetZipPath.toLowerCase())) {
+                        usedPaths.add(assetZipPath.toLowerCase());
+                        zipFiles[assetZipPath] = [payload, { level: 0 }];
+                    }
+                    unreferencedAttachments.push({
+                        name: asset.originalName,
+                        relPath: `./assets/${asset.id}.${ext}`,
+                    });
                 }
 
                 if (rewrittenExtById.size > 0) {
@@ -528,6 +623,17 @@ export class PortabilityService {
                         },
                     );
                 }
+            }
+
+            if (unreferencedAttachments.length > 0) {
+                const section = unreferencedAttachments
+                    .map((att) =>
+                        `- [${escapeMarkdownLinkLabel(att.name)}](${att.relPath})`
+                    )
+                    .join("\n");
+                body = body.length > 0
+                    ? `${body}\n\n## 附件\n\n${section}`
+                    : `## 附件\n\n${section}`;
             }
 
             const explicitTitle = doc.title?.trim();

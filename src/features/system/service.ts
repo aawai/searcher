@@ -96,12 +96,14 @@ const ConfigExportImportSchema = v.object({
 });
 import type { WallpaperService } from "../wallpaper/service.ts";
 import type { WebAppIconService } from "../webapp-icons/service.ts";
+import type { DocumentAssetStore } from "../documents/asset-store.ts";
 
 export interface SystemServiceDeps {
     store: DatabaseStore;
     settingsStore?: SystemSettingsStore;
     wallpaperService?: WallpaperService;
     iconService?: WebAppIconService;
+    documentAssetStore?: DocumentAssetStore;
     now?: () => number;
 }
 
@@ -110,6 +112,7 @@ export class SystemService {
     readonly #settingsStore: SystemSettingsStore;
     readonly #wallpaperService?: WallpaperService;
     readonly #iconService?: WebAppIconService;
+    readonly #documentAssetStore?: DocumentAssetStore;
     readonly #now: () => number;
     #lockTail: Promise<void> = Promise.resolve();
 
@@ -118,6 +121,7 @@ export class SystemService {
         this.#settingsStore = deps.settingsStore ?? new SystemSettingsStore();
         this.#wallpaperService = deps.wallpaperService;
         this.#iconService = deps.iconService;
+        this.#documentAssetStore = deps.documentAssetStore;
         this.#now = deps.now ?? (() => Date.now());
     }
 
@@ -137,21 +141,38 @@ export class SystemService {
         }
     }
 
-    #assetDirs(): Array<readonly ["wallpapers" | "icons", string]> {
-        const dirs: Array<readonly ["wallpapers" | "icons", string]> = [];
+    #assetDirs(): Array<
+        readonly ["wallpapers" | "icons" | "document-assets", string]
+    > {
+        const dirs: Array<
+            readonly ["wallpapers" | "icons" | "document-assets", string]
+        > = [];
         if (this.#wallpaperService?.storageDir) {
             dirs.push(["wallpapers", this.#wallpaperService.storageDir]);
         }
         if (this.#iconService?.storageDir) {
             dirs.push(["icons", this.#iconService.storageDir]);
         }
+        if (
+            this.#documentAssetStore &&
+            !this.#documentAssetStore.isMemory &&
+            this.#documentAssetStore.storageDir
+        ) {
+            dirs.push(["document-assets", this.#documentAssetStore.storageDir]);
+        }
         return dirs;
     }
 
     #withAssetLock<T>(fn: () => Promise<T>): Promise<T> {
         return this.#withLock(() => {
+            const runWithDocAssets = () =>
+                this.#documentAssetStore
+                    ? this.#documentAssetStore.withLock(fn)
+                    : fn();
             const runWithIcon = () =>
-                this.#iconService ? this.#iconService.withLock(fn) : fn();
+                this.#iconService
+                    ? this.#iconService.withLock(runWithDocAssets)
+                    : runWithDocAssets();
             return this.#wallpaperService
                 ? this.#wallpaperService.withLock(runWithIcon)
                 : runWithIcon();
@@ -474,7 +495,11 @@ export class SystemService {
                 level: 6,
             }],
         };
-        const assets = { wallpapersCount: 0, iconsCount: 0 };
+        const assets = {
+            wallpapersCount: 0,
+            iconsCount: 0,
+            documentAssetsCount: 0,
+        };
         for (const [kind, dir] of this.#assetDirs()) {
             try {
                 for await (const entry of Deno.readDir(dir)) {
@@ -486,13 +511,20 @@ export class SystemService {
                     ) {
                         continue;
                     }
+                    if (
+                        kind === "document-assets" &&
+                        !/^[A-Za-z0-9_-]+\.bin$/.test(entry.name)
+                    ) {
+                        continue;
+                    }
                     zipFiles[`assets/${kind}/${entry.name}`] = [
                         await Deno.readFile(join(dir, entry.name)),
-                        { level: 6 },
+                        { level: kind === "document-assets" ? 0 : 6 },
                     ];
                     if (entry.name !== "manifest.json") {
                         if (kind === "wallpapers") assets.wallpapersCount++;
-                        else assets.iconsCount++;
+                        else if (kind === "icons") assets.iconsCount++;
+                        else assets.documentAssetsCount++;
                     }
                 }
             } catch (error) {
@@ -548,16 +580,17 @@ export class SystemService {
         settings: SystemSettingsDto;
         warnings: string[];
     }> {
-        if (zipBytes.length > 50 * 1024 * 1024) {
-            throw new Error("备份文件不能超过 50 MB");
+        if (zipBytes.length > 500 * 1024 * 1024) {
+            throw new Error("备份文件不能超过 500 MB");
         }
         const files: fflate.Unzipped = {};
         let total = 0;
         let pending = 0;
         const unzip = new fflate.Unzip((file) => {
             const path = file.name;
-            const asset = /^assets\/(wallpapers|icons)\/([A-Za-z0-9_.-]+)$/
-                .exec(path);
+            const asset =
+                /^assets\/(wallpapers|icons|document-assets)\/([A-Za-z0-9_.-]+)$/
+                    .exec(path);
             if (
                 ![
                     "database.sqlite",
@@ -575,6 +608,8 @@ export class SystemService {
                 ? 5 * 1024 * 1024
                 : asset?.[1] === "icons"
                 ? 2 * 1024 * 1024
+                : asset?.[1] === "document-assets"
+                ? 25 * 1024 * 1024
                 : 1024 * 1024;
             if (file.originalSize !== undefined && file.originalSize > limit) {
                 throw new Error("备份资源超过大小限制");
@@ -586,7 +621,7 @@ export class SystemService {
                 if (error) throw error;
                 length += chunk.length;
                 total += chunk.length;
-                if (length > limit || total > 150 * 1024 * 1024) {
+                if (length > limit || total > 1024 * 1024 * 1024) {
                     throw new Error("备份解压后超过大小限制");
                 }
                 chunks.push(chunk.slice());
@@ -673,7 +708,6 @@ export class SystemService {
             ) {
                 throw new Error("备份数据库迁移版本与当前服务不兼容");
             }
-            validateBackupConsistency({ files, manifest, db: testDb });
             if (hasLegacyData) {
                 await migrateDatabase(new DatabaseStore(testDb));
                 testDb.exec(`
@@ -682,6 +716,7 @@ export class SystemService {
                     DROP TABLE IF EXISTS notes_fts;
                     DROP TABLE IF EXISTS notes;
                 `);
+                validateBackupConsistency({ files, manifest, db: testDb });
                 files["database.sqlite"] = await this.#snapshotNative(testDb);
                 manifest.counts = {
                     users: manifest.counts.users,
@@ -698,6 +733,8 @@ export class SystemService {
                 warnings.push(
                     "备份包含旧版便签数据；便签、便签版本历史与旧首页布局已忽略，不会恢复。现有笔记数据已保留。",
                 );
+            } else {
+                validateBackupConsistency({ files, manifest, db: testDb });
             }
         } finally {
             testDb.close();

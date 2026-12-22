@@ -4,7 +4,12 @@ import { openDatabase } from "./db/database.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
+import { dirname, join } from "@std/path";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
+import {
+    backfillLegacySqliteDocumentAssets,
+    DocumentAssetStore,
+} from "./features/documents/asset-store.ts";
 
 export function isLoopbackOriginHost(hostname: string): boolean {
     return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
@@ -88,19 +93,40 @@ if (import.meta.main) {
     if (Deno.env.get("NODE_ENV") === "production") {
         await Deno.stat(new URL("../web/dist/index.html", import.meta.url));
     }
-    const store = openDatabase(
-        Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite",
-    );
+    const dbPath = Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite";
+    const store = openDatabase(dbPath);
     let server: Deno.HttpServer | undefined;
     let ai: AiService | undefined;
     try {
+        const documentAssets = new DocumentAssetStore(
+            dbPath === ":memory:"
+                ? ":memory:"
+                : join(dirname(dbPath), "document-assets"),
+        );
+        const migratedAssets = await backfillLegacySqliteDocumentAssets(
+            store,
+            documentAssets,
+        );
+        if (migratedAssets > 0) {
+            logger.info(
+                { migratedAssets },
+                "Backfilled legacy SQLite document assets to disk",
+            );
+        }
         await migrateDatabase(store);
         const auth = new AuthService({ store, origin });
         await auth.getDummyHash();
         const icons = new WebAppIconService();
         ai = new AiService({ store, icons });
         ai.startTemporaryCleanup();
-        const app = createApp({ store, auth, origin, ai, icons });
+        const app = createApp({
+            store,
+            auth,
+            origin,
+            ai,
+            icons,
+            documentAssets,
+        });
         server = Deno.serve({ port }, app.fetch);
         logger.info({ port }, "Searcher started");
     } catch (error) {

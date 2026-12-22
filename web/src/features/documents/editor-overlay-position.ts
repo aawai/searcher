@@ -109,6 +109,73 @@ export function resolveClippedBlockHandleTop(
     return Math.min(rawTop, maxTop);
 }
 
+export interface BlockHandleHorizontalParams {
+    pmRect: { left: number; right: number; width: number };
+    hostLeft: number | null;
+    inPageMode: boolean;
+    cssWidth?: number;
+    cssPaddingLeft?: number;
+    cssPaddingRight?: number;
+    handleOffset?: number;
+    paperInset?: number;
+}
+
+export interface BlockHandleHorizontalLayout {
+    handleLeft: number;
+    contentLeft: number;
+    contentRight: number;
+    hoverMinX: number;
+    hoverMaxX: number;
+}
+
+/**
+ * Computes horizontal coordinates for the block handle, hover zone, and drop
+ * indicator so page-mode handles stay inside the paper margin instead of
+ * spilling out onto the desk outside `.ProseMirror`.
+ */
+export function resolveBlockHandleHorizontalBounds(
+    params: BlockHandleHorizontalParams,
+): BlockHandleHorizontalLayout {
+    const handleOffset = params.handleOffset ?? 28;
+    const paperInset = params.paperInset ?? 4;
+    const { pmRect, hostLeft, inPageMode } = params;
+
+    if (!inPageMode) {
+        const rawViewportLeft = pmRect.left - handleOffset;
+        return {
+            handleLeft: hostLeft !== null
+                ? Math.max(4, rawViewportLeft - hostLeft)
+                : Math.max(8, rawViewportLeft),
+            contentLeft: pmRect.left,
+            contentRight: pmRect.right,
+            hoverMinX: pmRect.left - 44,
+            hoverMaxX: pmRect.right + 16,
+        };
+    }
+
+    const scale = params.cssWidth && params.cssWidth > 0
+        ? pmRect.width / params.cssWidth
+        : 1;
+    const contentLeft = pmRect.left + (params.cssPaddingLeft ?? 0) * scale;
+    const contentRight = Math.max(
+        contentLeft,
+        pmRect.right - (params.cssPaddingRight ?? 0) * scale,
+    );
+    const rawViewportLeft = Math.max(
+        pmRect.left + paperInset,
+        contentLeft - handleOffset,
+    );
+    return {
+        handleLeft: hostLeft !== null
+            ? Math.max(4, rawViewportLeft - hostLeft)
+            : Math.max(8, rawViewportLeft),
+        contentLeft,
+        contentRight,
+        hoverMinX: Math.min(pmRect.left, rawViewportLeft) - 8,
+        hoverMaxX: pmRect.right + 16,
+    };
+}
+
 export interface BlockMenuPositionParams {
     anchorTop: number;
     anchorLeft: number;
@@ -255,4 +322,104 @@ export function resolveFloatingBarPosition(
     const localTop = viewportTop - hostRect.top;
 
     return { top: localTop, left: localLeft };
+}
+
+export interface SlashMenuPositionParams {
+    anchorTop: number;
+    anchorBottom: number;
+    anchorLeft: number;
+    menuWidth: number;
+    menuHeight: number;
+    maxMenuHeight?: number;
+    hostWidth: number;
+    hostHeight: number;
+    gap?: number;
+    padding?: number;
+}
+
+export interface SlashMenuPosition {
+    top: number;
+    left: number;
+    maxHeight: number;
+    flippedAbove: boolean;
+}
+
+/**
+ * Positions the slash command menu in host-local coordinates using its real
+ * (or estimated) height so filtered short menus stay tightly anchored to the
+ * caret instead of floating far above it.
+ */
+export function resolveSlashMenuPosition(
+    params: SlashMenuPositionParams,
+): SlashMenuPosition {
+    const maxMenuHeight = params.maxMenuHeight ?? 360;
+    const gap = params.gap ?? 6;
+    const padding = params.padding ?? 8;
+
+    const spaceBelow = params.hostHeight - padding - params.anchorBottom;
+    const spaceAbove = params.anchorTop - gap - padding;
+    const totalUsable = Math.max(40, params.hostHeight - padding * 2);
+    const desiredHeight = Math.min(
+        maxMenuHeight,
+        Math.max(40, params.menuHeight),
+    );
+
+    let top: number;
+    let maxHeight: number;
+    let flippedAbove: boolean;
+    if (desiredHeight <= spaceBelow) {
+        maxHeight = Math.min(maxMenuHeight, totalUsable, Math.max(120, spaceBelow));
+        top = Math.max(padding, params.anchorBottom);
+        flippedAbove = false;
+    } else if (desiredHeight <= spaceAbove || spaceAbove > spaceBelow) {
+        if (spaceAbove >= 40) {
+            maxHeight = Math.min(maxMenuHeight, spaceAbove, totalUsable);
+            const placedHeight = Math.min(desiredHeight, maxHeight);
+            top = Math.max(padding, params.anchorTop - gap - placedHeight);
+            flippedAbove = true;
+        } else {
+            maxHeight = Math.min(maxMenuHeight, totalUsable);
+            const placedHeight = Math.min(desiredHeight, maxHeight);
+            top = Math.max(
+                padding,
+                Math.min(
+                    params.hostHeight - padding - placedHeight,
+                    params.anchorTop - gap - placedHeight,
+                ),
+            );
+            flippedAbove = true;
+        }
+    } else {
+        if (spaceBelow >= 40) {
+            maxHeight = Math.min(maxMenuHeight, spaceBelow, totalUsable);
+            const placedHeight = Math.min(desiredHeight, maxHeight);
+            top = Math.max(
+                padding,
+                Math.min(
+                    params.hostHeight - padding - placedHeight,
+                    params.anchorBottom,
+                ),
+            );
+            flippedAbove = false;
+        } else {
+            maxHeight = Math.min(maxMenuHeight, totalUsable);
+            const placedHeight = Math.min(desiredHeight, maxHeight);
+            top = Math.max(
+                padding,
+                Math.min(
+                    params.hostHeight - padding - placedHeight,
+                    params.anchorBottom,
+                ),
+            );
+            flippedAbove = false;
+        }
+    }
+
+    const maxLeft = Math.max(
+        padding,
+        params.hostWidth - params.menuWidth - padding,
+    );
+    const left = Math.max(padding, Math.min(maxLeft, params.anchorLeft));
+
+    return { top, left, maxHeight, flippedAbove };
 }

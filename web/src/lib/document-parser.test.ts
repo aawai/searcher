@@ -181,3 +181,71 @@ Deno.test("document-parser: shouldIdlePreloadDocumentParser skips saveData and 2
     );
     assertEquals(shouldIdlePreloadDocumentParser(null), true);
 });
+
+Deno.test("document-parser: parses Excel 2003 XML SpreadsheetML and HTML-table .xls without invoking anydoc-wasm", async () => {
+    const spreadsheetMl = enc(
+        `\uFEFF<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
+            `<Worksheet ss:Name="运单明细"><Table>` +
+            `<Row><Cell><Data ss:Type="String">运单号</Data></Cell><Cell><Data ss:Type="String">金额 | 元</Data></Cell><Cell ss:Index="4"><Data ss:Type="String">备注</Data></Cell></Row>` +
+            `<Row><Cell ss:MergeAcross="1"><Data ss:Type="String">A&amp;B</Data></Cell><Cell ss:Index="4"><Data ss:Type="String">完成</Data></Cell></Row>` +
+            `</Table></Worksheet>` +
+            `<Worksheet ss:Name="汇总"><Table>` +
+            `<Row><Cell><Data ss:Type="String">总计</Data></Cell><Cell><Data ss:Type="Number">100</Data></Cell></Row>` +
+            `</Table></Worksheet></Workbook>`,
+    );
+
+    const xmlMd = await parseDocumentBytesToMarkdown(
+        spreadsheetMl,
+        "report.xls",
+    );
+    assertStringIncludes(xmlMd, "## 运单明细");
+    assertStringIncludes(xmlMd, "| 运单号 | 金额 \\| 元 |  | 备注 |");
+    assertStringIncludes(xmlMd, "| A&B |  |  | 完成 |");
+    assertStringIncludes(xmlMd, "## 汇总");
+    assertStringIncludes(xmlMd, "| 总计 | 100 |");
+
+    const htmlXls = enc(
+        `<html><head><style>td{color:red}</style><script>alert(1)</script></head>` +
+            `<body><table><tr><th>项目</th><th>数量</th></tr><tr><td>A</td><td>12</td></tr></table></body></html>`,
+    );
+    const htmlMd = await parseDocumentBytesToMarkdown(htmlXls, "export.xls");
+    assertStringIncludes(htmlMd, "| 项目 | 数量 |");
+    assertStringIncludes(htmlMd, "| A | 12 |");
+    assertEquals(htmlMd.includes("alert"), false);
+    assertEquals(htmlMd.includes("color:red"), false);
+
+    // Corrupt binary .xls still falls through to anydoc-wasm and rejects cleanly
+    await assertRejects(
+        () =>
+            parseDocumentBytesToMarkdown(
+                new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0x00, 0x01, 0x02]),
+                "broken.xls",
+            ),
+        Error,
+    );
+});
+
+Deno.test("document-parser: legacy Office parser enforces bounds, handles invalid entities, > in formulas, nested tables, and spaced closing tags", async () => {
+    // Huge ss:Index / ss:MergeAcross must not OOM; out-of-range entity must not throw RangeError
+    const adversarial = enc(
+        `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
+            `<Worksheet ss:Name="S"><Table>` +
+            `<Row><Cell ss:Formula="=IF(A1>0,1,0)" ss:Index="2"><Data ss:Type="String">ok &#9999999; &#x110000; &#38;lt;</Data></Cell><Cell ss:Index="100000000"><Data ss:Type="String">huge</Data></Cell></Row>` +
+            `<Row><Cell ss:MergeAcross="100000000"><Data ss:Type="String">m</Data></Cell></Row>` +
+            `</Table></Worksheet></Workbook>`,
+    );
+    const md = await parseDocumentBytesToMarkdown(adversarial, "adv.xls");
+    assertStringIncludes(md, "ok");
+    assertStringIncludes(md, "&lt;");
+
+    // Nested HTML table and closing tags with trailing whitespace
+    const nestedHtml = enc(
+        `<html><head><style>body{color:blue}</style ><script>evil()</script\n></head>` +
+            `<body><table><tr><td><table><tr><th>内层</th></tr><tr><td>值</td></tr></table></td></tr></table></body></html>`,
+    );
+    const nestedMd = await parseDocumentBytesToMarkdown(nestedHtml, "n.xls");
+    assertStringIncludes(nestedMd, "| 内层 |");
+    assertStringIncludes(nestedMd, "| 值 |");
+    assertEquals(nestedMd.includes("evil"), false);
+    assertEquals(nestedMd.includes("color:blue"), false);
+});

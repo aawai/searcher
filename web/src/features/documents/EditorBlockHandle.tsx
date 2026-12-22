@@ -18,6 +18,7 @@ import {
     moveTopLevelBlock,
 } from "../markdown-editor/block-ops.ts";
 import {
+    resolveBlockHandleHorizontalBounds,
     resolveBlockMenuPosition,
     resolveClippedBlockHandleTop,
 } from "./editor-overlay-position.ts";
@@ -56,6 +57,39 @@ function resolveTopLevelBlockDom(
     if (!info) return null;
     const dom = view.nodeDOM(info.pos);
     return dom instanceof HTMLElement ? dom : null;
+}
+
+function measureHorizontalLayout(
+    view: EditorView,
+    hostLeft: number | null,
+) {
+    const pmRect = view.dom.getBoundingClientRect();
+    const inPageMode = Boolean(
+        view.dom.closest?.('.pagination-viewport[data-mode="page"]'),
+    );
+    if (!inPageMode) {
+        return {
+            pmRect,
+            ...resolveBlockHandleHorizontalBounds({
+                pmRect,
+                hostLeft,
+                inPageMode: false,
+            }),
+        };
+    }
+    const win = view.dom.ownerDocument.defaultView;
+    const style = win?.getComputedStyle(view.dom);
+    return {
+        pmRect,
+        ...resolveBlockHandleHorizontalBounds({
+            pmRect,
+            hostLeft,
+            inPageMode: true,
+            cssWidth: Number.parseFloat(style?.width ?? "0") || 0,
+            cssPaddingLeft: Number.parseFloat(style?.paddingLeft ?? "0") || 0,
+            cssPaddingRight: Number.parseFloat(style?.paddingRight ?? "0") || 0,
+        }),
+    };
 }
 
 /**
@@ -138,14 +172,17 @@ export function EditorBlockHandle({
             }
             const view = getView();
             if (!view || view.isDestroyed) return;
-            const pmRect = view.dom.getBoundingClientRect();
+            const hostRect = portalContainer?.getBoundingClientRect();
+            const layout = measureHorizontalLayout(
+                view,
+                hostRect ? hostRect.left : null,
+            );
+            const { pmRect } = layout;
             if (
                 pmRect.width === 0 ||
                 pmRect.height === 0 ||
-                event.clientY < pmRect.top - 8 ||
-                event.clientY > pmRect.bottom + 8 ||
-                event.clientX < pmRect.left - 44 ||
-                event.clientX > pmRect.right + 16
+                event.clientX < layout.hoverMinX ||
+                event.clientX > layout.hoverMaxX
             ) {
                 setHovered(null);
                 return;
@@ -181,10 +218,7 @@ export function EditorBlockHandle({
                         setHovered(null);
                         return;
                     }
-                    const hostRect = portalContainer?.getBoundingClientRect();
-                    const left = hostRect
-                        ? Math.max(4, pmRect.left - hostRect.left - 28)
-                        : Math.max(8, pmRect.left - 28);
+                    const left = layout.handleLeft;
                     const top = hostRect
                         ? viewportTop - hostRect.top
                         : viewportTop;
@@ -276,13 +310,21 @@ export function EditorBlockHandle({
             if (draggingIndexRef.current === null) return;
             dragEvent.preventDefault();
             const blocks = listTopLevelBlocks(view.state.doc);
-            const pmRect = view.dom.getBoundingClientRect();
             const hostRect = portalContainer?.getBoundingClientRect();
             const clipRect = editorRootRef.current
                 ?.closest(".document-editor-scroll-area")
                 ?.getBoundingClientRect();
             const offsetTop = hostRect?.top ?? 0;
             const offsetLeft = hostRect?.left ?? 0;
+            const layout = measureHorizontalLayout(
+                view,
+                hostRect ? hostRect.left : null,
+            );
+            const indicatorLeft = layout.contentLeft - offsetLeft;
+            const indicatorWidth = Math.max(
+                0,
+                layout.contentRight - layout.contentLeft,
+            );
             let chosen: DropIndicator | null = null;
             for (const block of blocks) {
                 const dom = resolveTopLevelBlockDom(view, block.index);
@@ -300,16 +342,16 @@ export function EditorBlockHandle({
                     chosen = {
                         targetIndex: block.index,
                         top: rect.top - offsetTop - 1,
-                        left: pmRect.left - offsetLeft,
-                        width: pmRect.width,
+                        left: indicatorLeft,
+                        width: indicatorWidth,
                     };
                     break;
                 }
                 chosen = {
                     targetIndex: block.index + 1,
                     top: rect.bottom - offsetTop + 1,
-                    left: pmRect.left - offsetLeft,
-                    width: pmRect.width,
+                    left: indicatorLeft,
+                    width: indicatorWidth,
                 };
             }
             if (chosen && clipRect) {

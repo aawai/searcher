@@ -18,6 +18,7 @@ import { WallpaperService } from "../wallpaper/service.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import { DocumentsService } from "../documents/service.ts";
 import { DocumentAssetsService } from "../documents/assets.ts";
+import { DocumentAssetStore } from "../documents/asset-store.ts";
 
 const enc = (value: unknown): Uint8Array =>
     new TextEncoder().encode(JSON.stringify(value));
@@ -65,11 +66,15 @@ async function withBackupEnv(
             const now = Date.now();
             const wallpaperDir = `${dir}/wallpapers`;
             const wallpaperService = new WallpaperService(wallpaperDir);
+            const documentAssetStore = new DocumentAssetStore(
+                `${dir}/document-assets`,
+            );
             const systemService = new SystemService({
                 store,
                 settingsStore: new SystemSettingsStore(`${dir}/settings.json`),
                 wallpaperService,
                 iconService: new WebAppIconService(`${dir}/icons`),
+                documentAssetStore,
                 now: () => now,
             });
             await fn({
@@ -715,4 +720,142 @@ Deno.test("backup restore: serializes with iconService.saveIcon and invalidates 
         },
         { fileDb: true },
     );
+});
+
+Deno.test("backup prevalidation: validates fs-backed document assets presence, size, and rejects extra files", async () => {
+    await withBackupEnv(
+        "searcher_test_backup_doc_assets_",
+        async (env) => {
+            const userId = await env.addUser("docassetuser");
+            const docAssetStore = new DocumentAssetStore(
+                `${env.dir}/document-assets`,
+            );
+            const docsService = new DocumentsService(
+                env.store,
+                () => env.now,
+                docAssetStore,
+            );
+            const assetsService = new DocumentAssetsService(
+                env.store,
+                () => env.now,
+                docAssetStore,
+            );
+            const doc = await docsService.create(userId, {
+                title: "PDF Note",
+                body: "Body",
+            });
+            const pdfBytes = new TextEncoder().encode("%PDF-1.7\nhello\n");
+            const pdf = await assetsService.upload(userId, doc.id, {
+                bytes: pdfBytes,
+                mimeType: "application/pdf",
+                originalName: "guide.pdf",
+            });
+
+            const zipBytes = await env.systemService.createFullBackupZip();
+            const validation = await env.systemService.validateBackupZip(
+                zipBytes,
+            );
+            assertEquals(validation.valid, true);
+            assertEquals(validation.manifest?.assets.documentAssetsCount, 1);
+
+            const files = fflate.unzipSync(zipBytes);
+            assertEquals(
+                files[`assets/document-assets/${pdf.assetId}.bin`],
+                pdfBytes,
+            );
+
+            // Missing payload rejected
+            const missing = { ...files };
+            delete missing[`assets/document-assets/${pdf.assetId}.bin`];
+            await env.assertValidation(
+                fflate.zipSync(missing),
+                false,
+                /资源文件不存在/,
+            );
+
+            // Extra unregistered file rejected
+            const extra = {
+                ...files,
+                "assets/document-assets/rogue.bin": new Uint8Array([1, 2, 3]),
+            };
+            await env.assertValidation(
+                fflate.zipSync(extra),
+                false,
+                /未登记的文件/,
+            );
+
+            // Roundtrip restore brings file back after permanentDelete
+            await docsService.permanentDelete(userId, doc.id, doc.version);
+            assertEquals(
+                await docAssetStore.readBytes(`fs:${pdf.assetId}.bin`),
+                null,
+            );
+            await env.systemService.restoreFromBackupZip(zipBytes);
+            assertEquals(
+                await docAssetStore.readBytes(`fs:${pdf.assetId}.bin`),
+                pdfBytes,
+            );
+        },
+        { fileDb: true },
+    );
+});
+
+Deno.test("backup prevalidation: legacy backup with notes table and sqlite: document_assets migrates before validating", async () => {
+    await withBackupEnv("searcher_legacy_sqlite_asset_", async (env) => {
+        const legacyPath = `${env.dir}/legacy-assets.sqlite`;
+        const legacyNative = new DatabaseSync(legacyPath);
+        const legacyStore = new DatabaseStore(legacyNative);
+        try {
+            const migrations = readMigrationFiles({
+                migrationsFolder: "./drizzle",
+            }).slice(0, 24);
+            legacyNative.exec(
+                "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at NUMERIC)",
+            );
+            for (const migration of migrations) {
+                legacyStore.migrate(migration.sql);
+                legacyNative.prepare(
+                    "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                ).run(migration.hash, migration.folderMillis);
+            }
+            legacyNative.exec(`
+                INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
+                    VALUES ('owner', 'owner', 'Owner', 'hash', 1, 1);
+                INSERT INTO documents (id, user_id, title, current_body, created_at, updated_at)
+                    VALUES ('kept', 'owner', 'Preserved', 'hello', 1, 1);
+                INSERT INTO document_assets (
+                    id, document_id, user_id, mime_type, byte_size, sha256,
+                    original_name, storage_ref, data, created_at
+                ) VALUES (
+                    'legacy-img', 'kept', 'owner', 'image/png', 4, 'abc',
+                    'old.png', 'sqlite:legacy-img', X'89504E47', 1
+                );
+                INSERT INTO notes (id, user_id, title, current_body, content, created_at, updated_at)
+                    VALUES ('discarded', 'owner', 'Legacy paper', 'x', 'x', 1, 1);
+            `);
+            const baseFiles = await env.backupFiles();
+            const zip = patchZip(baseFiles, {
+                "database.sqlite": await Deno.readFile(legacyPath),
+                "manifest.json": enc({
+                    version: "1.0.0",
+                    createdAt: 1,
+                    appName: "Searcher",
+                    counts: {
+                        users: 1,
+                        webapps: 0,
+                        notes: 1,
+                        auditLogs: 0,
+                        aiProviders: 0,
+                        aiModels: 0,
+                    },
+                    assets: { wallpapersCount: 0, iconsCount: 0 },
+                }),
+            });
+            const validation = await env.systemService.validateBackupZip(zip);
+            assertEquals(validation.valid, true);
+            assertEquals(validation.warnings?.length, 1);
+        } finally {
+            await legacyStore.close();
+        }
+    });
 });

@@ -10,14 +10,22 @@ import {
     webapps,
 } from "../../db/schema.ts";
 import { type TestAppContext, withTestApp } from "../../testing/helpers.ts";
+import { DocumentAssetStore } from "../documents/asset-store.ts";
 import { parseBookmarksHtml } from "./bookmarks-html.ts";
 import { sanitizePathSegment } from "./service.ts";
 
 const FIXED_NOW = 1735689600000; // 2025-01-01T00:00:00.000Z
 const TS = { createdAt: FIXED_NOW, updatedAt: FIXED_NOW };
 
-const withPortabilityApp = (fn: (ctx: TestAppContext) => Promise<void>) =>
-    withTestApp(fn, { now: () => FIXED_NOW });
+const withPortabilityApp = (
+    fn: (ctx: TestAppContext, assetStore: DocumentAssetStore) => Promise<void>,
+) => {
+    const assetStore = new DocumentAssetStore(":memory:");
+    return withTestApp((ctx) => fn(ctx, assetStore), {
+        now: () => FIXED_NOW,
+        documentAssets: assetStore,
+    });
+};
 
 function makeBookmarkForm(
     html: string | Uint8Array,
@@ -244,11 +252,14 @@ Deno.test("Bookmark import: strict owner isolation between users", async () => {
 });
 
 Deno.test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation", async () => {
-    await withPortabilityApp(async (ctx) => {
+    await withPortabilityApp(async (ctx, assetStore) => {
         const alice = await ctx.registerUser("alice", { displayName: "Alice" });
         const bob = await ctx.registerUser("bob", { displayName: "Bob" });
         const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
         const bobPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
+        const ref1 = await assetStore.write("asset-alice-1", fakePng);
+        const ref1b = await assetStore.write("asset-alice-2", fakePng);
+        const ref2 = await assetStore.write("asset-bob-1", bobPng);
 
         await ctx.store.run(async (db) => {
             await db.insert(webappGroups).values({
@@ -337,8 +348,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
                     byteSize: fakePng.length,
                     sha256: "abc",
                     originalName: "arch.png",
-                    storageRef: "ref-1",
-                    data: fakePng as unknown as Buffer,
+                    storageRef: ref1,
                     createdAt: FIXED_NOW,
                 },
                 {
@@ -349,8 +359,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
                     byteSize: fakePng.length,
                     sha256: "abc2",
                     originalName: "cell.png",
-                    storageRef: "ref-1b",
-                    data: fakePng as unknown as Buffer,
+                    storageRef: ref1b,
                     createdAt: FIXED_NOW,
                 },
                 {
@@ -361,8 +370,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
                     byteSize: bobPng.length,
                     sha256: "def",
                     originalName: "bob.png",
-                    storageRef: "ref-2",
-                    data: bobPng as unknown as Buffer,
+                    storageRef: ref2,
                     createdAt: FIXED_NOW,
                 },
             ]).run();
@@ -488,5 +496,57 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
         assertEquals(convMd.includes("ACTIVE BRANCH REPLY"), true);
         assertEquals(convMd.includes("OLD BRANCH REPLY"), false);
         assertEquals(convMd.includes("Bob Secret"), false);
+    });
+});
+
+Deno.test("Portable ZIP export: packs fs-backed referenced and unreferenced document attachments with original extensions", async () => {
+    await withTestApp(async (ctx) => {
+        const alice = await ctx.registerUser("alice_att", {
+            displayName: "Alice Att",
+        });
+        const docRes = await ctx.ok<{ id: string; version: number }>(
+            "/api/documents",
+            { method: "POST", token: alice.token, body: { title: "Specs" } },
+        );
+        const pdfBytes = new TextEncoder().encode("%PDF-1.7\nspec\n");
+        const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+        const upload = async (bytes: Uint8Array<ArrayBuffer>, name: string, type: string) => {
+            const form = new FormData();
+            form.set("file", new File([bytes], name, { type }));
+            return await ctx.ok<{ assetId: string }>(`/api/documents/${docRes.id}/assets`, {
+                method: "POST",
+                token: alice.token,
+                body: form,
+            });
+        };
+        const pdf = await upload(pdfBytes, "design.pdf", "application/pdf");
+        const archive = await upload(zipBytes, "assets.zip", "application/zip");
+        await ctx.ok(`/api/documents/${docRes.id}`, {
+            method: "PATCH",
+            token: alice.token,
+            body: {
+                version: docRes.version,
+                body: `[design.pdf](asset://${pdf.assetId} "attachment")`,
+            },
+        });
+
+        const exportRes = await ctx.request("/api/portability/export", {
+            token: alice.token,
+        });
+        assertEquals(exportRes.status, 200);
+        const files = fflate.unzipSync(new Uint8Array(await exportRes.arrayBuffer()));
+        assertEquals(files[`notes/assets/${pdf.assetId}.pdf`], pdfBytes);
+        assertEquals(files[`notes/assets/${archive.assetId}.zip`], zipBytes);
+
+        const md = new TextDecoder().decode(files["notes/Specs.md"]);
+        assertEquals(
+            md.includes(`[design.pdf](./assets/${pdf.assetId}.pdf "attachment")`),
+            true,
+        );
+        assertEquals(md.includes("## 附件"), true);
+        assertEquals(
+            md.includes(`- [assets.zip](./assets/${archive.assetId}.zip)`),
+            true,
+        );
     });
 });

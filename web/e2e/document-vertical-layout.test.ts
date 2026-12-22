@@ -824,6 +824,68 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
     );
     const contentPatchCountBeforeSettings = contentPatches.length;
 
+    // Live-preview landscape orientation before saving, roll back on cancel, and reset on reopen.
+    await openMoreMenuItem(win, page, "page-setup");
+    const previewDialog = page.locator('[data-notes-drawer="paper-settings"]');
+    await previewDialog.locator('#paper-orientation-select [role="radio"]')
+        .nth(1).click();
+    await stableLayout(page);
+    const previewGeo = await measurePageMode(page);
+    assertSheetStack([previewGeo.sheets[0]], "live preview landscape", {
+        expectedDims: physicalPaperDimensions("a4", "landscape"),
+        scale: previewGeo.scale,
+    });
+    await previewDialog.locator('footer button[type="button"]').click();
+    await previewDialog.waitFor({ state: "hidden" });
+    await stableLayout(page);
+    const rolledBackGeo = await measurePageMode(page);
+    assertSheetStack([rolledBackGeo.sheets[0]], "rollback after cancel", {
+        expectedDims: physicalPaperDimensions("a4", "portrait"),
+        scale: rolledBackGeo.scale,
+    });
+    await openMoreMenuItem(win, page, "page-setup");
+    const reopenedDialog = page.locator('[data-notes-drawer="paper-settings"]');
+    assertEquals(
+        await reopenedDialog.locator('#paper-orientation-select [role="radio"]')
+            .nth(0).getAttribute("aria-checked"),
+        "true",
+    );
+    await reopenedDialog.locator('footer button[type="button"]').click();
+    await reopenedDialog.waitFor({ state: "hidden" });
+    await stableLayout(page);
+
+    // Block handle in page mode must stay inside the paper left margin.
+    const handlePBox = await firstParagraph.boundingBox();
+    assert(handlePBox, "expected bounding box for first paragraph");
+    await page.mouse.move(handlePBox.x + 20, handlePBox.y + 8);
+    const pageBlockHandle = win.locator(".editor-block-handle");
+    await pageBlockHandle.waitFor();
+    const handleBounds = await page.evaluate(() => {
+        const h = document.querySelector<HTMLElement>(
+            ".editor-block-handle",
+        )!.getBoundingClientRect();
+        const sheet = document.querySelector<HTMLElement>(
+            ".pagination-sheet",
+        )!.getBoundingClientRect();
+        const p = document.querySelector<HTMLElement>(
+            ".ProseMirror p",
+        )!.getBoundingClientRect();
+        return {
+            handleLeft: Math.round(h.left),
+            handleRight: Math.round(h.right),
+            sheetLeft: Math.round(sheet.left),
+            pLeft: Math.round(p.left),
+        };
+    });
+    assert(
+        handleBounds.handleLeft >= handleBounds.sheetLeft,
+        `Expected block handle inside paper left edge: ${JSON.stringify(handleBounds)}`,
+    );
+    assert(
+        handleBounds.handleRight <= handleBounds.pLeft + 2,
+        `Expected block handle left of paragraph text: ${JSON.stringify(handleBounds)}`,
+    );
+
     async function setPaper(size: PaperSize, orientation: Orientation) {
         await openMoreMenuItem(win, page, "page-setup");
         const dialog = page.getByRole("dialog");
@@ -1177,4 +1239,153 @@ Deno.test("#147: production page layout, editing, paper settings and print flow"
         });
     }
     assertEquals(pageErrors, [], "the production consumer page has no errors");
+});
+
+Deno.test("Documents continuous layout: scrolled long document keeps block handle active for lower blocks", async () => {
+    await using harness = await openE2eHarness();
+    const { origin } = harness;
+    const { page } = await harness.newPage({
+        viewport: { width: 1440, height: 900 },
+    });
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+
+    await registerUser(page, origin, {
+        username: "continuous_handle_user",
+        displayName: "Continuous handle user",
+        password: "Continuous-handle-123!",
+        theme: "light",
+    });
+
+    const longBody = Array.from(
+        { length: 35 },
+        (_, i) =>
+            `LONG_BLOCK_${String(i + 1).padStart(2, "0")}: Continuous mode long document paragraph content for testing block handle hover after scrolling past one viewport height.`,
+    ).join("\n\n");
+
+    const doc = await apiRequest<DocumentDto>(
+        page,
+        "/api/documents",
+        "POST",
+        {
+            title: "Long continuous block handle",
+            body: longBody,
+        },
+    );
+
+    await page.reload();
+    await openNoteRows(page);
+    await page.locator(`[data-document-id="${doc.id}"] h4 button`).click();
+    const win = libraryPanel(page);
+    const editor = win.locator(".ProseMirror");
+    await editor.waitFor();
+
+    const scrollMetrics = await page.evaluate(() => {
+        const area = document.querySelector<HTMLElement>(
+            ".document-editor-scroll-area",
+        );
+        if (!area) throw new Error("Missing .document-editor-scroll-area");
+        return {
+            scrollHeight: area.scrollHeight,
+            clientHeight: area.clientHeight,
+        };
+    });
+    assert(
+        scrollMetrics.scrollHeight > scrollMetrics.clientHeight * 2,
+        `Expected scrollable long document (>2x viewport), got ${
+            JSON.stringify(scrollMetrics)
+        }`,
+    );
+
+    const targetScrollTop = scrollMetrics.clientHeight + 120;
+    await page.evaluate((top) => {
+        const area = document.querySelector<HTMLElement>(
+            ".document-editor-scroll-area",
+        )!;
+        area.style.scrollBehavior = "auto";
+        area.scrollTop = top;
+    }, targetScrollTop);
+    await page.waitForFunction((expectedMin) => {
+        const area = document.querySelector<HTMLElement>(
+            ".document-editor-scroll-area",
+        );
+        return Boolean(area && area.scrollTop >= expectedMin);
+    }, targetScrollTop - 2);
+    await stableLayout(page);
+
+    const boxGeometry = await page.evaluate(() => {
+        const pm = document.querySelector<HTMLElement>(".ProseMirror")!;
+        const paragraphs = [
+            ...document.querySelectorAll<HTMLElement>(".ProseMirror p"),
+        ];
+        const lastP = paragraphs[paragraphs.length - 1];
+        const area = document.querySelector<HTMLElement>(
+            ".document-editor-scroll-area",
+        )!;
+        const areaRect = area.getBoundingClientRect();
+        const pmRect = pm.getBoundingClientRect();
+        const lastPRect = lastP.getBoundingClientRect();
+        const lowerMidY = areaRect.top + areaRect.height * 0.55;
+        const lowerCandidate = paragraphs.find((p) => {
+            const r = p.getBoundingClientRect();
+            return r.top >= lowerMidY && r.bottom <= areaRect.bottom - 16;
+        });
+        const targetP = lowerCandidate ?? paragraphs.find((p) => {
+            const r = p.getBoundingClientRect();
+            return r.top >= areaRect.top + 80 &&
+                r.bottom <= areaRect.bottom - 16;
+        });
+        const targetRect = targetP?.getBoundingClientRect() ?? null;
+        return {
+            pmBottom: Math.round(pmRect.bottom),
+            lastPBottom: Math.round(lastPRect.bottom),
+            pmHeight: Math.round(pmRect.height),
+            areaHeight: Math.round(areaRect.height),
+            scrollTop: Math.round(area.scrollTop),
+            targetText: targetP?.textContent?.slice(0, 13) ?? null,
+            targetRect: targetRect
+                ? {
+                    x: targetRect.left,
+                    y: targetRect.top,
+                    height: targetRect.height,
+                }
+                : null,
+        };
+    });
+
+    assert(
+        boxGeometry.targetRect !== null,
+        `Expected a visible paragraph in lower scroll area: ${
+            JSON.stringify(boxGeometry)
+        }`,
+    );
+    assert(
+        boxGeometry.pmBottom >= boxGeometry.lastPBottom - 1,
+        `Expected .ProseMirror bottom (${boxGeometry.pmBottom}) to cover last paragraph bottom (${boxGeometry.lastPBottom}): ${
+            JSON.stringify(boxGeometry)
+        }`,
+    );
+
+    await page.mouse.move(
+        boxGeometry.targetRect.x + 24,
+        boxGeometry.targetRect.y + 8,
+    );
+    const blockHandle = win.locator(".editor-block-handle");
+    await blockHandle.waitFor({ state: "visible" });
+    const handleBox = await blockHandle.boundingBox();
+    assert(handleBox, "Expected bounding box for .editor-block-handle");
+    assert(
+        Math.abs(handleBox.y - boxGeometry.targetRect.y) <= 12,
+        `Expected block handle Y (${handleBox.y}) aligned near target paragraph Y (${boxGeometry.targetRect.y})`,
+    );
+
+    await blockHandle.click();
+    const blockMenu = win.locator('.editor-block-menu[role="menu"]');
+    await blockMenu.waitFor({ state: "visible" });
+    assert(
+        await blockMenu.locator('[role="menuitem"]').count() >= 4,
+        "Expected block menu items to be rendered",
+    );
+
+    assertEquals(pageErrors, [], "expected no page errors");
 });
