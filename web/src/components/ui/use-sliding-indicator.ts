@@ -147,6 +147,19 @@ export function useSlidingIndicator<T extends HTMLElement>(
             });
         }
 
+        const drawer = typeof container.closest === "function"
+            ? container.closest<HTMLElement>(".window-drawer-layer")
+            : null;
+        const drawerObserver = drawer && typeof MutationObserver === "function"
+            ? new MutationObserver(scheduleApply)
+            : null;
+        if (drawer && drawerObserver) {
+            drawerObserver.observe(drawer, {
+                attributes: true,
+                attributeFilter: ["hidden", "data-open", "data-starting-style"],
+            });
+        }
+
         return () => {
             if (rafEnable !== null && typeof cancelAnimationFrame === "function") {
                 cancelAnimationFrame(rafEnable);
@@ -157,6 +170,7 @@ export function useSlidingIndicator<T extends HTMLElement>(
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
             frameObserver?.disconnect();
+            drawerObserver?.disconnect();
         };
     }, [ref, targetSelector, enabled, ...deps]);
 }

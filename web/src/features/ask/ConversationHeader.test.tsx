@@ -101,3 +101,27 @@ Deno.test("ConversationHeader: exposes data-search-open and renders inline searc
     assertStringIncludes(html, "ask-inline-search");
     assertStringIncludes(html, 'aria-label="搜索当前对话消息"');
 });
+
+Deno.test("ConversationHeader: hides duplicate drawer toggle when hosted in window titlebar leading slot", () => {
+    const html = ReactDOMServer.renderToString(
+        <TooltipProvider>
+            <ConversationHeader
+                conversation={sampleConversation}
+                messages={sampleMessages}
+                hideDesktopSidebarToggle
+                hideDrawerToggle
+                fullScreen
+                onNewConversation={() => {}}
+                onOpenDrawer={() => {}}
+                onRename={() => Promise.resolve()}
+                onDelete={() => Promise.resolve()}
+                onToggleHistory={() => Promise.resolve()}
+                onSaveSystemInstruction={() => Promise.resolve()}
+                onOpenSearch={() => {}}
+            />
+        </TooltipProvider>,
+    );
+
+    assertEquals(html.includes('data-ask-action="history"'), false);
+    assertStringIncludes(html, 'data-fullscreen="true"');
+});

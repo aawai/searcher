@@ -10,7 +10,7 @@ import {
     useRef,
     useState,
 } from "react";
-import { Maximize2, Minimize2, Minus, X } from "lucide-react";
+import { Expand, Maximize2, Minimize2, Minus, Shrink, X } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Tooltip,
@@ -196,6 +196,12 @@ export interface WindowFrameProps {
     libraryView?: "apps" | "notes";
     /** Host width is below the medium breakpoint. */
     narrow?: boolean;
+    /** Full-screen focus mode (hides desktop chrome and window actions, keeps leading toggle and exit button). */
+    fullScreen?: boolean;
+    /** When provided, renders the built-in full-screen toggle inside the title bar. */
+    onFullScreenChange?: (fullScreen: boolean) => void;
+    /** Accessible label when entering full-screen mode (defaults to "全屏"). */
+    fullScreenLabel?: string;
     /** Receives the leading mount point in the title bar, before the title. */
     leadingRef?: (node: HTMLElement | null) => void;
     /** Receives the mount point for the view's own controls in the title bar. */
@@ -224,6 +230,9 @@ export function WindowFrame(
         onClose,
         libraryView,
         narrow,
+        fullScreen = false,
+        onFullScreenChange,
+        fullScreenLabel = "全屏",
         leadingRef,
         toolbarRef,
         onHostWidthChange,
@@ -255,7 +264,7 @@ export function WindowFrame(
         active,
         acquireModal: (onChange, parentId) =>
             lockControllerRef.current!.acquireModal(onChange, parentId),
-        acquireDrawer: () => lockControllerRef.current!.acquireDrawer(),
+        acquireDrawer: (layer) => lockControllerRef.current!.acquireDrawer(layer),
         isTopModal: (el) => lockControllerRef.current!.isTopModal(el),
     }), [id, overlayHost, frameNode, active]);
     const onSurfaceChangeRef = useRef(onSurfaceChange);
@@ -271,7 +280,7 @@ export function WindowFrame(
         const root = frame.current;
         if (!bar || !root) return;
         const sync = () => {
-            const h = Math.round(bar.getBoundingClientRect().height);
+            const h = bar.offsetHeight;
             if (h > 0) {
                 root.style.setProperty("--window-titlebar-height", `${h}px`);
             }
@@ -581,6 +590,24 @@ export function WindowFrame(
         Boolean(operation && active && open && !minimized),
         () => finishOperation(true),
     );
+    useEscapeLayer(
+        Boolean(
+            fullScreen && onFullScreenChange && active && open && !minimized,
+        ),
+        () => {
+            const focused = document.activeElement;
+            if (
+                id === "notes" &&
+                focused instanceof HTMLElement &&
+                focused.closest(".document-continuous-editor .ProseMirror")
+            ) {
+                focused.blur();
+                return;
+            }
+            onFullScreenChange?.(false);
+        },
+        "host",
+    );
     useLayoutEffect(() => {
         if (!operation || !geometry || !active || !open || minimized) return;
         const keydown = (event: KeyboardEvent) => {
@@ -704,7 +731,8 @@ export function WindowFrame(
         direction: Direction | "move",
     ) => {
         if (
-            !rect || !geometry?.wide || maximized || event.button !== 0 ||
+            !rect || !geometry?.wide || maximized || fullScreen ||
+            event.button !== 0 ||
             !event.isPrimary || drag.current
         ) return;
         event.preventDefault();
@@ -997,7 +1025,9 @@ export function WindowFrame(
                         }
                     }}
                     onDoubleClick={() => {
-                        if (geometry?.wide && !operation) toggleMaximize();
+                        if (geometry?.wide && !operation && !fullScreen) {
+                            toggleMaximize();
+                        }
                     }}
                 >
                     {leadingRef && (
@@ -1016,6 +1046,51 @@ export function WindowFrame(
                             className="window-frame__toolbar contents cursor-default"
                             onDoubleClick={(event) => event.stopPropagation()}
                         />
+                    )}
+                    {onFullScreenChange && (
+                        <div
+                            className="window-frame__fullscreen flex flex-none items-center cursor-default"
+                            onDoubleClick={(event) => event.stopPropagation()}
+                        >
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="window-frame__button touch-target"
+                                            data-window-action="fullscreen"
+                                            aria-label={fullScreen
+                                                ? "退出全屏"
+                                                : fullScreenLabel}
+                                            aria-pressed={fullScreen}
+                                            onClick={() =>
+                                                onFullScreenChange(!fullScreen)}
+                                        />
+                                    }
+                                >
+                                    {fullScreen
+                                        ? (
+                                            <Shrink
+                                                size="1em"
+                                                className="icon-md"
+                                                aria-hidden="true"
+                                            />
+                                        )
+                                        : (
+                                            <Expand
+                                                size="1em"
+                                                className="icon-md"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                    {fullScreen ? "退出全屏" : fullScreenLabel}
+                                </TooltipContent>
+                            </Tooltip>
+                        </div>
                     )}
                     <div
                         className="window-frame__actions"
@@ -1082,6 +1157,7 @@ export function WindowFrame(
                 <div
                     ref={host}
                     className="window-frame__content min-h-0 min-w-0 flex-1 overflow-auto"
+                    data-window-fullscreen={fullScreen ? "" : undefined}
                 >
                     {open || presence.ending
                         ? (
@@ -1096,7 +1172,7 @@ export function WindowFrame(
                     className="window-frame__overlays"
                     data-window-overlays=""
                 />
-                {geometry?.wide && !maximized &&
+                {geometry?.wide && !maximized && !fullScreen &&
                     RESIZE_DIRECTIONS.map((direction) => (
                         <div
                             key={direction}

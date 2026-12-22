@@ -37,8 +37,10 @@ export interface WindowSurface {
     /**
      * Acquires a window-scoped drawer lock. Locks ONLY this window's content,
      * leaving the titlebar interactive so drawer toggle buttons keep working.
+     * Passing `layerElement` also locks the drawer layer itself while any
+     * window modal is open above it.
      */
-    acquireDrawer: () => () => void;
+    acquireDrawer: (layerElement?: HTMLElement | null) => () => void;
     /** Returns true if the given node is inside the currently top-most modal. */
     isTopModal: (element: HTMLElement | null) => boolean;
 }
@@ -64,6 +66,7 @@ export function createWindowLockController(
 ) {
     const modals: WindowModalEntry[] = [];
     let drawerCount = 0;
+    const drawerLayers = new Set<HTMLElement>();
     const inertMap = new WeakMap<HTMLElement, InertSnapshot>();
     const modalInertSet = new Set<HTMLElement>();
 
@@ -141,6 +144,12 @@ export function createWindowLockController(
                 modalInertSet.add(el);
             }
         }
+        if (modals.length > 0) {
+            for (const layer of drawerLayers) {
+                lockElement(layer);
+                modalInertSet.add(layer);
+            }
+        }
         for (let i = 0; i < modals.length; i++) {
             modals[i].onChange?.(i === modals.length - 1, i + 1);
         }
@@ -190,15 +199,28 @@ export function createWindowLockController(
         };
     };
 
-    const acquireDrawer = (): () => void => {
+    const acquireDrawer = (layerElement?: HTMLElement | null): () => void => {
         const { content } = getParts();
         drawerCount += 1;
         lockElement(content);
+        if (layerElement) {
+            drawerLayers.add(layerElement);
+            if (modals.length > 0) {
+                lockElement(layerElement);
+                modalInertSet.add(layerElement);
+            }
+        }
         let released = false;
         return () => {
             if (released) return;
             released = true;
             drawerCount = Math.max(0, drawerCount - 1);
+            if (layerElement) {
+                drawerLayers.delete(layerElement);
+                if (modalInertSet.delete(layerElement)) {
+                    unlockElement(layerElement);
+                }
+            }
             unlockElement(content);
         };
     };

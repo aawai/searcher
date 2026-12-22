@@ -6,10 +6,10 @@
     &:has(> .library-pane--notes) {
         padding: 0;
     }
-    &:has(> .library-pane--notes .documents-layout:is([data-drawer], [data-outline-drawer])) {
+    &:has(> .library-pane--notes .documents-layout[data-outline-drawer]) {
         transition: background-color 0s linear var(--motion-base);
     }
-    &:has(> .library-pane--notes .documents-layout:is([data-drawer="open"], [data-outline-drawer="open"])) {
+    &:has(> .library-pane--notes .documents-layout[data-outline-drawer="open"]) {
         background-color: var(--surface-grouped-canvas);
         transition-delay: 0s;
     }

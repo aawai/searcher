@@ -34,6 +34,7 @@ import {
     BREAKPOINTS,
     hasPersistentNotesSidebar,
 } from "../../design-system/breakpoints.ts";
+import { useDock } from "../dock/DockProvider.tsx";
 import { WindowFrame } from "./WindowFrame.tsx";
 import type { WindowSurface } from "../../components/ui/window-surface.tsx";
 import {
@@ -90,6 +91,8 @@ export function preloadAskWindow(): void {
     void loadAskPage().catch(() => {});
 }
 
+const NOOP_FULLSCREEN = () => {};
+
 const WINDOW_IDS: readonly WindowId[] = [
     "apps",
     "notes",
@@ -120,6 +123,8 @@ interface StageValue {
     /** Navigation for a window's content; see `WindowSession.navigateWindow`. */
     navigateWindow: (id: WindowId) => NavigateFunction;
     peekOriginRect: (id: WindowId) => Rect | null;
+    fullScreenWindowId: "notes" | "ai" | null;
+    setWindowFullScreen: (id: "notes" | "ai", fullScreen: boolean) => void;
 }
 
 const ORIGIN_TTL_MS = 800;
@@ -176,8 +181,20 @@ function WindowSession(
 ) {
     const host = usePagePresenter();
     const { location, navigate } = host;
+    const dock = useDock();
     const navigationType = useNavigationType();
     const navigationPending = useNavigationPending();
+    const [fullScreenWindowId, setFullScreenWindowId] = useState<
+        "notes" | "ai" | null
+    >(null);
+    const setWindowFullScreen = useCallback(
+        (id: "notes" | "ai", fullScreen: boolean) => {
+            setFullScreenWindowId((prev) =>
+                fullScreen ? id : (prev === id ? null : prev)
+            );
+        },
+        [],
+    );
     const [state, setState] = useState<WindowState>(() =>
         stateForLocation(
             { windows: [], activeId: null },
@@ -434,6 +451,22 @@ function WindowSession(
             previous[id] === width ? previous : { ...previous, [id]: width }
         );
     }, []);
+    const activeWindowId = windowForLocation(location, authenticated);
+    useEffect(() => {
+        if (!fullScreenWindowId) return;
+        const record = state.windows.find((w) => w.id === fullScreenWindowId);
+        if (
+            !record ||
+            record.status !== "visible" ||
+            activeWindowId !== fullScreenWindowId
+        ) {
+            setFullScreenWindowId(null);
+        }
+    }, [activeWindowId, fullScreenWindowId, state.windows]);
+    useEffect(() => {
+        dock.setSuppressed(fullScreenWindowId !== null);
+        return () => dock.setSuppressed(false);
+    }, [fullScreenWindowId, dock.setSuppressed]);
 
     const manager = useMemo<WindowManager>(
         () => ({
@@ -473,6 +506,8 @@ function WindowSession(
             setWidth,
             navigateWindow,
             peekOriginRect,
+            fullScreenWindowId,
+            setWindowFullScreen,
         }),
         [
             authenticated,
@@ -485,6 +520,8 @@ function WindowSession(
             setWidth,
             navigateWindow,
             peekOriginRect,
+            fullScreenWindowId,
+            setWindowFullScreen,
         ],
     );
     return (
@@ -520,6 +557,8 @@ function ActiveDesktopStage(
         setWidth,
         navigateWindow,
         peekOriginRect,
+        fullScreenWindowId,
+        setWindowFullScreen,
     }: StageValue,
 ) {
     const { location } = host;
@@ -706,6 +745,10 @@ function ActiveDesktopStage(
             "ai:toolbar": mount("ai:toolbar"),
         };
     }, []);
+    const fullScreenCallbacks = useMemo(() => ({
+        notes: (next: boolean) => setWindowFullScreen("notes", next),
+        ai: (next: boolean) => setWindowFullScreen("ai", next),
+    }), [setWindowFullScreen]);
     const libraryWindows: LibraryWindows = authenticated
         ? Object.fromEntries(
             (["apps", "notes"] as const).map((id) => {
@@ -728,6 +771,11 @@ function ActiveDesktopStage(
                             persistentSidebar: hasPersistentNotesSidebar(
                                 widths[id],
                             ),
+                            fullScreen: id === "notes" &&
+                                fullScreenWindowId === "notes",
+                            onFullScreenChange: id === "notes"
+                                ? fullScreenCallbacks.notes
+                                : NOOP_FULLSCREEN,
                         }
                         : null,
                 ];
@@ -819,6 +867,8 @@ function ActiveDesktopStage(
                                                 windowToolbar={nodes[
                                                     "ai:toolbar"
                                                 ] ?? null}
+                                                fullScreen={fullScreenWindowId ===
+                                                    "ai"}
                                             />
                                         )
                                         : (
@@ -854,6 +904,15 @@ function ActiveDesktopStage(
                             peekOriginRect={() => peekOriginRect(id)}
                             libraryView={isLibraryWindow(id) ? id : undefined}
                             narrow={widths[id] < BREAKPOINTS.medium}
+                            fullScreen={id === "notes" || id === "ai"
+                                ? fullScreenWindowId === id
+                                : false}
+                            onFullScreenChange={id === "notes" || id === "ai"
+                                ? fullScreenCallbacks[id]
+                                : undefined}
+                            fullScreenLabel={id === "notes"
+                                ? "全屏编辑"
+                                : "全屏"}
                             leadingRef={id === "ai"
                                 ? mounts["ai:leading"]
                                 : id === "notes"

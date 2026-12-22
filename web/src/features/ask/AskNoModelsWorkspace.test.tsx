@@ -78,3 +78,20 @@ Deno.test("AskNoModelsWorkspace: falls back to inline header when mergeIntoTitle
     assertEquals(html.includes('class="ask-header"'), true);
     assertEquals(html.includes("ask-header--in-titlebar"), false);
 });
+
+Deno.test("AskNoModelsWorkspace: omits drawer toggle when hosted in window titlebar leading slot", () => {
+    const html = ReactDOMServer.renderToString(
+        <TooltipProvider>
+            <AskNoModelsWorkspace
+                isAdmin={false}
+                desktopSidebarCollapsed={false}
+                hideDesktopSidebarToggle
+                hideDrawerToggle
+                onOpenDrawer={() => {}}
+                onExpandSidebar={() => {}}
+                Link={StubLink}
+            />
+        </TooltipProvider>,
+    );
+    assertEquals(html.includes('data-ask-action="history"'), false);
+});

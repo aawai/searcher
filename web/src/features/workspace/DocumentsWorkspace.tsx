@@ -25,6 +25,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import { DocumentsSidebar } from "./DocumentsSidebar.tsx";
+import { WindowDrawer } from "../../components/ui/window-drawer.tsx";
 import { WindowOverlay } from "../../components/ui/window-overlay.tsx";
 import { PaneResizeHandle } from "../../components/searcher/PaneResizeHandle.tsx";
 import {
@@ -81,9 +82,9 @@ export interface DocumentsWorkspaceProps {
     sidebarOpen: boolean;
     onSidebarOpenChange: (open: boolean) => void;
     sidebarTriggerRef: RefObject<HTMLButtonElement | null>;
-    /** Leading titlebar mount point for the unified desktop sidebar toggle. */
+    /** Leading titlebar mount point for the unified sidebar toggle. */
     windowLeading?: HTMLElement | null;
-    /** Full screen hides the navigation and every control that opens it. */
+    /** Full screen presents the sidebar as a floating drawer toggled from the titlebar. */
     fullScreen?: boolean;
     /** True while the notes window is still resolving its initial note (e.g. last-opened). */
     restoring?: boolean;
@@ -193,8 +194,9 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         },
         [props.sidebarTriggerRef],
     );
+    const useDrawerMode = !props.sidebarPersistent || Boolean(props.fullScreen);
     const closeDrawer = (restoreFocus: boolean) => {
-        if (props.sidebarPersistent) return;
+        if (!useDrawerMode) return;
         setRestoreDrawerFocus(restoreFocus);
         props.onSidebarOpenChange(false);
     };
@@ -203,12 +205,10 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         setOutlineOpen(open);
     };
 
-    const useLeadingToggle = Boolean(
-        props.sidebarPersistent && !props.fullScreen && props.windowLeading,
-    );
+    const useLeadingToggle = Boolean(props.windowLeading);
 
     useEffect(() => {
-        if (!props.sidebarPersistent || useLeadingToggle) return;
+        if (useDrawerMode || useLeadingToggle) return;
         const target = toggleFocus.current;
         toggleFocus.current = null;
         if (target === "expand" && props.sidebarOpen) {
@@ -218,7 +218,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         }
     }, [
         props.sidebarOpen,
-        props.sidebarPersistent,
+        useDrawerMode,
         props.sidebarTriggerRef,
         useLeadingToggle,
     ]);
@@ -226,16 +226,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         if (props.sidebarOpen) setRestoreDrawerFocus(true);
     }, [props.sidebarOpen]);
     useEffect(() => {
-        if (props.sidebarOpen && !props.sidebarPersistent) {
+        if (props.sidebarOpen && useDrawerMode) {
             setOutline(false, false);
         }
-    }, [props.sidebarOpen, props.sidebarPersistent]);
+    }, [props.sidebarOpen, useDrawerMode]);
     useEffect(() => {
         if (!props.narrow) setOutlineOpen(false);
     }, [props.narrow]);
 
-    const sidebarToggle = useLeadingToggle || props.fullScreen ||
-            (props.sidebarPersistent && props.sidebarOpen)
+    const sidebarToggle = useLeadingToggle ||
+            (!useDrawerMode && props.sidebarOpen)
         ? null
         : (
             <Tooltip>
@@ -252,7 +252,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             aria-controls="notes-sidebar"
                             // While the drawer is open its own collapse button is the
                             // control; this one sits on the inert card underneath.
-                            aria-hidden={!props.sidebarPersistent &&
+                            aria-hidden={useDrawerMode &&
                                     props.sidebarOpen
                                 ? true
                                 : undefined}
@@ -275,9 +275,16 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             </Tooltip>
         );
 
+    const keepDrawerOpenOnSelect = !props.narrow && Boolean(props.fullScreen);
+    const pcDrawerWidth = sidebarWidth === SIDEBAR_WIDTH.default
+        ? 288
+        : Math.max(260, Math.min(340, sidebarWidth));
+    const drawerWidth = props.narrow
+        ? "min(308px, 82cqi)"
+        : `min(${pcDrawerWidth}px, 82cqi)`;
     const openDocument = async (id: string) => {
         const opened = await props.onOpenDocument(id);
-        if (opened) closeDrawer(true);
+        if (opened && !keepDrawerOpenOnSelect) closeDrawer(true);
         return opened;
     };
     const newDocument = async (
@@ -307,6 +314,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 <TooltipTrigger
                     render={
                         <Button
+                            ref={setSidebarTrigger}
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -314,8 +322,13 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             aria-label="笔记侧栏"
                             aria-expanded={props.sidebarOpen}
                             aria-controls="notes-sidebar"
-                            onClick={() =>
-                                props.onSidebarOpenChange(!props.sidebarOpen)}
+                            onClick={() => {
+                                setRestoreDrawerFocus(true);
+                                if (!props.sidebarOpen && useDrawerMode) {
+                                    setOutline(false, false);
+                                }
+                                props.onSidebarOpenChange(!props.sidebarOpen);
+                            }}
                         />
                     }
                 >
@@ -343,86 +356,105 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         )
         : null;
 
+    const sidebarNav = (
+        <nav
+            aria-label="笔记侧栏"
+            id="notes-sidebar"
+            data-notes-sidebar=""
+        >
+            <DocumentsSidebar
+                state={props.state}
+                dragDisabled={props.fullScreen}
+                userId={props.userId}
+                query={props.query}
+                onQueryChange={props.onQueryChange}
+                scope={props.scope}
+                onScopeChange={props.onScopeChange}
+                revision={revision}
+                eventSubscriptions={props.eventSubscriptions}
+                onOpenDocument={openDocument}
+                onNewDocument={(target) => void newDocument(target)}
+                onDocumentTrashed={props.onDocumentTrashed}
+                onOpenTrash={props.onOpenTrash}
+                noteNotebooks={noteNotebooks}
+                onCollapse={useLeadingToggle ? undefined : () => {
+                    if (!useDrawerMode) {
+                        toggleFocus.current = "collapse";
+                        props.onSidebarOpenChange(false);
+                    } else {
+                        closeDrawer(true);
+                    }
+                }}
+                collapseRef={collapseRef}
+            />
+        </nav>
+    );
+
     return (
         <div
             ref={layoutRef}
             className="documents-layout relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
-            style={props.sidebarPersistent
+            style={!useDrawerMode
                 ? {
                     "--notes-sidebar-width": `${effectiveSidebarWidth}px`,
                 } as CSSProperties
                 : undefined}
             data-workspace-content="documents"
-            data-drawer={props.sidebarPersistent
-                ? undefined
-                : props.sidebarOpen
-                ? "open"
-                : "closed"}
+            data-drawer={useDrawerMode
+                ? props.sidebarOpen ? "open" : "closed"
+                : undefined}
             data-outline-drawer={props.narrow
                 ? outlineOpen ? "open" : "closed"
                 : undefined}
         >
             {leadingToggle}
-            <WindowOverlay
-                open={props.sidebarOpen}
-                modal={!props.sidebarPersistent}
-                active={active}
-                role="region"
-                onOpenChange={(open) => {
-                    setRestoreDrawerFocus(true);
-                    props.onSidebarOpenChange(open);
-                }}
-                restoreFocus={restoreDrawerFocus}
-                initialFocus={drawerInitialFocus}
-                restoreFocusRef={props.sidebarTriggerRef}
-                label="笔记侧栏"
-                className={props.sidebarPersistent
-                    ? "documents-sidebar vibrancy-sidebar box-border min-h-0 min-w-0"
-                    : "documents-sidebar documents-sidebar--drawer box-border min-h-0 min-w-0"}
-            >
-                <nav
-                    aria-label="笔记侧栏"
-                    id="notes-sidebar"
-                    data-notes-sidebar=""
-                >
-                    <DocumentsSidebar
-                        state={props.state}
-                        dragDisabled={props.fullScreen}
-                        userId={props.userId}
-                        query={props.query}
-                        onQueryChange={props.onQueryChange}
-                        scope={props.scope}
-                        onScopeChange={props.onScopeChange}
-                        revision={revision}
-                        eventSubscriptions={props.eventSubscriptions}
-                        onOpenDocument={openDocument}
-                        onNewDocument={(target) => void newDocument(target)}
-                        onDocumentTrashed={props.onDocumentTrashed}
-                        onOpenTrash={props.onOpenTrash}
-                        noteNotebooks={noteNotebooks}
-                        onCollapse={useLeadingToggle ? undefined : () => {
-                            if (props.sidebarPersistent) {
-                                toggleFocus.current = "collapse";
-                                props.onSidebarOpenChange(false);
-                            } else {
-                                closeDrawer(true);
-                            }
+            {useDrawerMode
+                ? (
+                    <WindowDrawer
+                        variant="floating-sidebar"
+                        keepMounted
+                        transparentBackdrop={keepDrawerOpenOnSelect}
+                        side="left"
+                        width={drawerWidth}
+                        open={props.sidebarOpen}
+                        onOpenChange={(open) => {
+                            setRestoreDrawerFocus(true);
+                            props.onSidebarOpenChange(open);
                         }}
-                        collapseRef={collapseRef}
-                    />
-                </nav>
-                {!props.sidebarPersistent && (
-                    <button
-                        type="button"
-                        className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
-                        data-notes-action="close-sidebar"
-                        aria-label="关闭笔记侧栏"
-                        onClick={() => closeDrawer(true)}
-                    />
+                        restoreFocus={restoreDrawerFocus}
+                        restoreFocusRef={props.sidebarTriggerRef}
+                        initialFocus={drawerInitialFocus}
+                        label="笔记侧栏"
+                        className="documents-sidebar-drawer"
+                        bodyClassName="documents-sidebar-drawer__body flex min-h-0 flex-1 flex-col p-0"
+                        dataAttributes={{ "data-notes-drawer": "" }}
+                        backdropAttributes={{
+                            "data-notes-action": "close-sidebar",
+                        }}
+                    >
+                        {sidebarNav}
+                    </WindowDrawer>
+                )
+                : (
+                    <WindowOverlay
+                        open={props.sidebarOpen}
+                        modal={false}
+                        active={active}
+                        role="region"
+                        onOpenChange={(open) => {
+                            setRestoreDrawerFocus(true);
+                            props.onSidebarOpenChange(open);
+                        }}
+                        restoreFocus={restoreDrawerFocus}
+                        initialFocus={drawerInitialFocus}
+                        restoreFocusRef={props.sidebarTriggerRef}
+                        label="笔记侧栏"
+                        className="documents-sidebar vibrancy-sidebar box-border min-h-0 min-w-0"
+                    >
+                        {sidebarNav}
+                    </WindowOverlay>
                 )}
-            </WindowOverlay>
-            {props.sidebarPersistent && props.sidebarOpen &&
-                !props.fullScreen && (
+            {!useDrawerMode && props.sidebarOpen && (
                 <PaneResizeHandle
                     className="documents-sidebar-resize"
                     label="调整侧栏宽度"

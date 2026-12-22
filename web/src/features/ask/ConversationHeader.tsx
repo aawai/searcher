@@ -5,7 +5,6 @@ import {
     Clock,
     Download,
     FileCode,
-    Menu,
     MoreHorizontal,
     PanelLeftOpen,
     Pencil,
@@ -47,6 +46,8 @@ interface ConversationHeaderProps {
     onSelectTurn?: (userMessageId: string) => void;
     sidebarCollapsed?: boolean;
     hideDesktopSidebarToggle?: boolean;
+    hideDrawerToggle?: boolean;
+    fullScreen?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
@@ -71,27 +72,35 @@ interface ConversationHeaderProps {
 export function AskHeaderNavControls({
     sidebarCollapsed,
     hideDesktopSidebarToggle = false,
+    hideDrawerToggle = false,
     onExpandSidebar,
     onOpenDrawer,
 }: {
     sidebarCollapsed?: boolean;
     hideDesktopSidebarToggle?: boolean;
+    hideDrawerToggle?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
 }) {
     return (
         <>
-            <Button
-                variant="ghost"
-                size="icon"
-                data-ask-action="history"
-                className="ask-header__drawer-toggle"
-                onClick={onOpenDrawer}
-                aria-label="打开历史对话"
-            >
-                <Menu size="1em" className="icon-md" aria-hidden="true" />
-            </Button>
+            {!hideDrawerToggle && (
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    data-ask-action="history"
+                    className="ask-header__drawer-toggle"
+                    onClick={onOpenDrawer}
+                    aria-label="打开历史对话"
+                >
+                    <PanelLeftOpen
+                        size="1em"
+                        className="icon-md"
+                        aria-hidden="true"
+                    />
+                </Button>
+            )}
 
             {!hideDesktopSidebarToggle && sidebarCollapsed &&
                 onExpandSidebar && (
@@ -129,6 +138,8 @@ export function ConversationHeader({
     onSelectTurn,
     sidebarCollapsed = false,
     hideDesktopSidebarToggle = false,
+    hideDrawerToggle = false,
+    fullScreen = false,
     onExpandSidebar,
     onNewConversation,
     onOpenDrawer,
@@ -245,6 +256,7 @@ export function ConversationHeader({
                     : "ask-header"
             } relative flex shrink-0 items-center justify-between gap-3`}
             data-sidebar-collapsed={sidebarCollapsed ? "true" : undefined}
+            data-fullscreen={fullScreen ? "true" : undefined}
             data-has-left-chrome={hasLeftChrome ? "true" : undefined}
             data-search-open={searchOpen ? "true" : undefined}
             aria-label="对话标题与操作"
@@ -253,6 +265,7 @@ export function ConversationHeader({
                 <AskHeaderNavControls
                     sidebarCollapsed={sidebarCollapsed}
                     hideDesktopSidebarToggle={hideDesktopSidebarToggle}
+                    hideDrawerToggle={hideDrawerToggle}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
                 />

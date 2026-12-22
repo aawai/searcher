@@ -81,18 +81,22 @@ async function assertResponsiveLibraryLayout(
     );
 
     // The window's resize handles overhang its frame by design, so overflow is
-    // judged on the library body.
-    const overflow = await panel.locator(".library-window").evaluate((el) => {
+    // judged on the library body (the floating sidebar drawer lives in
+    // `.window-frame__overlays`, a sibling of `.library-window`).
+    const overflow = await panel.evaluate((el) => {
         const body = el.querySelector(".workspace-body");
         const list = el.querySelector(".documents-workspace-list");
-        if (!body || !list) throw new Error("Documents list or body missing");
+        const library = el.querySelector(".library-window");
+        if (!body || !list || !library) {
+            throw new Error("Documents list or body missing");
+        }
         const nav = el.querySelector(
             "#notes-sidebar .documents-sidebar-scroll",
         );
         return {
             horizontal: list.scrollWidth > list.clientWidth + 2 ||
                 body.scrollWidth > body.clientWidth + 2 ||
-                el.scrollWidth > el.clientWidth + 2,
+                library.scrollWidth > library.clientWidth + 2,
             vertical: nav !== null && nav.scrollHeight > nav.clientHeight,
         };
     });
