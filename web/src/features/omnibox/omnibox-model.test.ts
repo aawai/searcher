@@ -318,6 +318,43 @@ Deno.test("omnibox calculator: evaluates arithmetic first for guests and signed-
             formatted: "4096",
         },
     });
+
+    const snippetQuery = resolve("ssh");
+    const snippetGroups = buildOmniboxGroups(
+        snippetQuery,
+        data({
+            personal: {
+                query: "ssh",
+                documents: [
+                    {
+                        id: "snip-1",
+                        title: "隧道命令",
+                        displayTitle: "隧道命令",
+                        snippet: "",
+                        kind: "snippet",
+                        openTaskCount: 0,
+                        totalTaskCount: 0,
+                        primaryCommand: "ssh -L 8080:localhost:8080 host",
+                        primaryCommandLang: "sh",
+                        notebookId: null,
+                        isFavorite: false,
+                        isHomeFixed: false,
+                        homeSortOrder: 0,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    },
+                ],
+                apps: [],
+            },
+        }),
+    );
+    assertEquals(snippetGroups.map((g) => g.id), ["snippets", "ai"]);
+    assertEquals(snippetGroups[0].label, "片段");
+    assertEquals(itemAction(snippetGroups[0].items[0], snippetQuery, false), {
+        type: "copy-snippet",
+        id: "snip-1",
+        command: "ssh -L 8080:localhost:8080 host",
+    });
     assertEquals(omniboxItemKey(calcItem), "calculator:128*32");
 
     // Guests also get local arithmetic calculation without personal/AI groups.

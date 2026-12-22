@@ -278,19 +278,19 @@ export function validateBackupConsistency(
             const filename = parseDocumentAssetFsFilename(row.storageRef);
             if (!filename) {
                 throw new BackupValidationError(
-                    `笔记附件 ${row.id} 的存储路径非法: ${row.storageRef}`,
+                    `文档附件 ${row.id} 的存储路径非法: ${row.storageRef}`,
                 );
             }
             const payloadPath = `assets/document-assets/${filename}`;
             const bytes = files[payloadPath];
             if (!bytes) {
                 throw new BackupValidationError(
-                    `笔记附件 ${row.id} 对应的资源文件不存在: ${payloadPath}`,
+                    `文档附件 ${row.id} 对应的资源文件不存在: ${payloadPath}`,
                 );
             }
             if (bytes.length !== row.byteSize) {
                 throw new BackupValidationError(
-                    `笔记附件 ${row.id} 实际大小（${bytes.length}）与数据库记录（${row.byteSize}）不一致`,
+                    `文档附件 ${row.id} 实际大小（${bytes.length}）与数据库记录（${row.byteSize}）不一致`,
                 );
             }
             expectedDocAssetPaths.add(payloadPath);
@@ -299,7 +299,7 @@ export function validateBackupConsistency(
     for (const path of docAssetFiles) {
         if (!expectedDocAssetPaths.has(path)) {
             throw new BackupValidationError(
-                `备份笔记附件目录包含未登记的文件: ${path}`,
+                `备份文档附件目录包含未登记的文件: ${path}`,
             );
         }
     }
@@ -308,7 +308,7 @@ export function validateBackupConsistency(
         manifest.assets.documentAssetsCount !== expectedDocAssetPaths.size
     ) {
         throw new BackupValidationError(
-            `备份清单笔记附件统计数量 (${manifest.assets.documentAssetsCount}) 与实际文件数量 (${expectedDocAssetPaths.size}) 不一致`,
+            `备份清单文档附件统计数量 (${manifest.assets.documentAssetsCount}) 与实际文件数量 (${expectedDocAssetPaths.size}) 不一致`,
         );
     }
 

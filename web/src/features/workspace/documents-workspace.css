@@ -1,3 +1,4 @@
+@import "../../components/searcher/highlighted-code.css";
 /* Documents Workspace: layout, drawer, notebook tree & summary rows */
 .documents-layout {
     &[data-drawer] > .documents-editor-pane {
@@ -377,6 +378,10 @@
     .documents-sidebar-resize {
         margin-block-end: calc(var(--control-height) + 2 * var(--space-2));
     }
+    [data-slot="button"].documents-snippet-card__copy {
+        position: relative;
+        --touch-target-size: var(--touch-hit-size);
+    }
     :is([data-slot="button"], [data-slot="menu-trigger"]).documents-row-action,
     [data-slot="button"].documents-tree-action {
         opacity: 1;
@@ -448,5 +453,198 @@
         @starting-style {
             scale: none;
         }
+    }
+}
+/* Pinned Inbox & Document overview views (待办总览 / 片段库) */
+[data-slot="button"].documents-inbox-entry[aria-current="page"] {
+    background: var(--window-sidebar-active-bg, var(--accent-soft));
+    box-shadow: var(--window-sidebar-active-shadow, none);
+    color: var(--foreground);
+    font-weight: var(--font-title-weight);
+    & > svg:first-child {
+        color: var(--accent);
+    }
+}
+.documents-overview {
+    container-type: inline-size;
+}
+.documents-overview__header {
+    border-bottom: var(--space-hairline) solid var(--border-subtle);
+}
+.documents-overview__filters {
+    padding-block-start: var(--space-3);
+}
+:is(.documents-overview__header, .documents-overview__filters) [data-slot="button"].documents-tag-chip {
+    background: var(--surface-chip);
+    border: 1px solid transparent;
+    color: var(--muted);
+    &[aria-pressed="true"] {
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: var(--accent);
+        font-weight: var(--font-title-weight);
+    }
+}
+.documents-tasks-quick-add {
+    border-bottom: var(--space-hairline) solid var(--border-subtle);
+    margin-block-start: var(--space-3);
+    transition: border-color var(--motion-fast) var(--ease-standard);
+    &:focus-within {
+        border-bottom-color: var(--accent);
+    }
+}
+.documents-tasks-quick-add__sweep {
+    position: absolute;
+    inset-inline: 0;
+    bottom: -1px;
+    height: 1.5px;
+    background: var(--accent);
+    transform-origin: left center;
+    pointer-events: none;
+    animation: documents-todo-sweep var(--motion-base) var(--ease-out-expo) both;
+}
+@keyframes documents-todo-sweep {
+    0% {
+        transform: scaleX(0);
+        opacity: 0.9;
+    }
+    55% {
+        transform: scaleX(1);
+        opacity: 0.9;
+    }
+    100% {
+        transform: scaleX(1);
+        opacity: 0;
+    }
+}
+@keyframes documents-todo-sweep-reduced {
+    0% {
+        opacity: 0.9;
+    }
+    100% {
+        opacity: 0;
+    }
+}
+.documents-tasks-group__head {
+    border-bottom: var(--space-hairline) solid var(--border-subtle);
+}
+.documents-tasks-row {
+    border-bottom: var(--space-hairline) solid color-mix(in oklab, var(--border-subtle) 65%, transparent);
+    &:last-child {
+        border-bottom: 0;
+    }
+    &[data-checked="true"] {
+        .documents-tasks-text {
+            color: var(--muted);
+        }
+        .documents-tasks-label::after {
+            transform: scaleX(1);
+        }
+    }
+}
+.documents-tasks-text {
+    transition: color var(--motion-base) var(--ease-standard);
+}
+.documents-tasks-label::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 52%;
+    height: 1px;
+    background: color-mix(in oklab, var(--foreground) 52%, transparent);
+    transform-origin: left center;
+    transform: scaleX(0);
+    pointer-events: none;
+    transition: transform var(--motion-base) var(--ease-out-expo);
+}
+.documents-snippets-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    padding-block-start: var(--space-3);
+}
+@container (max-width: 560px) {
+    .documents-snippets-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.documents-snippet-card {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--surface-code-well);
+    border: var(--space-hairline) solid var(--border-subtle);
+    border-radius: var(--radius);
+    transition: border-color var(--motion-fast) var(--ease-standard);
+    &:is(:hover, :focus-within) {
+        border-color: var(--border);
+    }
+}
+.documents-snippet-card__title::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+}
+.documents-snippet-card__lang {
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.documents-snippet-card__body {
+    padding-block-start: var(--space-2);
+    border-top: var(--space-hairline) solid color-mix(in oklab, var(--border-subtle) 65%, transparent);
+}
+[data-slot="button"].documents-snippet-card__copy {
+    position: relative;
+    z-index: 1;
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+    min-height: 24px;
+    color: var(--muted);
+    &:is(:hover, :focus-visible) {
+        color: var(--foreground);
+    }
+}
+.documents-snippet-card__code {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--foreground);
+}
+[data-contrast="more"] {
+    .documents-snippet-card {
+        border-color: var(--border);
+    }
+    .documents-tasks-row[data-checked="true"] .documents-tasks-label::after {
+        background: var(--muted);
+    }
+}
+@media (forced-colors: active) {
+    .documents-snippet-card {
+        border-color: CanvasText;
+    }
+    .documents-tasks-row[data-checked="true"] .documents-tasks-label::after {
+        background: currentColor;
+    }
+    .documents-tasks-quick-add__sweep {
+        background: Highlight;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .documents-tasks-label::after,
+    .documents-tasks-text,
+    .documents-snippet-card {
+        transition: none;
+    }
+    .documents-tasks-quick-add__sweep {
+        animation: documents-todo-sweep-reduced var(--motion-fast) linear both;
     }
 }

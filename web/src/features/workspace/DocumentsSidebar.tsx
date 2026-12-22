@@ -13,6 +13,7 @@ import {
     ArrowDown,
     ArrowUp,
     Check,
+    CheckSquare,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
@@ -24,7 +25,9 @@ import {
     Pin,
     Plus,
     Star,
+    Terminal,
     Trash2,
+    Zap,
 } from "lucide-react";
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
@@ -35,6 +38,7 @@ import {
     type DocumentSummaryDto,
     type DocumentTagCountDto,
     type DocumentTagsDto,
+    type DocumentTasksSummaryDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
 import {
@@ -301,8 +305,8 @@ function DocumentSummaryRow(p: {
                         ? (
                             <InlineRenameInput
                                 initialValue={item.title ?? ""}
-                                ariaLabel="笔记标题"
-                                placeholder="无标题笔记"
+                                ariaLabel="文档标题"
+                                placeholder="无标题文档"
                                 maxLength={DOCUMENT_TITLE_MAX_LENGTH}
                                 allowEmpty
                                 variant="row"
@@ -318,7 +322,7 @@ function DocumentSummaryRow(p: {
                                 variant="ghost"
                                 className="documents-summary-open"
                                 onClick={() => p.onOpenDocument(item.id)}
-                                aria-label={`打开笔记：${item.displayTitle}`}
+                                aria-label={`打开文档：${item.displayTitle}`}
                                 aria-current={p.selected ? "page" : undefined}
                             >
                                 <span className="documents-summary-title-text min-w-0 truncate">
@@ -383,7 +387,8 @@ export function DocumentsSidebar({
     const fixedEntriesRef = useRef<HTMLDivElement>(null);
     const trimmedQuery = query.trim();
     const isSearching = trimmedQuery.length > 0;
-    const treeMode = !isSearching && scope.type === "tree";
+    const isOverviewScope = scope.type === "tasks" || scope.type === "snippets";
+    const treeMode = !isSearching && (scope.type === "tree" || isOverviewScope);
     const routeNoteId = state.view === "documents/edit" ? state.id : null;
     useSlidingIndicator(
         fixedEntriesRef,
@@ -398,6 +403,11 @@ export function DocumentsSidebar({
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
     const [notebookError, setNotebookError] = useState<string | null>(null);
     const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
+    const [inboxId, setInboxId] = useState<string | null>(null);
+    const [inboxTitle, setInboxTitle] = useState("速记");
+    const [inboxOpenCount, setInboxOpenCount] = useState(0);
+    const [totalOpenTasks, setTotalOpenTasks] = useState(0);
+    const [openingInbox, setOpeningInbox] = useState(false);
     const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
     const [renamingNotebookId, setRenamingNotebookId] = useState<string | null>(
         null,
@@ -427,7 +437,7 @@ export function DocumentsSidebar({
             })
             .catch((cause: unknown) => {
                 if (!controller.signal.aborted) {
-                    setNotebookError(errorText(cause, "加载笔记本失败"));
+                    setNotebookError(errorText(cause, "加载文件夹失败"));
                 }
             });
         api<DocumentTagsDto>("/api/documents/tags", {
@@ -435,6 +445,17 @@ export function DocumentsSidebar({
         })
             .then((data) => {
                 if (!controller.signal.aborted) setTags(data.items ?? []);
+            })
+            .catch(() => {});
+        api<DocumentTasksSummaryDto>("/api/documents/tasks/summary", {
+            signal: controller.signal,
+        })
+            .then((data) => {
+                if (controller.signal.aborted) return;
+                setInboxId(data.inboxId);
+                setInboxTitle(data.inboxTitle ?? "速记");
+                setInboxOpenCount(data.inboxOpenCount);
+                setTotalOpenTasks(data.totalOpenCount);
             })
             .catch(() => {});
         return () => controller.abort();
@@ -525,7 +546,7 @@ export function DocumentsSidebar({
                         key,
                         makeNodePage({
                             status: "error",
-                            error: errorText(cause, "加载笔记失败"),
+                            error: errorText(cause, "加载文档失败"),
                         }),
                     );
                 }
@@ -703,7 +724,7 @@ export function DocumentsSidebar({
                 ) return;
                 setList((cur) => ({
                     ...cur,
-                    error: errorText(cause, "加载笔记失败"),
+                    error: errorText(cause, "加载文档失败"),
                     loading: false,
                 }));
             });
@@ -780,6 +801,26 @@ export function DocumentsSidebar({
         if (await onOpenDocument(id)) {
             setSelection({ kind: "note", id });
             if (treeMode) setScrollTarget(noteItemId(id));
+        }
+    };
+    const openInbox = async () => {
+        if (openingInbox) return;
+        setOpeningInbox(true);
+        setActionError(null);
+        try {
+            const doc = await api<DocumentDto>("/api/documents/inbox/ensure", {
+                method: "POST",
+            });
+            setInboxId(doc.id);
+            setInboxTitle(doc.displayTitle);
+            setInboxOpenCount(doc.openTaskCount ?? 0);
+            if (await onOpenDocument(doc.id)) {
+                setSelection({ kind: "note", id: doc.id });
+            }
+        } catch (cause) {
+            setActionError(errorText(cause, "打开速记失败"));
+        } finally {
+            setOpeningInbox(false);
         }
     };
     const selectScope = (next: DocumentsScope) => {
@@ -949,7 +990,7 @@ export function DocumentsSidebar({
                         key={entry.id}
                         entry={entry}
                         label={notebook.name}
-                        actionLabel={`笔记本操作：${notebook.name}`}
+                        actionLabel={`文件夹操作：${notebook.name}`}
                         disableDrag={isRenaming}
                         onRenameShortcut={() => {
                             setRenamingDocId(null);
@@ -976,7 +1017,7 @@ export function DocumentsSidebar({
                                 <>
                                     <Item onClick={() => newNote(notebook.id)}>
                                         <Plus className="icon-md" />
-                                        <span>新建笔记</span>
+                                        <span>新建文档</span>
                                     </Item>
                                     {depth === 0 && (
                                         <Item
@@ -984,7 +1025,7 @@ export function DocumentsSidebar({
                                                 ops.createNotebook(notebook.id)}
                                         >
                                             <FolderPlus className="icon-md" />
-                                            <span>新建子笔记本</span>
+                                            <span>新建子文件夹</span>
                                         </Item>
                                     )}
                                     <Separator />
@@ -1003,7 +1044,7 @@ export function DocumentsSidebar({
                                             <Item
                                                 data-notes-action="move"
                                                 disabled
-                                                title="含子笔记本，无法移动"
+                                                title="含子文件夹，无法移动"
                                             >
                                                 <FolderInput className="icon-md" />
                                                 <span>移动</span>
@@ -1016,7 +1057,7 @@ export function DocumentsSidebar({
                                                     <span>移动到</span>
                                                 </SubTrigger>
                                                 <SubContent
-                                                    aria-label="移动到上级笔记本"
+                                                    aria-label="移动到上级文件夹"
                                                     className="max-h-[280px] overflow-y-auto"
                                                 >
                                                     <Item
@@ -1109,7 +1150,7 @@ export function DocumentsSidebar({
                             ? (
                                 <InlineRenameInput
                                     initialValue={notebook.name}
-                                    ariaLabel="笔记本名称"
+                                    ariaLabel="文件夹名称"
                                     maxLength={100}
                                     variant="row"
                                     onCommit={async (nextName) => {
@@ -1200,16 +1241,15 @@ export function DocumentsSidebar({
         }
     };
 
-    const HeadingTag = treeMode ? "h3" : "div";
     const [listLabel, scopeName] = isSearching
         ? ["搜索结果", "搜索结果"]
         : scope.type === "recent"
-        ? ["最近笔记", "最近"]
+        ? ["最近文档", "最近"]
         : scope.type === "favorite"
-        ? ["收藏笔记", "收藏"]
+        ? ["收藏文档", "收藏"]
         : scope.type === "tag"
         ? [`标签：#${scope.tag}`, `#${scope.tag}`]
-        : ["笔记列表", "笔记本"];
+        : ["文档列表", "全部"];
 
     const listView = (
         <section
@@ -1249,7 +1289,7 @@ export function DocumentsSidebar({
                         <EmptyState
                             headingLevel={3}
                             density="inline"
-                            title="暂无笔记"
+                            title="暂无文档"
                         />
                     )
             )}
@@ -1308,7 +1348,7 @@ export function DocumentsSidebar({
             <div className="documents-sidebar-header flex w-full min-w-0 flex-none items-center gap-[var(--space-1-5)] px-[var(--space-3)]">
                 <div className="min-w-0 flex-1">
                     <WorkspaceSearch
-                        ariaLabel="搜索笔记"
+                        ariaLabel="搜索文档"
                         placeholder="搜索"
                         value={query}
                         onChange={onQueryChange}
@@ -1318,7 +1358,7 @@ export function DocumentsSidebar({
                     <div className="flex-none">
                         <SidebarIconButton
                             buttonRef={collapseRef}
-                            label="笔记侧栏"
+                            label="文档侧栏"
                             tooltip="收起侧栏"
                             icon={<PanelLeftClose className="icon-md" />}
                             expanded
@@ -1355,22 +1395,41 @@ export function DocumentsSidebar({
             >
                 {(
                     [
+                        {
+                            type: "tasks",
+                            label: "待办",
+                            Icon: CheckSquare,
+                            count: totalOpenTasks > 0
+                                ? totalOpenTasks
+                                : undefined,
+                        },
+                        { type: "snippets", label: "片段", Icon: Terminal },
                         { type: "recent", label: "最近", Icon: Clock },
                         { type: "favorite", label: "收藏", Icon: Star },
                     ] as const
-                ).map(({ type, label, Icon }) => (
-                    <Button
-                        key={type}
-                        variant="ghost"
-                        data-notes-view={type}
-                        className="documents-entry"
-                        aria-pressed={!isSearching && scope.type === type}
-                        onClick={() => selectScope({ type })}
-                    >
-                        <Icon className="icon-md" aria-hidden="true" />
-                        <span>{label}</span>
-                    </Button>
-                ))}
+                ).map(({ type, label, Icon, ...rest }) => {
+                    const count = "count" in rest ? rest.count : undefined;
+                    return (
+                        <Button
+                            key={type}
+                            variant="ghost"
+                            data-notes-view={type}
+                            className="documents-entry"
+                            aria-pressed={!isSearching && scope.type === type}
+                            onClick={() => selectScope({ type })}
+                        >
+                            <Icon className="icon-md" aria-hidden="true" />
+                            <span className="min-w-0 flex-1 truncate text-start">
+                                {label}
+                            </span>
+                            {count !== undefined && (
+                                <span className="documents-entry-count flex-none text-[length:var(--font-metadata-size)] leading-none text-[var(--muted)] tabular-nums">
+                                    {count}
+                                </span>
+                            )}
+                        </Button>
+                    );
+                })}
             </div>
             {tags.length > 0 && (
                 <div
@@ -1402,45 +1461,69 @@ export function DocumentsSidebar({
             )}
             <section
                 className="documents-notebook-area flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden pt-2"
-                aria-label="笔记本"
+                aria-label="文档目录"
             >
                 <div className="documents-notebooks-row flex min-w-0 flex-none items-center gap-0 px-[var(--space-3)]">
-                    <HeadingTag className="documents-notebooks-heading m-0 min-w-0 flex-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                        <Button
-                            variant="ghost"
-                            data-notes-view="tree"
-                            className="documents-entry"
-                            aria-current={treeMode ? "true" : undefined}
-                            aria-label={treeMode
-                                ? undefined
-                                : `返回笔记本，当前：${scopeName}`}
-                            title={treeMode ? undefined : "返回笔记本"}
-                            onClick={() => selectScope({ type: "tree" })}
-                        >
-                            {treeMode ? "笔记本" : (
-                                <>
+                    <div className="documents-notebooks-heading m-0 min-w-0 flex-1">
+                        {treeMode
+                            ? (
+                                <Button
+                                    variant="ghost"
+                                    data-notes-inbox=""
+                                    className="documents-entry documents-inbox-entry"
+                                    aria-current={routeNoteId !== null &&
+                                            routeNoteId === inboxId
+                                        ? "page"
+                                        : undefined}
+                                    disabled={openingInbox}
+                                    onClick={() => void openInbox()}
+                                >
+                                    <Zap
+                                        className="icon-md"
+                                        aria-hidden="true"
+                                    />
+                                    <span className="inline-flex min-w-0 items-baseline gap-1.5 text-start">
+                                        <span className="truncate">
+                                            {inboxTitle}
+                                        </span>
+                                        {inboxOpenCount > 0 && (
+                                            <span className="documents-entry-count flex-none text-[length:var(--font-metadata-size)] leading-none text-[var(--muted)] tabular-nums opacity-80">
+                                                {inboxOpenCount}
+                                            </span>
+                                        )}
+                                    </span>
+                                </Button>
+                            )
+                            : (
+                                <Button
+                                    variant="ghost"
+                                    data-notes-view="tree"
+                                    className="documents-entry"
+                                    aria-label={`返回全部文档，当前：${scopeName}`}
+                                    title="返回全部文档"
+                                    onClick={() => selectScope({ type: "tree" })}
+                                >
                                     <ChevronLeft
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
                                     <span>{scopeName}</span>
-                                </>
+                                </Button>
                             )}
-                        </Button>
-                    </HeadingTag>
+                    </div>
                     <SidebarIconButton
                         action="create"
-                        label="新建笔记"
+                        label="新建文档"
                         tooltip={createTargetTitle(createTarget)}
                         icon={<Plus className="icon-md" />}
                         onClick={() => newNote(createTarget.notebookId)}
                     />
                     <SidebarIconButton
                         action="create-notebook"
-                        label="新建笔记本"
+                        label="新建文件夹"
                         tooltip={parentName
-                            ? `在“${parentName}”下新建子笔记本`
-                            : "新建笔记本"}
+                            ? `在“${parentName}”下新建子文件夹`
+                            : "新建文件夹"}
                         icon={<FolderPlus className="icon-md" />}
                         disabled={ops.isPending}
                         onClick={() =>
@@ -1452,10 +1535,13 @@ export function DocumentsSidebar({
                         ? (
                             <div ref={treeRoot}>
                                 <NotesTree
-                                    label="笔记本"
+                                    label="文档目录"
                                     entries={entries}
                                     activeId={rovingId}
-                                    selectedId={selectedTreeId}
+                                    selectedId={isOverviewScope &&
+                                            state.view === "documents/root"
+                                        ? null
+                                        : selectedTreeId}
                                     onActiveChange={setActiveId}
                                     onToggle={setExpanded}
                                     onActivate={activateEntry}
@@ -1541,7 +1627,7 @@ function TreeNoteRow(p: {
             label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}${
                 item.isHomeFixed ? "，已固定到首页" : ""
             }`}
-            actionLabel={`笔记操作：${item.displayTitle}`}
+            actionLabel={`文档操作：${item.displayTitle}`}
             disableDrag={p.renaming}
             onRenameShortcut={p.onStartRename}
             menu={(kind) => (
@@ -1557,8 +1643,8 @@ function TreeNoteRow(p: {
                 ? (
                     <InlineRenameInput
                         initialValue={item.title ?? ""}
-                        ariaLabel="笔记标题"
-                        placeholder="无标题笔记"
+                        ariaLabel="文档标题"
+                        placeholder="无标题文档"
                         maxLength={DOCUMENT_TITLE_MAX_LENGTH}
                         allowEmpty
                         variant="row"

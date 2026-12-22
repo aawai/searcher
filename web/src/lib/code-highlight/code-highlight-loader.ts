@@ -18,6 +18,7 @@ import diff from "highlight.js/lib/languages/diff";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import http from "highlight.js/lib/languages/http";
 import ini from "highlight.js/lib/languages/ini";
+import nginx from "highlight.js/lib/languages/nginx";
 import plaintext from "highlight.js/lib/languages/plaintext";
 
 import { normalizeCodeLanguage } from "./code-languages.ts";
@@ -41,6 +42,7 @@ hljs.registerLanguage("diff", diff);
 hljs.registerLanguage("dockerfile", dockerfile);
 hljs.registerLanguage("http", http);
 hljs.registerLanguage("ini", ini);
+hljs.registerLanguage("nginx", nginx);
 hljs.registerLanguage("plaintext", plaintext);
 
 export interface HighlightSpan {

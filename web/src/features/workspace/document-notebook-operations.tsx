@@ -90,7 +90,7 @@ export function useDocumentNotebookOperations({
         if (!isValidName(modal.name)) return;
         const parentId = modal.parentId || null;
         void runModalAction(
-            "创建笔记本失败",
+            "创建文件夹失败",
             () =>
                 api(
                     "/api/document-notebooks",
@@ -105,7 +105,7 @@ export function useDocumentNotebookOperations({
         nextName: string,
     ) => {
         if (!isValidName(nextName)) {
-            throw new Error("笔记本名称须为 1-100 字");
+            throw new Error("文件夹名称须为 1-100 字");
         }
         await api(
             `/api/document-notebooks/${target.id}`,
@@ -128,7 +128,7 @@ export function useDocumentNotebookOperations({
             );
             onChanged();
         } catch (err) {
-            setOpError(errorText(err, "移动笔记本失败"));
+            setOpError(errorText(err, "移动文件夹失败"));
         } finally {
             setReorderingId(null);
         }
@@ -138,7 +138,7 @@ export function useDocumentNotebookOperations({
         if (modal?.kind !== "delete") return;
         const { id } = modal.target;
         await runModalAction(
-            "删除笔记本失败",
+            "删除文件夹失败",
             () => api(`/api/document-notebooks/${id}`, { method: "DELETE" }),
             () => onNotebookDeleted?.(id),
         );
@@ -171,7 +171,7 @@ export function useDocumentNotebookOperations({
             );
             onChanged();
         } catch (err) {
-            setOpError(errorText(err, "笔记本排序失败"));
+            setOpError(errorText(err, "文件夹排序失败"));
         } finally {
             setReorderingId(null);
         }
@@ -189,8 +189,8 @@ export function useDocumentNotebookOperations({
                 open={modal?.kind === "create"}
                 onOpenChange={closeModal}
                 title={modal?.kind === "create" && modal.parentId
-                    ? "新建子笔记本"
-                    : "新建笔记本"}
+                    ? "新建子文件夹"
+                    : "新建文件夹"}
                 error={modal?.kind === "create" ? modalError : null}
                 pending={pending}
                 submitLabel="创建"
@@ -224,7 +224,7 @@ export function useDocumentNotebookOperations({
                     >
                         <NotebookSelect
                             id="create-notebook-parent"
-                            ariaLabel="上级笔记本"
+                            ariaLabel="上级文件夹"
                             emptyLabel="顶层"
                             notebooks={rootNotebooks}
                             value={modal?.kind === "create"
@@ -244,19 +244,19 @@ export function useDocumentNotebookOperations({
             <WorkspaceConfirmDialog
                 open={modal?.kind === "delete"}
                 onOpenChange={closeModal}
-                title="删除笔记本"
+                title="删除文件夹"
                 description={
                     <>
                         “{modal?.kind === "delete"
                             ? modal.target.name
-                            : undefined}”内的笔记和子笔记本将移至顶层，不会被删除。
+                            : undefined}”内的文档和子文件夹将移至顶层，不会被删除。
                     </>
                 }
                 error={modal?.kind === "delete" ? modalError : null}
                 pending={pending}
                 confirmLabel="删除"
                 pendingLabel="删除中…"
-                agentConfirm="删除该笔记本（其中笔记和子笔记本将移至顶层）"
+                agentConfirm="删除该文件夹（其中文档和子文件夹将移至顶层）"
                 onConfirm={handleDeleteConfirm}
             />
         </>

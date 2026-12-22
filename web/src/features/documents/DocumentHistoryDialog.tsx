@@ -181,7 +181,7 @@ export function DocumentHistoryDialog({
                             <div className="flex items-start justify-between gap-[var(--space-3)]">
                                 <div className="flex min-w-0 flex-col">
                                     <h4 className="m-0 wrap-anywhere text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
-                                        {selectedVersion.title || "无标题笔记"}
+                                        {selectedVersion.title || "无标题文档"}
                                     </h4>
                                     <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                                         #{selectedVersion.version} ·{" "}

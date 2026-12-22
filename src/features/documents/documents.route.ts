@@ -62,22 +62,22 @@ const Integer = v.pipe(
 );
 const HOME_ORDER_MAX_ITEMS = 500;
 const HomeOrderIds = v.pipe(
-    v.array(Id, "笔记 ID 列表必须是数组"),
-    v.minLength(1, "至少需要一项首页笔记"),
+    v.array(Id, "文档 ID 列表必须是数组"),
+    v.minLength(1, "至少需要一项首页文档"),
     v.maxLength(
         HOME_ORDER_MAX_ITEMS,
-        `一次最多排序 ${HOME_ORDER_MAX_ITEMS} 项首页笔记`,
+        `一次最多排序 ${HOME_ORDER_MAX_ITEMS} 项首页文档`,
     ),
-    v.check((ids) => new Set(ids).size === ids.length, "笔记 ID 不能重复"),
+    v.check((ids) => new Set(ids).size === ids.length, "文档 ID 不能重复"),
 );
 const Body = v.pipe(
     v.string("正文必须为字符串"),
-    v.maxLength(DOCUMENT_BODY_MAX_LENGTH, "笔记正文超出长度限制"),
+    v.maxLength(DOCUMENT_BODY_MAX_LENGTH, "文档正文超出长度限制"),
 );
 const Name = v.pipe(
-    v.string("笔记本名称必须为字符串"),
+    v.string("文件夹名称必须为字符串"),
     v.trim(),
-    v.minLength(1, "笔记本名称不能为空"),
+    v.minLength(1, "文件夹名称不能为空"),
 );
 const Limit = v.optional(
     v.pipe(
@@ -102,6 +102,7 @@ const assetParam = { ...entityParam, assetId: param(Id) };
 const documentFields = {
     title: v.optional(Title),
     body: v.optional(Body),
+    kind: v.optional(v.picklist(["doc", "snippet"])),
     isFavorite: v.optional(v.boolean()),
     isHomeFixed: v.optional(v.boolean()),
     homeSortOrder: v.optional(Integer),
@@ -230,11 +231,16 @@ export function registerDocumentsRoutes(
                         "notebook",
                         "uncategorized",
                         "tag",
+                        "tasks",
+                        "snippets",
                     ]),
                     "all",
                 ),
                 notebookId: v.optional(Id),
                 tag: v.optional(v.pipe(v.string(), v.trim())),
+                lang: v.optional(
+                    v.pipe(v.string(), v.trim(), v.maxLength(32)),
+                ),
                 includeBody: v.optional(
                     v.pipe(
                         v.picklist(["1", "true", "0", "false"]),
@@ -246,7 +252,7 @@ export function registerDocumentsRoutes(
         (c, data) =>
             documentResponse(c, async () => {
                 if (data.scope === "notebook" && !data.notebookId) {
-                    return c.fail(400, "请指定要查看的笔记本");
+                    return c.fail(400, "请指定要查看的文件夹");
                 }
                 if (
                     data.scope === "tag" &&
@@ -258,6 +264,11 @@ export function registerDocumentsRoutes(
                     ? { type: "notebook", notebookId: data.notebookId! }
                     : data.scope === "tag"
                     ? { type: "tag", tag: data.tag! }
+                    : data.scope === "snippets"
+                    ? {
+                        type: "snippets",
+                        ...(data.lang ? { lang: data.lang } : {}),
+                    }
                     : { type: data.scope };
                 return c.success(
                     await documents.list(c.get("user").id, {
@@ -302,6 +313,45 @@ export function registerDocumentsRoutes(
     routes.get(
         "/api/documents/last-opened",
         (c) => ok(c, (u) => documents.lastOpened(u)),
+    );
+    routes.get(
+        "/api/documents/inbox",
+        (c) => ok(c, (u) => documents.getInbox(u)),
+    );
+    routes.post(
+        "/api/documents/inbox/ensure",
+        (c) => ok(c, (u) => documents.ensureInbox(u)),
+    );
+    routes.post(
+        "/api/documents/inbox/clear-completed",
+        validator(jsonFields({ version: Version })),
+        (c, data) =>
+            ok(c, (u) => documents.clearCompletedInboxTasks(u, data.version)),
+    );
+    routes.get(
+        "/api/documents/tasks/overview",
+        (c) => ok(c, (u) => documents.tasksOverview(u)),
+    );
+    routes.get(
+        "/api/documents/tasks/summary",
+        (c) => ok(c, (u) => documents.tasksSummary(u)),
+    );
+    routes.get(
+        "/api/documents/snippets/langs",
+        (c) => ok(c, (u) => documents.snippetLangs(u)),
+    );
+    routes.post(
+        "/api/documents/tasks/quick-add",
+        validator(
+            jsonFields({
+                text: v.pipe(
+                    v.string("待办内容必须为字符串"),
+                    v.maxLength(2000, "待办内容过长"),
+                ),
+                targetDocumentId: v.optional(Id),
+            }),
+        ),
+        (c, data) => ok(c, (u) => documents.quickAddTask(u, data)),
     );
     routes.put(
         "/api/documents/:id/opened",

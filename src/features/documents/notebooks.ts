@@ -49,7 +49,7 @@ export class DocumentNotebooksService {
     #requireName(name: string): string {
         const trimmed = name.trim();
         if (trimmed.length === 0) {
-            throw new DocumentValidationError("笔记本名称不能为空");
+            throw new DocumentValidationError("文件夹名称不能为空");
         }
         return trimmed;
     }
@@ -64,7 +64,7 @@ export class DocumentNotebooksService {
         tx: DbHandle,
         userId: string,
         id: string,
-        message = "笔记本不存在",
+        message = "文件夹不存在",
     ): Promise<NotebookRow> {
         // 404 hiding for foreign owner or nonexistent notebook
         const [row] = await tx
@@ -87,7 +87,7 @@ export class DocumentNotebooksService {
             tx,
             userId,
             parentId,
-            "上级笔记本不存在",
+            "上级文件夹不存在",
         );
         // Root depth 0, child 1, reject depth >= 2
         if (enforceRoot && parent.parentId !== null) {
@@ -217,7 +217,7 @@ export class DocumentNotebooksService {
         return await this.#tx(async (tx) => {
             const target = await this.#requireNotebook(tx, userId, id);
             if (parentId === id) {
-                throw new DocumentValidationError("不能将笔记本移动到自身");
+                throw new DocumentValidationError("不能将文件夹移动到自身");
             }
             if (
                 position.beforeId !== undefined &&
@@ -246,7 +246,7 @@ export class DocumentNotebooksService {
                     .all();
                 if (children.length > 0) {
                     throw new DocumentValidationError(
-                        "包含子笔记本的笔记本不能再移入其他笔记本",
+                        "包含子文件夹的文件夹不能再移入其他文件夹",
                     );
                 }
             }
@@ -307,7 +307,7 @@ export class DocumentNotebooksService {
             }
             if (new Set(ids).size !== ids.length) {
                 throw new DocumentValidationError(
-                    "排序列表中存在重复笔记本 ID",
+                    "排序列表中存在重复文件夹 ID",
                 );
             }
 
@@ -324,7 +324,7 @@ export class DocumentNotebooksService {
 
             if (ids.length !== siblings.length) {
                 throw new DocumentValidationError(
-                    "排序列表必须精确包含该层级的全部笔记本",
+                    "排序列表必须精确包含该层级的全部文件夹",
                 );
             }
 
@@ -332,7 +332,7 @@ export class DocumentNotebooksService {
             for (const id of ids) {
                 if (!siblingMap.has(id)) {
                     throw new DocumentValidationError(
-                        "排序列表中包含不属于当前层级的笔记本 ID",
+                        "排序列表中包含不属于当前层级的文件夹 ID",
                     );
                 }
             }

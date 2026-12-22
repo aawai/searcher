@@ -47,36 +47,53 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
     const masthead = page.locator(".home-masthead");
     const tasksList = masthead.locator("[data-masthead-tasks]");
     await tasksList.waitFor();
-    const taskItems = tasksList.locator(".home-masthead__task");
+    const allTaskItems = masthead.locator(".home-masthead__task");
+    const completedToggle = masthead.locator(
+        '[data-masthead-action="toggle-completed"]',
+    );
 
-    const assertTasks = async (
+    assertEquals(
+        await masthead.locator(".home-masthead__section-count").first()
+            .textContent(),
+        "1 / 2",
+    );
+    // Open task stays visible; historical completed task starts collapsed.
+    assertEquals(await tasksList.locator(".home-masthead__task").count(), 1);
+    assertEquals(
+        await tasksList.locator(".home-masthead__task-text").allTextContents(),
+        ["第一项"],
+    );
+    assertEquals(await completedToggle.getAttribute("aria-expanded"), "false");
+    await completedToggle.click();
+    assertEquals(await completedToggle.getAttribute("aria-expanded"), "true");
+
+    const assertAllTasks = async (
         countText: string,
-        checked: [string | null, string | null],
+        expectedTexts: string[],
+        checked: (string | null)[],
     ) => {
         assertEquals(
             await masthead.locator(".home-masthead__section-count").first()
                 .textContent(),
             countText,
         );
-        assertEquals(await taskItems.count(), 2);
+        assertEquals(await allTaskItems.count(), expectedTexts.length);
         assertEquals(
-            await taskItems.locator(".home-masthead__task-text")
+            await allTaskItems.locator(".home-masthead__task-text")
                 .allTextContents(),
-            ["第一项", "第二项"],
+            expectedTexts,
         );
-        assertEquals(
-            await taskItems.nth(0).getAttribute("data-checked"),
-            checked[0],
-        );
-        assertEquals(
-            await taskItems.nth(1).getAttribute("data-checked"),
-            checked[1],
-        );
+        for (let i = 0; i < checked.length; i++) {
+            assertEquals(
+                await allTaskItems.nth(i).getAttribute("data-checked"),
+                checked[i],
+            );
+        }
     };
 
-    await assertTasks("1 / 2", [null, "true"]);
+    await assertAllTasks("1 / 2", ["第一项", "第二项"], [null, "true"]);
     assertEquals(
-        await taskItems.locator(".home-masthead__task-source")
+        await allTaskItems.locator(".home-masthead__task-source")
             .allTextContents(),
         ["直接勾选", "直接勾选"],
     );
@@ -84,11 +101,14 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
     await Promise.all([
         waitDocPatch(page, note.id),
         // e2e-copy-ok: dynamic fixture entity text
-        taskItems.nth(0).getByRole("checkbox", { name: "第一项", exact: true })
+        allTaskItems.nth(0).getByRole("checkbox", { name: "第一项", exact: true })
             .click(),
     ]);
     await waitSectionCount(page, "2 / 2");
-    assertEquals(await taskItems.nth(0).getAttribute("data-checked"), "true");
+    assertEquals(
+        await allTaskItems.nth(0).getAttribute("data-checked"),
+        "true",
+    );
     assertEquals(
         await readDocBody(page, note.id),
         "- [x] 第一项\n- [x] 第二项\n\n```\n- [ ] 代码里的不是任务\n```",
@@ -96,16 +116,30 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
 
     await reloadHome(page);
     await waitForNoteCards(page, 1);
-    await assertTasks("2 / 2", ["true", "true"]);
+    assertEquals(
+        await masthead.locator(".home-masthead__section-count").first()
+            .textContent(),
+        "2 / 2",
+    );
+    await completedToggle.click();
+    await assertAllTasks("2 / 2", ["第一项", "第二项"], ["true", "true"]);
 
     await Promise.all([
         waitDocPatch(page, note.id),
         // e2e-copy-ok: dynamic fixture entity text
-        taskItems.nth(1).getByRole("checkbox", { name: "第二项", exact: true })
+        allTaskItems.nth(1).getByRole("checkbox", { name: "第二项", exact: true })
             .click(),
     ]);
     await waitSectionCount(page, "1 / 2");
-    assertEquals(await taskItems.nth(1).getAttribute("data-checked"), null);
+    assertEquals(
+        await allTaskItems.nth(0).getAttribute("data-checked"),
+        null,
+    );
+    assertEquals(
+        await allTaskItems.nth(0).locator(".home-masthead__task-text")
+            .textContent(),
+        "第二项",
+    );
     assertEquals(
         await readDocBody(page, note.id),
         "- [x] 第一项\n- [ ] 第二项\n\n```\n- [ ] 代码里的不是任务\n```",

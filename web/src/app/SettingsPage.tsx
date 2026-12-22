@@ -1111,7 +1111,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 {user && (
                                     <SwitchRow
                                         title="继续上次内容"
-                                        description="上次的笔记或 AI 对话"
+                                        description="上次的文档或 AI 对话"
                                         checked={appearance.showHomeContinue}
                                         onCheckedChange={(v) =>
                                             set("showHomeContinue", v)}

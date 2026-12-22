@@ -117,7 +117,7 @@ function UserMessageEditComposer({
             {editNotes.length > 0 && (
                 <div
                     className="ask-user-edit-notes inline-flex min-w-0 flex-wrap items-center gap-1"
-                    aria-label="编辑时保留的引用笔记"
+                    aria-label="编辑时保留的引用文档"
                 >
                     {editNotes.map((note) => (
                         <span
@@ -137,7 +137,7 @@ function UserMessageEditComposer({
                                 variant="ghost"
                                 size="icon"
                                 className="ask-user-ref-chip__remove h-5 min-h-5 w-5 min-w-5 shrink-0 rounded-[var(--radius-pill)] text-[var(--muted)]"
-                                aria-label={`移除引用笔记：${note.title}`}
+                                aria-label={`移除引用文档：${note.title}`}
                                 onClick={() =>
                                     setEditNotes((prev) =>
                                         prev.filter((item) =>
@@ -310,7 +310,7 @@ export function SearcherUserMessage() {
                             aria-hidden="true"
                         />
                         <span className="ask-user-ref-notes__summary shrink-0 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]">
-                            引用 {parsed.notes.length} 篇笔记
+                            引用 {parsed.notes.length} 篇文档
                         </span>
                         <span className="ask-user-ref-notes__titles inline-flex min-w-0 flex-wrap items-center gap-1">
                             {parsed.notes.map((note) => (

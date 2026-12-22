@@ -304,10 +304,10 @@ export class DocumentAssetsService {
 
         if (kind === "image") {
             if (byteSize < 1) {
-                throw new DocumentValidationError("笔记图片不能为空");
+                throw new DocumentValidationError("文档图片不能为空");
             }
             if (byteSize > DOCUMENT_ASSET_MAX_BYTES) {
-                throw new DocumentValidationError("笔记图片大小不能超过 10 MB");
+                throw new DocumentValidationError("文档图片大小不能超过 10 MB");
             }
             if (!DOCUMENT_IMAGE_MIME_TYPES[declaredMime]) {
                 throw new DocumentValidationError(
@@ -383,7 +383,7 @@ export class DocumentAssetsService {
                 );
             if (Number(docCount?.count ?? 0) >= DOCUMENT_MAX_ASSETS_PER_DOC) {
                 throw new DocumentValidationError(
-                    `单篇笔记最多上传 ${DOCUMENT_MAX_ASSETS_PER_DOC} 个附件`,
+                    `单篇文档最多上传 ${DOCUMENT_MAX_ASSETS_PER_DOC} 个附件`,
                 );
             }
         }
@@ -398,7 +398,7 @@ export class DocumentAssetsService {
                 DOCUMENT_USER_ASSETS_QUOTA_BYTES
         ) {
             throw new DocumentValidationError(
-                "笔记附件总空间已超出 1 GB 配额，请清理无用附件后重试",
+                "文档附件总空间已超出 1 GB 配额，请清理无用附件后重试",
             );
         }
     }
@@ -589,8 +589,8 @@ export class DocumentAssetsService {
                     if (documentAssetReferences(doc.currentBody).has(assetId)) {
                         throw new DocumentValidationError(
                             assetRow.kind === "image"
-                                ? "该图片正在被笔记引用，无法删除"
-                                : "该附件正在被笔记正文引用，请先从正文移除后再删除",
+                                ? "该图片正在被文档引用，无法删除"
+                                : "该附件正在被文档正文引用，请先从正文移除后再删除",
                         );
                     }
 

@@ -248,6 +248,30 @@ Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calcu
     assertEquals(cmdIdsFor("/dark"), ["theme-dark"]);
     assertEquals(cmdIdsFor("壁纸"), ["wallpaper"]);
     assertEquals(cmdIdsFor("/notes"), ["notes"]);
+
+    // Snippets split into their own top group ahead of regular documents.
+    const snippetDoc = {
+        ...SAMPLE_DOCS[0],
+        id: "snip-1",
+        title: "隧道转发",
+        displayTitle: "隧道转发",
+        kind: "snippet" as const,
+        primaryCommand: "# prod\nssh -N -L 8080:localhost:8080 prod",
+        primaryCommandLang: "sh",
+    };
+    const snippetGroups = buildGroups({
+        query: "ssh",
+        documents: [snippetDoc, SAMPLE_DOCS[0]],
+    });
+    assertEquals(snippetGroups.map((g) => g.id), ["snippet", "document"]);
+    assertEquals(snippetGroups[0].label, "片段");
+    assertEquals(snippetGroups[1].label, "文档");
+    assertEquals(
+        snippetGroups[0].items[0].kind === "snippet"
+            ? snippetGroups[0].items[0].preview
+            : null,
+        "ssh -N -L 8080:localhost:8080 prod",
+    );
     assertEquals(cmdIdsFor("/apps"), ["apps"]);
     assertEquals(cmdIdsFor("/settings"), ["settings"]);
     assertEquals(cmdIdsFor("/trash"), ["trash"]);

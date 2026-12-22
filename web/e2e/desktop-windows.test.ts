@@ -144,7 +144,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 // e2e-copy-ok: legacy UI control pending dedicated hook
-                await trash.getByRole("tab", { name: /笔记/ }).click();
+                await trash.getByRole("tab", { name: /文档/ }).click();
                 assert(await settings.isVisible());
 
                 await trash.locator('[data-window-action="minimize"]')
@@ -156,7 +156,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
                     // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
+                    await trash.getByRole("tab", { name: /文档/ }).getAttribute(
                         "aria-selected",
                     ),
                     "true",
@@ -206,7 +206,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForURL(`${origin}/trash`);
                 assertEquals(
                     // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await trash.getByRole("tab", { name: /笔记/ }).getAttribute(
+                    await trash.getByRole("tab", { name: /文档/ }).getAttribute(
                         "aria-selected",
                     ),
                     "true",
@@ -746,7 +746,7 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.waitForURL(`${origin}/trash`);
                 await trash.waitFor({ state: "visible" });
                 // e2e-copy-ok: legacy UI control pending dedicated hook
-                const focused = trash.getByRole("tab", { name: /笔记/ });
+                const focused = trash.getByRole("tab", { name: /文档/ });
                 await focused.focus();
                 let historyLength = await page.evaluate(() => history.length);
                 await page.evaluate(() => {

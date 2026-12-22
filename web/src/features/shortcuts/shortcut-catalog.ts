@@ -35,7 +35,7 @@ export const SHORTCUTS = {
         section: "global",
         action: "快速启动器",
         context: "全局",
-        description: "全局搜索并直达（笔记正文中用于插入链接）",
+        description: "全局搜索并直达（文档正文中用于插入链接）",
         binding: { key: "k", modifiers: ["mod"] },
     },
     toggleDock: {
@@ -67,9 +67,9 @@ export const SHORTCUTS = {
         id: "search-capture",
         kind: "keyboard",
         section: "search",
-        action: "快速记笔记",
+        action: "快速记文档",
         context: "主搜索框",
-        description: "新建笔记（需登录）",
+        description: "新建文档（需登录）",
         binding: { key: "Enter", modifiers: ["shift"] },
     },
     askFind: {
@@ -86,7 +86,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "手动保存",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         binding: { key: "s", modifiers: ["mod"] },
     },
     noteBold: {
@@ -94,7 +94,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "粗体",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         binding: { key: "b", modifiers: ["mod"] },
     },
     noteItalic: {
@@ -102,7 +102,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "斜体",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         binding: { key: "i", modifiers: ["mod"] },
     },
     noteLink: {
@@ -110,7 +110,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "插入链接",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         binding: { key: "k", modifiers: ["mod"] },
     },
     noteStrike: {
@@ -118,7 +118,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "删除线",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         binding: { key: "x", modifiers: ["mod", "shift"] },
     },
     noteAiAssist: {
@@ -126,7 +126,7 @@ export const SHORTCUTS = {
         kind: "keyboard",
         section: "documents",
         action: "AI 写作辅助",
-        context: "笔记正文编辑器",
+        context: "文档正文编辑器",
         description: "需配置 AI 模型",
         binding: { key: "j", modifiers: ["mod"] },
     },
@@ -245,9 +245,16 @@ export const SEARCH_QUICK_COMMANDS: readonly SearchQuickCommand[] = [
         requiresUser: true,
     },
     {
+        id: "docs",
+        prefix: "/docs",
+        action: "打开文档",
+        target: { type: "library", request: "notes" },
+        requiresUser: true,
+    },
+    {
         id: "notes",
         prefix: "/notes",
-        action: "打开笔记",
+        action: "打开文档",
         target: { type: "library", request: "notes" },
         requiresUser: true,
     },

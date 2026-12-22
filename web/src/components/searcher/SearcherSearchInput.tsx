@@ -158,6 +158,9 @@ export function SearcherSearchInput(
     const [copiedCalc, setCopiedCalc] = useState<
         (OmniboxCopiedCalculation & { formatted: string }) | null
     >(null);
+    const [copiedSnippet, setCopiedSnippet] = useState<
+        { id: string; status: "copied" | "failed" } | null
+    >(null);
     const [captureSweepKey, setCaptureSweepKey] = useState(0);
     const listboxId = useId();
     const ownField = useRef<HTMLInputElement>(null);
@@ -177,6 +180,9 @@ export function SearcherSearchInput(
     const copiedCalcTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null,
     );
+    const copiedSnippetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
     const captureSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null,
     );
@@ -187,6 +193,11 @@ export function SearcherSearchInput(
             copiedCalcTimerRef.current = null;
         }
         setCopiedCalc(null);
+        if (copiedSnippetTimerRef.current !== null) {
+            clearTimeout(copiedSnippetTimerRef.current);
+            copiedSnippetTimerRef.current = null;
+        }
+        setCopiedSnippet(null);
     }
 
     function cancelDeferredOpen() {
@@ -201,6 +212,10 @@ export function SearcherSearchInput(
         if (copiedCalcTimerRef.current !== null) {
             clearTimeout(copiedCalcTimerRef.current);
             copiedCalcTimerRef.current = null;
+        }
+        if (copiedSnippetTimerRef.current !== null) {
+            clearTimeout(copiedSnippetTimerRef.current);
+            copiedSnippetTimerRef.current = null;
         }
         if (captureSweepTimerRef.current !== null) {
             clearTimeout(captureSweepTimerRef.current);
@@ -455,6 +470,24 @@ export function SearcherSearchInput(
             field.current?.focus();
             return;
         }
+        if (action.type === "copy-snippet") {
+            if (copiedSnippetTimerRef.current !== null) {
+                clearTimeout(copiedSnippetTimerRef.current);
+                copiedSnippetTimerRef.current = null;
+            }
+            void copyTextToClipboard(action.command).then((ok) => {
+                setCopiedSnippet({
+                    id: action.id,
+                    status: ok ? "copied" : "failed",
+                });
+                copiedSnippetTimerRef.current = setTimeout(() => {
+                    copiedSnippetTimerRef.current = null;
+                    setCopiedSnippet(null);
+                }, 1600);
+            });
+            field.current?.focus();
+            return;
+        }
         if (action.type === "fill") {
             clearCopiedCalc();
             submittedQueryRef.current = null;
@@ -587,9 +620,17 @@ export function SearcherSearchInput(
             case "ask-ai":
                 run({ type: "ask-ai", text: query.trim() });
                 return;
-            case "capture":
+            case "capture": {
+                const selected = selectedIndex >= 0
+                    ? items[selectedIndex]
+                    : undefined;
+                if (selected?.kind === "snippet") {
+                    run({ type: "open-document", id: selected.document.id });
+                    return;
+                }
                 void capture();
                 return;
+            }
             case "swallow":
             case "ignore":
                 return;
@@ -615,6 +656,7 @@ export function SearcherSearchInput(
         onlineUnavailable,
         engine,
         copiedCalculation: copiedCalc,
+        copiedSnippet,
         captureAction,
     };
     const lastView = useRef(view);
@@ -803,6 +845,10 @@ export function SearcherSearchInput(
                         ? copiedCalc.status === "copied"
                             ? `已复制计算结果：${copiedCalc.formatted}`
                             : "复制计算结果失败"
+                        : copiedSnippet
+                        ? copiedSnippet.status === "copied"
+                            ? "已复制片段命令"
+                            : "复制片段命令失败"
                         : isOpen && sources.settled
                         ? `${countOmniboxItems(groups)} 条建议`
                         : ""}
@@ -881,7 +927,7 @@ export function SearcherSearchInput(
                                                 aria-hidden="true"
                                             />
                                             <span className="truncate">
-                                                {`记为笔记：${visible.captureAction.query}`}
+                                                {`记为文档：${visible.captureAction.query}`}
                                             </span>
                                         </span>
                                         <kbd

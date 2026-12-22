@@ -476,12 +476,12 @@ Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", as
             });
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const documentCitation = page.getByRole("button", {
-                name: `打开笔记：${createdDocument.displayTitle}`,
+                name: `打开文档：${createdDocument.displayTitle}`,
             });
             await documentCitation.waitFor({ state: "visible" });
             assertEquals(
                 // e2e-copy-ok: legacy UI control pending dedicated hook
-                await page.getByText("笔记", { exact: true }).count() > 0,
+                await page.getByText("文档", { exact: true }).count() > 0,
                 true,
             );
             await documentCitation.click();

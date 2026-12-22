@@ -997,7 +997,7 @@ export function createDocumentPagination(
         setOwnedAttribute(
             view.dom,
             "aria-label",
-            mode === "page" ? "分页正文" : "笔记正文",
+            mode === "page" ? "分页正文" : "文档正文",
         );
         setOwnedAttribute(view.dom, "role", "textbox");
 

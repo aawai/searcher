@@ -29,19 +29,34 @@ import {
     DOCUMENT_TITLE_MAX_LENGTH,
     type DocumentBacklinksDto,
     type DocumentDto,
+    type DocumentKind,
     type DocumentLinkItemDto,
     type DocumentListInput,
     type DocumentPageDto,
     type DocumentScope,
+    type DocumentSnippetLangCountDto,
+    type DocumentSnippetLangsDto,
     type DocumentSummaryDto,
     type DocumentTagsDto,
+    type DocumentTasksOverviewDto,
+    type DocumentTasksSummaryDto,
     type DocumentVersionDto,
     type DocumentVersionReason,
     type HomeOrderDto,
     type PositionDocumentInput,
+    type QuickAddTaskInput,
+    type QuickAddTaskResultDto,
     type UpdateDocumentInput,
     type UpdateHomeOrderInput,
 } from "../../shared/documents.ts";
+import {
+    analyzeDocumentTasks,
+    extractPrimaryCommand,
+    insertTaskIntoMarkdown,
+    normalizeCodeLang,
+} from "../../shared/markdown.ts";
+import { remark } from "remark";
+import remarkGfm from "remark-gfm";
 import {
     DocumentConflictError,
     DocumentHomeOrderConflictError,
@@ -76,6 +91,11 @@ type DocWithNotebook = { doc: DocRow; notebookName: string | null };
 const SUMMARY_COLUMNS = {
     id: documents.id,
     title: documents.title,
+    kind: documents.kind,
+    openTaskCount: documents.openTaskCount,
+    totalTaskCount: documents.totalTaskCount,
+    primaryCommand: documents.primaryCommand,
+    primaryCommandLang: documents.primaryCommandLang,
     notebookId: documents.notebookId,
     notebookName: documentNotebooks.name,
     isFavorite: documents.isFavorite,
@@ -84,6 +104,62 @@ const SUMMARY_COLUMNS = {
     createdAt: documents.createdAt,
     updatedAt: documents.updatedAt,
 } as const;
+
+const taskAstProcessor = remark().use(remarkGfm);
+
+function removeCompletedTaskLines(body: string): string {
+    interface NodePos {
+        type: string;
+        checked?: boolean | null;
+        position?: { start?: { line?: number }; end?: { line?: number } };
+        children?: NodePos[];
+    }
+    const hasOpenDescendantTask = (node: NodePos): boolean => {
+        for (const child of node.children ?? []) {
+            if (child.type === "listItem" && child.checked === false) {
+                return true;
+            }
+            if (hasOpenDescendantTask(child)) return true;
+        }
+        return false;
+    };
+    const lines = body.split("\n");
+    const dropLines = new Set<number>();
+    const walk = (node: NodePos): void => {
+        if (node.type === "listItem" && node.checked === true) {
+            if (hasOpenDescendantTask(node)) {
+                for (const child of node.children ?? []) walk(child);
+                return;
+            }
+            const start = node.position?.start?.line;
+            const end = node.position?.end?.line ?? start;
+            if (
+                typeof start === "number" && typeof end === "number" &&
+                start >= 1 && start <= lines.length
+            ) {
+                for (
+                    let line = start - 1;
+                    line < Math.min(end, lines.length);
+                    line++
+                ) {
+                    dropLines.add(line);
+                }
+            }
+            return;
+        }
+        for (const child of node.children ?? []) walk(child);
+    };
+    walk(taskAstProcessor.parse(body) as NodePos);
+    if (dropLines.size === 0) return body;
+    return lines.filter((_, idx) => !dropLines.has(idx)).join("\n")
+        .replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
+function isInboxUniqueConstraintError(cause: unknown): boolean {
+    const msg = cause instanceof Error ? cause.message : String(cause);
+    return msg.includes("UNIQUE constraint failed") &&
+        msg.includes("documents.user_id");
+}
 
 function docWhere(userId: string, id: string, liveOnly = false) {
     return and(
@@ -118,6 +194,7 @@ interface ListCursorPayload {
     readonly s: string;
     readonly v: {
         readonly fav?: number;
+        readonly snip?: number;
         readonly home?: number;
         readonly created?: number;
         readonly sort?: number;
@@ -178,6 +255,10 @@ function paginate<T>(
 function scopeToKey(scope: DocumentScope): string {
     if (scope.type === "notebook") return `notebook:${scope.notebookId}`;
     if (scope.type === "tag") return `tag:${normalizeTag(scope.tag)}`;
+    if (scope.type === "snippets") {
+        const lang = normalizeCodeLang(scope.lang);
+        return lang ? `snippets:${lang}` : "snippets";
+    }
     return scope.type;
 }
 
@@ -243,7 +324,7 @@ export class DocumentsService {
         }
         if (title.length > DOCUMENT_TITLE_MAX_LENGTH) {
             throw new DocumentValidationError(
-                `笔记标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
+                `文档标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 个字符`,
             );
         }
     }
@@ -255,7 +336,7 @@ export class DocumentsService {
         }
         if (body.length > DOCUMENT_BODY_MAX_LENGTH) {
             throw new DocumentValidationError(
-                `笔记正文不能超过 ${DOCUMENT_BODY_MAX_LENGTH} 个字符`,
+                `文档正文不能超过 ${DOCUMENT_BODY_MAX_LENGTH} 个字符`,
             );
         }
     }
@@ -275,9 +356,60 @@ export class DocumentsService {
         return limit;
     }
 
+    #deriveMetadata(body: string): {
+        openTaskCount: number;
+        totalTaskCount: number;
+        primaryCommand: string | null;
+        primaryCommandLang: string | null;
+    } {
+        const tasks = analyzeDocumentTasks(body);
+        const cmd = extractPrimaryCommand(body);
+        return {
+            openTaskCount: tasks.open,
+            totalTaskCount: tasks.total,
+            primaryCommand: cmd?.command ?? null,
+            primaryCommandLang: cmd?.lang ?? null,
+        };
+    }
+
+    async #ensureDerivedMetadataForUser(
+        db: DbHandle,
+        userId: string,
+    ): Promise<void> {
+        const pending = await db
+            .select({
+                id: documents.id,
+                currentBody: documents.currentBody,
+            })
+            .from(documents)
+            .where(
+                and(
+                    eq(documents.userId, userId),
+                    isNull(documents.deletedAt),
+                    isNull(documents.totalTaskCount),
+                ),
+            )
+            .all();
+        for (const row of pending) {
+            const derived = this.#deriveMetadata(row.currentBody);
+            await db
+                .update(documents)
+                .set(derived)
+                .where(
+                    and(eq(documents.id, row.id), eq(documents.userId, userId)),
+                )
+                .run();
+        }
+    }
+
     #toSummaryDto(row: {
         id: string;
         title: string | null;
+        kind: DocumentKind;
+        openTaskCount: number;
+        totalTaskCount: number | null;
+        primaryCommand: string | null;
+        primaryCommandLang: string | null;
         notebookId: string | null;
         notebookName?: string | null;
         isFavorite: boolean;
@@ -292,6 +424,11 @@ export class DocumentsService {
             title: row.title,
             displayTitle: documentDisplayTitle(row.title, row.bodyPreview),
             snippet: documentSnippet(row.bodyPreview),
+            kind: row.kind,
+            openTaskCount: row.openTaskCount,
+            totalTaskCount: row.totalTaskCount ?? 0,
+            primaryCommand: row.primaryCommand ?? null,
+            primaryCommandLang: row.primaryCommandLang ?? null,
             notebookId: row.notebookId,
             ...(row.notebookName ? { notebookName: row.notebookName } : {}),
             isFavorite: Boolean(row.isFavorite),
@@ -379,7 +516,7 @@ export class DocumentsService {
         notebookId: string,
     ): Promise<string> {
         const name = await this.#findNotebookName(tx, userId, notebookId);
-        if (name === null) throw new DocumentNotFoundError("笔记本不存在");
+        if (name === null) throw new DocumentNotFoundError("文件夹不存在");
         return name;
     }
 
@@ -468,6 +605,7 @@ export class DocumentsService {
             typeof v.upd === "number" &&
             typeof v.id === "string" &&
             (scopeType !== "all" || typeof v.fav === "number") &&
+            (scopeType !== "snippets" || typeof v.snip === "number") &&
             (scopeType !== "home" ||
                 (typeof v.home === "number" &&
                     typeof v.created === "number")) &&
@@ -484,7 +622,441 @@ export class DocumentsService {
                 userId,
                 id,
             );
+            if (doc.totalTaskCount === null && doc.deletedAt === null) {
+                const derived = this.#deriveMetadata(doc.currentBody);
+                await db
+                    .update(documents)
+                    .set(derived)
+                    .where(docWhere(userId, id))
+                    .run();
+                return this.#toDocumentDto(
+                    { ...doc, ...derived },
+                    notebookName,
+                );
+            }
             return this.#toDocumentDto(doc, notebookName);
+        });
+    }
+
+    async getInbox(userId: string): Promise<DocumentDto | null> {
+        return await this.store.run(async (db) => {
+            const [doc] = await db
+                .select()
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        eq(documents.kind, "inbox"),
+                        isNull(documents.deletedAt),
+                    ),
+                )
+                .limit(1);
+            if (!doc) return null;
+            if (doc.totalTaskCount === null) {
+                const derived = this.#deriveMetadata(doc.currentBody);
+                await db
+                    .update(documents)
+                    .set(derived)
+                    .where(docWhere(userId, doc.id))
+                    .run();
+                return this.#toDocumentDto({ ...doc, ...derived }, null);
+            }
+            return this.#toDocumentDto(doc, null);
+        });
+    }
+
+    async ensureInbox(userId: string): Promise<DocumentDto> {
+        try {
+            const result = await this.#tx(async (tx) => {
+                const [existing] = await tx
+                    .select()
+                    .from(documents)
+                    .where(
+                        and(
+                            eq(documents.userId, userId),
+                            eq(documents.kind, "inbox"),
+                            isNull(documents.deletedAt),
+                        ),
+                    )
+                    .limit(1);
+                if (existing) {
+                    if (existing.totalTaskCount === null) {
+                        const derived = this.#deriveMetadata(
+                            existing.currentBody,
+                        );
+                        await tx
+                            .update(documents)
+                            .set(derived)
+                            .where(docWhere(userId, existing.id))
+                            .run();
+                        return {
+                            dto: this.#toDocumentDto(
+                                { ...existing, ...derived },
+                                null,
+                            ),
+                            created: false,
+                        };
+                    }
+                    return {
+                        dto: this.#toDocumentDto(existing, null),
+                        created: false,
+                    };
+                }
+                const currentTime = this.now();
+                const documentId = crypto.randomUUID();
+                const sortOrder = await this.#nextSortOrder(tx, userId, null);
+                const docRow: DocRow = {
+                    id: documentId,
+                    userId,
+                    notebookId: null,
+                    title: "速记",
+                    kind: "inbox",
+                    openTaskCount: 0,
+                    totalTaskCount: 0,
+                    primaryCommand: null,
+                    primaryCommandLang: null,
+                    currentBody: "",
+                    currentVersion: 1,
+                    isFavorite: false,
+                    isHomeFixed: false,
+                    homeSortOrder: 0,
+                    sortOrder,
+                    lastOpenedAt: null,
+                    deletedAt: null,
+                    createdAt: currentTime,
+                    updatedAt: currentTime,
+                };
+                await tx.insert(documents).values(docRow).run();
+                await this.#insertVersion(tx, {
+                    documentId,
+                    userId,
+                    version: 1,
+                    title: docRow.title,
+                    body: "",
+                    reason: "snapshot",
+                    createdAt: currentTime,
+                });
+                return {
+                    dto: this.#toDocumentDto(docRow, null),
+                    created: true,
+                };
+            });
+            if (result.created) {
+                this.#emitUpdated(
+                    userId,
+                    result.dto.id,
+                    result.dto.version,
+                    result.dto.updatedAt,
+                );
+            }
+            return result.dto;
+        } catch (cause) {
+            if (isInboxUniqueConstraintError(cause)) {
+                const winner = await this.getInbox(userId);
+                if (winner) return winner;
+            }
+            throw cause;
+        }
+    }
+
+    async #maybeRecordAutosaveSnapshot(
+        tx: DbTx,
+        params: {
+            documentId: string;
+            userId: string;
+            version: number;
+            title: string | null;
+            body: string;
+            createdAt: number;
+        },
+    ): Promise<void> {
+        const lastSnapshots = await tx
+            .select({ createdAt: documentVersions.createdAt })
+            .from(documentVersions)
+            .where(
+                and(
+                    eq(documentVersions.documentId, params.documentId),
+                    eq(documentVersions.userId, params.userId),
+                ),
+            )
+            .orderBy(desc(documentVersions.createdAt))
+            .limit(1);
+        const lastSnapshotAt = lastSnapshots[0]?.createdAt ?? 0;
+        if (params.createdAt - lastSnapshotAt < DOCUMENT_SNAPSHOT_INTERVAL_MS) {
+            return;
+        }
+        await this.#insertVersion(tx, {
+            documentId: params.documentId,
+            userId: params.userId,
+            version: params.version,
+            title: params.title,
+            body: params.body,
+            reason: "snapshot",
+            createdAt: params.createdAt,
+        });
+        await tx.run(sql`
+            DELETE FROM document_versions
+            WHERE document_id = ${params.documentId}
+              AND reason = 'snapshot'
+              AND id NOT IN (
+                SELECT id FROM document_versions
+                WHERE document_id = ${params.documentId} AND reason = 'snapshot'
+                ORDER BY created_at DESC, version DESC
+                LIMIT ${DOCUMENT_SNAPSHOT_RETENTION}
+              )
+        `);
+    }
+
+    async quickAddTask(
+        userId: string,
+        input: QuickAddTaskInput,
+    ): Promise<QuickAddTaskResultDto> {
+        if (insertTaskIntoMarkdown("", input.text) === null) {
+            throw new DocumentValidationError("请输入待办内容");
+        }
+        const targetId = input.targetDocumentId
+            ? input.targetDocumentId
+            : (await this.ensureInbox(userId)).id;
+        const document = await this.#tx(async (tx) => {
+            const { doc: current, notebookName } = await this
+                .#findDocWithNotebook(tx, userId, targetId, true);
+            const nextBody = insertTaskIntoMarkdown(
+                current.currentBody,
+                input.text,
+            );
+            if (nextBody === null) {
+                throw new DocumentValidationError("请输入待办内容");
+            }
+            this.#validateBody(nextBody);
+            const currentTime = this.now();
+            const nextVersion = current.currentVersion + 1;
+            const derived = this.#deriveMetadata(nextBody);
+            const patch = {
+                currentBody: nextBody,
+                currentVersion: nextVersion,
+                updatedAt: currentTime,
+                ...derived,
+            };
+            await tx
+                .update(documents)
+                .set(patch)
+                .where(
+                    and(
+                        docWhere(userId, targetId, true),
+                        eq(documents.currentVersion, current.currentVersion),
+                    ),
+                )
+                .run();
+            await this.#maybeRecordAutosaveSnapshot(tx, {
+                documentId: targetId,
+                userId,
+                version: nextVersion,
+                title: current.title,
+                body: nextBody,
+                createdAt: currentTime,
+            });
+            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
+        });
+        this.#emitUpdated(
+            userId,
+            document.id,
+            document.version,
+            document.updatedAt,
+        );
+        return { document };
+    }
+
+    async clearCompletedInboxTasks(
+        userId: string,
+        version: number,
+    ): Promise<DocumentDto> {
+        this.#assertVersion(version);
+        const result = await this.#tx(async (tx) => {
+            const [current] = await tx
+                .select()
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        eq(documents.kind, "inbox"),
+                        isNull(documents.deletedAt),
+                    ),
+                )
+                .limit(1);
+            if (!current) throw new DocumentNotFoundError();
+            this.#assertCurrentVersion(
+                { doc: current, notebookName: null },
+                version,
+            );
+            const nextBody = removeCompletedTaskLines(current.currentBody);
+            if (nextBody === current.currentBody) {
+                return {
+                    dto: this.#toDocumentDto(current, null),
+                    changed: false,
+                };
+            }
+            const currentTime = this.now();
+            const nextVersion = current.currentVersion + 1;
+            const derived = this.#deriveMetadata(nextBody);
+            const patch = {
+                currentBody: nextBody,
+                currentVersion: nextVersion,
+                updatedAt: currentTime,
+                ...derived,
+            };
+            await tx
+                .update(documents)
+                .set(patch)
+                .where(
+                    and(
+                        docWhere(userId, current.id, true),
+                        eq(documents.currentVersion, version),
+                    ),
+                )
+                .run();
+            await this.#insertVersion(tx, {
+                documentId: current.id,
+                userId,
+                version: nextVersion,
+                title: current.title,
+                body: nextBody,
+                reason: "manual",
+                createdAt: currentTime,
+            });
+            return {
+                dto: this.#toDocumentDto({ ...current, ...patch }, null),
+                changed: true,
+            };
+        });
+        if (result.changed) {
+            this.#emitUpdated(
+                userId,
+                result.dto.id,
+                result.dto.version,
+                result.dto.updatedAt,
+            );
+        }
+        return result.dto;
+    }
+
+    async tasksOverview(userId: string): Promise<DocumentTasksOverviewDto> {
+        return await this.store.run(async (db) => {
+            await this.#ensureDerivedMetadataForUser(db, userId);
+            const rows = await db
+                .select({
+                    doc: documents,
+                    notebookName: documentNotebooks.name,
+                })
+                .from(documents)
+                .leftJoin(
+                    documentNotebooks,
+                    eq(documents.notebookId, documentNotebooks.id),
+                )
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        or(
+                            eq(documents.kind, "inbox"),
+                            gt(documents.totalTaskCount, 0),
+                        ),
+                    ),
+                )
+                .orderBy(
+                    sql`CASE WHEN ${documents.kind} = 'inbox' THEN 0 ELSE 1 END ASC`,
+                    desc(documents.isHomeFixed),
+                    desc(documents.updatedAt),
+                    desc(documents.id),
+                )
+                .all();
+            let inbox: DocumentDto | null = null;
+            const items: DocumentDto[] = [];
+            for (const row of rows) {
+                const dto = this.#toDocumentDto(row.doc, row.notebookName);
+                if (row.doc.kind === "inbox") {
+                    inbox = dto;
+                } else if ((row.doc.totalTaskCount ?? 0) > 0) {
+                    items.push(dto);
+                }
+            }
+            return { inbox, items };
+        });
+    }
+
+    async tasksSummary(userId: string): Promise<DocumentTasksSummaryDto> {
+        return await this.store.run(async (db) => {
+            await this.#ensureDerivedMetadataForUser(db, userId);
+            const rows = await db
+                .select({
+                    id: documents.id,
+                    kind: documents.kind,
+                    title: documents.title,
+                    openTaskCount: documents.openTaskCount,
+                })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        or(
+                            eq(documents.kind, "inbox"),
+                            gt(documents.openTaskCount, 0),
+                        ),
+                    ),
+                )
+                .all();
+            let inboxId: string | null = null;
+            let inboxTitle: string | null = null;
+            let inboxOpenCount = 0;
+            let totalOpenCount = 0;
+            for (const row of rows) {
+                const open = row.openTaskCount ?? 0;
+                totalOpenCount += open;
+                if (row.kind === "inbox") {
+                    inboxId = row.id;
+                    inboxTitle = row.title?.trim() || "速记";
+                    inboxOpenCount = open;
+                }
+            }
+            return {
+                inboxId,
+                inboxTitle,
+                inboxOpenCount,
+                totalOpenCount,
+            };
+        });
+    }
+
+    async snippetLangs(userId: string): Promise<DocumentSnippetLangsDto> {
+        return await this.store.run(async (db) => {
+            await this.#ensureDerivedMetadataForUser(db, userId);
+            const rows = await db
+                .select({
+                    lang: documents.primaryCommandLang,
+                })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        isNull(documents.deletedAt),
+                        isNotNull(documents.primaryCommandLang),
+                        or(
+                            eq(documents.kind, "snippet"),
+                            isNotNull(documents.primaryCommand),
+                        ),
+                    ),
+                )
+                .all();
+            const counts = new Map<string, number>();
+            for (const row of rows) {
+                const lang = normalizeCodeLang(row.lang);
+                if (!lang) continue;
+                counts.set(lang, (counts.get(lang) ?? 0) + 1);
+            }
+            const items: DocumentSnippetLangCountDto[] = [...counts.entries()]
+                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+                .map(([lang, count]) => ({ lang, count }));
+            return { items };
         });
     }
 
@@ -537,6 +1109,9 @@ export class DocumentsService {
                 .where(docWhere(userId, id, true))
                 .limit(1);
             if (!current) throw new DocumentNotFoundError();
+            if (current.kind === "inbox" && input.notebookId !== null) {
+                throw new DocumentValidationError("速记不能移入文件夹");
+            }
 
             const notebookName = input.notebookId !== null
                 ? await this.#requireNotebookName(tx, userId, input.notebookId)
@@ -557,7 +1132,7 @@ export class DocumentsService {
                     anchorRow.notebookId !== input.notebookId || anchor === id
                 ) {
                     throw new DocumentValidationError(
-                        "目标笔记不在目标笔记本中",
+                        "目标文档不在目标文件夹中",
                     );
                 }
             }
@@ -630,6 +1205,11 @@ export class DocumentsService {
         const initialTitle = input.title ?? null;
         const initialBody = input.body ?? "";
         const notebookId = input.notebookId ?? null;
+        const kind = input.kind ?? "doc";
+        if (kind !== "doc" && kind !== "snippet") {
+            throw new DocumentValidationError("文档类型无效");
+        }
+        const derived = this.#deriveMetadata(initialBody);
 
         const result = await this.#tx(async (tx) => {
             const notebookName = notebookId !== null
@@ -647,6 +1227,8 @@ export class DocumentsService {
                 userId,
                 notebookId,
                 title: initialTitle,
+                kind,
+                ...derived,
                 currentBody: initialBody,
                 currentVersion: 1,
                 isFavorite: input.isFavorite ?? false,
@@ -687,12 +1269,37 @@ export class DocumentsService {
         const result = await this.#tx(async (tx) => {
             const { doc: current, notebookName } = await this
                 .#requireLiveDocForVersion(tx, userId, id, input.version);
+            if (input.kind !== undefined) {
+                if (current.kind === "inbox") {
+                    if ((input.kind as string) !== "inbox") {
+                        throw new DocumentValidationError(
+                            "速记类型不可更改",
+                        );
+                    }
+                } else if (input.kind !== "doc" && input.kind !== "snippet") {
+                    throw new DocumentValidationError("文档类型无效");
+                }
+            }
             const currentTime = this.now();
             const nextVersion = current.currentVersion + 1;
             const updatedIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
+            const nextBody = input.body ?? current.currentBody;
+            const derived = input.body !== undefined ||
+                    current.totalTaskCount === null
+                ? this.#deriveMetadata(nextBody)
+                : {
+                    openTaskCount: current.openTaskCount,
+                    totalTaskCount: current.totalTaskCount,
+                    primaryCommand: current.primaryCommand,
+                    primaryCommandLang: current.primaryCommandLang,
+                };
             const patch = {
                 title: input.title !== undefined ? input.title : current.title,
-                currentBody: input.body ?? current.currentBody,
+                kind: current.kind === "inbox"
+                    ? "inbox" as const
+                    : (input.kind ?? current.kind),
+                ...derived,
+                currentBody: nextBody,
                 isFavorite: input.isFavorite ?? current.isFavorite,
                 isHomeFixed: updatedIsHomeFixed,
                 homeSortOrder: !current.isHomeFixed &&
@@ -720,29 +1327,17 @@ export class DocumentsService {
                 patch.currentBody !== current.currentBody
             ) {
                 const origin = input.origin ?? "autosave";
-                let shouldSnapshot = origin !== "autosave";
-
                 if (origin === "autosave") {
-                    const lastSnapshots = await tx
-                        .select({ createdAt: documentVersions.createdAt })
-                        .from(documentVersions)
-                        .where(
-                            and(
-                                eq(documentVersions.documentId, id),
-                                eq(documentVersions.userId, userId),
-                            ),
-                        )
-                        .orderBy(desc(documentVersions.createdAt))
-                        .limit(1);
-                    const lastSnapshotAt = lastSnapshots[0]?.createdAt ?? 0;
-                    shouldSnapshot = currentTime - lastSnapshotAt >=
-                        DOCUMENT_SNAPSHOT_INTERVAL_MS;
-                }
-
-                if (shouldSnapshot) {
-                    const reason: DocumentVersionReason = origin === "autosave"
-                        ? "snapshot"
-                        : origin;
+                    await this.#maybeRecordAutosaveSnapshot(tx, {
+                        documentId: id,
+                        userId,
+                        version: nextVersion,
+                        title: patch.title,
+                        body: patch.currentBody,
+                        createdAt: currentTime,
+                    });
+                } else {
+                    const reason: DocumentVersionReason = origin;
                     await this.#insertVersion(tx, {
                         documentId: id,
                         userId,
@@ -752,19 +1347,6 @@ export class DocumentsService {
                         reason,
                         createdAt: currentTime,
                     });
-                    if (reason === "snapshot") {
-                        await tx.run(sql`
-                            DELETE FROM document_versions
-                            WHERE document_id = ${id}
-                              AND reason = 'snapshot'
-                              AND id NOT IN (
-                                SELECT id FROM document_versions
-                                WHERE document_id = ${id} AND reason = 'snapshot'
-                                ORDER BY created_at DESC, version DESC
-                                LIMIT ${DOCUMENT_SNAPSHOT_RETENTION}
-                              )
-                        `);
-                    }
                 }
             }
 
@@ -785,7 +1367,7 @@ export class DocumentsService {
             input.ids.length > 500
         ) {
             throw new DocumentValidationError(
-                "首页笔记排序列表长度必须为 1 到 500",
+                "首页文档排序列表长度必须为 1 到 500",
             );
         }
         const ids: string[] = [];
@@ -796,7 +1378,7 @@ export class DocumentsService {
                 throw new DocumentValidationError("ID 不能为空");
             }
             if (seen.has(id)) {
-                throw new DocumentValidationError("笔记 ID 不能重复");
+                throw new DocumentValidationError("文档 ID 不能重复");
             }
             seen.add(id);
             ids.push(id);
@@ -869,6 +1451,9 @@ export class DocumentsService {
                 id,
                 version,
             );
+            if (existing.doc.kind === "inbox") {
+                throw new DocumentValidationError("速记文档不可删除");
+            }
             const currentTime = this.now();
             const nextVersion = existing.doc.currentVersion + 1;
             await tx
@@ -968,6 +1553,9 @@ export class DocumentsService {
                     userId,
                     id,
                 );
+                if (existing.doc.kind === "inbox") {
+                    throw new DocumentValidationError("速记文档不可删除");
+                }
                 if (version !== undefined) {
                     this.#assertCurrentVersion(existing, version);
                 }
@@ -1072,6 +1660,7 @@ export class DocumentsService {
             const patch = {
                 title: target.title,
                 currentBody: target.body,
+                ...this.#deriveMetadata(target.body),
                 currentVersion: current.currentVersion + 1,
                 updatedAt: this.now(),
             };
@@ -1135,6 +1724,9 @@ export class DocumentsService {
         );
 
         return await this.store.run(async (db) => {
+            if (scope.type === "tasks" || scope.type === "snippets") {
+                await this.#ensureDerivedMetadataForUser(db, userId);
+            }
             const baseWhere = and(
                 eq(documents.userId, userId),
                 isNull(documents.deletedAt),
@@ -1142,6 +1734,22 @@ export class DocumentsService {
                     ? eq(documents.isHomeFixed, true)
                     : scope.type === "favorite"
                     ? eq(documents.isFavorite, true)
+                    : scope.type === "tasks"
+                    ? gt(documents.totalTaskCount, 0)
+                    : scope.type === "snippets"
+                    ? (() => {
+                        const snippetBase = or(
+                            eq(documents.kind, "snippet"),
+                            isNotNull(documents.primaryCommand),
+                        );
+                        const lang = normalizeCodeLang(scope.lang);
+                        return lang
+                            ? and(
+                                snippetBase,
+                                eq(documents.primaryCommandLang, lang),
+                            )
+                            : snippetBase;
+                    })()
                     : scope.type === "notebook"
                     ? eq(documents.notebookId, scope.notebookId)
                     : scope.type === "uncategorized"
@@ -1151,7 +1759,8 @@ export class DocumentsService {
 
             let cursorCondition;
             if (cursorPayload) {
-                const { fav, home, created, upd, id, sort } = cursorPayload.v;
+                const { fav, snip, home, created, upd, id, sort } =
+                    cursorPayload.v;
                 if (
                     (scope.type === "notebook" ||
                         scope.type === "uncategorized") && sort !== undefined
@@ -1191,6 +1800,17 @@ export class DocumentsService {
                             updatedAtCursorCondition(upd, id),
                         ),
                     );
+                } else if (scope.type === "snippets" && snip !== undefined) {
+                    const snipExpr = sql<
+                        number
+                    >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`;
+                    cursorCondition = or(
+                        lt(snipExpr, snip),
+                        and(
+                            eq(snipExpr, snip),
+                            updatedAtCursorCondition(upd, id),
+                        ),
+                    );
                 } else {
                     cursorCondition = updatedAtCursorCondition(upd, id);
                 }
@@ -1204,6 +1824,16 @@ export class DocumentsService {
                 ]
                 : scope.type === "notebook" || scope.type === "uncategorized"
                 ? [asc(documents.sortOrder), asc(documents.id)]
+                : scope.type === "snippets"
+                ? [
+                    desc(
+                        sql<
+                            number
+                        >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`,
+                    ),
+                    desc(documents.updatedAt),
+                    desc(documents.id),
+                ]
                 : [
                     ...(scope.type === "all"
                         ? [desc(documents.isFavorite)]
@@ -1239,6 +1869,9 @@ export class DocumentsService {
                     v: {
                         ...(scope.type === "all"
                             ? { fav: last.isFavorite ? 1 : 0 }
+                            : {}),
+                        ...(scope.type === "snippets"
+                            ? { snip: last.kind === "snippet" ? 1 : 0 }
                             : {}),
                         ...(scope.type === "home"
                             ? {
@@ -1356,6 +1989,7 @@ export class DocumentsService {
         }
 
         return await this.store.run(async (db) => {
+            await this.#ensureDerivedMetadataForUser(db, userId);
             // MATCH results rank by bm25 (lower is better); scan-only results by recency.
             const scanTitleHit = (term: string) =>
                 sql`instr(lower(coalesce(d.title, '')), lower(${term})) > 0`;
@@ -1390,6 +2024,11 @@ export class DocumentsService {
             type RawRow = [
                 string,
                 string | null,
+                string,
+                number,
+                number | null,
+                string | null,
+                string | null,
                 string | null,
                 number,
                 number,
@@ -1403,7 +2042,9 @@ export class DocumentsService {
 
             const rawRows = await db.all<RawRow>(sql`
                 SELECT
-                    d.id, d.title, d.notebook_id, d.is_favorite, d.is_home_fixed,
+                    d.id, d.title, d.kind, d.open_task_count, d.total_task_count,
+                    d.primary_command, d.primary_command_lang,
+                    d.notebook_id, d.is_favorite, d.is_home_fixed,
                     d.home_sort_order, d.created_at, d.updated_at,
                     CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(d.current_body, 1, 4096) ELSE substr(d.current_body, 1, 300) END AS body_preview,
                     nb.name AS notebook_name,
@@ -1419,15 +2060,22 @@ export class DocumentsService {
             const rows = rawRows.map((r) => ({
                 id: String(r[0]),
                 title: r[1] === null ? null : String(r[1]),
-                notebookId: r[2] ? String(r[2]) : null,
-                isFavorite: Boolean(r[3]),
-                isHomeFixed: Boolean(r[4]),
-                homeSortOrder: Number(r[5]),
-                createdAt: Number(r[6]),
-                updatedAt: Number(r[7]),
-                bodyPreview: String(r[8] ?? ""),
-                notebookName: r[9] ? String(r[9]) : null,
-                rank: Number(r[10]),
+                kind: (r[2] === "inbox" || r[2] === "snippet"
+                    ? r[2]
+                    : "doc") as DocumentKind,
+                openTaskCount: Number(r[3] ?? 0),
+                totalTaskCount: r[4] === null ? null : Number(r[4]),
+                primaryCommand: r[5] === null ? null : String(r[5]),
+                primaryCommandLang: r[6] === null ? null : String(r[6]),
+                notebookId: r[7] ? String(r[7]) : null,
+                isFavorite: Boolean(r[8]),
+                isHomeFixed: Boolean(r[9]),
+                homeSortOrder: Number(r[10]),
+                createdAt: Number(r[11]),
+                updatedAt: Number(r[12]),
+                bodyPreview: String(r[13] ?? ""),
+                notebookName: r[14] ? String(r[14]) : null,
+                rank: Number(r[15]),
             }));
 
             const { items, nextCursor } = paginate(

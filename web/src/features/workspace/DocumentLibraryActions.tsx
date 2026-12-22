@@ -166,7 +166,7 @@ export function useDocumentActions({
                 pending={pending}
                 confirmLabel="移至回收站"
                 pendingLabel="移入中…"
-                agentConfirm="将该笔记移入回收站"
+                agentConfirm="将该文档移入回收站"
                 onConfirm={handleTrashConfirm}
             />
             {actionError && !onError && (
@@ -231,6 +231,7 @@ export function DocumentActionMenuItems(
         ? ContextMenuSubContent
         : DropdownMenuSubContent;
     const { item, notebooks } = actions;
+    const isInbox = item.kind === "inbox";
     const currentNotebookId = item.notebookId ?? null;
     return (
         <>
@@ -263,44 +264,47 @@ export function DocumentActionMenuItems(
                 <Pencil className="icon-md" />
                 <span>重命名</span>
             </Item>
-            <Sub>
-                <SubTrigger data-notes-action="move">
-                    <FolderInput className="icon-md" />
-                    <span>移动到</span>
-                </SubTrigger>
-                <SubContent
-                    aria-label="移动到笔记本"
-                    className="max-h-[280px] overflow-y-auto"
-                >
-                    <Item
-                        disabled={currentNotebookId === null || actions.isBusy}
-                        onClick={() => void actions.moveTo(null)}
+            {!isInbox && (
+                <Sub>
+                    <SubTrigger data-notes-action="move">
+                        <FolderInput className="icon-md" />
+                        <span>移动到</span>
+                    </SubTrigger>
+                    <SubContent
+                        aria-label="移动到文件夹"
+                        className="max-h-[280px] overflow-y-auto"
                     >
-                        {currentNotebookId === null && (
-                            <Check className="icon-sm" aria-hidden="true" />
-                        )}
-                        <span>顶层</span>
-                    </Item>
-                    {notebooks.map((nb) => {
-                        const isCurrent = currentNotebookId === nb.id;
-                        return (
-                            <Item
-                                key={nb.id}
-                                disabled={isCurrent || actions.isBusy}
-                                onClick={() => void actions.moveTo(nb.id)}
-                            >
-                                {isCurrent && (
-                                    <Check
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <span>{nb.name}</span>
-                            </Item>
-                        );
-                    })}
-                </SubContent>
-            </Sub>
+                        <Item
+                            disabled={currentNotebookId === null ||
+                                actions.isBusy}
+                            onClick={() => void actions.moveTo(null)}
+                        >
+                            {currentNotebookId === null && (
+                                <Check className="icon-sm" aria-hidden="true" />
+                            )}
+                            <span>顶层</span>
+                        </Item>
+                        {notebooks.map((nb) => {
+                            const isCurrent = currentNotebookId === nb.id;
+                            return (
+                                <Item
+                                    key={nb.id}
+                                    disabled={isCurrent || actions.isBusy}
+                                    onClick={() => void actions.moveTo(nb.id)}
+                                >
+                                    {isCurrent && (
+                                        <Check
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                    )}
+                                    <span>{nb.name}</span>
+                                </Item>
+                            );
+                        })}
+                    </SubContent>
+                </Sub>
+            )}
             {actions.showReorderActions && (
                 <>
                     <Item
@@ -321,15 +325,19 @@ export function DocumentActionMenuItems(
                     </Item>
                 </>
             )}
-            <Separator />
-            <Item
-                variant="destructive"
-                data-notes-action="trash"
-                onClick={actions.trash}
-            >
-                <Trash2 className="icon-md" />
-                <span>移至回收站</span>
-            </Item>
+            {!isInbox && (
+                <>
+                    <Separator />
+                    <Item
+                        variant="destructive"
+                        data-notes-action="trash"
+                        onClick={actions.trash}
+                    >
+                        <Trash2 className="icon-md" />
+                        <span>移至回收站</span>
+                    </Item>
+                </>
+            )}
         </>
     );
 }
@@ -337,7 +345,7 @@ export function DocumentActionMenuItems(
 /** The visible ⋯ trigger of a list row. */
 export function DocumentLibraryActions(props: DocumentLibraryActionsProps) {
     const actions = useDocumentActions(props);
-    const label = `笔记操作：${props.item.displayTitle}`;
+    const label = `文档操作：${props.item.displayTitle}`;
     return (
         <>
             <DropdownMenu>

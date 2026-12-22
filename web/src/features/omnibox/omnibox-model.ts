@@ -1,5 +1,6 @@
 import type { EngineId } from "@shared/engines.ts";
 import type { DocumentSummaryDto } from "@shared/documents.ts";
+import { firstCommandPreviewLine } from "@shared/command-preview.ts";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import {
     type CalculatorResult,
@@ -14,6 +15,7 @@ import {
 
 export type OmniboxGroupId =
     | "calculator"
+    | "snippets"
     | "ai"
     | "mine"
     | "apps"
@@ -23,6 +25,7 @@ export type OmniboxGroupId =
 /** Fixed display order; also the keyboard order. */
 export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
     "calculator",
+    "snippets",
     "apps",
     "mine",
     "ai",
@@ -31,8 +34,9 @@ export const OMNIBOX_GROUP_ORDER: readonly OmniboxGroupId[] = [
 ];
 export const OMNIBOX_GROUP_LABELS: Record<OmniboxGroupId, string> = {
     calculator: "计算",
+    snippets: "片段",
     ai: "问 AI",
-    mine: "笔记",
+    mine: "文档",
     apps: "应用",
     web: "网页",
     commands: "命令",
@@ -60,6 +64,13 @@ export interface OnlineSuggestion {
 
 export type OmniboxItem =
     | { kind: "calculator"; result: CalculatorResult }
+    | {
+        kind: "snippet";
+        document: DocumentSummaryDto;
+        command: string;
+        preview: string;
+        lang: string | null;
+    }
     | { kind: "ai"; query: string }
     | { kind: "document"; document: DocumentSummaryDto }
     | { kind: "folder"; folder: OmniboxFolder }
@@ -185,13 +196,29 @@ export function buildOmniboxGroups(
                     groups.set("ai", [{ kind: "ai", query: query.text }]);
                 }
                 if (data.personalAllowed) {
-                    groups.set(
-                        "mine",
-                        (data.personal?.documents ?? []).map((document) => ({
-                            kind: "document",
-                            document,
-                        })),
-                    );
+                    const snippetItems: OmniboxItem[] = [];
+                    const docItems: OmniboxItem[] = [];
+                    for (const document of data.personal?.documents ?? []) {
+                        if (
+                            document.kind === "snippet" &&
+                            document.primaryCommand
+                        ) {
+                            snippetItems.push({
+                                kind: "snippet",
+                                document,
+                                command: document.primaryCommand,
+                                preview: firstCommandPreviewLine(
+                                    document.primaryCommand,
+                                    document.primaryCommandLang,
+                                ),
+                                lang: document.primaryCommandLang,
+                            });
+                        } else {
+                            docItems.push({ kind: "document", document });
+                        }
+                    }
+                    groups.set("snippets", snippetItems);
+                    groups.set("mine", docItems);
                     const needle = query.text.toLowerCase();
                     const apps: OmniboxItem[] = data.folders
                         .filter((folder) =>
@@ -258,6 +285,7 @@ export function resolveOmniboxCaptureAction(
 
 export type OmniboxAction =
     | { type: "copy-calculation"; result: CalculatorResult }
+    | { type: "copy-snippet"; id: string; command: string }
     | { type: "search"; text: string; engine?: EngineId; newTab: boolean }
     | { type: "ask-ai"; text: string }
     | { type: "open-document"; id: string }
@@ -305,6 +333,12 @@ export function itemAction(
     switch (item.kind) {
         case "calculator":
             return { type: "copy-calculation", result: item.result };
+        case "snippet":
+            return {
+                type: "copy-snippet",
+                id: item.document.id,
+                command: item.command,
+            };
         case "ai":
             return { type: "ask-ai", text: item.query };
         case "document":
@@ -335,6 +369,8 @@ export function omniboxItemKey(item: OmniboxItem): string {
     switch (item.kind) {
         case "calculator":
             return `calculator:${item.result.expression}`;
+        case "snippet":
+            return `snippet:${item.document.id}`;
         case "ai":
             return "ai";
         case "document":

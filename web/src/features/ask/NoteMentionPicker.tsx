@@ -125,7 +125,7 @@ export async function fetchMentionedNoteBodies(
             );
             return {
                 id: detail.id,
-                title: detail.displayTitle || note.displayTitle || "无标题笔记",
+                title: detail.displayTitle || note.displayTitle || "无标题文档",
                 body: text,
                 truncated,
             };
@@ -188,7 +188,7 @@ export function NoteMentionPicker({
                     if (requestSeqRef.current !== seq) return;
                     setItems([]);
                     setError(
-                        err instanceof Error ? err.message : "加载笔记列表失败",
+                        err instanceof Error ? err.message : "加载文档列表失败",
                     );
                     setLoading(false);
                 });
@@ -220,7 +220,7 @@ export function NoteMentionPicker({
                                     size="icon"
                                     disabled={disabled}
                                     className="ask-composer__icon-btn"
-                                    aria-label="引用笔记"
+                                    aria-label="引用文档"
                                 />
                             }
                         />
@@ -232,7 +232,7 @@ export function NoteMentionPicker({
                         aria-hidden="true"
                     />
                 </TooltipTrigger>
-                <TooltipContent>引用笔记</TooltipContent>
+                <TooltipContent>引用文档</TooltipContent>
             </Tooltip>
 
             <PopoverContent
@@ -242,7 +242,7 @@ export function NoteMentionPicker({
                 collisionPadding={12}
                 anchor={popoverAnchor ?? undefined}
                 className="note-mention-popover flex flex-col gap-2 p-2"
-                aria-label="选择要引用的笔记"
+                aria-label="选择要引用的文档"
             >
                 <div className="note-mention-popover__header flex items-center justify-between gap-2 px-1">
                     <span className="note-mention-popover__count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
@@ -257,7 +257,7 @@ export function NoteMentionPicker({
                         aria-hidden="true"
                     />
                     <label className="sr-only" htmlFor={searchInputId}>
-                        搜索笔记
+                        搜索文档
                     </label>
                     <Input
                         id={searchInputId}
@@ -265,7 +265,7 @@ export function NoteMentionPicker({
                         variant="search"
                         value={query}
                         onValueChange={setQuery}
-                        placeholder="搜索笔记…"
+                        placeholder="搜索文档…"
                         className="note-mention-popover__search-input w-full"
                         autoFocus
                     />
@@ -291,7 +291,7 @@ export function NoteMentionPicker({
 
                 {!loading && !error && items.length === 0 && (
                     <div className="note-mention-popover__status px-2 py-4 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                        {query.trim() ? "无匹配笔记" : "暂无笔记"}
+                        {query.trim() ? "无匹配文档" : "暂无文档"}
                     </div>
                 )}
 
@@ -299,7 +299,7 @@ export function NoteMentionPicker({
                     <Listbox
                         multiple
                         className="note-mention-popover__list flex max-h-[240px] flex-col gap-0.5 overflow-y-auto"
-                        aria-label="笔记列表"
+                        aria-label="文档列表"
                         value={items
                             .filter((doc) => selectedIds.has(doc.id))
                             .map((doc) => doc.id)}
@@ -318,7 +318,7 @@ export function NoteMentionPicker({
                                     onToggleNote({
                                         id: doc.id,
                                         displayTitle: doc.displayTitle ||
-                                            "无标题笔记",
+                                            "无标题文档",
                                         snippet: doc.snippet,
                                     });
                                 }
@@ -332,7 +332,7 @@ export function NoteMentionPicker({
                                 onToggleNote({
                                     id: doc.id,
                                     displayTitle: doc.displayTitle ||
-                                        "无标题笔记",
+                                        "无标题文档",
                                     snippet: doc.snippet,
                                 });
                             }
@@ -357,7 +357,7 @@ export function NoteMentionPicker({
                                     />
                                     <span className="note-mention-popover__item-body flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="note-mention-popover__item-title truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
-                                            {doc.displayTitle || "无标题笔记"}
+                                            {doc.displayTitle || "无标题文档"}
                                         </span>
                                         {doc.snippet && (
                                             <span className="note-mention-popover__item-snippet truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">

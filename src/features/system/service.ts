@@ -731,7 +731,7 @@ export class SystemService {
                     aiModels: manifest.counts.aiModels,
                 };
                 warnings.push(
-                    "备份包含旧版便签数据；便签、便签版本历史与旧首页布局已忽略，不会恢复。现有笔记数据已保留。",
+                    "备份包含旧版便签数据；便签、便签版本历史与旧首页布局已忽略，不会恢复。现有文档数据已保留。",
                 );
             } else {
                 validateBackupConsistency({ files, manifest, db: testDb });

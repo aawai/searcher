@@ -43,7 +43,7 @@ import {
 
 const TOOL_LABELS: Record<string, string> = {
     webSearch: "联网搜索",
-    documents: "搜索笔记",
+    documents: "搜索文档",
     apps: "搜索应用",
 };
 
@@ -367,7 +367,7 @@ export function SearcherAssistantMessage() {
                                         ? (
                                             <>
                                                 <span className="ask-source-card__kind shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-[5px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
-                                                    笔记
+                                                    文档
                                                 </span>
                                                 <ArrowRight
                                                     size="1em"
@@ -394,7 +394,7 @@ export function SearcherAssistantMessage() {
                                         variant="content"
                                         className="ask-source-card"
                                         title={tooltipTitle}
-                                        aria-label={`打开笔记：${source.title}`}
+                                        aria-label={`打开文档：${source.title}`}
                                         onClick={() =>
                                             navigate(routes.home, {
                                                 state: {
@@ -498,7 +498,7 @@ export function SearcherAssistantMessage() {
                         )}
                     />
                     <AssistantActionButton
-                        label="存为笔记"
+                        label="存为文档"
                         icon={<FilePlus2 size="1em" className="icon-sm" />}
                         disabled={!canSaveToNote}
                         onClick={() => setSaveNoteOpen(true)}

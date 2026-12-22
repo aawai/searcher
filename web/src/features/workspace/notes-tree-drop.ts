@@ -61,7 +61,7 @@ export function resolveTreeDrop(input: {
                     : { afterId: over.note.id }),
             };
         }
-        return invalid("请放置在笔记前后或笔记本内");
+        return invalid("请放置在文档前后或文件夹内");
     }
 
     const id = active.node.notebook.id;
@@ -69,12 +69,12 @@ export function resolveTreeDrop(input: {
     if (over.kind === "notebook") {
         const target = over.node.notebook;
         if (zone === "inside") {
-            if (target.parentId !== null) return invalid("笔记本最多两层");
-            if (hasChildren) return invalid("包含子笔记本时只能放在顶层");
+            if (target.parentId !== null) return invalid("文件夹最多两层");
+            if (hasChildren) return invalid("包含子文件夹时只能放在顶层");
             return { valid: true, kind: "notebook", id, parentId: target.id };
         }
         if (target.parentId !== null && hasChildren) {
-            return invalid("包含子笔记本时只能放在顶层");
+            return invalid("包含子文件夹时只能放在顶层");
         }
         return {
             valid: true,
@@ -97,5 +97,5 @@ export function resolveTreeDrop(input: {
             return { valid: true, kind: "notebook", id, parentId: null };
         }
     }
-    return invalid("请放置在笔记本前后或顶层笔记本内");
+    return invalid("请放置在文件夹前后或顶层文件夹内");
 }

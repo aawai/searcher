@@ -1,10 +1,13 @@
 import { assertEquals } from "@std/assert";
 import {
+    analyzeDocumentTasks,
     countOpenTasks,
     documentAssetReferences,
     documentDisplayTitle,
     documentPlainText,
     documentSnippet,
+    extractPrimaryCommand,
+    insertTaskIntoMarkdown,
 } from "./markdown.ts";
 
 Deno.test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与代码块", () => {
@@ -21,19 +24,58 @@ Deno.test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与
     }
 });
 
+Deno.test("analyzeDocumentTasks, extractPrimaryCommand, and insertTaskIntoMarkdown", () => {
+    assertEquals(
+        analyzeDocumentTasks("- [ ] A\n- [x] B\n\n```\n- [ ] C\n```"),
+        { open: 1, total: 2 },
+    );
+
+    assertEquals(
+        extractPrimaryCommand(
+            "生产环境隧道说明：\n\n```sh\n# 转发端口\nssh -N -L 8080:localhost:8080 prod\n```",
+        ),
+        {
+            command: "# 转发端口\nssh -N -L 8080:localhost:8080 prod",
+            preview: "ssh -N -L 8080:localhost:8080 prod",
+            lang: "sh",
+        },
+    );
+    assertEquals(
+        extractPrimaryCommand("备注\n\n`deno task test`"),
+        {
+            command: "deno task test",
+            preview: "deno task test",
+            lang: null,
+        },
+    );
+    assertEquals(extractPrimaryCommand("正文里有 `inline` 但不是整段命令"), null);
+
+    // Insert at the end of the last top-level task list, preserving trailing sections.
+    assertEquals(
+        insertTaskIntoMarkdown(
+            "# 清单\n\n- [x] 旧事项\n- [ ] 现有\n\n<!-- pagebreak -->\n附录说明",
+            "新待办\n  第二行",
+        ),
+        "# 清单\n\n- [x] 旧事项\n- [ ] 现有\n- [ ] 新待办 第二行\n\n<!-- pagebreak -->\n附录说明",
+    );
+    assertEquals(insertTaskIntoMarkdown("", "买咖啡"), "- [ ] 买咖啡");
+    assertEquals(insertTaskIntoMarkdown("纯正文", "补测试"), "纯正文\n- [ ] 补测试");
+    assertEquals(insertTaskIntoMarkdown("正文", "  \n "), null);
+});
+
 Deno.test("documentDisplayTitle preserves explicit title precedence and first-block fallback boundary", () => {
     for (
         const [title, body, expected] of [
             [" Explicit ", "# Heading", "Explicit"],
             [null, "# Nullable title", "Nullable title"],
-            [null, "", "无标题笔记"],
+            [null, "", "无标题文档"],
             [
                 "",
                 "First **paragraph**.\n\nSecond paragraph.",
                 "First paragraph.",
             ],
             ["", "# " + "字".repeat(101), "字".repeat(100)],
-            ["", "```\nOnly code\n```\n\n<!-- pagebreak -->", "无标题笔记"],
+            ["", "```\nOnly code\n```\n\n<!-- pagebreak -->", "无标题文档"],
         ] as const
     ) {
         assertEquals(documentDisplayTitle(title, body), expected);

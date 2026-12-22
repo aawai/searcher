@@ -27,7 +27,7 @@ Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+
     for (const item of KEYBOARD_SHORTCUTS) {
         assertStringIncludes(otherHtml, item.action);
     }
-    assertStringIncludes(otherHtml, "笔记正文中用于插入链接");
+    assertStringIncludes(otherHtml, "文档正文中用于插入链接");
 
     for (const cmd of SEARCH_QUICK_COMMANDS) {
         assertStringIncludes(otherHtml, cmd.action);

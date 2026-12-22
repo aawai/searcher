@@ -162,7 +162,7 @@ export function DocumentAttachmentsPanel({
     return (
         <aside
             className="document-outline-sidebar document-attachments-panel box-border flex h-full flex-none flex-col gap-[var(--space-control-gap)] overflow-y-auto bg-[var(--surface-l3)] p-[var(--space-3)]"
-            aria-label="笔记附件"
+            aria-label="文档附件"
             data-notes-attachments-panel="true"
         >
             <div className="flex min-h-[var(--control-height)] items-center justify-between gap-2">

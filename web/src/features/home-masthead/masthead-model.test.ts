@@ -27,7 +27,9 @@ import {
 import {
     aggregateMastheadTasks,
     appendTaskToMarkdown,
+    groupMastheadTasks,
     mastheadTaskKey,
+    partitionMastheadTasks,
     summarizeMastheadEntry,
 } from "./masthead-notes.ts";
 import { makeDocumentDto } from "../../testing/helpers.ts";
@@ -382,8 +384,8 @@ Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yie
             primary: "今日",
             primaryKind: "fallback",
             tasksLabel: "2 待办",
-            notesLabel: "3 篇笔记",
-            ariaLabel: "展开今日概览，今日，2 待办，3 篇笔记",
+            notesLabel: "3 篇文档",
+            ariaLabel: "展开今日概览，今日，2 待办，3 篇文档",
         },
     );
     expectStamp(
@@ -422,13 +424,26 @@ Deno.test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled 
             text: "ssh -L 51121:127.0.0.1:51121 aawei@192.168.31.5",
             code:
                 "ssh -L 51121:127.0.0.1:51121 aawei@192.168.31.5\necho connected",
+            lang: "bash",
         },
     );
     check("快速启动", "快速启动", "`deno task dev`", {
         kind: "code",
         text: "deno task dev",
         code: "deno task dev",
+        lang: null,
     });
+    check(
+        "带说明的命令",
+        "带说明的命令",
+        "生产环境端口转发：\n\n```sh\n# 仅内网可用\nssh -N -L 8080:localhost:8080 prod\n```",
+        {
+            kind: "code",
+            text: "ssh -N -L 8080:localhost:8080 prod",
+            code: "# 仅内网可用\nssh -N -L 8080:localhost:8080 prod",
+            lang: "sh",
+        },
+    );
     check(
         "部署",
         "部署",
@@ -485,6 +500,23 @@ Deno.test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled 
             kind: "code",
             text: "ssh -N -L 8080:localhost:8080 host",
             code: "ssh -N -L 8080:localhost:8080 host",
+            lang: "sh",
+        },
+    );
+    assertEquals(
+        summarizeMastheadEntry({
+            title: "显式片段",
+            displayTitle: "显式片段",
+            body: "普通说明文字",
+            kind: "snippet",
+            primaryCommand: "# 注释\ndeno task check:ui",
+            primaryCommandLang: "sh",
+        }),
+        {
+            kind: "code",
+            text: "deno task check:ui",
+            code: "# 注释\ndeno task check:ui",
+            lang: "sh",
         },
     );
 });
@@ -705,4 +737,37 @@ Deno.test("home masthead css: day numeral reserves bottom glyph room without neg
         true,
     );
     assertEquals(css.includes("margin-block-end: -0.12em;"), false);
+});
+
+Deno.test("partitionMastheadTasks and groupMastheadTasks split historical completed tasks and group by source note", () => {
+    const noteA = noteFixture({
+        id: "n-a",
+        displayTitle: "文档甲",
+        body: "- [x] 历史完成\n- [ ] 未完成A\n- [x] 刚勾选",
+    });
+    const noteB = noteFixture({
+        id: "n-b",
+        displayTitle: "文档乙",
+        body: "- [ ] 未完成B",
+    });
+    const model = aggregateMastheadTasks([noteA, noteB]);
+    const justCompleted = new Set([mastheadTaskKey("n-a", 2)]);
+    const { activeItems, completedItems } = partitionMastheadTasks(
+        model.items,
+        justCompleted,
+    );
+    assertEquals(
+        activeItems.map((item) => item.text),
+        ["未完成A", "刚勾选", "未完成B"],
+    );
+    assertEquals(completedItems.map((item) => item.text), ["历史完成"]);
+
+    const groups = groupMastheadTasks(activeItems);
+    assertEquals(
+        groups.map((g) => [g.noteId, g.noteTitle, g.items.map((i) => i.text)]),
+        [
+            ["n-a", "文档甲", ["未完成A", "刚勾选"]],
+            ["n-b", "文档乙", ["未完成B"]],
+        ],
+    );
 });

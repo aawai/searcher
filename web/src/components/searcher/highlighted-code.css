@@ -1,0 +1,34 @@
+/* Shared syntax highlighting tokens for Markdown, editor, masthead code band, and snippets grid. */
+:is(.markdown pre code, .ProseMirror, .home-masthead__code-band code, .documents-snippet-card__code) {
+    :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-link) {
+        color: var(--syntax-keyword);
+    }
+    :is(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-template-variable) {
+        color: var(--syntax-string);
+    }
+    :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable) {
+        color: var(--syntax-number);
+    }
+    :is(.hljs-comment, .hljs-quote) {
+        color: var(--syntax-comment);
+        font-style: italic;
+    }
+    :is(.hljs-title, .hljs-type, .hljs-class, .hljs-function) {
+        color: var(--syntax-title);
+    }
+    :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-selector-attr, .hljs-selector-class) {
+        color: var(--syntax-attr);
+    }
+    :is(.hljs-built_in, .hljs-name, .hljs-tag) {
+        color: var(--syntax-builtin);
+    }
+    :is(.hljs-meta, .hljs-doctag) {
+        color: var(--syntax-meta);
+    }
+    .hljs-addition {
+        color: var(--syntax-addition);
+    }
+    .hljs-deletion {
+        color: var(--syntax-deletion);
+    }
+}

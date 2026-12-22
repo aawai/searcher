@@ -14,8 +14,8 @@ export function undoMessage(subjects: readonly UndoSubject[]): string {
             return `已移至回收站：“${subject.name}”`;
         }
         return subject.pinned
-            ? `已固定笔记“${subject.name}”`
-            : `已记为笔记：“${subject.name}”`;
+            ? `已固定文档“${subject.name}”`
+            : `已记为文档：“${subject.name}”`;
     }
     const names = subjects.map((subject) => subject.name).join("、");
     return subjects.every((subject) => subject.kind !== "capture")

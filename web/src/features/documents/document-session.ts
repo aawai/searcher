@@ -254,7 +254,7 @@ export function createDocumentSession(
                         update({
                             conflict: current,
                             saveStatus: "conflict",
-                            error: "笔记已在别处更新，请处理冲突",
+                            error: "文档已在别处更新，请处理冲突",
                         });
                     }
                     if (
@@ -264,7 +264,7 @@ export function createDocumentSession(
                 }
             } catch (error) {
                 if (!isDestroyed) {
-                    update({ error: errText(error, "同步笔记失败") });
+                    update({ error: errText(error, "同步文档失败") });
                 }
             } finally {
                 remoteRefresh = null;
@@ -410,6 +410,9 @@ export function createDocumentSession(
                     ? {
                         title: nullableTitle(savingTitle),
                         body: savingBody,
+                        ...(options.target?.kind
+                            ? { kind: options.target.kind }
+                            : {}),
                         notebookId: options.target?.notebookId ?? null,
                         isHomeFixed: options.target?.isHomeFixed ?? false,
                     }
@@ -440,7 +443,7 @@ export function createDocumentSession(
                     ...snapshot,
                     conflict: extractConflictDocument(err),
                     saveStatus: "conflict",
-                    error: err.message || "笔记存在版本冲突",
+                    error: err.message || "文档存在版本冲突",
                     draft: {
                         userId,
                         documentId,
@@ -457,7 +460,7 @@ export function createDocumentSession(
             snapshot = {
                 ...snapshot,
                 saveStatus: "error",
-                error: errText(err, "保存笔记失败"),
+                error: errText(err, "保存文档失败"),
             };
             await persistCurrentDraft(savingVersion);
             notify();
@@ -592,7 +595,7 @@ export function createDocumentSession(
                         if (appliedServer === null) {
                             snapshot = {
                                 ...snapshot,
-                                error: "笔记已在别处更新",
+                                error: "文档已在别处更新",
                             };
                             options.onTaskConflict?.(serverDoc);
                         } else if (offerDraft !== null) {
@@ -634,7 +637,7 @@ export function createDocumentSession(
                 } catch (err) {
                     update({
                         loading: false,
-                        error: errText(err, "加载笔记失败"),
+                        error: errText(err, "加载文档失败"),
                     });
                     throw err;
                 } finally {
@@ -765,7 +768,7 @@ export function createDocumentSession(
                             ...snapshot,
                             conflict,
                             saveStatus: "conflict",
-                            error: errText(error, "更新笔记失败"),
+                            error: errText(error, "更新文档失败"),
                             draft: {
                                 userId,
                                 documentId,
@@ -778,7 +781,7 @@ export function createDocumentSession(
                         await persistCurrentDraft(version);
                         notify();
                     } else {
-                        update({ error: errText(error, "更新笔记失败") });
+                        update({ error: errText(error, "更新文档失败") });
                     }
                     return false;
                 }
@@ -964,7 +967,7 @@ export function createDocumentSession(
                             saveStatus: snapshot.conflict !== null
                                 ? "conflict"
                                 : "error",
-                            error: errText(err, "创建新笔记失败"),
+                            error: errText(err, "创建新文档失败"),
                         };
                         await persistCurrentDraft(
                             snapshot.document?.version ??

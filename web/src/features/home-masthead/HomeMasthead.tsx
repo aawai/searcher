@@ -14,7 +14,7 @@ import {
 import type { HomeContinueDto, UserDto } from "@shared/contracts.ts";
 import type { DocumentDto } from "@shared/documents.ts";
 import type { WallpaperPresentation } from "@shared/wallpaper-presentation.ts";
-import { api, ApiError } from "../../lib/api.ts";
+import { ApiError } from "../../lib/api.ts";
 import { usePageHost } from "../../app/page-host.tsx";
 import { routes } from "../../app/routes.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -31,7 +31,7 @@ import { calmDateTimeAttribute } from "../home-calm/calm-clock.ts";
 import { continueEntries } from "../home-calm/continue-line.ts";
 import { useCalmClock } from "../home-calm/useHomeCalm.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
-import { patchNote } from "../home-layouts/home-notes-api.ts";
+import { quickAddTask } from "../home-layouts/home-notes-api.ts";
 import type { SafeRect } from "../home-layouts/home-viewport.ts";
 import { appendTaskToMarkdown } from "./masthead-quick-todo.ts";
 import {
@@ -66,7 +66,9 @@ export interface MastheadWallpaper {
 export interface HomeMastheadProps {
     user: UserDto | null;
     notes: readonly HomeNoteItem[];
+    inboxNote?: HomeNoteItem | null;
     notesLoading: boolean;
+    onTaskDocumentUpdated?: (document: DocumentDto) => void;
     showDate: boolean;
     showTime: boolean;
     /** Signed in and showHomeContinue. */
@@ -115,7 +117,9 @@ function browserLocalStorage(): MastheadStorage | null {
 export function HomeMasthead({
     user,
     notes,
+    inboxNote = null,
     notesLoading,
+    onTaskDocumentUpdated,
     showDate,
     showTime,
     showContinue,
@@ -198,9 +202,18 @@ export function HomeMasthead({
         }
     }, [placement.mode, sideCollapsed]);
 
+    const taskSources = useMemo(() => {
+        const list: HomeNoteItem[] = [];
+        if (inboxNote) list.push(inboxNote);
+        for (const note of notes) {
+            if (note.id !== inboxNote?.id) list.push(note);
+        }
+        return list;
+    }, [inboxNote, notes]);
+
     const [openTaskCount, setOpenTaskCount] = useState(0);
     useEffect(() => {
-        if (!user || notes.length === 0) {
+        if (!user || taskSources.length === 0) {
             setOpenTaskCount(0);
             return;
         }
@@ -211,33 +224,25 @@ export function HomeMasthead({
         void import("./masthead-notes.ts").then(
             ({ aggregateMastheadTasks }) => {
                 if (!cancelled) {
-                    setOpenTaskCount(aggregateMastheadTasks(notes).open);
+                    setOpenTaskCount(aggregateMastheadTasks(taskSources).open);
                 }
             },
         ).catch(() => {});
         return () => {
             cancelled = true;
         };
-    }, [user, notes, placement.mode, sideCollapsed]);
+    }, [user, taskSources, placement.mode, sideCollapsed]);
 
     const quickAddQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
 
     const handleQuickAddTask = useCallback(
         (
-            targetNoteId: string,
+            targetNoteId: string | null,
             rawText: string,
         ): Promise<
             | { ok: true; document: DocumentDto }
             | { ok: false; conflict?: boolean; message: string }
         > => {
-            const target = notes.find((item) => item.id === targetNoteId) ??
-                notes[0];
-            if (!target) {
-                return Promise.resolve({
-                    ok: false,
-                    message: "暂无固定笔记",
-                });
-            }
             if (!appendTaskToMarkdown("", rawText)) {
                 return Promise.resolve({
                     ok: false,
@@ -245,35 +250,32 @@ export function HomeMasthead({
                 });
             }
 
+            const queueKey = targetNoteId ?? "__inbox__";
             const run = async (): Promise<
                 | { ok: true; document: DocumentDto }
                 | { ok: false; conflict?: boolean; message: string }
             > => {
                 try {
-                    const latest = await api<DocumentDto>(
-                        `/api/documents/${encodeURIComponent(target.id)}`,
-                    );
-                    const nextBody = appendTaskToMarkdown(latest.body, rawText);
-                    if (nextBody === null) {
-                        return { ok: false, message: "请输入待办内容" };
-                    }
-                    const updated = await patchNote(
-                        { id: latest.id, version: latest.version },
-                        { body: nextBody, origin: "manual" },
-                    );
+                    const updated = await quickAddTask({
+                        text: rawText,
+                        ...(targetNoteId
+                            ? { targetDocumentId: targetNoteId }
+                            : {}),
+                    });
+                    onTaskDocumentUpdated?.(updated);
                     return { ok: true, document: updated };
                 } catch (cause: unknown) {
                     if (cause instanceof ApiError && cause.code === 409) {
                         return {
                             ok: false,
                             conflict: true,
-                            message: "笔记已在别处修改，请重试",
+                            message: "文档已在别处修改，请重试",
                         };
                     }
                     if (cause instanceof ApiError && cause.code === 404) {
                         return {
                             ok: false,
-                            message: "笔记不存在或已删除",
+                            message: "目标文档不存在或已删除",
                         };
                     }
                     return {
@@ -285,20 +287,20 @@ export function HomeMasthead({
                 }
             };
 
-            // Serialize quick-add mutations per note so rapid consecutive Enters
+            // Serialize quick-add mutations per target so rapid consecutive Enters
             // never race on the same document version.
-            const prev = quickAddQueueRef.current.get(target.id) ??
+            const prev = quickAddQueueRef.current.get(queueKey) ??
                 Promise.resolve();
             const current = prev.catch(() => {}).then(run);
-            quickAddQueueRef.current.set(target.id, current);
+            quickAddQueueRef.current.set(queueKey, current);
             void current.finally(() => {
-                if (quickAddQueueRef.current.get(target.id) === current) {
-                    quickAddQueueRef.current.delete(target.id);
+                if (quickAddQueueRef.current.get(queueKey) === current) {
+                    quickAddQueueRef.current.delete(queueKey);
                 }
             });
             return current;
         },
-        [notes],
+        [onTaskDocumentUpdated],
     );
 
     const continueList = useMemo(
@@ -307,8 +309,9 @@ export function HomeMasthead({
     );
     const hasHeader = showDate || showTime;
     const hasNotes = Boolean(user) && !notesLoading && notes.length > 0;
+    const showMastheadSections = Boolean(user) && !notesLoading;
     const hasSignedInContent = Boolean(user) &&
-        (continueList.length > 0 || hasNotes);
+        (continueList.length > 0 || showMastheadSections);
     const isCompactSide = placement.mode === "side" && !hasSignedInContent;
 
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -544,6 +547,14 @@ export function HomeMasthead({
         user && (isNarrow ? effectiveCollapsed : effectiveSideCollapsed)
             ? openTaskCount
             : 0;
+    const showPeekChevron = isNarrow && effectiveCollapsed && !isGuest;
+    const peekChevron = showPeekChevron && (
+        <ChevronDown
+            size="1em"
+            className="icon-sm home-masthead__peek-chevron shrink-0 inline-block align-middle text-[var(--muted)]"
+            aria-hidden="true"
+        />
+    );
     const peekTasks = peekTaskCount > 0 && (
         <span className="home-masthead__peek-tasks text-[var(--accent)]" aria-hidden="true">
             {peekTaskCount} 待办
@@ -585,24 +596,32 @@ export function HomeMasthead({
                             <span className="home-masthead__weekday font-normal text-[var(--muted)] tracking-[0.16em] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                 {dateParts.weekday}
                             </span>
-                            <span className="home-masthead__month font-medium">
+                            <span className="home-masthead__month font-semibold">
                                 {dateParts.month}
+                                {!showTime && !peekTasks && peekChevron && (
+                                    <>
+                                        {" "}
+                                        {peekChevron}
+                                    </>
+                                )}
                             </span>
                             {(showTime || peekTasks) && (
-                                <span className="home-masthead__time font-medium tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                                <span className="home-masthead__time inline-flex items-center gap-[var(--space-1)] font-medium tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                     {showTime && dateParts.time}
                                     {showTime && peekSeparator}
                                     {peekTasks}
+                                    {peekChevron}
                                 </span>
                             )}
                         </span>
                     </>
                 )
                 : (
-                    <span className="home-masthead__time home-masthead__time--solo font-medium tabular-nums">
+                    <span className="home-masthead__time home-masthead__time--solo inline-flex items-center gap-[var(--space-1)] font-medium tabular-nums">
                         {dateParts.time}
                         {peekSeparator}
                         {peekTasks}
+                        {peekChevron}
                     </span>
                 )}
         </time>
@@ -659,7 +678,8 @@ export function HomeMasthead({
         : null;
 
     const showDek = !isGuest &&
-        (continueList.length > 0 || (!hasHeader && Boolean(sideCollapseButton)));
+        (continueList.length > 0 ||
+            (!hasHeader && (Boolean(sideCollapseButton) || showPeekChevron)));
     const bodyContent = (
         <>
             {clockElement && (
@@ -673,15 +693,28 @@ export function HomeMasthead({
                 <div className="home-masthead__dek">
                     <div className="home-masthead__dek-row flex items-baseline justify-between gap-[var(--space-2)] pt-[var(--space-3)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                         {continueNav}
-                        {!hasHeader && sideCollapseButton}
+                        {!hasHeader && (
+                            <>
+                                {sideCollapseButton}
+                                {peekChevron && (
+                                    <span className="inline-flex items-center gap-[var(--space-1)]">
+                                        {peekTasks}
+                                        {peekChevron}
+                                    </span>
+                                )}
+                            </>
+                        )}
                     </div>
                 </div>
             )}
 
-            {hasNotes && (
+            {showMastheadSections && (
                 <Suspense fallback={null}>
                     <MastheadSections
                         notes={notes}
+                        inboxNote={inboxNote}
+                        taskSources={taskSources}
+                        defaultTodoTarget="inbox"
                         now={now}
                         onOpenNote={onOpenNote}
                         onToggleTask={onToggleTask}
@@ -718,7 +751,7 @@ export function HomeMasthead({
             className="home-masthead__all-notes ui-focus-ring touch-target"
             onClick={(event) => onOpenNotes(event.currentTarget)}
         >
-            全部笔记 →
+            全部文档 →
         </Button>
     );
 

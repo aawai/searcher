@@ -1,5 +1,9 @@
 import { assertEquals } from "@std/assert";
-import { domainWorkspaceReducer, initialDocumentsWorkspaceState } from "./workspace-state.ts";
+import {
+    areWorkspaceRoutesEqual,
+    domainWorkspaceReducer,
+    initialDocumentsWorkspaceState,
+} from "./workspace-state.ts";
 
 Deno.test("Workspace navigation replaces the current note and preserves query and scope", () => {
     const initial = { ...initialDocumentsWorkspaceState, query: "work", scope: { type: "favorite" as const } };
@@ -16,4 +20,21 @@ Deno.test("Workspace creation replaces only a new route", () => {
     assertEquals(domainWorkspaceReducer(draft, { type: "created", id: "one" }).route, { view: "documents/edit", id: "one" });
     assertEquals(domainWorkspaceReducer(initialDocumentsWorkspaceState, { type: "created", id: "one" }), initialDocumentsWorkspaceState);
     assertEquals(domainWorkspaceReducer(draft, { type: "reset" }), initialDocumentsWorkspaceState);
+});
+
+Deno.test("Workspace route equality distinguishes snippet vs doc creation target", () => {
+    assertEquals(
+        areWorkspaceRoutesEqual(
+            { view: "documents/new", target: { notebookId: null, isHomeFixed: false } },
+            { view: "documents/new", target: { notebookId: null, isHomeFixed: false, kind: "doc" } },
+        ),
+        true,
+    );
+    assertEquals(
+        areWorkspaceRoutesEqual(
+            { view: "documents/new", target: { notebookId: null, isHomeFixed: false, kind: "doc" } },
+            { view: "documents/new", target: { notebookId: null, isHomeFixed: false, kind: "snippet" } },
+        ),
+        false,
+    );
 });

@@ -482,7 +482,7 @@ Deno.test("workspace dock contracts", async (t) => {
         async (t) => {
             await using s = await openDockUser(harness, "normal_dock_user");
             const { page, creds } = s;
-            const legacyRemoved = ["资料库", "笔记", "AI"];
+            const legacyRemoved = ["资料库", "文档", "笔记", "AI"];
 
             await t.step(
                 "normal user avatar menu has strictly 4 items (no admin, no library/notes/ai)",
@@ -829,7 +829,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     await page.goto(`${origin}/`);
                     await dockNav(page).waitFor({ state: "visible" });
                     const managed = await openDockManagement(page);
-                    for (const label of ["笔记", "AI"]) {
+                    for (const label of ["文档", "AI"]) {
                         // e2e-copy-ok: explicit a11y/label contract assertion
                         await managed.getByRole("switch", {
                             name: `显示 ${label}`,

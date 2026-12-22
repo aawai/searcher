@@ -164,7 +164,9 @@ export function ZenLayout(props: HomeLayoutProps) {
             <HomeMasthead
                 user={user}
                 notes={props.homeNotes}
+                inboxNote={props.inboxNote}
                 notesLoading={props.notesLoading}
+                onTaskDocumentUpdated={props.onTaskDocumentUpdated}
                 showDate={appearance.showHomeDate}
                 showTime={appearance.showHomeTime}
                 showContinue={props.showContinue}

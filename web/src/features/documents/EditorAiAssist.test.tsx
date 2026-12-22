@@ -64,7 +64,7 @@ Deno.test("EditorAiAssist helpers: pickDefaultAiModel and buildEditorAiPrompt", 
         },
         30,
     );
-    assertStringIncludes(promptFromNote, "当前笔记「架构笔记」");
+    assertStringIncludes(promptFromNote, "当前文档「架构笔记」");
     assertStringIncludes(promptFromNote, "[内容已截断，仅包含前 30 字符]");
 });
 
@@ -858,7 +858,7 @@ Deno.test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chip
         const applyBtn = findBtn((b) => b.textContent?.trim() === "应用所选");
         assert(applyBtn !== undefined);
         await actFlush(() => applyBtn!.click(), 20);
-        assertEquals(appended, ["#前端 #新标签\n相关笔记：[[设计规范]]"]);
+        assertEquals(appended, ["#前端 #新标签\n相关文档：[[设计规范]]"]);
     });
 });
 

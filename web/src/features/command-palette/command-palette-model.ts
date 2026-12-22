@@ -1,4 +1,5 @@
 import type { DocumentSummaryDto } from "@shared/documents.ts";
+import { firstCommandPreviewLine } from "@shared/command-preview.ts";
 import type { PersonalSearchAppDto } from "@shared/personal-search.ts";
 import {
     type CalculatorResult,
@@ -17,6 +18,13 @@ export type PaletteWindowTarget = "home" | WindowId;
 
 export type CommandPaletteItem =
     | { kind: "calculator"; result: CalculatorResult }
+    | {
+        kind: "snippet";
+        document: DocumentSummaryDto;
+        command: string;
+        preview: string;
+        lang: string | null;
+    }
     | { kind: "document"; document: DocumentSummaryDto }
     | { kind: "app"; app: PersonalSearchAppDto }
     | { kind: "conversation"; conversation: AiConversationDto }
@@ -30,6 +38,7 @@ export type CommandPaletteItem =
 
 export type CommandPaletteGroupId =
     | "calculator"
+    | "snippet"
     | "document"
     | "app"
     | "conversation"
@@ -76,7 +85,7 @@ export const WORKSPACE_WINDOW_ENTRIES: readonly WorkspaceWindowEntry[] = [
     },
     {
         id: "notes",
-        label: "笔记",
+        label: "文档",
         keywords: ["notes", "documents", "docs", "笔记", "文档"],
         requiresUser: true,
     },
@@ -213,11 +222,26 @@ export function buildCommandPaletteGroups(
         }]);
     }
     if (input.signedIn) {
-        push(
-            "document",
-            "笔记",
-            input.documents.map((document) => ({ kind: "document", document })),
-        );
+        const snippets: CommandPaletteItem[] = [];
+        const docs: CommandPaletteItem[] = [];
+        for (const document of input.documents) {
+            if (document.kind === "snippet" && document.primaryCommand) {
+                snippets.push({
+                    kind: "snippet",
+                    document,
+                    command: document.primaryCommand,
+                    preview: firstCommandPreviewLine(
+                        document.primaryCommand,
+                        document.primaryCommandLang,
+                    ),
+                    lang: document.primaryCommandLang,
+                });
+            } else {
+                docs.push({ kind: "document", document });
+            }
+        }
+        push("snippet", "片段", snippets);
+        push("document", "文档", docs);
         push(
             "app",
             "应用",
@@ -234,6 +258,8 @@ export function paletteItemId(item: CommandPaletteItem): string {
     switch (item.kind) {
         case "calculator":
             return `calc:${item.result.expression}`;
+        case "snippet":
+            return `snippet:${item.document.id}`;
         case "document":
             return `doc:${item.document.id}`;
         case "app":

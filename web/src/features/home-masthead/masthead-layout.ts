@@ -328,7 +328,7 @@ export function buildMastheadStamp(
         : null;
     const time = showDate && showTime ? dateParts.time : null;
     const notesLabel = !showDate && !showTime && signedIn && notesCount > 0
-        ? `${notesCount} 篇笔记`
+        ? `${notesCount} 篇文档`
         : null;
     const spoken = [
         dateMeta ? `${primary} ${dateMeta}` : primary,

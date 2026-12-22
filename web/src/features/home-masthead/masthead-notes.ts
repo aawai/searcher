@@ -1,3 +1,8 @@
+import type { DocumentKind } from "@shared/documents.ts";
+import {
+    firstCommandPreviewLine,
+    normalizeCodeLang,
+} from "@shared/command-preview.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
 import { listTasks } from "../home-layouts/note-tasks.ts";
 import { parseNoteMarkdown } from "../workspace/note-summary.ts";
@@ -5,6 +10,7 @@ import { parseNoteMarkdown } from "../workspace/note-summary.ts";
 interface MdastNode {
     type: string;
     value?: string;
+    lang?: string | null;
     checked?: boolean | null;
     children?: MdastNode[];
 }
@@ -12,10 +18,12 @@ interface MdastNode {
 export type MastheadEntrySummary =
     | {
         kind: "code";
-        /** First non-empty line of the code block or inline code. */
+        /** First non-comment executable line of the code block or inline code. */
         text: string;
-        /** Full code string copied by "复制命令". */
+        /** Full code string copied by copy action. */
         code: string;
+        /** Normalized language label when available. */
+        lang: string | null;
     }
     | {
         kind: "tasks-only";
@@ -44,11 +52,59 @@ export interface MastheadTaskRow {
     checked: boolean;
 }
 
+export interface MastheadTaskGroup {
+    note: HomeNoteItem;
+    noteId: string;
+    noteTitle: string;
+    items: MastheadTaskRow[];
+}
+
 export interface MastheadTasksModel {
     done: number;
     total: number;
     open: number;
     items: MastheadTaskRow[];
+}
+
+export function groupMastheadTasks(
+    items: readonly MastheadTaskRow[],
+): MastheadTaskGroup[] {
+    const groups: MastheadTaskGroup[] = [];
+    const byNote = new Map<string, MastheadTaskGroup>();
+    for (const item of items) {
+        let group = byNote.get(item.noteId);
+        if (!group) {
+            group = {
+                note: item.note,
+                noteId: item.noteId,
+                noteTitle: item.noteTitle,
+                items: [],
+            };
+            byNote.set(item.noteId, group);
+            groups.push(group);
+        }
+        group.items.push(item);
+    }
+    return groups;
+}
+
+export function partitionMastheadTasks(
+    items: readonly MastheadTaskRow[],
+    justCompletedKeys: ReadonlySet<string> = new Set(),
+): {
+    activeItems: MastheadTaskRow[];
+    completedItems: MastheadTaskRow[];
+} {
+    const activeItems: MastheadTaskRow[] = [];
+    const completedItems: MastheadTaskRow[] = [];
+    for (const item of items) {
+        if (!item.checked || justCompletedKeys.has(item.key)) {
+            activeItems.push(item);
+        } else {
+            completedItems.push(item);
+        }
+    }
+    return { activeItems, completedItems };
 }
 
 export function mastheadTaskKey(noteId: string, index: number): string {
@@ -185,10 +241,14 @@ function countTasksInBlocks(
     return progress;
 }
 
-function extractStandaloneCode(block: MdastNode): string | null {
+function extractStandaloneCode(
+    block: MdastNode,
+): { code: string; lang: string | null } | null {
     if (block.type === "code" && typeof block.value === "string") {
         const trimmed = block.value.replace(/\r\n/gu, "\n").trim();
-        return trimmed.length > 0 ? trimmed : null;
+        return trimmed.length > 0
+            ? { code: trimmed, lang: normalizeCodeLang(block.lang) }
+            : null;
     }
     if (block.type === "paragraph") {
         const meaningful = (block.children ?? []).filter((child) =>
@@ -200,30 +260,40 @@ function extractStandaloneCode(block: MdastNode): string | null {
             typeof meaningful[0].value === "string"
         ) {
             const trimmed = meaningful[0].value.trim();
-            return trimmed.length > 0 ? trimmed : null;
+            return trimmed.length > 0 ? { code: trimmed, lang: null } : null;
         }
     }
     return null;
 }
 
-function firstNonEmptyLine(code: string): string {
-    for (const line of code.split(/\r?\n/u)) {
-        const trimmed = line.trim();
-        if (trimmed.length > 0) return trimmed;
-    }
-    return "";
-}
-
 /**
- * Derives the masthead entry summary for a pinned note:
- * - `code`: first content block is a code block or a whole-paragraph inline code
+ * Derives the masthead entry summary for a pinned document:
+ * - `code`: explicit `snippet` kind with primary command, OR any meaningful code block / whole-paragraph inline code
  * - `tasks-only`: content blocks consist solely of task list items
  * - `text`: readable plain text with Markdown syntax, images and HTML removed
  * Untitled notes skip their leading title block so the first line is not repeated.
  */
 export function summarizeMastheadEntry(
-    note: { title: string | null; displayTitle: string; body: string },
+    note: {
+        title: string | null;
+        displayTitle: string;
+        body: string;
+        kind?: DocumentKind;
+        primaryCommand?: string | null;
+        primaryCommandLang?: string | null;
+    },
 ): MastheadEntrySummary {
+    if (note.kind === "snippet" && note.primaryCommand?.trim()) {
+        const code = note.primaryCommand.replace(/\r\n/gu, "\n").trim();
+        const lang = normalizeCodeLang(note.primaryCommandLang);
+        return {
+            kind: "code",
+            text: firstCommandPreviewLine(code, lang),
+            code,
+            lang,
+        };
+    }
+
     const root = parseNoteMarkdown(note.body) as MdastNode;
     let blocks = (root.children ?? []).filter(isMeaningfulBlock);
 
@@ -231,10 +301,6 @@ export function summarizeMastheadEntry(
     if (isUntitled && blocks.length > 0) {
         const first = blocks[0];
         if (first.type === "heading" || first.type === "paragraph") {
-            // If the first paragraph is a standalone inline-code command and the only block,
-            // only skip it if there are subsequent blocks; wait: an untitled note whose only
-            // line is `title` should not repeat that line as summary text unless it's a code command?
-            // Spec: "无标题笔记：标题用 displayTitle（首行），摘要从下一块开始，不重复。"
             if (blocks.length > 1) {
                 blocks = blocks.slice(1);
             } else {
@@ -262,13 +328,17 @@ export function summarizeMastheadEntry(
         return { kind: "text", segments: [] };
     }
 
-    const code = extractStandaloneCode(blocks[0]);
-    if (code !== null) {
-        return {
-            kind: "code",
-            text: firstNonEmptyLine(code),
-            code,
-        };
+    // Extract the first code block or standalone inline-code paragraph even when prose precedes it.
+    for (const block of blocks) {
+        const extracted = extractStandaloneCode(block);
+        if (extracted !== null) {
+            return {
+                kind: "code",
+                text: firstCommandPreviewLine(extracted.code, extracted.lang),
+                code: extracted.code,
+                lang: extracted.lang,
+            };
+        }
     }
 
     if (blocks.every(isOnlyTasksBlock)) {

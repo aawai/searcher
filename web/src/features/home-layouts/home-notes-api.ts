@@ -2,7 +2,10 @@ import {
     DOCUMENT_PAGE_MAX_LIMIT,
     type DocumentDto,
     type DocumentSummaryDto,
+    type DocumentTasksOverviewDto,
     type HomeOrderDto,
+    type QuickAddTaskInput,
+    type QuickAddTaskResultDto,
     type UpdateDocumentInput,
 } from "@shared/documents.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
@@ -157,4 +160,40 @@ export async function trashNote(
 export async function restoreNote(id: string): Promise<HomeNoteItem | null> {
     await api(documentPath(id, "/restore"), { method: "POST" });
     return fetchHomeNote(id);
+}
+
+/** Returns the current user's live inbox document, or null when not yet created. */
+export function fetchInboxNote(): Promise<DocumentDto | null> {
+    return api<DocumentDto | null>(`${DOCUMENTS}/inbox`);
+}
+
+/** Idempotently fetches or creates the current user's protected inbox document. */
+export function ensureInboxNote(): Promise<DocumentDto> {
+    return api<DocumentDto>(`${DOCUMENTS}/inbox/ensure`, { method: "POST" });
+}
+
+/** Adds a task item into the inbox (default) or the specified document. */
+export async function quickAddTask(
+    input: QuickAddTaskInput,
+): Promise<DocumentDto> {
+    const res = await api<QuickAddTaskResultDto>(
+        `${DOCUMENTS}/tasks/quick-add`,
+        json("POST", input),
+    );
+    return res.document;
+}
+
+/** Fetches the inbox and all documents containing task items. */
+export function fetchTasksOverview(): Promise<DocumentTasksOverviewDto> {
+    return api<DocumentTasksOverviewDto>(`${DOCUMENTS}/tasks/overview`);
+}
+
+/** Removes completed `- [x]` task items from the inbox document. */
+export function clearCompletedInboxTasks(
+    version: number,
+): Promise<DocumentDto> {
+    return api<DocumentDto>(
+        `${DOCUMENTS}/inbox/clear-completed`,
+        json("POST", { version }),
+    );
 }

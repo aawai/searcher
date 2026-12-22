@@ -19,6 +19,7 @@ import {
     Search,
     Settings,
     Sparkles,
+    Terminal,
     Trash2,
 } from "lucide-react";
 import { type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
@@ -55,6 +56,7 @@ export interface OmniboxListboxView {
     onlineUnavailable: boolean;
     engine: EngineId;
     copiedCalculation?: OmniboxCopiedCalculation | null;
+    copiedSnippet?: { id: string; status: "copied" | "failed" } | null;
 }
 
 const COMMAND_ID_ICONS: Record<string, typeof Settings> = {
@@ -90,6 +92,7 @@ export function QuickCommandIcon({
 
 const SIMPLE_ITEM_ICONS = {
     calculator: Calculator,
+    snippet: Terminal,
     ai: Sparkles,
     document: FileText,
     folder: Folder,
@@ -127,6 +130,8 @@ function itemLabel(item: OmniboxItem): string {
     switch (item.kind) {
         case "calculator":
             return `= ${item.result.formatted}`;
+        case "snippet":
+            return item.document.displayTitle;
         case "ai":
             return item.query;
         case "document":
@@ -146,6 +151,7 @@ function itemLabel(item: OmniboxItem): string {
 function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
     switch (item.kind) {
         case "calculator":
+        case "snippet":
             return null;
         case "ai":
             return formatShortcut(SHORTCUTS.searchAskAi.binding);
@@ -239,6 +245,10 @@ export function OmniboxListbox(
                                     item.result.expression
                             ? view.copiedCalculation.status
                             : null;
+                        const snippetStatus = item.kind === "snippet" &&
+                                view.copiedSnippet?.id === item.document.id
+                            ? view.copiedSnippet.status
+                            : null;
                         return (
                             <AutocompleteItem
                                 key={key}
@@ -251,6 +261,8 @@ export function OmniboxListbox(
                                 className={`suggestion-item w-full min-h-[var(--control-height)] flex items-center justify-between gap-[var(--space-3)] px-[var(--space-3)] rounded-[var(--shape-suggestions-inner-radius)] text-[var(--foreground)] text-left text-[length:var(--font-body-size)] cursor-pointer${
                                     item.kind === "calculator"
                                         ? " suggestion-item--calculator"
+                                        : item.kind === "snippet"
+                                        ? " py-[var(--space-1-5)]"
                                         : ""
                                 }${selected ? " active" : ""}`}
                                 onPointerDown={(event) => {
@@ -287,6 +299,53 @@ export function OmniboxListbox(
                                                 <span className="suggestion-calc-expr font-mono tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] truncate">
                                                     {item.result.expression}
                                                 </span>
+                                            </span>
+                                        )
+                                        : item.kind === "snippet"
+                                        ? (
+                                            <span className="suggestion-snippet-main flex flex-col gap-0.5 min-w-0 flex-1">
+                                                <span className="flex items-center gap-[var(--space-1-5)] min-w-0">
+                                                    <span className="font-medium truncate min-w-0">
+                                                        {splitSuggestionLabel(
+                                                            item.document
+                                                                .displayTitle,
+                                                            view.matchingQuery,
+                                                        ).map((segment, i) => (
+                                                            <span
+                                                                key={i}
+                                                                className={segment
+                                                                        .kind ===
+                                                                        "match"
+                                                                    ? "font-semibold text-[var(--accent)]"
+                                                                    : undefined}
+                                                            >
+                                                                {segment.text}
+                                                            </span>
+                                                        ))}
+                                                    </span>
+                                                    {item.lang && (
+                                                        <span className="shrink-0 rounded-[var(--radius-sm)] bg-[color-mix(in_oklab,var(--foreground)_6%,transparent)] px-1.5 py-[1px] font-mono text-[11px] leading-tight text-[var(--muted)] lowercase">
+                                                            {item.lang}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                <code className="font-mono text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] truncate min-w-0">
+                                                    {splitSuggestionLabel(
+                                                        item.preview,
+                                                        view.matchingQuery,
+                                                    ).map((segment, i) => (
+                                                        <span
+                                                            key={i}
+                                                            className={segment
+                                                                    .kind ===
+                                                                    "match"
+                                                                ? "font-semibold text-[var(--foreground)]"
+                                                                : undefined}
+                                                        >
+                                                            {segment.text}
+                                                        </span>
+                                                    ))}
+                                                </code>
                                             </span>
                                         )
                                         : (
@@ -349,6 +408,33 @@ export function OmniboxListbox(
                                                         复制
                                                     </>
                                                 )}
+                                        </span>
+                                    )
+                                    : item.kind === "snippet"
+                                    ? (
+                                        <span
+                                            className={`suggestion-badge suggestion-calc-badge inline-flex items-center gap-[var(--space-1)] shrink-0 max-w-[140px] truncate text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]${
+                                                snippetStatus === "copied"
+                                                    ? " is-copied"
+                                                    : snippetStatus === "failed"
+                                                    ? " is-failed"
+                                                    : ""
+                                            }`}
+                                        >
+                                            {snippetStatus === "copied"
+                                                ? (
+                                                    <>
+                                                        <Check
+                                                            size="1em"
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                        已复制
+                                                    </>
+                                                )
+                                                : snippetStatus === "failed"
+                                                ? "复制失败"
+                                                : "↵ 复制"}
                                         </span>
                                     )
                                     : badge && (

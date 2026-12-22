@@ -254,7 +254,7 @@ Deno.test("library windows contracts", async (t) => {
             await createNote(page, "全屏笔记");
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const sidebar = frame.getByRole("button", {
-                name: "笔记侧栏",
+                name: "文档侧栏",
                 exact: true,
             });
             const sidebarExpanded = await sidebar.getAttribute("aria-expanded");
@@ -306,7 +306,7 @@ Deno.test("library windows contracts", async (t) => {
             assertEquals(
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 await frame.getByRole("button", {
-                    name: "笔记侧栏",
+                    name: "文档侧栏",
                     exact: true,
                 }).count(),
                 1,
@@ -398,7 +398,7 @@ Deno.test("library windows contracts", async (t) => {
         }
         await outlineButton.click();
         // e2e-copy-ok: explicit a11y/label contract assertion
-        await frame.getByRole("dialog", { name: "笔记大纲", exact: true })
+        await frame.getByRole("dialog", { name: "文档大纲", exact: true })
             .waitFor({ state: "visible" });
         await page.setViewportSize({ width: 1600, height: 900 });
         await page.waitForFunction(() =>
@@ -439,7 +439,7 @@ Deno.test("library windows contracts", async (t) => {
             const layout = frame.locator(".documents-layout");
             // e2e-copy-ok: explicit a11y/label contract assertion
             const drawer = frame.getByRole("dialog", {
-                name: "笔记大纲",
+                name: "文档大纲",
                 exact: true,
             });
             // e2e-copy-ok: explicit a11y/label contract assertion
@@ -449,7 +449,7 @@ Deno.test("library windows contracts", async (t) => {
             });
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const sidebarButton = frame.getByRole("button", {
-                name: "笔记侧栏",
+                name: "文档侧栏",
                 exact: true,
             });
             // e2e-copy-ok: dynamic fixture entity text
@@ -459,7 +459,7 @@ Deno.test("library windows contracts", async (t) => {
             });
             // e2e-copy-ok: explicit a11y/label contract assertion
             const dismiss = drawer.getByRole("button", {
-                name: "关闭笔记大纲",
+                name: "关闭文档大纲",
                 exact: true,
             });
 

@@ -22,10 +22,20 @@ export interface DocumentUpdatedEvent {
     updatedAt: number;
 }
 
+export type DocumentKind = "doc" | "inbox" | "snippet";
+export type MutableDocumentKind = "doc" | "snippet";
+
 export type DocumentScope =
     | {
-        readonly type: "all" | "recent" | "favorite" | "home" | "uncategorized";
+        readonly type:
+            | "all"
+            | "recent"
+            | "favorite"
+            | "home"
+            | "uncategorized"
+            | "tasks";
     }
+    | { readonly type: "snippets"; readonly lang?: string }
     | { readonly type: "notebook"; readonly notebookId: string }
     | { readonly type: "tag"; readonly tag: string };
 export interface DocumentTagCountDto {
@@ -51,6 +61,11 @@ export interface DocumentSummaryDto {
     title: string | null;
     displayTitle: string;
     snippet: string;
+    kind: DocumentKind;
+    openTaskCount: number;
+    totalTaskCount: number;
+    primaryCommand: string | null;
+    primaryCommandLang: string | null;
     notebookId: string | null;
     notebookName?: string;
     isFavorite: boolean;
@@ -86,6 +101,7 @@ export interface DocumentListInput {
 export interface CreateDocumentInput {
     title?: string | null;
     body?: string;
+    kind?: MutableDocumentKind;
     notebookId?: string | null;
     isHomeFixed?: boolean;
     homeSortOrder?: number;
@@ -95,10 +111,35 @@ export interface UpdateDocumentInput {
     version: number;
     title?: string | null;
     body?: string;
+    kind?: MutableDocumentKind;
     isFavorite?: boolean;
     isHomeFixed?: boolean;
     homeSortOrder?: number;
     origin?: "autosave" | "manual" | "conflict_resolution" | "restore";
+}
+export interface QuickAddTaskInput {
+    text: string;
+    targetDocumentId?: string;
+}
+export interface QuickAddTaskResultDto {
+    document: DocumentDto;
+}
+export interface DocumentTasksOverviewDto {
+    inbox: DocumentDto | null;
+    items: DocumentDto[];
+}
+export interface DocumentTasksSummaryDto {
+    inboxId: string | null;
+    inboxTitle: string | null;
+    inboxOpenCount: number;
+    totalOpenCount: number;
+}
+export interface DocumentSnippetLangCountDto {
+    lang: string;
+    count: number;
+}
+export interface DocumentSnippetLangsDto {
+    items: DocumentSnippetLangCountDto[];
 }
 export type DocumentVersionReason =
     | "snapshot"

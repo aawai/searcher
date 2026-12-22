@@ -1,5 +1,5 @@
 import type { EngineId } from "@shared/engines.ts";
-import type { UpdateDocumentInput } from "@shared/documents.ts";
+import type { DocumentDto, UpdateDocumentInput } from "@shared/documents.ts";
 import type { HomeContinueDto, UserDto } from "@shared/contracts.ts";
 import type { Appearance } from "../../app/state.tsx";
 import type { Reachability } from "../../components/searcher/SearcherSearchInput.tsx";
@@ -30,6 +30,8 @@ export interface HomeLayoutProps {
     groups: WebAppGroup[];
     notesLoading: boolean;
     homeNotes: HomeNoteItem[];
+    inboxNote?: HomeNoteItem | null;
+    onTaskDocumentUpdated?: (document: DocumentDto) => void;
     openApp: (
         app: {
             name: string;

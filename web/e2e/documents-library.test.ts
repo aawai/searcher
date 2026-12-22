@@ -239,7 +239,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const frame = libraryWindow(page, "notes");
             assertEquals(
                 await frame.locator(".window-frame__title").textContent(),
-                "笔记",
+                "文档",
             );
             const box = await frame.boundingBox();
             assert(box);
@@ -266,7 +266,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const search = panel.locator(
                 "input[data-workspace-search]:visible",
             );
-            assertEquals(await search.getAttribute("aria-label"), "搜索笔记");
+            assertEquals(await search.getAttribute("aria-label"), "搜索文档");
             await search.fill("unique keyword");
             // e2e-copy-ok: legacy UI control pending dedicated hook
             await panel.getByRole("heading", { name: "搜索结果", level: 3 })
@@ -327,7 +327,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const section = (name: string) =>
                 panel.getByRole("heading", { name, level: 3 });
 
-            await section("最近笔记").waitFor();
+            await section("最近文档").waitFor();
             await waitForRowCount(4);
             assertEquals(
                 await panel.locator("[data-document-id] [data-pinned]").count(),
@@ -336,8 +336,8 @@ Deno.test("production documents library workspace contracts", async (t) => {
             assertEquals(await panel.getByRole("radio").count(), 0);
 
             await btn(panel, "收藏").click();
-            await section("收藏笔记").waitFor();
-            await btn(panel, "打开笔记：Beta Document").waitFor();
+            await section("收藏文档").waitFor();
+            await btn(panel, "打开文档：Beta Document").waitFor();
             await waitForRowCount(2);
             const text = await panel.textContent() ?? "";
             assertStringIncludes(text, "Beta Document");
@@ -349,7 +349,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             );
 
             await panel.locator('[data-notes-view="recent"]').click();
-            await section("最近笔记").waitFor();
+            await section("最近文档").waitFor();
             await waitForRowCount(4);
 
             await panel.locator('[data-notes-view="tree"]').click();
@@ -376,7 +376,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await search.fill("Document");
             await waitForRowCount(4);
             await search.fill("");
-            await section("最近笔记").waitFor();
+            await section("最近文档").waitFor();
             await waitForRowCount(4);
         },
     );
@@ -392,7 +392,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             const target = row(doc.id);
             await target.waitFor();
             // e2e-copy-ok: explicit a11y/label contract assertion
-            const actions = target.getByRole("button", { name: /^笔记操作：/ });
+            const actions = target.getByRole("button", { name: /^文档操作：/ });
 
             await actions.click();
             for (
@@ -491,7 +491,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             assert(id, "created document row must expose its id");
 
             // e2e-copy-ok: explicit a11y/label contract assertion
-            await created.getByRole("button", { name: /^笔记操作：/ }).click();
+            await created.getByRole("button", { name: /^文档操作：/ }).click();
             await menuItem("移至回收站").click();
             const confirm = page.getByRole("alertdialog");
             await confirm.waitFor();
@@ -506,13 +506,13 @@ Deno.test("production documents library workspace contracts", async (t) => {
 
             await visit("/trash");
             // e2e-copy-ok: legacy UI control pending dedicated hook
-            await page.getByRole("tab", { name: /^笔记/ }).click();
+            await page.getByRole("tab", { name: /^文档/ }).click();
             await btn(
                 page.locator(".trash-table-view tr", { hasText: title }),
                 "恢复",
             ).click();
             // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-            await page.locator(".trash-status", { hasText: "笔记已恢复" })
+            await page.locator(".trash-status", { hasText: "文档已恢复" })
                 .waitFor();
             await waitForDocument(page, id, (d) => d.title === title);
 
@@ -549,7 +549,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 name: "创建目标笔记本",
                 exact: true,
             }).click();
-            await expectTooltip(create, "在“创建目标笔记本”中新建笔记");
+            await expectTooltip(create, "在“创建目标笔记本”中新建文档");
             const inNotebook = await saveNew("笔记本目标");
             assertEquals(inNotebook.notebookId, notebook.id);
             assertEquals(inNotebook.isHomeFixed, false);
@@ -557,7 +557,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await tree.getByRole("treeitem", { name: "笔记本目标" }).waitFor();
 
             await openNoteRows(page);
-            await expectTooltip(create, "新建笔记");
+            await expectTooltip(create, "新建文档");
             const recent = await saveNew("最近目标");
             assertEquals(recent.notebookId, null);
             assertEquals(recent.isHomeFixed, false);
@@ -898,6 +898,81 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 await page.locator("#search-query").isEnabled(),
                 true,
                 "calm home search is usable after closing details",
+            );
+        },
+    );
+
+    await t.step(
+        "Two-tier sidebar: pinned inbox, tasks overview and snippets grid",
+        async () => {
+            await createDocument({
+                title: "Docker Cleanup Snippet",
+                body: "```sh\ndocker system prune -af\n```",
+                kind: "snippet",
+            });
+            await visit("/?view=notes");
+            await ensureSidebarOpen(page);
+
+            const sidebarNav = panel.locator("[data-notes-sidebar]");
+            // Untitled two-tier sidebar has no static 笔记本 / 文件夹 heading button.
+            assertEquals(
+                // e2e-copy-ok: verifies removed static heading contract
+                await sidebarNav.getByRole("button", {
+                    name: "笔记本",
+                    exact: true,
+                }).count(),
+                0,
+            );
+            assertEquals(
+                // e2e-copy-ok: verifies removed static heading contract
+                await sidebarNav.getByRole("button", {
+                    name: "文件夹",
+                    exact: true,
+                }).count(),
+                0,
+            );
+
+            // Switch to 待办 overview and quick-add a task to inbox.
+            await sidebarNav.locator('[data-notes-view="tasks"]').click();
+            const tasksView = panel.locator(
+                '[data-documents-overview="tasks"]',
+            );
+            await tasksView.waitFor({ state: "visible" });
+            const quickAdd = tasksView.locator(
+                ".documents-tasks-quick-add__input",
+            );
+            await quickAdd.fill("买牛奶和咖啡");
+            await quickAdd.press("Enter");
+            await tasksView.locator(".documents-tasks-text", {
+                // e2e-copy-ok: dynamic fixture entity text
+                hasText: "买牛奶和咖啡",
+            }).waitFor({ state: "visible" });
+
+            // Check pinned 速记 row exists and opens the inbox document.
+            const inboxBtn = sidebarNav.locator("[data-notes-inbox]");
+            await inboxBtn.waitFor({ state: "visible" });
+            await inboxBtn.click();
+            await titleBox.waitFor({ state: "visible" });
+            assertEquals(await titleBox.inputValue(), "速记");
+
+            // Switch to 片段 grid and confirm snippet card renders with language and code.
+            await sidebarNav.locator('[data-notes-view="snippets"]').click();
+            const snippetsView = panel.locator(
+                '[data-documents-overview="snippets"]',
+            );
+            await snippetsView.waitFor({ state: "visible" });
+            const card = snippetsView.locator(".documents-snippet-card", {
+                hasText: "Docker Cleanup Snippet",
+            });
+            await card.waitFor({ state: "visible" });
+            assertStringIncludes(
+                await card.textContent() ?? "",
+                "docker system prune -af",
+            );
+            assertEquals(
+                await card.locator(".documents-snippet-card__lang")
+                    .textContent(),
+                "sh",
             );
         },
     );

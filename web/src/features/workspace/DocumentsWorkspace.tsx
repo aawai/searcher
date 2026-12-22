@@ -64,6 +64,10 @@ function drawerInitialFocus(overlay: HTMLElement): HTMLElement {
 }
 
 const DocumentEditor = lazy(() => import("../documents/DocumentEditor.tsx"));
+const DocumentTasksView = lazy(() =>
+    import("../documents/DocumentTasksView.tsx")
+);
+const DocumentSnippetsView = lazy(() => import("./DocumentSnippetsView.tsx"));
 
 export interface DocumentsWorkspaceProps {
     state: DocumentsRoute;
@@ -75,8 +79,13 @@ export interface DocumentsWorkspaceProps {
     onDocumentTrashed: (id: string) => void;
     onOpenDocument: (id: string) => Promise<boolean>;
     onNewDocument: (
-        target: { notebookId: string | null; isHomeFixed: boolean },
+        target: {
+            notebookId: string | null;
+            isHomeFixed: boolean;
+            kind?: "doc" | "snippet";
+        },
     ) => Promise<boolean>;
+    onNavigateRoot?: () => Promise<boolean>;
     onCreated: (id: string) => void;
     sidebarPersistent: boolean;
     sidebarOpen: boolean;
@@ -270,7 +279,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            aria-label="笔记侧栏"
+                            aria-label="文档侧栏"
                             aria-expanded={props.sidebarOpen}
                             aria-pressed={props.sidebarOpen}
                             aria-controls="notes-sidebar"
@@ -312,14 +321,38 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         return opened;
     };
     const newDocument = async (
-        target: { notebookId: string | null; isHomeFixed: boolean },
+        target: {
+            notebookId: string | null;
+            isHomeFixed: boolean;
+            kind?: "doc" | "snippet";
+        },
     ) => {
-        if (props.state.view !== "documents/new") {
+        if (
+            props.state.view !== "documents/new" ||
+            (props.state.target.kind ?? "doc") !== (target.kind ?? "doc") ||
+            props.state.target.notebookId !== target.notebookId
+        ) {
             if (!await props.onNewDocument(target)) return;
             setNewSession((value) => value + 1);
         }
         closeDrawer(false);
         setFocusTitleSignal((value) => (value ?? 0) + 1);
+    };
+    const handleScopeChange = async (nextScope: DocumentsScope) => {
+        if (
+            (nextScope.type === "tasks" || nextScope.type === "snippets") &&
+            props.state.view !== "documents/root" &&
+            props.onNavigateRoot
+        ) {
+            if (!await props.onNavigateRoot()) return;
+        }
+        props.onScopeChange(nextScope);
+        if (
+            (nextScope.type === "tasks" || nextScope.type === "snippets") &&
+            !keepDrawerOpenOnSelect
+        ) {
+            closeDrawer(true);
+        }
     };
     const editorKey = props.state.view === "documents/new" ||
             (props.state.view === "documents/edit" &&
@@ -343,7 +376,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                             variant="ghost"
                             size="icon"
                             className="window-frame__button touch-target"
-                            aria-label="笔记侧栏"
+                            aria-label="文档侧栏"
                             aria-expanded={props.sidebarOpen}
                             aria-controls="notes-sidebar"
                             onClick={() => {
@@ -382,7 +415,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
 
     const sidebarNav = (
         <nav
-            aria-label="笔记侧栏"
+            aria-label="文档侧栏"
             id="notes-sidebar"
             data-notes-sidebar=""
         >
@@ -393,7 +426,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 query={props.query}
                 onQueryChange={props.onQueryChange}
                 scope={props.scope}
-                onScopeChange={props.onScopeChange}
+                onScopeChange={(nextScope) => void handleScopeChange(nextScope)}
                 revision={revision}
                 eventSubscriptions={props.eventSubscriptions}
                 onOpenDocument={openDocument}
@@ -448,7 +481,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         restoreFocus={restoreDrawerFocus}
                         restoreFocusRef={props.sidebarTriggerRef}
                         initialFocus={drawerInitialFocus}
-                        label="笔记侧栏"
+                        label="文档侧栏"
                         className="documents-sidebar-drawer"
                         bodyClassName="documents-sidebar-drawer__body flex min-h-0 flex-1 flex-col p-0"
                         dataAttributes={{ "data-notes-drawer": "" }}
@@ -472,7 +505,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         restoreFocus={restoreDrawerFocus}
                         initialFocus={drawerInitialFocus}
                         restoreFocusRef={props.sidebarTriggerRef}
-                        label="笔记侧栏"
+                        label="文档侧栏"
                         className="documents-sidebar vibrancy-sidebar box-border min-h-0 min-w-0"
                     >
                         {sidebarNav}
@@ -508,13 +541,13 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 onOpenChange={(open) => setOutline(open, true)}
                 restoreFocus={outlineRestoreFocus}
                 restoreFocusRef={outlineTriggerRef}
-                label="笔记大纲"
+                label="文档大纲"
                 className="documents-outline-drawer"
             >
                 <button
                     type="button"
                     className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
-                    aria-label="关闭笔记大纲"
+                    aria-label="关闭文档大纲"
                     onClick={() => setOutline(false, true)}
                 />
                 <div
@@ -528,13 +561,13 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 onOpenChange={(open) => setAttachments(open, true)}
                 restoreFocus={attachmentsRestoreFocus}
                 restoreFocusRef={attachmentsTriggerRef}
-                label="笔记附件"
+                label="文档附件"
                 className="documents-outline-drawer"
             >
                 <button
                     type="button"
                     className="documents-drawer-dismiss flex-1 cursor-pointer border-0 bg-transparent"
-                    aria-label="关闭笔记附件"
+                    aria-label="关闭文档附件"
                     onClick={() => setAttachments(false, true)}
                 />
                 <div
@@ -544,38 +577,90 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             </WindowOverlay>
             <main className="documents-editor-pane box-border flex min-h-0 min-w-0 flex-1 overflow-hidden pt-[var(--space-4)]">
                 {props.state.view === "documents/root"
-                    ? (
-                        <EditorPanePlaceholder leading={sidebarToggle}>
-                            {props.restoring
-                                ? (
-                                    <LoadingState density="compact">
-                                        加载中…
-                                    </LoadingState>
-                                )
-                                : (
-                                    <EmptyState
-                                        illustration="empty-documents"
-                                        illustrationSize="md"
-                                        title="选择或新建笔记"
-                                        headingLevel={3}
-                                        density="compact"
-                                        action={
-                                            <Button
-                                                type="button"
-                                                variant="default"
-                                                onClick={() =>
-                                                    void newDocument({
-                                                        notebookId: null,
-                                                        isHomeFixed: false,
-                                                    })}
-                                            >
-                                                新建笔记
-                                            </Button>
-                                        }
-                                    />
-                                )}
-                        </EditorPanePlaceholder>
-                    )
+                    ? props.scope.type === "tasks"
+                        ? (
+                            <Suspense
+                                fallback={
+                                    <EditorPanePlaceholder
+                                        leading={sidebarToggle}
+                                    >
+                                        <LoadingState density="compact">
+                                            加载中…
+                                        </LoadingState>
+                                    </EditorPanePlaceholder>
+                                }
+                            >
+                                <DocumentTasksView
+                                    leading={sidebarToggle}
+                                    revision={revision}
+                                    eventSubscriptions={props.eventSubscriptions}
+                                    onOpenDocument={(id) =>
+                                        void openDocument(id)}
+                                    onChanged={refresh}
+                                    onDocumentUpdated={props.onDocumentUpdated}
+                                />
+                            </Suspense>
+                        )
+                        : props.scope.type === "snippets"
+                        ? (
+                            <Suspense
+                                fallback={
+                                    <EditorPanePlaceholder
+                                        leading={sidebarToggle}
+                                    >
+                                        <LoadingState density="compact">
+                                            加载中…
+                                        </LoadingState>
+                                    </EditorPanePlaceholder>
+                                }
+                            >
+                                <DocumentSnippetsView
+                                    leading={sidebarToggle}
+                                    revision={revision}
+                                    eventSubscriptions={props.eventSubscriptions}
+                                    onOpenDocument={(id) =>
+                                        void openDocument(id)}
+                                    onNewSnippet={() =>
+                                        void newDocument({
+                                            notebookId: null,
+                                            isHomeFixed: false,
+                                            kind: "snippet",
+                                        })}
+                                />
+                            </Suspense>
+                        )
+                        : (
+                            <EditorPanePlaceholder leading={sidebarToggle}>
+                                {props.restoring
+                                    ? (
+                                        <LoadingState density="compact">
+                                            加载中…
+                                        </LoadingState>
+                                    )
+                                    : (
+                                        <EmptyState
+                                            illustration="empty-documents"
+                                            illustrationSize="md"
+                                            title="选择或新建文档"
+                                            headingLevel={3}
+                                            density="compact"
+                                            action={
+                                                <Button
+                                                    type="button"
+                                                    variant="default"
+                                                    onClick={() =>
+                                                        void newDocument({
+                                                            notebookId: null,
+                                                            isHomeFixed: false,
+                                                        })}
+                                                >
+                                                    新建文档
+                                                </Button>
+                                            }
+                                        />
+                                    )}
+                            </EditorPanePlaceholder>
+                        )
                     : (
                         <Suspense
                             fallback={

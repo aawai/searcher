@@ -155,6 +155,11 @@ Deno.test("production search shortcuts respect editable focus and submit command
                 await blur(search);
                 await page.keyboard.press(key);
                 await palette.waitFor({ state: "visible" });
+                if (key === "Control+k") {
+                    await palette.locator(".command-palette-input").fill(
+                        "deno",
+                    );
+                }
                 await page.keyboard.press("Escape");
                 await palette.waitFor({ state: "detached" });
                 await settleFocusRecovery();

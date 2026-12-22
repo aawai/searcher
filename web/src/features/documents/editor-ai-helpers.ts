@@ -77,7 +77,7 @@ export const EDITOR_AI_NOTE_PRESETS: readonly EditorAiPreset[] = [
         label: "续写",
         kind: "generate",
         instruction:
-            "请顺着当前笔记的思路、语气和结构自然续写下一段内容，直接输出续写正文，不要重复已有段落。",
+            "请顺着当前文档的思路、语气和结构自然续写下一段内容，直接输出续写正文，不要重复已有段落。",
     },
     {
         id: "polish",
@@ -91,21 +91,21 @@ export const EDITOR_AI_NOTE_PRESETS: readonly EditorAiPreset[] = [
         label: "生成标题",
         kind: "title",
         instruction:
-            "请根据这篇笔记的内容，提供 3 个简洁、准确、不同风格的中文或双语标题候选。请仅输出 JSON 字符串数组，例如 [\"标题一\", \"标题二\", \"标题三\"]。",
+            "请根据这篇文档的内容，提供 3 个简洁、准确、不同风格的中文或双语标题候选。请仅输出 JSON 字符串数组，例如 [\"标题一\", \"标题二\", \"标题三\"]。",
     },
     {
         id: "todos",
         label: "提取待办",
         kind: "todos",
         instruction:
-            "请从笔记中提炼可执行事项，严格输出标准 Markdown 任务清单（每行以 `- [ ] ` 开头），不要输出额外解释；如无明确待办则输出 `- [ ] 暂无明确待办`。",
+            "请从文档中提炼可执行事项，严格输出标准 Markdown 任务清单（每行以 `- [ ] ` 开头），不要输出额外解释；如无明确待办则输出 `- [ ] 暂无明确待办`。",
     },
     {
         id: "tags-links",
         label: "标签与双链",
         kind: "tags-links",
         instruction:
-            "请根据笔记内容，从候选池及正文主题中推荐最相关的标签与关联笔记。",
+            "请根据文档内容，从候选池及正文主题中推荐最相关的标签与关联文档。",
     },
 ];
 
@@ -118,7 +118,7 @@ export const EDITOR_AI_PRESETS: readonly EditorAiPreset[] = [
 ];
 
 export const EDITOR_AI_SYSTEM_INSTRUCTION =
-    "你是笔记编辑器内的写作助手。请直接输出可直接插入或替换到 Markdown 笔记中的内容，避免多余的寒暄或元解释。";
+    "你是文档编辑器内的写作助手。请直接输出可直接插入或替换到 Markdown 文档中的内容，避免多余的寒暄或元解释。";
 
 export const MAX_EDITOR_AI_CONTEXT_CHARS = 10_000;
 export const SELECTION_SURROUNDING_CHARS = 800;
@@ -213,7 +213,7 @@ export function buildEditorAiPromptDetail(
 ): EditorAiPromptResult {
     const cleanInstruction = instruction.trim();
     const hasSelection = context.selectedText.trim().length > 0;
-    const title = context.noteTitle || "无标题笔记";
+    const title = context.noteTitle || "无标题文档";
 
     if (hasSelection) {
         const rawSelection = context.selectedText.trim();
@@ -234,7 +234,7 @@ export function buildEditorAiPromptDetail(
         );
 
         if (before || after) {
-            const contextLines: string[] = [`笔记标题：${title}`];
+            const contextLines: string[] = [`文档标题：${title}`];
             if (before) contextLines.push(`前文参考：\n${before}`);
             if (after) contextLines.push(`后文参考：\n${after}`);
             return {
@@ -257,7 +257,7 @@ export function buildEditorAiPromptDetail(
     if (!rawBody) {
         return {
             truncated: false,
-            prompt: `${cleanInstruction}\n\n（当前笔记暂无正文，标题：${title}）`,
+            prompt: `${cleanInstruction}\n\n（当前文档暂无正文，标题：${title}）`,
         };
     }
 
@@ -265,7 +265,7 @@ export function buildEditorAiPromptDetail(
         return {
             truncated: false,
             prompt:
-                `${cleanInstruction}\n\n以下是当前笔记「${title}」：\n\n${rawBody}`,
+                `${cleanInstruction}\n\n以下是当前文档「${title}」：\n\n${rawBody}`,
         };
     }
 
@@ -273,7 +273,7 @@ export function buildEditorAiPromptDetail(
         `${"#".repeat(Math.max(1, Math.min(6, item.level)))} ${item.text}`
     );
     const outlineBlock = outlineLines.length > 0
-        ? `笔记大纲：\n${outlineLines.join("\n")}\n\n`
+        ? `文档大纲：\n${outlineLines.join("\n")}\n\n`
         : "";
     const budget = Math.max(1, maxContextChars);
 
@@ -301,7 +301,7 @@ export function buildEditorAiPromptDetail(
     return {
         truncated: true,
         prompt:
-            `${cleanInstruction}\n\n以下是当前笔记「${title}」：\n\n${outlineBlock}${excerpt}\n[内容已截断，仅包含前 ${maxContextChars} 字符]`,
+            `${cleanInstruction}\n\n以下是当前文档「${title}」：\n\n${outlineBlock}${excerpt}\n[内容已截断，仅包含前 ${maxContextChars} 字符]`,
     };
 }
 
@@ -325,7 +325,7 @@ export function buildTagAndLinkPrompt(
     maxContextChars = MAX_EDITOR_AI_CONTEXT_CHARS,
 ): EditorAiPromptResult {
     const base = buildEditorAiPromptDetail(
-        "请分析这篇笔记的主题，从候选列表中优先挑选匹配的标签和关联笔记，并可补充最多 2 个新标签。",
+        "请分析这篇文档的主题，从候选列表中优先挑选匹配的标签和关联文档，并可补充最多 2 个新标签。",
         context,
         maxContextChars,
     );
@@ -336,7 +336,7 @@ export function buildTagAndLinkPrompt(
 
     return {
         truncated: base.truncated,
-        prompt: `${base.prompt}\n\n已有标签候选：${tagsList}\n已有笔记标题候选：${notesList}\n\n严格要求：\n1. 仅输出一个 JSON 对象，格式为 {"tags":["标签1","标签2"],"links":["已有笔记标题"]}；\n2. tags 最多 5 个，不要带 # 号，不要纯数字或空格；\n3. links 最多 5 个，只能严格从「已有笔记标题候选」中挑选完全一致的标题，禁止虚构不存在的笔记。`,
+        prompt: `${base.prompt}\n\n已有标签候选：${tagsList}\n已有文档标题候选：${notesList}\n\n严格要求：\n1. 仅输出一个 JSON 对象，格式为 {"tags":["标签1","标签2"],"links":["已有文档标题"]}；\n2. tags 最多 5 个，不要带 # 号，不要纯数字或空格；\n3. links 最多 5 个，只能严格从「已有文档标题候选」中挑选完全一致的标题，禁止虚构不存在的文档。`,
     };
 }
 
@@ -696,7 +696,7 @@ export function formatTagsAndLinksInsert(
     }
     if (selectedLinks.length > 0) {
         lines.push(
-            `相关笔记：${selectedLinks.map((t) => `[[${t}]]`).join(" ")}`,
+            `相关文档：${selectedLinks.map((t) => `[[${t}]]`).join(" ")}`,
         );
     }
     return lines.join("\n");
