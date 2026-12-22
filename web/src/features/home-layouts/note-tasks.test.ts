@@ -1,6 +1,7 @@
 import { assertEquals } from "@std/assert";
 import {
     listTasks,
+    removeTaskAt,
     replayTaskToggles,
     setTaskChecked,
     taskProgress,
@@ -85,4 +86,42 @@ Deno.test("taskRowText, replayTaskToggles, and taskProgress", () => {
         { done: 2, total: 3 },
     );
     assertEquals(taskProgress("no tasks\n\n```\n- [ ] example\n```"), null);
+});
+
+Deno.test("removeTaskAt removes first/middle/last/only tasks, handles CRLF, ignores fenced code, and promotes subtasks", () => {
+    assertEquals(
+        removeTaskAt("- [ ] first\n- [ ] second\n- [ ] third", 0),
+        "- [ ] second\n- [ ] third",
+    );
+    assertEquals(
+        removeTaskAt("- [ ] first\n- [ ] second\n- [ ] third", 1),
+        "- [ ] first\n- [ ] third",
+    );
+    assertEquals(
+        removeTaskAt("- [ ] first\n- [ ] second\n- [ ] third", 2),
+        "- [ ] first\n- [ ] second",
+    );
+    assertEquals(removeTaskAt("- [ ] only", 0), "");
+    assertEquals(removeTaskAt("- [ ] only\n", 0), "");
+    assertEquals(
+        removeTaskAt("- [ ] a\r\n- [ ] b\r\n- [ ] c", 1),
+        "- [ ] a\r\n- [ ] c",
+    );
+    assertEquals(
+        removeTaskAt("- [ ] a\r\n- [ ] b", 1),
+        "- [ ] a",
+    );
+    assertEquals(
+        removeTaskAt("```md\n- [ ] fenced\n```\n\n- [ ] real", 0),
+        "```md\n- [ ] fenced\n```\n",
+    );
+    assertEquals(
+        removeTaskAt(
+            "- [ ] parent\n  - [ ] child 1\n  - [x] child 2\n- [ ] next",
+            0,
+        ),
+        "- [ ] child 1\n- [x] child 2\n- [ ] next",
+    );
+    assertEquals(removeTaskAt("- [ ] only", -1), null);
+    assertEquals(removeTaskAt("- [ ] only", 1), null);
 });

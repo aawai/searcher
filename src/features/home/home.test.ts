@@ -33,6 +33,15 @@ Deno.test("首页继续：鉴权、隔离、最近编辑和未完成对话", asy
                     updatedAt: 50,
                 },
                 {
+                    id: "inbox-latest",
+                    userId: owner.user.id,
+                    title: "待办",
+                    kind: "inbox",
+                    currentBody: "- [ ] 独立待办",
+                    createdAt: 1,
+                    updatedAt: 90,
+                },
+                {
                     id: "deleted",
                     userId: owner.user.id,
                     title: "Deleted",

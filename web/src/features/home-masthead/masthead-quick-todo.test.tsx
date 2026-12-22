@@ -402,3 +402,144 @@ Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label 
             );
         },
     ));
+
+Deno.test("MastheadSections quick-todo target picker: survives blur before click, selects pinned doc, and submits to chosen target", () =>
+    withMounted(
+        async ({ env, document, render, actFlush, mustQuery }) => {
+            const [{ EscapeLayerProvider }, { MastheadSections }] =
+                await Promise.all([
+                    import("../../components/ui/escape-layer-stack.tsx"),
+                    import("./MastheadSections.tsx"),
+                ]);
+
+            const note = makeNote({
+                id: "pinned-1",
+                title: "发布清单",
+                displayTitle: "发布清单",
+                body: "- [ ] 既有任务",
+            });
+            const addCalls: Array<[string, string]> = [];
+
+            await render(
+                <EscapeLayerProvider>
+                    <MastheadSections
+                        notes={[note]}
+                        defaultTodoTarget="inbox"
+                        now={new Date(2026, 10, 3, 10, 0)}
+                        onOpenNote={() => {}}
+                        onToggleTask={() => {}}
+                        onQuickAddTask={(targetId, text) => {
+                            addCalls.push([targetId, text]);
+                            return Promise.resolve({ ok: true });
+                        }}
+                        onUnpin={() => {}}
+                        onDelete={async () => {}}
+                        onReorder={async () => {}}
+                    />
+                </EscapeLayerProvider>,
+            );
+
+            const input = mustQuery<HTMLInputElement>(
+                ".home-masthead__quick-todo-input",
+            );
+            // Simulate mobile touch sequence: input focuses, then blurs with relatedTarget=null before trigger click.
+            await actFlush(() => {
+                input.focus();
+            });
+            await actFlush(() => {
+                input.dispatchEvent(
+                    new env.win.FocusEvent("blur", {
+                        bubbles: true,
+                        relatedTarget: null as unknown as undefined,
+                    }) as unknown as FocusEvent,
+                );
+            });
+
+            const trigger = mustQuery<HTMLButtonElement>(
+                "[data-masthead-todo-target]",
+            );
+            assertEquals(trigger.textContent?.trim(), "待办");
+            await actFlush(() => {
+                trigger.click();
+            }, 10);
+
+            const radioItems = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                    '[role="menuitemradio"]',
+                ),
+            );
+            assertEquals(radioItems.length, 2);
+            await actFlush(() => {
+                radioItems[1].click();
+            }, 20);
+
+            assertEquals(trigger.textContent?.trim(), "发布清单");
+            assertEquals(trigger.getAttribute("data-non-default"), "true");
+
+            await actFlush(() => {
+                setInputValue(input, "移动端指定文档待办", env.win);
+            });
+            const submitBtn = mustQuery<HTMLButtonElement>(
+                '[data-masthead-action="submit-todo"]',
+            );
+            await actFlush(() => {
+                submitBtn.click();
+            }, 10);
+
+            assertEquals(addCalls, [["pinned-1", "移动端指定文档待办"]]);
+        },
+    ));
+
+Deno.test("MastheadSections task groups: inbox tasks render without group header while pinned doc keeps its title header", () =>
+    withMounted(
+        async ({ document, render }) => {
+            const [{ EscapeLayerProvider }, { MastheadSections }] =
+                await Promise.all([
+                    import("../../components/ui/escape-layer-stack.tsx"),
+                    import("./MastheadSections.tsx"),
+                ]);
+
+            const inboxNote = makeNote({
+                id: "inbox-1",
+                kind: "inbox",
+                title: "待办",
+                displayTitle: "待办",
+                isHomeFixed: false,
+                body: "- [ ] 独立待办项",
+            });
+            const pinnedNote = makeNote({
+                id: "pinned-1",
+                kind: "doc",
+                title: "项目计划",
+                displayTitle: "项目计划",
+                isHomeFixed: true,
+                body: "- [ ] 文档待办项",
+            });
+
+            await render(
+                <EscapeLayerProvider>
+                    <MastheadSections
+                        notes={[pinnedNote]}
+                        inboxNote={inboxNote}
+                        taskSources={[inboxNote, pinnedNote]}
+                        defaultTodoTarget="inbox"
+                        now={new Date(2026, 10, 3, 10, 0)}
+                        onOpenNote={() => {}}
+                        onToggleTask={() => {}}
+                        onUnpin={() => {}}
+                        onDelete={async () => {}}
+                        onReorder={async () => {}}
+                    />
+                </EscapeLayerProvider>,
+            );
+
+            const headers = Array.from(
+                document.querySelectorAll(".home-masthead__task-group-head"),
+            ).map((el) => el.textContent);
+            assertEquals(headers, ["项目计划"]);
+            const sources = Array.from(
+                document.querySelectorAll(".home-masthead__task-source"),
+            ).map((el) => el.textContent);
+            assertEquals(sources, ["待办", "项目计划"]);
+        },
+    ));

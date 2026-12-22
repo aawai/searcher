@@ -243,3 +243,61 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     await openNotes(page);
     await closeLibrary(page);
 });
+
+Deno.test("mobile narrow masthead quick-todo target picker selects a pinned document and persists the task into that document", async () => {
+    await using fixture = await openHomeNotesFixture({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+    });
+    const { page } = fixture;
+    const pinnedDoc = await createHomeNote(page, {
+        title: "移动目标文档",
+        body: "- [ ] 既有移动任务",
+    });
+    await reloadHome(page);
+
+    const peek = page.locator(".home-masthead__peek");
+    await peek.waitFor({ state: "visible" });
+    await peek.tap();
+
+    const masthead = page.locator('.home-masthead__sheet[data-open="true"]');
+    await masthead.waitFor({ state: "visible" });
+
+    const input = masthead.locator(".home-masthead__quick-todo-input");
+    await input.waitFor({ state: "visible" });
+    // Focus input first, then tap target picker directly to reproduce mobile blur-before-tap.
+    await input.tap();
+    const targetBtn = masthead.locator("[data-masthead-todo-target]");
+    await targetBtn.waitFor({ state: "visible" });
+    await targetBtn.tap();
+
+    const radioItem = page.getByRole("menuitemradio").filter({
+        // e2e-copy-ok: dynamic fixture entity text
+        hasText: "移动目标文档",
+    });
+    await radioItem.waitFor({ state: "visible" });
+    await radioItem.tap();
+    await page.waitForFunction(
+        () =>
+            document.querySelector("[data-masthead-todo-target]")
+                ?.getAttribute("data-non-default") === "true",
+    );
+
+    await input.fill("手机指定文档待办");
+    const quickAddDone = page.waitForResponse((res) =>
+        res.request().method() === "POST" &&
+        res.url().endsWith("/api/documents/tasks/quick-add") && res.ok()
+    );
+    await masthead.locator('[data-masthead-action="submit-todo"]').tap();
+    await quickAddDone;
+
+    assertEquals(
+        await readDocBody(page, pinnedDoc.id),
+        "- [ ] 既有移动任务\n- [ ] 手机指定文档待办",
+    );
+    const inbox = await apiRequest<{ body: string } | null>(
+        page,
+        "/api/documents/inbox",
+    );
+    assertEquals(inbox, null);
+});

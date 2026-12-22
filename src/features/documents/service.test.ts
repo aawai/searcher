@@ -1424,14 +1424,29 @@ Deno.test("DocumentsService: tasksSummary, tasksOverview dedupe, snippetLangs, a
         totalOpenCount: 0,
     });
 
-    const added = await service.quickAddTask("user-1", { text: "速记任务" });
-    const renamedInbox = await service.update("user-1", added.document.id, {
-        version: added.document.version,
-        title: "灵感箱",
-    });
+    const added = await service.quickAddTask("user-1", { text: "独立待办" });
+    assertEquals(added.document.title, "待办");
     const otherTaskDoc = await service.create("user-1", {
         title: "项目清单",
         body: "- [ ] 任务 A\n- [ ] 任务 B\n- [x] 任务 C",
+    });
+    // Inbox must be excluded from recent document listings and lastOpened.
+    await service.markOpened("user-1", otherTaskDoc.id);
+    await service.markOpened("user-1", added.document.id);
+    assertEquals(await service.lastOpened("user-1"), { id: otherTaskDoc.id });
+    const recent = await service.list("user-1", { scope: { type: "recent" } });
+    assertEquals(
+        recent.items.some((item) => item.id === added.document.id),
+        false,
+    );
+    assertEquals(
+        recent.items.some((item) => item.id === otherTaskDoc.id),
+        true,
+    );
+
+    const renamedInbox = await service.update("user-1", added.document.id, {
+        version: added.document.version,
+        title: "灵感箱",
     });
 
     assertEquals(await service.tasksSummary("user-1"), {

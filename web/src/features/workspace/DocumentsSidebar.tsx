@@ -27,7 +27,6 @@ import {
     Star,
     Terminal,
     Trash2,
-    Zap,
 } from "lucide-react";
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
@@ -394,7 +393,7 @@ export function DocumentsSidebar({
         fixedEntriesRef,
         '.documents-entry[aria-pressed="true"]',
         true,
-        [isSearching, scope.type],
+        [isSearching, scope.type, state.view],
     );
 
     const [retryCount, setRetryCount] = useState(0);
@@ -403,11 +402,7 @@ export function DocumentsSidebar({
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
     const [notebookError, setNotebookError] = useState<string | null>(null);
     const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
-    const [inboxId, setInboxId] = useState<string | null>(null);
-    const [inboxTitle, setInboxTitle] = useState("速记");
-    const [inboxOpenCount, setInboxOpenCount] = useState(0);
     const [totalOpenTasks, setTotalOpenTasks] = useState(0);
-    const [openingInbox, setOpeningInbox] = useState(false);
     const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
     const [renamingNotebookId, setRenamingNotebookId] = useState<string | null>(
         null,
@@ -452,9 +447,6 @@ export function DocumentsSidebar({
         })
             .then((data) => {
                 if (controller.signal.aborted) return;
-                setInboxId(data.inboxId);
-                setInboxTitle(data.inboxTitle ?? "速记");
-                setInboxOpenCount(data.inboxOpenCount);
                 setTotalOpenTasks(data.totalOpenCount);
             })
             .catch(() => {});
@@ -801,26 +793,6 @@ export function DocumentsSidebar({
         if (await onOpenDocument(id)) {
             setSelection({ kind: "note", id });
             if (treeMode) setScrollTarget(noteItemId(id));
-        }
-    };
-    const openInbox = async () => {
-        if (openingInbox) return;
-        setOpeningInbox(true);
-        setActionError(null);
-        try {
-            const doc = await api<DocumentDto>("/api/documents/inbox/ensure", {
-                method: "POST",
-            });
-            setInboxId(doc.id);
-            setInboxTitle(doc.displayTitle);
-            setInboxOpenCount(doc.openTaskCount ?? 0);
-            if (await onOpenDocument(doc.id)) {
-                setSelection({ kind: "note", id: doc.id });
-            }
-        } catch (cause) {
-            setActionError(errorText(cause, "打开速记失败"));
-        } finally {
-            setOpeningInbox(false);
         }
     };
     const selectScope = (next: DocumentsScope) => {
@@ -1409,14 +1381,31 @@ export function DocumentsSidebar({
                     ] as const
                 ).map(({ type, label, Icon, ...rest }) => {
                     const count = "count" in rest ? rest.count : undefined;
+                    const pressed = !isSearching && (
+                        type === "tasks" || type === "snippets"
+                            ? state.view === "documents/root" &&
+                                scope.type === type
+                            : scope.type === type
+                    );
                     return (
                         <Button
                             key={type}
                             variant="ghost"
                             data-notes-view={type}
                             className="documents-entry"
-                            aria-pressed={!isSearching && scope.type === type}
-                            onClick={() => selectScope({ type })}
+                            aria-pressed={pressed}
+                            onClick={() => {
+                                if (
+                                    !isSearching &&
+                                    (type === "recent" ||
+                                        type === "favorite") &&
+                                    scope.type === type
+                                ) {
+                                    selectScope({ type: "tree" });
+                                } else {
+                                    selectScope({ type });
+                                }
+                            }}
                         >
                             <Icon className="icon-md" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate text-start">
@@ -1464,43 +1453,20 @@ export function DocumentsSidebar({
                 aria-label="文档目录"
             >
                 <div className="documents-notebooks-row flex min-w-0 flex-none items-center gap-0 px-[var(--space-3)]">
-                    <div className="documents-notebooks-heading m-0 min-w-0 flex-1">
+                    <div className="documents-notebooks-heading flex m-0 min-w-0 flex-1 items-center">
                         {treeMode
                             ? (
-                                <Button
-                                    variant="ghost"
-                                    data-notes-inbox=""
-                                    className="documents-entry documents-inbox-entry"
-                                    aria-current={routeNoteId !== null &&
-                                            routeNoteId === inboxId
-                                        ? "page"
-                                        : undefined}
-                                    disabled={openingInbox}
-                                    onClick={() => void openInbox()}
-                                >
-                                    <Zap
-                                        className="icon-md"
-                                        aria-hidden="true"
-                                    />
-                                    <span className="inline-flex min-w-0 items-baseline gap-1.5 text-start">
-                                        <span className="truncate">
-                                            {inboxTitle}
-                                        </span>
-                                        {inboxOpenCount > 0 && (
-                                            <span className="documents-entry-count flex-none text-[length:var(--font-metadata-size)] leading-none text-[var(--muted)] tabular-nums opacity-80">
-                                                {inboxOpenCount}
-                                            </span>
-                                        )}
-                                    </span>
-                                </Button>
+                                <span className="documents-section-label min-w-0 flex-1 truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                    目录
+                                </span>
                             )
                             : (
                                 <Button
                                     variant="ghost"
                                     data-notes-view="tree"
                                     className="documents-entry"
-                                    aria-label={`返回全部文档，当前：${scopeName}`}
-                                    title="返回全部文档"
+                                    aria-label={`返回目录，当前：${scopeName}`}
+                                    title="返回目录"
                                     onClick={() => selectScope({ type: "tree" })}
                                 >
                                     <ChevronLeft

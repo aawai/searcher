@@ -670,19 +670,27 @@
     font-size: var(--font-metadata-size);
     line-height: 1;
     cursor: pointer;
-    transition: background-color var(--motion-fast) var(--ease-standard),
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        background-color var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
     &:hover {
         background: var(--surface-hover);
         color: var(--foreground);
     }
-    &.home-masthead__todo-target--static {
-        cursor: default;
+    &[data-non-default="true"] {
+        background: var(--accent-soft);
+        color: var(--accent);
         &:hover {
-            background: var(--surface-chip);
-            color: var(--muted);
+            background: var(--accent-soft);
+            color: var(--accent);
         }
     }
+}
+[data-slot="button"].home-masthead__quick-todo-submit {
+    height: 24px;
+    min-height: 24px;
+    padding-inline: var(--space-2);
+    font-size: var(--font-metadata-size);
 }
 .home-masthead__quick-todo {
     border-block-end: 1px solid transparent;
@@ -1026,6 +1034,13 @@
     :is([data-slot="button"].home-masthead__side-collapse, .home-masthead__stamp-toggle, .home-masthead__stamp-chevron) {
         opacity: 0;
     }
+    .home-masthead__quick-todo:not(:hover):not(:focus-within):not([data-active="true"]) .home-masthead__todo-target:not(:focus-visible) {
+        opacity: 0;
+    }
+    .home-masthead__quick-todo:is(:hover, :focus-within, [data-active="true"]) .home-masthead__todo-target,
+    .home-masthead__todo-target:focus-visible {
+        opacity: 1;
+    }
     .home-masthead__column:is(:hover, :has(:focus-visible)) [data-slot="button"].home-masthead__side-collapse,
     [data-slot="button"].home-masthead__side-collapse:focus-visible {
         opacity: 0.85;
@@ -1296,6 +1311,26 @@
     }
     .home-masthead__entry-actions {
         opacity: 1;
+    }
+    .home-masthead__todo-target {
+        position: relative;
+        opacity: 1;
+        min-height: 28px;
+        height: 28px;
+        padding-inline: var(--space-2);
+        &::after {
+            --touch-target-size: var(--touch-hit-size);
+            content: "";
+            position: absolute;
+            inset-inline: 0;
+            inset-block: calc((100% - var(--touch-target-size)) / 2);
+        }
+    }
+    [data-slot="button"].home-masthead__quick-todo-submit {
+        position: relative;
+        min-height: 28px;
+        height: 28px;
+        --touch-target-size: var(--touch-hit-size);
     }
 }
 /* Motion preferences */

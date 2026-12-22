@@ -3,8 +3,19 @@ import { parseNoteMarkdown } from "../workspace/note-summary.ts";
 interface TaskNode {
     type: string;
     checked?: boolean | null;
-    position?: { start: { offset?: number } };
+    position?: {
+        start: { offset?: number };
+        end?: { offset?: number };
+    };
     children?: TaskNode[];
+}
+
+function taskNodes(node: TaskNode, list: TaskNode[]): TaskNode[] {
+    if (node.type === "listItem" && typeof node.checked === "boolean") {
+        list.push(node);
+    }
+    for (const child of node.children ?? []) taskNodes(child, list);
+    return list;
 }
 
 function taskOffsets(node: TaskNode, offsets: number[]): number[] {
@@ -126,4 +137,90 @@ export function replayTaskToggles(
         next = setTaskChecked(next, toggle.index, toggle.checked);
     }
     return next;
+}
+
+function outdentLine(
+    line: string,
+    parentPrefix: string,
+    extraIndent: string,
+): string {
+    if (!extraIndent) return line;
+    if (!parentPrefix) {
+        return line.startsWith(extraIndent)
+            ? line.slice(extraIndent.length)
+            : line.replace(
+                new RegExp(`^[ \\t]{1,${extraIndent.length}}`, "u"),
+                "",
+            );
+    }
+    if (line.startsWith(parentPrefix + extraIndent)) {
+        return parentPrefix + line.slice(parentPrefix.length + extraIndent.length);
+    }
+    return line;
+}
+
+/**
+ * Removes the `index`-th task list item (document order, code blocks excluded)
+ * from the Markdown source. When the task has nested subtasks, only the parent
+ * task's own lines are removed and its subtasks are outdented and preserved.
+ * Returns null when the source has no such task.
+ */
+export function removeTaskAt(body: string, index: number): string | null {
+    if (index < 0) return null;
+    const node = taskNodes(parseNoteMarkdown(body), [])[index];
+    const startOffset = node?.position?.start.offset;
+    if (!node || startOffset === undefined) return null;
+
+    const lineStart = body.lastIndexOf("\n", startOffset - 1) + 1;
+    const childList = (node.children ?? []).find((child) =>
+        child.type === "list"
+    );
+    const childStartOffset = childList?.position?.start.offset;
+
+    if (childList && childStartOffset !== undefined) {
+        const childLineStart = body.lastIndexOf("\n", childStartOffset - 1) + 1;
+        const endOffset = node.position?.end?.offset ?? childStartOffset;
+        let childBlockEnd = endOffset;
+        if (!(endOffset > childLineStart && body[endOffset - 1] === "\n")) {
+            const nl = body.indexOf("\n", endOffset);
+            childBlockEnd = nl === -1 ? body.length : nl + 1;
+        }
+        const parentPrefix = body.slice(lineStart, startOffset);
+        const childPrefix = body.slice(childLineStart, childStartOffset);
+        const isPlainIndent = /^[ \t]*$/u.test(parentPrefix) &&
+            /^[ \t]*$/u.test(childPrefix);
+        const extraIndent = isPlainIndent
+            ? childPrefix.slice(
+                0,
+                Math.max(0, childPrefix.length - parentPrefix.length),
+            )
+            : childPrefix.startsWith(parentPrefix)
+            ? childPrefix.slice(parentPrefix.length)
+            : "";
+        const prefixForOutdent = isPlainIndent ? "" : parentPrefix;
+        const childBlock = body.slice(childLineStart, childBlockEnd);
+        const promoted = childBlock
+            .split(/(?<=\n)/u)
+            .map((line) => outdentLine(line, prefixForOutdent, extraIndent))
+            .join("");
+        return body.slice(0, lineStart) + promoted + body.slice(childBlockEnd);
+    }
+
+    const endOffset = node.position?.end?.offset ?? startOffset;
+    if (endOffset > startOffset && body[endOffset - 1] === "\n") {
+        return body.slice(0, lineStart) + body.slice(endOffset);
+    }
+    const nl = body.indexOf("\n", endOffset);
+    if (nl !== -1) {
+        return body.slice(0, lineStart) + body.slice(nl + 1);
+    }
+    if (lineStart > 0) {
+        const removeStart = lineStart >= 2 &&
+                body[lineStart - 2] === "\r" &&
+                body[lineStart - 1] === "\n"
+            ? lineStart - 2
+            : lineStart - 1;
+        return body.slice(0, removeStart);
+    }
+    return "";
 }

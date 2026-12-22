@@ -20,6 +20,7 @@ export class HomeService {
                     and(
                         eq(documents.userId, userId),
                         isNull(documents.deletedAt),
+                        ne(documents.kind, "inbox"),
                     ),
                 )
                     .orderBy(desc(documents.updatedAt)).limit(1).all();

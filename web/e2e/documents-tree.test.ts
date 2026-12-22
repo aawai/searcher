@@ -121,7 +121,7 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
     for (const name of ["待办", "片段", "最近", "收藏", "回收站"]) {
         await ui.button(name).waitFor();
     }
-    await ui.frame.locator("[data-notes-inbox]").waitFor();
+    assertEquals(await ui.frame.locator("[data-notes-inbox]").count(), 0);
     assertEquals(await ui.button("笔记本").count(), 0);
     assertEquals(await ui.button("文件夹").count(), 0);
     assertEquals(await ui.frame.getByRole("radio").count(), 0);
@@ -368,7 +368,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
 
     // In list mode the heading row shows the scope name and keeps create buttons;
     // returning to the tree keeps its expansion and selection.
-    const backToTree = ui.button(/^返回全部文档/);
+    const backToTree = ui.button(/^返回目录/);
     assertEquals(await backToTree.textContent(), "收藏");
     await ui.newNote.waitFor();
     await ui.newNotebook.waitFor();

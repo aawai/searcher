@@ -51,6 +51,8 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
@@ -106,8 +108,8 @@ function makeSyntheticInbox(now: Date): HomeNoteItem {
     const ts = now.getTime();
     return {
         id: SYNTHETIC_INBOX_ID,
-        title: "速记",
-        displayTitle: "速记",
+        title: "待办",
+        displayTitle: "待办",
         snippet: "",
         kind: "inbox",
         openTaskCount: 0,
@@ -152,9 +154,11 @@ export function MastheadSections({
     const todoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [quickTodoText, setQuickTodoText] = useState("");
     const [todoInputFocused, setTodoInputFocused] = useState(false);
+    const [todoTargetMenuOpen, setTodoTargetMenuOpen] = useState(false);
     const [selectedTodoTargetId, setSelectedTodoTargetId] = useState<
         string | null
     >(null);
+    const todoInputRef = useRef<HTMLInputElement>(null);
     const [quickTodoError, setQuickTodoError] = useState<
         { message: string; conflict?: boolean } | null
     >(null);
@@ -222,7 +226,7 @@ export function MastheadSections({
         ? (resolvedPinnedTarget ?? inboxNote ?? null)
         : (resolvedPinnedTarget ?? effectiveSources[0] ?? null);
     const targetTodoLabel = useInboxByDefault
-        ? (resolvedPinnedTarget?.displayTitle ?? "速记")
+        ? (resolvedPinnedTarget?.displayTitle ?? "待办")
         : (targetTodoNote?.displayTitle ?? "待办");
 
     const handleQuickTodoSubmit = async () => {
@@ -478,7 +482,7 @@ export function MastheadSections({
                     </span>
                 </span>
                 <span className="home-masthead__task-source sr-only">
-                    {task.noteTitle}
+                    {task.note.kind === "inbox" ? "待办" : task.noteTitle}
                 </span>
             </li>
         );
@@ -498,7 +502,7 @@ export function MastheadSections({
                     className="home-masthead__task-group list-none"
                     data-task-group-note={group.noteId}
                 >
-                    {showGroupHeaders && (
+                    {showGroupHeaders && group.note.kind !== "inbox" && (
                         <button
                             type="button"
                             className="home-masthead__task-group-head ui-focus-ring"
@@ -580,7 +584,8 @@ export function MastheadSections({
                                     className="home-masthead__task-group"
                                     data-task-group-note={group.noteId}
                                 >
-                                    {showGroupHeaders && (
+                                    {showGroupHeaders &&
+                                        group.note.kind !== "inbox" && (
                                         <button
                                             type="button"
                                             className="home-masthead__task-group-head ui-focus-ring"
@@ -603,8 +608,17 @@ export function MastheadSections({
                 </div>
             )}
             {onQuickAddTask && (useInboxByDefault || targetTodoNote) && (
-                <div
+                <form
                     className="home-masthead__quick-todo relative flex items-center gap-[var(--space-2)] mt-[var(--space-2)] pb-[var(--space-1)]"
+                    data-active={todoInputFocused || todoTargetMenuOpen ||
+                            quickTodoText.length > 0 ||
+                            resolvedPinnedTarget !== null
+                        ? "true"
+                        : undefined}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleQuickTodoSubmit();
+                    }}
                     onFocusCapture={() => setTodoInputFocused(true)}
                     onBlurCapture={(event) => {
                         if (
@@ -622,7 +636,9 @@ export function MastheadSections({
                         aria-hidden="true"
                     />
                     <input
+                        ref={todoInputRef}
                         type="text"
+                        enterKeyHint="done"
                         className="home-masthead__quick-todo-input flex-1 min-w-0 p-0 border-0 bg-transparent text-[var(--foreground)] font-[inherit] outline-none"
                         value={quickTodoText}
                         placeholder="添加待办…"
@@ -646,61 +662,83 @@ export function MastheadSections({
                             }
                         }}
                     />
-                    {useInboxByDefault &&
-                        (todoInputFocused || quickTodoText.length > 0) &&
-                        (notes.length > 0
-                            ? (
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger
-                                        type="button"
-                                        className="home-masthead__todo-target ui-focus-ring"
-                                        data-masthead-todo-target=""
-                                        aria-label={`目标文档：${targetTodoLabel}`}
-                                    >
-                                        <span className="truncate max-w-[76px]">
-                                            {targetTodoLabel}
-                                        </span>
-                                        <ChevronDown
-                                            size="1em"
-                                            className="icon-sm shrink-0 opacity-70"
-                                            aria-hidden="true"
-                                        />
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                        sideOffset={6}
-                                        align="end"
-                                    >
-                                        <DropdownMenuItem
-                                            onClick={() =>
-                                                setSelectedTodoTargetId(null)}
-                                        >
-                                            <span>速记</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        {notes.map((note) => (
-                                            <DropdownMenuItem
-                                                key={note.id}
-                                                onClick={() =>
-                                                    setSelectedTodoTargetId(
-                                                        note.id,
-                                                    )}
-                                            >
-                                                <span className="truncate max-w-[180px]">
-                                                    {note.displayTitle}
-                                                </span>
-                                            </DropdownMenuItem>
-                                        ))}
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            )
-                            : (
-                                <span
-                                    className="home-masthead__todo-target home-masthead__todo-target--static"
-                                    data-masthead-todo-target=""
-                                >
-                                    速记
+                    {quickTodoText.trim().length > 0 && (
+                        <Button
+                            type="submit"
+                            variant="ghost"
+                            size="sm"
+                            className="home-masthead__quick-todo-submit shrink-0"
+                            data-masthead-action="submit-todo"
+                        >
+                            添加
+                        </Button>
+                    )}
+                    {useInboxByDefault && notes.length > 0 && (
+                        <DropdownMenu
+                            open={todoTargetMenuOpen}
+                            onOpenChange={setTodoTargetMenuOpen}
+                        >
+                            <DropdownMenuTrigger
+                                type="button"
+                                className="home-masthead__todo-target ui-focus-ring"
+                                data-masthead-todo-target=""
+                                data-non-default={resolvedPinnedTarget
+                                    ? "true"
+                                    : undefined}
+                                aria-label={`目标文档：${targetTodoLabel}`}
+                            >
+                                <span className="truncate max-w-[76px]">
+                                    {targetTodoLabel}
                                 </span>
-                            ))}
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm shrink-0 opacity-70"
+                                    aria-hidden="true"
+                                />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                sideOffset={6}
+                                align="end"
+                                finalFocus={todoInputRef}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Escape") {
+                                        event.stopPropagation();
+                                    }
+                                }}
+                            >
+                                <DropdownMenuRadioGroup
+                                    value={resolvedPinnedTarget?.id ??
+                                        SYNTHETIC_INBOX_ID}
+                                    onValueChange={(value) => {
+                                        setSelectedTodoTargetId(
+                                            value === SYNTHETIC_INBOX_ID
+                                                ? null
+                                                : value,
+                                        );
+                                    }}
+                                >
+                                    <DropdownMenuRadioItem
+                                        value={SYNTHETIC_INBOX_ID}
+                                        closeOnClick
+                                    >
+                                        <span>待办</span>
+                                    </DropdownMenuRadioItem>
+                                    <DropdownMenuSeparator />
+                                    {notes.map((note) => (
+                                        <DropdownMenuRadioItem
+                                            key={note.id}
+                                            value={note.id}
+                                            closeOnClick
+                                        >
+                                            <span className="truncate max-w-[180px]">
+                                                {note.displayTitle}
+                                            </span>
+                                        </DropdownMenuRadioItem>
+                                    ))}
+                                </DropdownMenuRadioGroup>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
                     {todoSweepKey > 0 && (
                         <span
                             key={todoSweepKey}
@@ -717,7 +755,7 @@ export function MastheadSections({
                             }}
                         />
                     )}
-                </div>
+                </form>
             )}
             {quickTodoError && (
                 <div className="home-masthead__quick-todo-error flex items-center gap-[var(--space-2)] mt-[var(--space-1)] text-[var(--danger)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]" role="alert">
