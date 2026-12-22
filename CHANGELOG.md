@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复手机浏览器操作栏自适应色彩并补齐安全区适配：首帧保留双 `media` `<meta name="theme-color">`，运行时收敛为单条无 `media` 标签并在换色时替换节点触发重绘（兼容安卓第三方/国产浏览器与站内深浅色手动切换）；首页图片壁纸态采集顶边 8% OKLab 均色并同步至 `--chrome-edge-bg` / `html` / `body`（兼容新版 Safari 等按 CSS 背景自动采样的浏览器及回弹底色），高对比度模式与全屏窗口自动回退主题底色；同时启用 `viewport-fit=cover` 并补齐顶栏、页面壳体、横屏非对称刘海居中容器、全屏窗口标题栏与弹窗/抽屉的 `env(safe-area-inset-*)` 安全区留白（内嵌壁纸预览不受影响）。
+
 - 优化笔记 `/` 斜杠快捷菜单视觉与定位：补齐缺失的「附件」回形针图标；容器对齐全站 `.menu-popup` 的微透材质、投影、`var(--radius)` 外圆角与同心内项圆角，并补充细滚动条与 `forced-colors` / `prefers-reduced-motion` 适配；精简冗余副文为紧凑单行（无框 16px 图标 + `基础文本` / `列表` / `块与媒体` 三组语义分组 + 右侧 Markdown 快捷提示，单屏完整呈现 9 项）；改为按真实菜单高度动态计算向上翻转定位，修复过滤至少数命令时菜单悬空远离光标的问题。
 
 - 修复笔记连续编辑模式长文档滚动后块级操作按钮失效的问题：将滚动容器内 4 层纵向 Flex 链（`.document-editor-readable-wrapper`、`.document-continuous-editor`、`.milkdown`、`.ProseMirror`）改为 `flex: 1 0 auto`，既保持短文档撑满视口又让长文档盒高度随内容自然展开（同步恢复底部状态栏留白），并移除 `EditorBlockHandle` 中冗余的 `pmRect.top/bottom` 纵向早退判断。

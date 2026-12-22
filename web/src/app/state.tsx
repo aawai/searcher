@@ -58,7 +58,12 @@ import {
     type EffectiveWallpaper,
     resolveEffectiveWallpaper,
 } from "../components/wallpaper/wallpaper-choices.ts";
-import { type ColorScheme, resolveTheme } from "../design-system/theme.ts";
+import {
+    applyResolvedTheme,
+    type ColorScheme,
+    type ResolvedTheme,
+    resolveTheme,
+} from "../design-system/theme.ts";
 import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import type {
     MastheadBands,
@@ -74,7 +79,6 @@ import {
     applyFirstFrameWallpaperAccent,
     applyStyleAttributes,
     applyTabIcon,
-    applyTheme,
     compactWallpaperAccent,
     firstFrameStorage,
     normalizeFirstFrame,
@@ -539,11 +543,13 @@ export function startAppearancePrefetch(
 
 export type AppearanceState = {
     appearance: Appearance;
+    resolvedTheme: ResolvedTheme;
     resolvedScheme: ColorScheme;
     effectiveWallpaper: EffectiveWallpaper;
     wallpaperMastheadBands: MastheadBands | null;
     wallpaperLightness: number | null;
     wallpaperTopBand: MastheadBandTone | null;
+    wallpaperTopEdgeColor: string | null;
     setAppearance: (
         next: Partial<Appearance>,
         options?: { sync?: boolean },
@@ -933,11 +939,18 @@ export function AppState({ children }: { children: ReactNode }) {
     );
     const themeRef = useRef<ThemeId>(appearance.theme);
     themeRef.current = appearance.theme;
+    const resolvedTheme = useMemo(
+        () => resolveTheme(appearance.theme, prefersDark),
+        [appearance.theme, prefersDark],
+    );
+    const resolvedScheme = resolvedTheme.scheme;
     // Apply synchronously in commit phase so flushSync ViewTransition snapshots always
     // capture the exact target data-theme attribute without waiting for passive effects.
+    // `theme-color` and `--chrome-edge-bg` are synced in `Layout` so wallpaper edge
+    // colour is never clobbered by parent commit effects.
     useLayoutEffect(() => {
-        applyTheme(document.documentElement, appearance.theme, prefersDark);
-    }, [appearance.theme, prefersDark]);
+        applyResolvedTheme(document.documentElement, resolvedTheme);
+    }, [resolvedTheme]);
     useEffect(() => {
         if (typeof globalThis.matchMedia !== "function") return;
         const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -954,8 +967,6 @@ export function AppState({ children }: { children: ReactNode }) {
         media.addEventListener("change", onChange);
         return () => media.removeEventListener("change", onChange);
     }, []);
-
-    const resolvedScheme = resolveTheme(appearance.theme, prefersDark).scheme;
     const accentSampleSource = resolvedScheme === "dark" &&
             appearance.darkWallpaperMode === "custom"
         ? appearance.darkWallpaper
@@ -1118,16 +1129,19 @@ export function AppState({ children }: { children: ReactNode }) {
     const appearanceValue = useMemo<AppearanceState>(
         () => ({
             appearance,
+            resolvedTheme,
             resolvedScheme,
             effectiveWallpaper,
             wallpaperMastheadBands: wallpaperAccent?.mastheadBands ?? null,
             wallpaperLightness: wallpaperAccent?.darkTone.lightness ?? null,
             wallpaperTopBand: wallpaperAccent?.topBand ?? null,
+            wallpaperTopEdgeColor: wallpaperAccent?.topEdgeColor ?? null,
             setAppearance,
             settleAppearanceSync,
         }),
         [
             appearance,
+            resolvedTheme,
             resolvedScheme,
             effectiveWallpaper,
             wallpaperAccent,

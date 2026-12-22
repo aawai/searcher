@@ -472,6 +472,7 @@ function WindowSession(
         () => ({
             windows: state.windows.map(({ id, status }) => ({ id, status })),
             activeId: state.activeId,
+            fullScreenWindowId,
             open,
             activate,
             minimize,
@@ -484,6 +485,7 @@ function WindowSession(
         [
             state.windows,
             state.activeId,
+            fullScreenWindowId,
             open,
             activate,
             minimize,

@@ -5,9 +5,10 @@
     container-type: size;
     contain: paint;
     z-index: var(--elevation-wallpaper);
-    background: var(--background);
+    background: var(--chrome-edge-bg, var(--background));
     &.wallpaper-surface--embedded {
         z-index: var(--elevation-local-0);
+        background: var(--background);
     }
     &[data-wallpaper-mode="ambient"] .wallpaper-surface__image {
         inset: calc(-1 * var(--space-10));

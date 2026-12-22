@@ -78,7 +78,19 @@ Deno.test("manifest: installable with existing icons of the declared sizes", asy
     }
 });
 
-Deno.test("theme-color: lookup table matches tokens.css and updates metas without getComputedStyle", () => {
+Deno.test("index.html: viewport enables viewport-fit=cover for edge-to-edge safe areas", () => {
+    const match = indexHtml.match(
+        /<meta\s+name="viewport"\s+content="([^"]+)"/i,
+    );
+    assert(match, "Expected <meta name=\"viewport\"> in index.html");
+    const tokens = match[1].split(",").map((part) => part.trim().toLowerCase());
+    assert(
+        tokens.includes("viewport-fit=cover"),
+        `Expected viewport-fit=cover in "${match[1]}"`,
+    );
+});
+
+Deno.test("theme-color: lookup table matches tokens.css, collapses to single media-less meta, syncs edgeColor and skips getComputedStyle", () => {
     assertEquals(THEME_BACKGROUND_COLORS, {
         light: background(":root"),
         dark: background('[data-theme="dark"]'),
@@ -104,23 +116,92 @@ Deno.test("theme-color: lookup table matches tokens.css and updates metas withou
         }) as unknown as typeof globalThis.getComputedStyle;
 
         const root = doc.documentElement;
+        const readMetas = () => [
+            ...doc.querySelectorAll<HTMLMetaElement>(
+                'meta[name="theme-color"]',
+            ),
+        ];
+
+        // Collapses initial media-scoped pair to a single media-less meta.
         syncThemeColor(root, { scheme: "dark", highContrast: false });
         assertEquals(computedStyleCalls, 0);
-        const metas = [...doc.querySelectorAll<HTMLMetaElement>(
-            'meta[name="theme-color"]',
-        )];
-        assertEquals(metas.map((m) => m.content), ["#0B0C10", "#0B0C10"]);
+        let metas = readMetas();
+        assertEquals(metas.length, 1);
+        assertEquals(metas[0].hasAttribute("media"), false);
+        assertEquals(metas[0].content, "#0B0C10");
+        assertEquals(root.style.getPropertyValue("--chrome-edge-bg"), "");
 
+        // Same color is a no-op (keeps the existing node).
+        const stableNode = metas[0];
+        syncThemeColor(root, { scheme: "dark", highContrast: false });
+        assertEquals(readMetas()[0], stableNode);
+
+        // Changing color replaces the meta node so mobile browsers repaint.
         syncThemeColor(root, { scheme: "light", highContrast: true });
         assertEquals(computedStyleCalls, 0);
-        assertEquals(metas.map((m) => m.content), ["#FFFFFF", "#FFFFFF"]);
+        metas = readMetas();
+        assertEquals(metas.length, 1);
+        assertEquals(metas[0] !== stableNode, true);
+        assertEquals(metas[0].hasAttribute("media"), false);
+        assertEquals(metas[0].content, "#FFFFFF");
+
+        // Wallpaper edgeColor updates both meta and --chrome-edge-bg in normal themes.
+        syncThemeColor(
+            root,
+            { scheme: "dark", highContrast: false },
+            { edgeColor: "#3a5f8c" },
+        );
+        assertEquals(computedStyleCalls, 0);
+        metas = readMetas();
+        assertEquals(metas.length, 1);
+        assertEquals(metas[0].content, "#3a5f8c");
+        assertEquals(
+            root.style.getPropertyValue("--chrome-edge-bg"),
+            "#3a5f8c",
+        );
+
+        // Invalid edgeColor is ignored and clears --chrome-edge-bg.
+        syncThemeColor(
+            root,
+            { scheme: "light", highContrast: false },
+            { edgeColor: "rgb(0, 0, 0)" },
+        );
+        assertEquals(readMetas()[0].content, "#F4F4F6");
+        assertEquals(root.style.getPropertyValue("--chrome-edge-bg"), "");
+
+        // High-contrast themes ignore edgeColor and clear --chrome-edge-bg.
+        syncThemeColor(
+            root,
+            { scheme: "dark", highContrast: true },
+            { edgeColor: "#3a5f8c" },
+        );
+        assertEquals(readMetas()[0].content, "#000000");
+        assertEquals(root.style.getPropertyValue("--chrome-edge-bg"), "");
+
+        // Null edgeColor restores theme background and removes --chrome-edge-bg.
+        syncThemeColor(
+            root,
+            { scheme: "light", highContrast: false },
+            { edgeColor: "#112233" },
+        );
+        assertEquals(
+            root.style.getPropertyValue("--chrome-edge-bg"),
+            "#112233",
+        );
+        syncThemeColor(
+            root,
+            { scheme: "light", highContrast: false },
+            { edgeColor: null },
+        );
+        assertEquals(readMetas()[0].content, "#F4F4F6");
+        assertEquals(root.style.getPropertyValue("--chrome-edge-bg"), "");
 
         // Reads root dataset fallback without getComputedStyle when resolved is omitted
         root.dataset.theme = "dark";
         root.dataset.contrast = "more";
         syncThemeColor(root);
         assertEquals(computedStyleCalls, 0);
-        assertEquals(metas.map((m) => m.content), ["#000000", "#000000"]);
+        assertEquals(readMetas().map((m) => m.content), ["#000000"]);
     } finally {
         win.close();
         globalThis.document = prevDocument;

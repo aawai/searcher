@@ -1,6 +1,6 @@
 /* Auth: unified solid panel inside the narrow-form column (narrow-form.css). */
 .auth-page {
-    min-height: calc(100dvh - var(--topbar-height) - var(--space-page-block) - var(--space-10));
+    min-height: calc(100dvh - var(--topbar-height) - env(safe-area-inset-top, 0px) - var(--space-page-block) - var(--space-10) - env(safe-area-inset-bottom, 0px));
     .narrow-form {
         padding-block-start: 0;
     }

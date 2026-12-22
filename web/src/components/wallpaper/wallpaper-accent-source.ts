@@ -13,7 +13,8 @@ import { hashFnv1a } from "./solar-terms.ts";
 
 /** Longest side of the downsampled image; enough for hue histogram and texture spread. */
 const SAMPLE_SIZE = 128;
-const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v6";
+const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v7";
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const ACCENT_CACHE_MAX = 12;
 
 export interface WallpaperSample {
@@ -57,7 +58,10 @@ function readCachedWallpaperAccent(source: string): WallpaperAccent | null {
         typeof hit.darkTone?.ambientPrimary !== "string" ||
         !isValidBandTone(hit.mastheadBands?.left) ||
         !isValidBandTone(hit.mastheadBands?.right) ||
-        !isValidBandTone(hit.topBand)
+        !isValidBandTone(hit.topBand) ||
+        !(hit.topEdgeColor === null ||
+            (typeof hit.topEdgeColor === "string" &&
+                HEX_COLOR_RE.test(hit.topEdgeColor)))
     ) {
         return null;
     }

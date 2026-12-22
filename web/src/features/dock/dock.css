@@ -18,7 +18,7 @@
     &[data-edge="top"] {
         --dock-travel-y: calc(-1 * var(--space-2));
         --dock-hide-y: calc(-1 * (100% + var(--space-3)));
-        top: max(calc((var(--topbar-height) - var(--dock-size)) / 2), env(safe-area-inset-top, 0px));
+        top: calc(env(safe-area-inset-top, 0px) + (var(--topbar-height) - var(--dock-size)) / 2);
         max-width: calc(100vw - 2 * (var(--space-page-inline) + var(--space-10) * 2 + var(--space-7)));
     }
     &[data-edge="left"] {
@@ -245,7 +245,7 @@
 }
 /* Floating ball when collapsed */
 .dock-ball {
-    --dock-ball-inset-top: max(var(--workspace-top-inset), env(safe-area-inset-top, var(--space-3)));
+    --dock-ball-inset-top: calc(var(--workspace-top-inset) + env(safe-area-inset-top, 0px));
     --dock-ball-inset-bottom: calc(var(--dock-ball-size) + max(var(--space-3), env(safe-area-inset-bottom, var(--space-3))));
     --dock-ball-travel: var(--space-2);
     z-index: var(--elevation-dock);
@@ -421,7 +421,7 @@
     }
     .dock-container[data-edge="top"][data-auto-hide="true"] {
         top: 0;
-        padding-block: max(calc((var(--topbar-height) - var(--dock-size)) / 2), env(safe-area-inset-top, 0px)) var(--space-2);
+        padding-block: calc(env(safe-area-inset-top, 0px) + (var(--topbar-height) - var(--dock-size)) / 2) var(--space-2);
     }
     .dock-container[data-edge="left"][data-auto-hide="true"] {
         left: 0;

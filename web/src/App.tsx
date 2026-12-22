@@ -1,4 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+    lazy,
+    Suspense,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 import {
     createBrowserRouter,
     Link,
@@ -21,6 +28,7 @@ import { AppState, errorMessage, useAppState } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
+import type { ResolvedTheme } from "./design-system/theme.ts";
 import {
     DEFAULT_WALLPAPER_PRESENTATION,
     wallpaperPresentation,
@@ -69,6 +77,7 @@ import {
 import { Separator } from "./components/ui/separator.tsx";
 import { useOnline } from "./app/online.ts";
 import { useServiceWorkerUpdate } from "./pwa/service-worker.ts";
+import { syncThemeColor } from "./pwa/theme-color.ts";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -413,6 +422,22 @@ function TopbarUserMenu({
     );
 }
 
+function ThemeColorSync({
+    resolvedTheme,
+    wallpaperEdgeColor,
+}: {
+    resolvedTheme: ResolvedTheme;
+    wallpaperEdgeColor: string | null;
+}) {
+    const fullScreenWindowId = useWindowManager()?.fullScreenWindowId ?? null;
+    useLayoutEffect(() => {
+        syncThemeColor(document.documentElement, resolvedTheme, {
+            edgeColor: fullScreenWindowId ? null : wallpaperEdgeColor,
+        });
+    }, [resolvedTheme, fullScreenWindowId, wallpaperEdgeColor]);
+    return null;
+}
+
 function Layout() {
     const location = useLocation();
     const isHomePage = location.pathname === routes.home;
@@ -427,11 +452,13 @@ function Layout() {
         authSession,
         ready,
         appearance,
+        resolvedTheme,
         resolvedScheme,
         effectiveWallpaper,
         wallpaperMastheadBands,
         wallpaperLightness,
         wallpaperTopBand,
+        wallpaperTopEdgeColor,
         setAppearance,
         logout,
         syncFailed,
@@ -540,8 +567,17 @@ function Layout() {
             lightness: wallpaperTopBand?.lightness ?? wallpaperLightness,
         })
         : undefined;
+    const activeChromeEdgeColor = hasVisibleDesktop &&
+            effectiveWallpaper.hasImageOverlay &&
+            !resolvedTheme.highContrast
+        ? wallpaperTopEdgeColor
+        : null;
     return (
         <DesktopCoordinator aiModels={aiModels} aiModelsLoaded={aiModelsLoaded}>
+            <ThemeColorSync
+                resolvedTheme={resolvedTheme}
+                wallpaperEdgeColor={activeChromeEdgeColor}
+            />
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}
