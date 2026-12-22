@@ -422,11 +422,17 @@ function WindowSession(
                     locationUrl(record.location),
                 to: locationUrl(next),
             });
+            const updateWindows = (windows: WindowState["windows"]) =>
+                windows.map((w) =>
+                    w.id === "ai" ? { ...w, location: next } : w
+                );
+            stateRef.current = {
+                ...stateRef.current,
+                windows: updateWindows(stateRef.current.windows),
+            };
             setState((current) => ({
                 ...current,
-                windows: current.windows.map((w) =>
-                    w.id === "ai" ? { ...w, location: next } : w
-                ),
+                windows: updateWindows(current.windows),
             }));
         },
         [authenticated, navigate],

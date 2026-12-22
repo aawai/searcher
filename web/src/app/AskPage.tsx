@@ -2,7 +2,13 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -594,7 +600,7 @@ function AskWorkspaceContent(
 
     // A conversation started on this page gets its own URL once the server names it.
     const shownConversationId = conversation?.conversation.id;
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (shownConversationId && shownConversationId !== routeId) {
             navigate(routes.askConversation(shownConversationId), {
                 replace: true,
