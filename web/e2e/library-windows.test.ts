@@ -397,9 +397,9 @@ Deno.test("library windows contracts", async (t) => {
             }
         }
         await outlineButton.click();
-        await frame.locator(".documents-outline-drawer").waitFor({
-            state: "visible",
-        });
+        // e2e-copy-ok: explicit a11y/label contract assertion
+        await frame.getByRole("dialog", { name: "笔记大纲", exact: true })
+            .waitFor({ state: "visible" });
         await page.setViewportSize({ width: 1600, height: 900 });
         await page.waitForFunction(() =>
             document.querySelector(".documents-layout")?.getAttribute(
@@ -437,7 +437,11 @@ Deno.test("library windows contracts", async (t) => {
                 .waitFor();
 
             const layout = frame.locator(".documents-layout");
-            const drawer = frame.locator(".documents-outline-drawer");
+            // e2e-copy-ok: explicit a11y/label contract assertion
+            const drawer = frame.getByRole("dialog", {
+                name: "笔记大纲",
+                exact: true,
+            });
             // e2e-copy-ok: explicit a11y/label contract assertion
             const outlineButton = frame.getByRole("button", {
                 name: "大纲",
