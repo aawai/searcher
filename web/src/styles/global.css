@@ -7,12 +7,13 @@
 
     html {
         min-width: 320px;
+        background: var(--chrome-edge-bg, var(--background));
     }
 
     body {
         margin: 0;
         min-height: 100dvh;
-        background: var(--background);
+        background: var(--chrome-edge-bg, var(--background));
         color: var(--foreground);
         font: var(--font-body-size)/var(--font-body-line-height) var(--font-sans);
         font-feature-settings: "cv02", "cv03", "cv04", "cv05";
@@ -107,8 +108,8 @@
 }
 .skip-link:focus-visible {
     position: fixed;
-    inset-block-start: var(--space-2);
-    inset-inline-start: var(--space-2);
+    inset-block-start: calc(var(--space-2) + env(safe-area-inset-top, 0px));
+    inset-inline-start: calc(var(--space-2) + env(safe-area-inset-left, 0px));
     z-index: calc(var(--elevation-toast) + 1);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--control-radius);
@@ -138,16 +139,18 @@
 
 .topbar {
     --topbar-target: var(--control-height);
-    height: var(--topbar-height);
+    height: calc(var(--topbar-height) + env(safe-area-inset-top, 0px));
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 var(--space-page-inline);
+    padding-block: env(safe-area-inset-top, 0px) 0;
+    padding-inline-start: max(var(--space-page-inline), env(safe-area-inset-left, 0px));
+    padding-inline-end: max(var(--space-page-inline), env(safe-area-inset-right, 0px));
     gap: var(--space-section);
     transition: opacity var(--motion-base) var(--ease-standard);
     &:has(.sync-failed-badge) {
         height: auto;
-        min-height: var(--topbar-height);
+        min-height: calc(var(--topbar-height) + env(safe-area-inset-top, 0px));
     }
 }
 
@@ -156,7 +159,8 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-3);
-    padding: var(--space-2) var(--space-4);
+    padding-block: var(--space-2);
+    padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)) max(var(--space-4), env(safe-area-inset-right, 0px));
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     color: var(--foreground);

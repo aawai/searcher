@@ -19,6 +19,7 @@ export type CloseGuard = () => boolean;
 export interface WindowManager {
     windows: WindowItem[];
     activeId: WindowId | null;
+    fullScreenWindowId: WindowId | null;
     /** Dock/command entry: the focused window collapses, any other is shown. */
     open: (id: WindowId, options?: WindowOpenOptions) => void;
     activate: (id: WindowId, options?: WindowOpenOptions) => void;

@@ -9,7 +9,7 @@
     padding-block-end: calc(max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) + env(safe-area-inset-bottom, 0px));
 }
 .hero {
-    padding: var(--space-home-hero-inset) var(--space-4) 0;
+    padding: var(--space-home-hero-inset) max(var(--space-4), env(safe-area-inset-right, 0px)) 0 max(var(--space-4), env(safe-area-inset-left, 0px));
     transition: opacity var(--motion-base) var(--ease-standard);
 }
 .app-shell[data-home="true"][data-hero-occluded="true"] .hero:not(:focus-within) {

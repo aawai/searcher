@@ -42,6 +42,8 @@ export interface OwnershipCheckResult {
  * Runtime CSS variables dynamically injected by JS/libraries at runtime.
  */
 export const RUNTIME_CSS_VARIABLE_REGISTRY: Record<string, string> = {
+    "--chrome-edge-bg":
+        "syncThemeColor runtime owner: Wallpaper top-edge hex synced onto <html> for CSS-sampling mobile browsers and overscroll backdrops",
     "--wallpaper-image":
         "WallpaperSurface runtime owner: Validated source URL or CSS gradient",
     "--wallpaper-position":

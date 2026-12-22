@@ -34,9 +34,9 @@
 
 .page-shell[data-archetype] {
     min-width: 0;
-    width: calc(100% - 2 * var(--space-page-inline));
+    width: calc(100% - 2 * max(var(--space-page-inline), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
     max-width: var(--layout-page-max);
-    margin: var(--space-page-block) auto var(--space-10);
+    margin: var(--space-page-block) auto calc(var(--space-10) + env(safe-area-inset-bottom, 0px));
 }
 .page-shell:has(> .settings-layout[data-host-narrow="true"]) {
     --space-page-inline: var(--space-4);
@@ -69,7 +69,7 @@
     flex: 1;
     min-height: 0;
     height: auto;
-    margin-block: var(--space-3) var(--space-4);
+    margin-block: var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
 }
 
 /* Page header */
@@ -1029,10 +1029,10 @@
 .status-banner[data-presentation="floating"],
 .undo-toast {
     position: fixed;
-    inset-block-end: calc(var(--space-8) + var(--dock-inset-bottom, 0px));
-    inset-inline-start: 50%;
+    inset-block-end: calc(var(--space-8) + max(var(--dock-inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+    inset-inline-start: calc(50% + (max(var(--space-page-inline), env(safe-area-inset-left, 0px)) - max(var(--space-page-inline), env(safe-area-inset-right, 0px))) / 2);
     transform: translateX(-50%);
-    max-width: calc(100% - 2 * var(--space-page-inline));
+    max-width: calc(100% - max(var(--space-page-inline), env(safe-area-inset-left, 0px)) - max(var(--space-page-inline), env(safe-area-inset-right, 0px)));
     display: flex;
     align-items: center;
     flex-wrap: wrap;

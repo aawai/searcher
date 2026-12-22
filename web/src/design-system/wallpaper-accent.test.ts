@@ -448,6 +448,31 @@ Deno.test("topBand: samples top 16% lightness independently from the bottom of t
     assertEquals(derived.topBand.spread, 0);
 });
 
+Deno.test("topEdgeColor: samples top 8% OKLab mean, falls back to opaque frame, and returns null when fully transparent", () => {
+    // Solid colour matches closely.
+    const solid = makePixels(10, 20, () => [58, 95, 140, 255]);
+    assertEquals(deriveWallpaperAccent(solid).topEdgeColor, "#3a5f8c");
+
+    // Split image samples top 8% (rows 0..1 of height 25 => ceil(2) = 2 rows).
+    const split = makePixels(10, 25, (_x, y) => {
+        return y < 2 ? [40, 120, 200, 255] : [220, 60, 40, 255];
+    });
+    assertEquals(deriveWallpaperAccent(split).topEdgeColor, "#2878c8");
+
+    // Transparent top band falls back to opaque pixels elsewhere in the frame.
+    const transparentTop = makePixels(10, 25, (_x, y) => {
+        return y < 4 ? [0, 0, 0, 0] : [200, 80, 50, 255];
+    });
+    assertEquals(
+        deriveWallpaperAccent(transparentTop).topEdgeColor,
+        "#c85032",
+    );
+
+    // Fully transparent frame returns null.
+    const empty = makePixels(10, 10, () => [0, 0, 0, 0]);
+    assertEquals(deriveWallpaperAccent(empty).topEdgeColor, null);
+});
+
 Deno.test("resolveBackdropPolarity: switches ink polarity across light/dark schemes with hysteresis deadband", () => {
     const cases: ReadonlyArray<readonly [Scheme, number | null, Scheme]> = [
         ["dark", null, "dark"],

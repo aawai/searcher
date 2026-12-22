@@ -746,6 +746,8 @@
     margin-inline: auto;
     width: min(100%, var(--sheet-width));
     height: min(70dvh, 780px);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
     background: var(--surface-l3);
     color: var(--foreground);
     border: 1px solid var(--border);
@@ -1058,14 +1060,14 @@
     :is(.dialog-panel, [data-slot="alert-dialog-content"]) {
         position: fixed;
         inset: auto;
-        top: 50%;
-        left: 50%;
+        top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
+        left: calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
         margin: 0;
         border: 1px solid var(--border);
         transform: translate(-50%, -50%);
         z-index: var(--elevation-modal);
-        width: min(calc(100vw - var(--space-6)), var(--dialog-width-md));
-        max-height: calc(100dvh - var(--space-7));
+        width: min(calc(100vw - var(--space-6) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), var(--dialog-width-md));
+        max-height: calc(100dvh - var(--space-7) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
         overflow-y: auto;
         padding: var(--space-5);
         border-radius: var(--radius-lg);
@@ -1090,21 +1092,24 @@
 }
 .dialog-panel {
     &[data-size="sm"] {
-        width: min(calc(100vw - var(--space-6)), var(--dialog-width-sm));
+        width: min(calc(100vw - var(--space-6) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), var(--dialog-width-sm));
     }
     &[data-size="lg"] {
-        width: min(calc(100vw - var(--space-6)), var(--dialog-width-lg));
+        width: min(calc(100vw - var(--space-6) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), var(--dialog-width-lg));
     }
     &[data-size="wide"] {
-        width: min(calc(100vw - var(--space-7)), var(--editor-readable-width));
+        width: min(calc(100vw - var(--space-7) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), var(--editor-readable-width));
     }
     &[data-placement="top"] {
         --dialog-max-height: 720px;
-        --dialog-top: max(var(--space-4), calc((100dvh - var(--dialog-max-height)) / 2));
+        --dialog-top: max(
+            calc(var(--space-4) + env(safe-area-inset-top, 0px)),
+            calc((100dvh - var(--dialog-max-height) + env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)
+        );
         top: var(--dialog-top);
         transform: translate(-50%, 0) scale(1);
         transform-origin: top center;
-        max-height: calc(100dvh - 2 * var(--dialog-top));
+        max-height: min(var(--dialog-max-height), calc(100dvh - var(--dialog-top) - max(var(--space-4), env(safe-area-inset-bottom, 0px))));
         &:is([data-starting-style], [data-ending-style]) {
             transform: translate(-50%, -6px) scale(0.985);
         }
@@ -1563,8 +1568,8 @@
     & :is(.dialog-panel, [data-slot="alert-dialog-content"]) {
         position: absolute;
         pointer-events: auto;
-        top: 50%;
-        left: 50%;
+        top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
+        left: calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
         transform: translate(-50%, -50%);
         width: min(calc(100% - var(--space-6)), var(--dialog-width-md));
         max-width: calc(100% - var(--space-4));
@@ -1598,6 +1603,7 @@
     & .sheet {
         position: absolute;
         pointer-events: auto;
+        padding: 0;
         max-width: calc(100% - var(--space-4));
         max-height: calc(100% - var(--space-4));
     }
@@ -1663,6 +1669,18 @@
         position: fixed;
         inset: 0;
         z-index: var(--elevation-modal);
+        &:not([data-variant="floating-sidebar"]) .window-drawer-panel {
+            padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+            &[data-side="left"] {
+                padding-inline-start: env(safe-area-inset-left, 0px);
+            }
+            &[data-side="right"] {
+                padding-inline-end: env(safe-area-inset-right, 0px);
+            }
+        }
+        &[data-variant="floating-sidebar"] {
+            padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        }
     }
     &[data-side="left"] {
         justify-content: flex-start;

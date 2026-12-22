@@ -80,14 +80,26 @@
         & .window-frame__titlebar {
             border-radius: 0;
             cursor: default;
-            padding-inline: var(--space-2);
+            min-height: calc(var(--row-min-height) + env(safe-area-inset-top, 0px));
+            padding-block-start: env(safe-area-inset-top, 0px);
+            padding-inline-start: max(var(--space-2), env(safe-area-inset-left, 0px));
+            padding-inline-end: max(var(--space-2), env(safe-area-inset-right, 0px));
             background: var(--surface-l3);
+            @media (hover: hover) and (pointer: fine) {
+                min-height: calc(36px + env(safe-area-inset-top, 0px));
+            }
+        }
+        & .window-frame__content {
+            padding-inline-start: env(safe-area-inset-left, 0px);
+            padding-inline-end: env(safe-area-inset-right, 0px);
+            padding-block-end: env(safe-area-inset-bottom, 0px);
         }
         & .window-frame__fullscreen {
             margin-inline-start: auto;
         }
         &[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__titlebar {
-            padding-inline: var(--space-2);
+            padding-inline-start: max(var(--space-2), env(safe-area-inset-left, 0px));
+            padding-inline-end: max(var(--space-2), env(safe-area-inset-right, 0px));
         }
         &[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen {
             margin-inline-start: 0;

@@ -79,6 +79,7 @@ export interface WallpaperAccent {
     readonly darkTone: WallpaperDarkTone;
     readonly mastheadBands: MastheadBands;
     readonly topBand: MastheadBandTone;
+    readonly topEdgeColor: string | null;
 }
 
 type Rgb = readonly [number, number, number];
@@ -291,11 +292,30 @@ interface PixelSummary {
     opaqueCount: number;
     mastheadBands: MastheadBands;
     topBand: MastheadBandTone;
+    topEdgeColor: string | null;
 }
 
 const MASTHEAD_BAND_SHARE = 0.34;
 const TOP_BAND_SHARE = 0.16;
+const TOP_EDGE_SHARE = 0.08;
 const DEFAULT_BAND_TONE: MastheadBandTone = { lightness: 0.5, spread: 0 };
+
+function oklabMeanToHex(
+    sumL: number,
+    sumA: number,
+    sumB: number,
+    count: number,
+): string | null {
+    if (count <= 0) return null;
+    const meanL = sumL / count;
+    const meanA = sumA / count;
+    const meanB = sumB / count;
+    const chroma = Math.hypot(meanA, meanB);
+    const hue = chroma < 1e-6
+        ? 0
+        : (Math.atan2(meanB, meanA) * 180 / Math.PI + 360) % 360;
+    return hex(toSrgb(meanL, chroma, hue));
+}
 
 function computeBandTone(
     sumL: number,
@@ -323,6 +343,8 @@ function summarizePixels(pixels: WallpaperPixels): PixelSummary {
     let totalSpatial = 0;
     let totalL = 0;
     let totalL2 = 0;
+    let totalA = 0;
+    let totalB = 0;
     let opaqueCount = 0;
     let leftL = 0;
     let leftL2 = 0;
@@ -333,11 +355,17 @@ function summarizePixels(pixels: WallpaperPixels): PixelSummary {
     let topL = 0;
     let topL2 = 0;
     let topCount = 0;
+    let topEdgeL = 0;
+    let topEdgeA = 0;
+    let topEdgeB = 0;
+    let topEdgeCount = 0;
     const leftEdge = pixels.width * MASTHEAD_BAND_SHARE;
     const rightEdge = pixels.width * (1 - MASTHEAD_BAND_SHARE);
     const topEdge = pixels.height * TOP_BAND_SHARE;
+    const topEdgeLimit = Math.max(1, Math.ceil(pixels.height * TOP_EDGE_SHARE));
     for (let y = 0; y < pixels.height; y++) {
         const isTop = y < topEdge;
+        const isTopEdge = y < topEdgeLimit;
         for (let x = 0; x < pixels.width; x++) {
             const i = (y * pixels.width + x) * 4;
             if (pixels.data[i + 3] < 128) continue;
@@ -355,6 +383,8 @@ function summarizePixels(pixels: WallpaperPixels): PixelSummary {
             const l2 = l * l;
             totalL += l;
             totalL2 += l2;
+            totalA += a;
+            totalB += b;
             opaqueCount++;
             if (x < leftEdge) {
                 leftL += l;
@@ -370,6 +400,12 @@ function summarizePixels(pixels: WallpaperPixels): PixelSummary {
                 topL += l;
                 topL2 += l2;
                 topCount++;
+            }
+            if (isTopEdge) {
+                topEdgeL += l;
+                topEdgeA += a;
+                topEdgeB += b;
+                topEdgeCount++;
             }
             const chroma = Math.hypot(a, b);
             if (chroma < COLORFUL_CHROMA) continue;
@@ -401,6 +437,12 @@ function summarizePixels(pixels: WallpaperPixels): PixelSummary {
             right: computeBandTone(rightL, rightL2, rightCount, overallTone),
         },
         topBand: computeBandTone(topL, topL2, topCount, overallTone),
+        topEdgeColor: oklabMeanToHex(
+            topEdgeL,
+            topEdgeA,
+            topEdgeB,
+            topEdgeCount,
+        ) ?? oklabMeanToHex(totalL, totalA, totalB, opaqueCount),
     };
 }
 
@@ -846,5 +888,6 @@ export function deriveWallpaperAccent(
         darkTone: darkToneFromSummary(summary),
         mastheadBands: summary.mastheadBands,
         topBand: summary.topBand,
+        topEdgeColor: summary.topEdgeColor,
     };
 }
