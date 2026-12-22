@@ -491,15 +491,15 @@ export function FolderTile({
                             </button>
                         )}
                     </span>
-                    {managing && (
-                        <span
-                            className="launcher-drag-cue absolute top-0.5 right-0.5 grid place-items-center size-[22px] rounded-full bg-[var(--accent)] text-[var(--accent-foreground)] pointer-events-none"
-                            aria-hidden="true"
-                        >
-                            <GripVertical size="1em" className="icon-sm" />
-                        </span>
-                    )}
                 </div>
+                {managing && (
+                    <span
+                        className="launcher-drag-cue absolute top-0.5 right-0.5 grid place-items-center size-3.5 text-[var(--muted)] pointer-events-none"
+                        aria-hidden="true"
+                    >
+                        <GripVertical size="1em" className="size-3" />
+                    </span>
+                )}
                 {actions.showAppLabels && (
                     <span
                         className="launcher-folder-name block w-full flex-none truncate text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--foreground)] [text-shadow:none]"

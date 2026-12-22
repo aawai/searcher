@@ -46,6 +46,7 @@
 }
 .library-apps-managing-bar {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--space-2);
     margin-inline-start: auto;
@@ -78,11 +79,4 @@
     color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
-}
-.library-apps-footer-action {
-    height: var(--control-compact-height);
-    min-height: var(--control-compact-height);
-    padding-inline: var(--space-2);
-    color: var(--muted);
-    font-size: var(--font-metadata-size);
 }

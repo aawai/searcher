@@ -94,7 +94,7 @@
 }
 .launcher-overlay--popup {
     --launcher-col-w: var(--home-grid-cell);
-    --launcher-gap-x: var(--home-grid-gap);
+    --launcher-gap-x: var(--space-2);
     --launcher-pad-t: calc((var(--launcher-col-w) - var(--launcher-icon) - var(--space-launcher-icon-gap) - var(--font-metadata-line-height)) / 2);
     --launcher-pad-b: 0px;
     --space-launcher-pad-t: var(--launcher-pad-t);
@@ -102,15 +102,19 @@
     & .webapp-icon {
         justify-content: flex-start;
     }
+    & .launcher-folder-item--large .launcher-folder-surface {
+        --folder-pad: var(--space-2-5);
+        --folder-preview-gap: var(--space-1-5);
+    }
 }
 @media (min-width: 768px) {
     :is(.launcher-grid, .launcher-overlay) {
         --launcher-icon: 48px;
     }
     .launcher-overlay--popup {
-        --launcher-icon: 52px;
-        --launcher-col-w: 88px;
-        --space-launcher-icon-gap: 6px;
+        --launcher-icon: 44px;
+        --launcher-col-w: 80px;
+        --space-launcher-icon-gap: var(--space-1-5);
     }
 }
 .launcher-tile {
@@ -141,6 +145,11 @@
         touch-action: none;
     }
 }
+.launcher-drag-cue {
+    opacity: 0.52;
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+}
 :is(.launcher-folder-background, .launcher-folder-mini):focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
@@ -165,8 +174,9 @@
     padding: 0;
     & .launcher-folder-surface {
         --folder-pad: var(--space-3);
+        --folder-preview-gap: var(--space-1);
         --launcher-surface-size: calc(var(--launcher-col-w) + var(--launcher-gap-x) + var(--launcher-icon));
-        --launcher-mini-size: min(var(--launcher-icon), calc((var(--launcher-surface-size) - 2 * var(--folder-pad) - 2 * var(--space-1)) / 3));
+        --launcher-mini-size: min(var(--launcher-icon), calc((var(--launcher-surface-size) - 2 * var(--folder-pad) - 2 * var(--folder-preview-gap)) / 3));
         --radius-launcher-mini: calc(var(--launcher-mini-size) * var(--radius-launcher-ratio));
         position: absolute;
         top: var(--launcher-pad-t);
@@ -193,7 +203,7 @@
     & .launcher-folder-preview {
         grid-template-columns: repeat(3, var(--launcher-mini-size));
         grid-template-rows: repeat(3, var(--launcher-mini-size));
-        gap: var(--space-1);
+        gap: var(--folder-preview-gap);
         padding: var(--folder-pad);
         &:not(.launcher-folder-preview--empty):not(:has(> :nth-child(5))) {
             --launcher-mini-size: min(var(--launcher-icon), calc((var(--launcher-surface-size) - 2 * var(--folder-pad) - var(--space-2)) / 2));
@@ -215,8 +225,8 @@
     height: auto;
 }
 .launcher-folder-remainder-grid {
-    gap: var(--space-launcher-icon-gap);
-    padding: var(--space-launcher-icon-gap);
+    gap: var(--space-half);
+    padding: var(--space-half);
     background: color-mix(in srgb, var(--foreground) 10%, transparent);
     & .launcher-folder-mini-glyph {
         width: 100%;
@@ -248,10 +258,14 @@
 /* Container-query driven equal-width library grid (decoupled from home grid). */
 .launcher-grid--library {
     --lib-cols: 6;
-    --lib-gap: 12px;
-    --launcher-icon: 52px;
-    --space-launcher-icon-gap: 6px;
-    --lib-cell: calc((100cqw - (var(--lib-cols) - 1) * var(--lib-gap)) / var(--lib-cols));
+    --lib-gap: var(--space-2);
+    --lib-cell-max: 100cqw;
+    --lib-cell: min(
+        calc((100cqw - (var(--lib-cols) - 1) * var(--lib-gap)) / var(--lib-cols)),
+        var(--lib-cell-max)
+    );
+    --launcher-icon: clamp(42px, calc(var(--lib-cell) * 0.55), 46px);
+    --space-launcher-icon-gap: var(--space-1-5);
     --launcher-col-w: var(--lib-cell);
     --launcher-row-h: max(
         var(--lib-cell),
@@ -282,6 +296,35 @@
         grid-column: span 2;
         grid-row: span 2;
     }
+    & > .launcher-folder-item--large .launcher-folder-surface {
+        --folder-pad: var(--space-2-5);
+        --folder-preview-gap: var(--space-1-5);
+    }
+    & .launcher-tile.is-managing {
+        border-radius: var(--radius);
+        background: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+        transition: background var(--motion-fast) var(--ease-standard);
+        &::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            border: 1px dashed color-mix(in srgb, var(--foreground) 16%,
+                transparent);
+            pointer-events: none;
+            transition: border-color var(--motion-fast) var(--ease-standard);
+        }
+        &.is-over::before {
+            border-color: transparent;
+        }
+        &:has(:focus-visible)::before {
+            border: 2px solid var(--ring);
+        }
+        & :is(.webapp-icon, .launcher-folder-background):focus-visible {
+            background: transparent;
+            outline: none;
+        }
+    }
     & .launcher-folder-surface {
         background: color-mix(in srgb, var(--foreground) 4.5%,
             var(--surface-solid));
@@ -310,28 +353,31 @@
         }
     }
 }
-@container apps-library (max-width: 519px) {
+@container apps-library (min-width: 568px) {
+    .launcher-grid--library {
+        --lib-cols: 7;
+    }
+}
+@container apps-library (min-width: 652px) {
+    .launcher-grid--library {
+        --lib-cols: 8;
+        --lib-cell-max: 86px;
+        justify-content: center;
+    }
+}
+@container apps-library (max-width: 483px) {
     .launcher-grid--library {
         --lib-cols: 5;
-        --lib-gap: 12px;
-        --launcher-icon: 50px;
-        --space-launcher-icon-gap: 6px;
     }
 }
-@container apps-library (max-width: 429px) {
+@container apps-library (max-width: 399px) {
     .launcher-grid--library {
         --lib-cols: 4;
-        --lib-gap: 10px;
-        --launcher-icon: 46px;
-        --space-launcher-icon-gap: 5px;
     }
 }
-@container apps-library (max-width: 339px) {
+@container apps-library (max-width: 315px) {
     .launcher-grid--library {
         --lib-cols: 3;
-        --lib-gap: 8px;
-        --launcher-icon: 44px;
-        --space-launcher-icon-gap: 5px;
     }
 }
 [data-contrast="more"] .launcher-grid--library {
@@ -341,8 +387,18 @@
     & .launcher-action-cell .launcher-action-glyph {
         border-color: var(--border-control);
     }
+    & .launcher-tile.is-managing::before {
+        border-color: var(--border-control);
+    }
 }
 @media (hover: hover) and (pointer: fine) {
+    .launcher-drag-cue {
+        opacity: 0;
+    }
+    .launcher-tile.is-managing:has(:focus-visible) .launcher-drag-cue,
+    .launcher-grid:not(.launcher-grid--library) .launcher-tile.is-managing:hover .launcher-drag-cue {
+        opacity: 0.78;
+    }
     .webapp-icon {
         &:hover {
             background: color-mix(in srgb, var(--foreground) 6%, transparent);
@@ -354,6 +410,21 @@
             background: color-mix(in srgb, var(--foreground) 12%, transparent);
             & .webapp-glyph:not(.launcher-action-glyph) {
                 transform: scale(0.97);
+            }
+        }
+    }
+    .launcher-grid--library[data-pointer-active] {
+        & .launcher-tile.is-managing:hover {
+            background: color-mix(in srgb, var(--foreground) 5%, transparent);
+            &::before {
+                border-color: color-mix(in srgb, var(--foreground) 30%,
+                    transparent);
+            }
+            & .webapp-icon:hover {
+                background: transparent;
+            }
+            & .launcher-drag-cue {
+                opacity: 0.78;
             }
         }
     }
@@ -414,6 +485,11 @@
     .launcher-tile.is-folder-drop-target .launcher-folder-surface,
     .launcher-overlay {
         scale: none;
+        transition: none;
+    }
+    .launcher-drag-cue,
+    .launcher-grid--library .launcher-tile.is-managing,
+    .launcher-grid--library .launcher-tile.is-managing::before {
         transition: none;
     }
 }
