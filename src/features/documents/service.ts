@@ -709,7 +709,7 @@ export class DocumentsService {
                     id: documentId,
                     userId,
                     notebookId: null,
-                    title: "速记",
+                    title: "待办",
                     kind: "inbox",
                     openTaskCount: 0,
                     totalTaskCount: 0,
@@ -1014,7 +1014,7 @@ export class DocumentsService {
                 totalOpenCount += open;
                 if (row.kind === "inbox") {
                     inboxId = row.id;
-                    inboxTitle = row.title?.trim() || "速记";
+                    inboxTitle = row.title?.trim() || "待办";
                     inboxOpenCount = open;
                 }
             }
@@ -1085,6 +1085,7 @@ export class DocumentsService {
                     and(
                         eq(documents.userId, userId),
                         isNull(documents.deletedAt),
+                        ne(documents.kind, "inbox"),
                         isNotNull(documents.lastOpenedAt),
                     ),
                 )
@@ -1110,7 +1111,7 @@ export class DocumentsService {
                 .limit(1);
             if (!current) throw new DocumentNotFoundError();
             if (current.kind === "inbox" && input.notebookId !== null) {
-                throw new DocumentValidationError("速记不能移入文件夹");
+                throw new DocumentValidationError("待办文档不能移入文件夹");
             }
 
             const notebookName = input.notebookId !== null
@@ -1273,7 +1274,7 @@ export class DocumentsService {
                 if (current.kind === "inbox") {
                     if ((input.kind as string) !== "inbox") {
                         throw new DocumentValidationError(
-                            "速记类型不可更改",
+                            "待办文档类型不可更改",
                         );
                     }
                 } else if (input.kind !== "doc" && input.kind !== "snippet") {
@@ -1452,7 +1453,7 @@ export class DocumentsService {
                 version,
             );
             if (existing.doc.kind === "inbox") {
-                throw new DocumentValidationError("速记文档不可删除");
+                throw new DocumentValidationError("待办文档不可删除");
             }
             const currentTime = this.now();
             const nextVersion = existing.doc.currentVersion + 1;
@@ -1554,7 +1555,7 @@ export class DocumentsService {
                     id,
                 );
                 if (existing.doc.kind === "inbox") {
-                    throw new DocumentValidationError("速记文档不可删除");
+                    throw new DocumentValidationError("待办文档不可删除");
                 }
                 if (version !== undefined) {
                     this.#assertCurrentVersion(existing, version);
@@ -1732,6 +1733,8 @@ export class DocumentsService {
                 isNull(documents.deletedAt),
                 scope.type === "home"
                     ? eq(documents.isHomeFixed, true)
+                    : scope.type === "recent"
+                    ? ne(documents.kind, "inbox")
                     : scope.type === "favorite"
                     ? eq(documents.isFavorite, true)
                     : scope.type === "tasks"

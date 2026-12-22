@@ -235,6 +235,9 @@
     width: 100%;
     padding-inline: var(--space-3);
 }
+.documents-section-label {
+    padding-inline-start: var(--space-3);
+}
 .documents-notebooks-heading [data-slot="button"].documents-entry {
     font-size: inherit;
     line-height: inherit;
@@ -373,6 +376,19 @@
 .documents-dialog-form > :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) {
     margin: 0;
 }
+[data-slot="button"].documents-tasks-delete {
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+    min-height: 24px;
+    color: var(--muted);
+    transition: opacity var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+    &:is(:hover, :focus-visible) {
+        opacity: 1;
+        color: var(--danger);
+    }
+}
 /* Pointer adaptations (order matters for hybrid touch-screen laptops) */
 @media (pointer: coarse) {
     .documents-sidebar-resize {
@@ -380,6 +396,11 @@
     }
     [data-slot="button"].documents-snippet-card__copy {
         position: relative;
+        --touch-target-size: var(--touch-hit-size);
+    }
+    [data-slot="button"].documents-tasks-delete {
+        position: relative;
+        opacity: 0.72;
         --touch-target-size: var(--touch-hit-size);
     }
     :is([data-slot="button"], [data-slot="menu-trigger"]).documents-row-action,
@@ -432,6 +453,9 @@
         opacity: 1;
         pointer-events: auto;
     }
+    [data-slot="button"].documents-tasks-delete:not(:focus-visible) {
+        opacity: 0;
+    }
 }
 @media (forced-colors: active) {
     .window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-editor-pane {
@@ -455,16 +479,7 @@
         }
     }
 }
-/* Pinned Inbox & Document overview views (待办总览 / 片段库) */
-[data-slot="button"].documents-inbox-entry[aria-current="page"] {
-    background: var(--window-sidebar-active-bg, var(--accent-soft));
-    box-shadow: var(--window-sidebar-active-shadow, none);
-    color: var(--foreground);
-    font-weight: var(--font-title-weight);
-    & > svg:first-child {
-        color: var(--accent);
-    }
-}
+/* Document overview views (待办总览 / 片段库) */
 .documents-overview {
     container-type: inline-size;
 }
@@ -525,6 +540,10 @@
         opacity: 0;
     }
 }
+.documents-tasks-group--divided {
+    border-top: var(--space-hairline) solid var(--border-subtle);
+    padding-top: var(--space-4);
+}
 .documents-tasks-group__head {
     border-bottom: var(--space-hairline) solid var(--border-subtle);
 }
@@ -540,6 +559,9 @@
         .documents-tasks-label::after {
             transform: scaleX(1);
         }
+    }
+    &:is(:hover, :focus-within) [data-slot="button"].documents-tasks-delete {
+        opacity: 1;
     }
 }
 .documents-tasks-text {
@@ -641,6 +663,7 @@
 @media (prefers-reduced-motion: reduce) {
     .documents-tasks-label::after,
     .documents-tasks-text,
+    .documents-tasks-delete,
     .documents-snippet-card {
         transition: none;
     }

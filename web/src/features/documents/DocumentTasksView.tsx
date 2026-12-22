@@ -14,7 +14,12 @@ import type {
     QuickAddTaskResultDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
-import { listTasks, setTaskChecked } from "../home-layouts/note-tasks.ts";
+import {
+    listTasks,
+    removeTaskAt,
+    setTaskChecked,
+    taskRowText,
+} from "../home-layouts/note-tasks.ts";
 import {
     EmptyState,
     LoadingState,
@@ -83,13 +88,39 @@ export default function DocumentTasksView({
     const [togglingKeys, setTogglingKeys] = useState<ReadonlySet<string>>(
         () => new Set(),
     );
+    const [deletingDocIds, setDeletingDocIds] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
+    const [undoDelete, setUndoDelete] = useState<
+        { docId: string; deletedVersion: number; previousBody: string } | null
+    >(null);
     const [reloadTick, setReloadTick] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
+    const mountedRef = useRef(true);
     const confirmedDocsRef = useRef<Map<string, DocumentDto>>(new Map());
     const pendingTogglesRef = useRef<Map<string, Map<number, boolean>>>(
         new Map(),
     );
     const toggleQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!undoDelete) return;
+        const timer = globalThis.setTimeout(() => {
+            if (mountedRef.current) setUndoDelete(null);
+        }, 5000);
+        return () => globalThis.clearTimeout(timer);
+    }, [undoDelete]);
+
+    const clearUndoForDoc = useCallback((docId: string) => {
+        setUndoDelete((cur) => (cur && cur.docId === docId ? null : cur));
+    }, []);
 
     const applyPendingToDoc = useCallback((doc: DocumentDto): DocumentDto => {
         const pending = pendingTogglesRef.current.get(doc.id);
@@ -253,6 +284,7 @@ export default function DocumentTasksView({
             );
             setDraftText("");
             setSweepKey((value) => value + 1);
+            clearUndoForDoc(result.document.id);
             applyDocumentUpdate(result.document);
             inputRef.current?.focus();
         } catch (cause) {
@@ -268,7 +300,8 @@ export default function DocumentTasksView({
         checked: boolean,
     ) => {
         const key = `${doc.id}:${task.index}`;
-        if (togglingKeys.has(key)) return;
+        if (togglingKeys.has(key) || deletingDocIds.has(doc.id)) return;
+        clearUndoForDoc(doc.id);
         if (!confirmedDocsRef.current.has(doc.id)) {
             confirmedDocsRef.current.set(doc.id, doc);
         }
@@ -362,9 +395,142 @@ export default function DocumentTasksView({
         });
     };
 
+    const handleDeleteTask = (doc: DocumentDto, task: TaskGroupRow) => {
+        const key = `${doc.id}:${task.index}`;
+        if (deletingDocIds.has(doc.id) || togglingKeys.has(key)) return;
+        if (!confirmedDocsRef.current.has(doc.id)) {
+            confirmedDocsRef.current.set(doc.id, doc);
+        }
+        const optimisticBase = applyPendingToDoc(
+            confirmedDocsRef.current.get(doc.id)!,
+        );
+        const optimisticBody = removeTaskAt(optimisticBase.body, task.index);
+        if (optimisticBody === null) return;
+        const optimisticDoc = { ...optimisticBase, body: optimisticBody };
+
+        clearUndoForDoc(doc.id);
+        setActionError(null);
+        setDeletingDocIds((cur) => new Set(cur).add(doc.id));
+        setOverview((cur) => {
+            if (!cur) return cur;
+            if (cur.inbox?.id === doc.id || optimisticDoc.kind === "inbox") {
+                return { ...cur, inbox: optimisticDoc };
+            }
+            return {
+                ...cur,
+                items: cur.items.map((item) =>
+                    item.id === doc.id ? optimisticDoc : item
+                ),
+            };
+        });
+
+        const prev = toggleQueueRef.current.get(doc.id) ?? Promise.resolve();
+        const run = async () => {
+            const revertOptimistic = (latest: DocumentDto) => {
+                const fallback = applyPendingToDoc(latest);
+                setOverview((cur) => {
+                    if (!cur) return cur;
+                    if (cur.inbox?.id === doc.id || fallback.kind === "inbox") {
+                        return { ...cur, inbox: fallback };
+                    }
+                    return {
+                        ...cur,
+                        items: cur.items.map((item) =>
+                            item.id === doc.id ? fallback : item
+                        ),
+                    };
+                });
+            };
+            try {
+                const latest = confirmedDocsRef.current.get(doc.id) ?? doc;
+                const previousBody = latest.body;
+                if (taskRowText(previousBody, task.index) !== task.text) {
+                    revertOptimistic(latest);
+                    setActionError("待办列表已更新，请重试");
+                    refresh();
+                    return;
+                }
+                const nextBody = removeTaskAt(previousBody, task.index);
+                if (nextBody === null) {
+                    revertOptimistic(latest);
+                    return;
+                }
+                const updated = await api<DocumentDto>(
+                    `/api/documents/${encodeURIComponent(doc.id)}`,
+                    json("PATCH", { version: latest.version, body: nextBody }),
+                );
+                // Indices after the deleted item shifted; drop stale pending toggles.
+                pendingTogglesRef.current.delete(doc.id);
+                applyDocumentUpdate(updated);
+                if (mountedRef.current) {
+                    setUndoDelete({
+                        docId: updated.id,
+                        deletedVersion: updated.version,
+                        previousBody,
+                    });
+                }
+            } catch (cause) {
+                pendingTogglesRef.current.delete(doc.id);
+                revertOptimistic(confirmedDocsRef.current.get(doc.id) ?? doc);
+                setActionError(getErrorMessage(cause, "删除待办失败"));
+                refresh();
+            } finally {
+                if (mountedRef.current) {
+                    setDeletingDocIds((cur) => {
+                        const next = new Set(cur);
+                        next.delete(doc.id);
+                        return next;
+                    });
+                }
+            }
+        };
+        const nextPromise = prev.catch(() => {}).then(run);
+        toggleQueueRef.current.set(doc.id, nextPromise);
+        void nextPromise.finally(() => {
+            if (toggleQueueRef.current.get(doc.id) === nextPromise) {
+                toggleQueueRef.current.delete(doc.id);
+            }
+        });
+    };
+
+    const handleUndoDelete = () => {
+        if (!undoDelete) return;
+        const target = undoDelete;
+        setUndoDelete(null);
+        setActionError(null);
+
+        const prev = toggleQueueRef.current.get(target.docId) ??
+            Promise.resolve();
+        const run = async () => {
+            try {
+                // Guard against silently overwriting newer edits by using the deleted version.
+                const updated = await api<DocumentDto>(
+                    `/api/documents/${encodeURIComponent(target.docId)}`,
+                    json("PATCH", {
+                        version: target.deletedVersion,
+                        body: target.previousBody,
+                    }),
+                );
+                pendingTogglesRef.current.delete(target.docId);
+                applyDocumentUpdate(updated);
+            } catch (cause) {
+                setActionError(getErrorMessage(cause, "撤销删除失败"));
+                refresh();
+            }
+        };
+        const nextPromise = prev.catch(() => {}).then(run);
+        toggleQueueRef.current.set(target.docId, nextPromise);
+        void nextPromise.finally(() => {
+            if (toggleQueueRef.current.get(target.docId) === nextPromise) {
+                toggleQueueRef.current.delete(target.docId);
+            }
+        });
+    };
+
     const handleClearCompleted = async () => {
         const inbox = overview?.inbox;
         if (!inbox || pendingClear) return;
+        clearUndoForDoc(inbox.id);
         setPendingClear(true);
         setClearError(null);
         try {
@@ -456,8 +622,9 @@ export default function DocumentTasksView({
                     className="documents-tasks-quick-add__input min-w-0 flex-1 border-0 bg-transparent py-[var(--space-1-5)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none"
                     value={draftText}
                     onChange={(event) => setDraftText(event.target.value)}
-                    placeholder="记一条待办…"
-                    aria-label="添加待办到速记"
+                    placeholder="添加待办…"
+                    aria-label="添加待办"
+                    enterKeyHint="done"
                     disabled={submitting}
                     maxLength={500}
                 />
@@ -533,64 +700,112 @@ export default function DocumentTasksView({
                 )}
                 {!error && groups.length > 0 && (
                     <div className="documents-tasks-groups flex flex-col gap-[var(--space-5)]">
-                        {groups.map((group) => (
-                            <section
-                                key={group.doc.id}
-                                className="documents-tasks-group flex min-w-0 flex-col"
-                                data-task-group-id={group.doc.id}
-                            >
-                                <div className="documents-tasks-group__head flex items-center gap-[var(--space-2)] pb-[var(--space-1-5)]">
-                                    <button
-                                        type="button"
-                                        className="documents-tasks-group__title min-w-0 truncate border-0 bg-transparent p-0 text-start text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)] cursor-pointer hover:text-[var(--foreground)]"
-                                        onClick={() =>
-                                            onOpenDocument(group.doc.id)}
-                                        aria-label={`打开文档：${group.doc.displayTitle}`}
-                                    >
-                                        {group.doc.displayTitle}
-                                    </button>
-                                    <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums opacity-75">
-                                        {group.openCount}
-                                    </span>
-                                </div>
-                                <ul className="m-0 flex list-none flex-col p-0">
-                                    {group.tasks.map((task) => {
-                                        const key = `${group.doc.id}:${task.index}`;
-                                        const busy = togglingKeys.has(key);
-                                        return (
-                                            <li
-                                                key={key}
-                                                className="documents-tasks-row flex min-w-0 items-start gap-[var(--space-2-5)] py-[var(--space-2)]"
-                                                data-checked={task.checked
-                                                    ? "true"
-                                                    : undefined}
+                        {groups.map((group, groupIndex) => {
+                            const isInbox = group.doc.kind === "inbox";
+                            const divided = !isInbox && groupIndex > 0 &&
+                                groups[groupIndex - 1].doc.kind === "inbox";
+                            return (
+                                <section
+                                    key={group.doc.id}
+                                    className={`documents-tasks-group flex min-w-0 flex-col${
+                                        divided
+                                            ? " documents-tasks-group--divided"
+                                            : ""
+                                    }`}
+                                    data-task-group-id={group.doc.id}
+                                    data-task-group-kind={isInbox
+                                        ? "inbox"
+                                        : "doc"}
+                                >
+                                    {!isInbox && (
+                                        <div className="documents-tasks-group__head flex items-center gap-[var(--space-2)] pb-[var(--space-1-5)]">
+                                            <button
+                                                type="button"
+                                                className="documents-tasks-group__title min-w-0 truncate border-0 bg-transparent p-0 text-start text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)] cursor-pointer hover:text-[var(--foreground)]"
+                                                onClick={() =>
+                                                    onOpenDocument(
+                                                        group.doc.id,
+                                                    )}
+                                                aria-label={`打开文档：${group.doc.displayTitle}`}
                                             >
-                                                <span className="inline-flex shrink-0 items-center justify-center min-h-[var(--font-body-line-height)]">
-                                                    <Checkbox
-                                                        checked={task.checked}
-                                                        disabled={busy}
-                                                        aria-label={task.text}
-                                                        onCheckedChange={(
-                                                            next,
-                                                        ) =>
-                                                            void handleToggleTask(
+                                                {group.doc.displayTitle}
+                                            </button>
+                                            <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums opacity-75">
+                                                {group.openCount}
+                                            </span>
+                                        </div>
+                                    )}
+                                    <ul className="m-0 flex list-none flex-col p-0">
+                                        {group.tasks.map((task) => {
+                                            const key = `${group.doc.id}:${task.index}`;
+                                            const busy = togglingKeys.has(key);
+                                            return (
+                                                <li
+                                                    key={key}
+                                                    className="documents-tasks-row flex min-w-0 items-start gap-[var(--space-2-5)] py-[var(--space-2)]"
+                                                    data-checked={task.checked
+                                                        ? "true"
+                                                        : undefined}
+                                                >
+                                                    <span className="inline-flex shrink-0 items-center justify-center min-h-[var(--font-body-line-height)]">
+                                                        <Checkbox
+                                                            checked={task
+                                                                .checked}
+                                                            disabled={busy ||
+                                                                deletingDocIds
+                                                                    .has(
+                                                                        group
+                                                                            .doc
+                                                                            .id,
+                                                                    )}
+                                                            aria-label={task
+                                                                .text}
+                                                            onCheckedChange={(
+                                                                next,
+                                                            ) =>
+                                                                void handleToggleTask(
+                                                                    group.doc,
+                                                                    task,
+                                                                    Boolean(
+                                                                        next,
+                                                                    ),
+                                                                )}
+                                                        />
+                                                    </span>
+                                                    <span className="documents-tasks-label relative min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] [overflow-wrap:anywhere]">
+                                                        <span className="documents-tasks-text">
+                                                            {task.text}
+                                                        </span>
+                                                    </span>
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        className="documents-tasks-delete ms-auto flex-none"
+                                                        data-tasks-action="delete-task"
+                                                        aria-label={`删除待办：${task.text}`}
+                                                        disabled={busy ||
+                                                            deletingDocIds.has(
+                                                                group.doc.id,
+                                                            )}
+                                                        onClick={() =>
+                                                            handleDeleteTask(
                                                                 group.doc,
                                                                 task,
-                                                                Boolean(next),
                                                             )}
-                                                    />
-                                                </span>
-                                                <span className="documents-tasks-label relative min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] [overflow-wrap:anywhere]">
-                                                    <span className="documents-tasks-text">
-                                                        {task.text}
-                                                    </span>
-                                                </span>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            </section>
-                        ))}
+                                                    >
+                                                        <Trash2
+                                                            className="icon-sm"
+                                                            aria-hidden="true"
+                                                        />
+                                                    </Button>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                </section>
+                            );
+                        })}
                     </div>
                 )}
             </div>
@@ -605,7 +820,7 @@ export default function DocumentTasksView({
                     <AlertDialogHeader>
                         <AlertDialogTitle>清理已完成待办</AlertDialogTitle>
                         <AlertDialogDescription>
-                            将从速记移除 {totals.inboxCompleted}{" "}
+                            将移除 {totals.inboxCompleted}{" "}
                             条已完成待办。可通过版本历史恢复。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
@@ -629,6 +844,25 @@ export default function DocumentTasksView({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <StatusBanner
+                presentation="floating"
+                open={Boolean(undoDelete)}
+                density="compact"
+            >
+                <div className="flex items-center gap-[var(--space-2)]">
+                    <span>已删除待办</span>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-tasks-action="undo-delete"
+                        onClick={() => handleUndoDelete()}
+                    >
+                        撤销
+                    </Button>
+                </div>
+            </StatusBanner>
         </section>
     );
 }

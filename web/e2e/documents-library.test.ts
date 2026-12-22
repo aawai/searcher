@@ -932,7 +932,17 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 0,
             );
 
-            // Switch to 待办 overview and quick-add a task to inbox.
+            // Verify removed redundant sidebar 速记 slot and calm 目录 label.
+            assertEquals(
+                await sidebarNav.locator("[data-notes-inbox]").count(),
+                0,
+            );
+            await sidebarNav.locator(".documents-section-label", {
+                // e2e-copy-ok: verifies calm sidebar directory label contract
+                hasText: "目录",
+            }).waitFor({ state: "visible" });
+
+            // Switch to 待办 overview and quick-add a standalone task (no 速记 group header).
             await sidebarNav.locator('[data-notes-view="tasks"]').click();
             const tasksView = panel.locator(
                 '[data-documents-overview="tasks"]',
@@ -947,13 +957,39 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 // e2e-copy-ok: dynamic fixture entity text
                 hasText: "买牛奶和咖啡",
             }).waitFor({ state: "visible" });
+            assertEquals(
+                await tasksView.locator(
+                    '[data-task-group-kind="inbox"] .documents-tasks-group__head',
+                ).count(),
+                0,
+            );
 
-            // Check pinned 速记 row exists and opens the inbox document.
-            const inboxBtn = sidebarNav.locator("[data-notes-inbox]");
-            await inboxBtn.waitFor({ state: "visible" });
-            await inboxBtn.click();
-            await titleBox.waitFor({ state: "visible" });
-            assertEquals(await titleBox.inputValue(), "速记");
+            // Verify no 编辑文档 button exists in 待办 overview.
+            assertEquals(
+                await tasksView.locator('[data-tasks-action="open-inbox"]')
+                    .count(),
+                0,
+            );
+
+            // Delete the task inline, verify undo restores it, then delete it again.
+            const taskRow = tasksView.locator(".documents-tasks-row", {
+                // e2e-copy-ok: dynamic fixture entity text
+                hasText: "买牛奶和咖啡",
+            });
+            await taskRow.hover();
+            await taskRow.locator('[data-tasks-action="delete-task"]').click();
+            await taskRow.waitFor({ state: "detached" });
+
+            const undoBtn = libraryWindow(page, "notes").locator(
+                '[data-tasks-action="undo-delete"]',
+            );
+            await undoBtn.waitFor({ state: "visible" });
+            await undoBtn.click();
+            await taskRow.waitFor({ state: "visible" });
+
+            await taskRow.hover();
+            await taskRow.locator('[data-tasks-action="delete-task"]').click();
+            await taskRow.waitFor({ state: "detached" });
 
             // Switch to 片段 grid and confirm snippet card renders with language and code.
             await sidebarNav.locator('[data-notes-view="snippets"]').click();

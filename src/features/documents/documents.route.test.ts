@@ -948,10 +948,16 @@ Deno.test("Documents HTTP: inbox ensure, quick-add task, tasks overview, snippet
     );
     assertEquals(summary, {
         inboxId: ensured.id,
-        inboxTitle: "速记",
+        inboxTitle: "待办",
         inboxOpenCount: 1,
         totalOpenCount: 1,
     });
+    assertEquals(
+        await env.ok<DocumentPageDto>("/api/documents?scope=recent").then(
+            (page) => page.items.some((item) => item.id === ensured.id),
+        ),
+        false,
+    );
     assertEquals(
         await env.ok<DocumentTasksSummaryDto>(
             "/api/documents/tasks/summary",

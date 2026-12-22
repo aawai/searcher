@@ -317,7 +317,14 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         : `min(${pcDrawerWidth}px, 82cqi)`;
     const openDocument = async (id: string) => {
         const opened = await props.onOpenDocument(id);
-        if (opened && !keepDrawerOpenOnSelect) closeDrawer(true);
+        if (opened) {
+            if (
+                props.scope.type === "tasks" || props.scope.type === "snippets"
+            ) {
+                props.onScopeChange({ type: "tree" });
+            }
+            if (!keepDrawerOpenOnSelect) closeDrawer(true);
+        }
         return opened;
     };
     const newDocument = async (
@@ -334,6 +341,9 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         ) {
             if (!await props.onNewDocument(target)) return;
             setNewSession((value) => value + 1);
+        }
+        if (props.scope.type === "tasks" || props.scope.type === "snippets") {
+            props.onScopeChange({ type: "tree" });
         }
         closeDrawer(false);
         setFocusTitleSignal((value) => (value ?? 0) + 1);
