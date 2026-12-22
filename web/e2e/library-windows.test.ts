@@ -242,7 +242,7 @@ Deno.test("library windows contracts", async (t) => {
     });
 
     await t.step(
-        "全屏笔记覆盖视口，Escape 先退出全屏而不最小化窗口",
+        "全屏笔记覆盖视口，左上角保留侧栏抽屉开关，Escape 先关抽屉再退全屏",
         async () => {
             await using s = await openUser(
                 harness,
@@ -267,7 +267,59 @@ Deno.test("library windows contracts", async (t) => {
                     rect.height === innerHeight;
             }, NOTES);
             await dockItem(page, "notes").waitFor({ state: "detached" });
-            assertEquals(await sidebar.isVisible(), false);
+            assertEquals(await sidebar.isVisible(), true);
+            assertEquals(await sidebar.getAttribute("aria-expanded"), "false");
+            await sidebar.click();
+            await frame.locator('[data-notes-drawer]').waitFor({
+                state: "visible",
+            });
+            assertEquals(await sidebar.getAttribute("aria-expanded"), "true");
+            // PC fullscreen drawer keeps transparent backdrop and stays open after selecting an existing note.
+            assertEquals(
+                await frame.locator(".window-drawer-layer").getAttribute(
+                    "data-backdrop",
+                ),
+                "transparent",
+            );
+            const titlebarBox = await frame.locator(".window-frame__titlebar")
+                .boundingBox();
+            const drawerBox = await frame.locator("[data-notes-drawer]")
+                .boundingBox();
+            assert(titlebarBox && drawerBox);
+            assert(
+                drawerBox.y >= titlebarBox.y + titlebarBox.height - 1,
+                `notes drawer top ${drawerBox.y} must clear titlebar bottom ${
+                    titlebarBox.y + titlebarBox.height
+                }`,
+            );
+            const firstNote = frame.locator('[data-notes-drawer] [role="treeitem"]')
+                .first();
+            await firstNote.waitFor({ state: "visible" });
+            await firstNote.click();
+            await page.waitForTimeout(250);
+            assertEquals(
+                await frame.locator("[data-notes-drawer]").isVisible(),
+                true,
+                "PC fullscreen drawer should remain open when switching notes",
+            );
+            // Single toggle button: no duplicate sidebar toggle rendered inside content/drawer.
+            assertEquals(
+                // e2e-copy-ok: explicit a11y/label contract assertion
+                await frame.getByRole("button", {
+                    name: "笔记侧栏",
+                    exact: true,
+                }).count(),
+                1,
+            );
+            // First Escape closes the drawer, leaving full screen active.
+            await page.keyboard.press("Escape");
+            await frame.locator('[data-notes-drawer]').waitFor({
+                state: "hidden",
+            });
+            await frame.locator("[data-window-fullscreen]").waitFor({
+                state: "attached",
+            });
+            // Second Escape exits full screen without minimizing the window.
             // e2e-copy-ok: explicit a11y/label contract assertion
             await frame.getByRole("button", { name: "退出全屏" }).focus();
             await page.keyboard.press("Escape");
@@ -336,7 +388,14 @@ Deno.test("library windows contracts", async (t) => {
         const sidebarDismiss = frame.locator(
             '[data-notes-action="close-sidebar"]',
         );
-        if (await sidebarDismiss.isVisible()) await sidebarDismiss.click();
+        if (await sidebarDismiss.isVisible()) {
+            const box = await sidebarDismiss.boundingBox();
+            if (box) {
+                await sidebarDismiss.click({
+                    position: { x: box.width - 12, y: box.height / 2 },
+                });
+            }
+        }
         await outlineButton.click();
         await frame.locator(".documents-outline-drawer").waitFor({
             state: "visible",
@@ -457,7 +516,17 @@ Deno.test("library windows contracts", async (t) => {
                 await layout.getAttribute("data-outline-drawer"),
                 "closed",
             );
-            await frame.locator('[data-notes-action="close-sidebar"]').click();
+            const dismissBackdrop = frame.locator(
+                '[data-notes-action="close-sidebar"]',
+            );
+            const dismissBox = await dismissBackdrop.boundingBox();
+            assert(dismissBox);
+            await dismissBackdrop.click({
+                position: {
+                    x: dismissBox.width - 12,
+                    y: dismissBox.height / 2,
+                },
+            });
             await outlineButton.click();
             await drawer.waitFor({ state: "visible" });
             await page.keyboard.press("Escape");

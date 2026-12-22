@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import {
     MoreHorizontal,
     PanelLeftClose,
@@ -38,11 +38,21 @@ interface ConversationSidebarProps {
     activeId: string | null;
     drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
+    narrow?: boolean;
+    keepDrawerOpenOnSelect?: boolean;
+    transparentBackdrop?: boolean;
+    restoreFocusRef?: RefObject<HTMLElement | null>;
     onCollapse?: () => void;
     onSelectConversation: (id: string) => void;
     onNewConversation: () => void;
     onRenameConversation: (id: string, newTitle: string) => Promise<void>;
     onDeleteConversation: (id: string, title: string) => Promise<void>;
+}
+
+function askDrawerInitialFocus(panel: HTMLElement): HTMLElement {
+    return panel.querySelector<HTMLElement>('[aria-current="page"]') ??
+        panel.querySelector<HTMLElement>('[data-ask-action="new"]') ??
+        panel;
 }
 
 function bucket(time: number) {
@@ -133,7 +143,7 @@ function ConversationSidebarItem({
             <ContextMenuTrigger
                 className={`ask-sidebar__item ${
                     isSelected ? "is-active " : ""
-                }relative flex items-center rounded-[var(--control-radius)]`}
+                }relative flex min-w-0 items-center rounded-[var(--control-radius)]`}
                 data-menu-open={menuOpen ? "true" : undefined}
             >
                 {renaming
@@ -217,6 +227,10 @@ export function ConversationSidebar({
     activeId,
     drawerOpen,
     onDrawerOpenChange,
+    narrow = false,
+    keepDrawerOpenOnSelect = false,
+    transparentBackdrop = false,
+    restoreFocusRef,
     onCollapse,
     onSelectConversation,
     onNewConversation,
@@ -296,7 +310,7 @@ export function ConversationSidebar({
             </div>
 
             <div
-                className="ask-sidebar__list flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-1 pb-3"
+                className="ask-sidebar__list flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-0.5 pt-1 pb-3"
                 role="navigation"
                 aria-label="历史对话列表"
             >
@@ -307,12 +321,12 @@ export function ConversationSidebar({
                         return (
                             <div
                                 key={group}
-                                className="ask-sidebar__group flex flex-col gap-1"
+                                className="ask-sidebar__group flex min-w-0 flex-col gap-1"
                             >
                                 <h3 className="ask-sidebar__group-title m-0 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                     {group}
                                 </h3>
-                                <div className="ask-sidebar__group-items flex flex-col gap-0.5">
+                                <div className="ask-sidebar__group-items flex min-w-0 flex-col gap-0.5">
                                     {items.map((item) => (
                                         <ConversationSidebarItem
                                             key={item.id}
@@ -322,7 +336,9 @@ export function ConversationSidebar({
                                             renaming={renamingId === item.id}
                                             onSelect={() => {
                                                 onSelectConversation(item.id);
-                                                onDrawerOpenChange(false);
+                                                if (!keepDrawerOpenOnSelect) {
+                                                    onDrawerOpenChange(false);
+                                                }
                                             }}
                                             onStartRename={() =>
                                                 setRenamingId(item.id)}
@@ -373,9 +389,12 @@ export function ConversationSidebar({
                 open={drawerOpen}
                 onOpenChange={onDrawerOpenChange}
                 side="left"
-                width="min(var(--layout-ask-sidebar), 82cqi)"
+                variant="floating-sidebar"
+                transparentBackdrop={transparentBackdrop}
+                width={narrow ? "min(308px, 82cqi)" : "min(296px, 82cqi)"}
                 label="历史对话"
-                title="历史对话"
+                restoreFocusRef={restoreFocusRef}
+                initialFocus={askDrawerInitialFocus}
                 className="ask-history-drawer"
                 bodyClassName="ask-history-drawer__inner flex min-h-0 flex-1 flex-col p-0"
                 dataAttributes={{ "data-ask-drawer": "" }}

@@ -55,7 +55,8 @@
         flex-direction: column;
         overflow: hidden;
     }
-    &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after {
+    &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
+    &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after {
         content: "";
         flex: none;
         width: var(--space-hairline);
@@ -73,8 +74,39 @@
         border: 0 !important;
         border-radius: 0 !important;
         z-index: var(--elevation-modal) !important;
-        & :is(.window-frame__leading, .window-frame__title, .window-frame__actions, .window-frame__resize) {
+        & :is(.window-frame__title, .window-frame__actions, .window-frame__resize) {
             display: none;
+        }
+        & .window-frame__titlebar {
+            border-radius: 0;
+            cursor: default;
+            padding-inline: var(--space-2);
+            background: var(--surface-l3);
+        }
+        & .window-frame__fullscreen {
+            margin-inline-start: auto;
+        }
+        &[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__titlebar {
+            padding-inline: var(--space-2);
+        }
+        &[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen {
+            margin-inline-start: 0;
+            &::before {
+                content: "";
+                flex: none;
+                width: var(--space-hairline);
+                height: var(--space-4);
+                margin-inline: var(--space-1);
+                background: var(--border);
+            }
+        }
+        @media (hover: hover) and (pointer: fine) {
+            & :is(.window-frame__leading, .window-frame__fullscreen) :is(.window-frame__button, [data-slot="button"]) {
+                opacity: 0.62;
+                &:is(:hover, :focus-visible, :active, [aria-expanded="true"], [data-open]) {
+                    opacity: 1;
+                }
+            }
         }
         & > .window-frame__overlays {
             border-radius: 0;
@@ -82,8 +114,8 @@
     }
     &[data-window-id="ai"]:has(.ask-header--in-titlebar) {
         & .window-frame__titlebar {
-            padding-inline: var(--space-1);
-            gap: 0;
+            padding-inline: var(--space-1-5) var(--space-1);
+            gap: var(--space-window-title-gap);
         }
         & .window-frame__title {
             position: absolute;
@@ -104,6 +136,9 @@
             & > :not(:empty)::after {
                 display: none;
             }
+        }
+        & .window-frame__fullscreen::after {
+            display: none;
         }
         & .window-frame__actions {
             gap: 0;
@@ -347,7 +382,9 @@
 @media (forced-colors: active) {
     .window-frame {
         outline: 1px solid CanvasText;
-        &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after {
+        &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
+        &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after,
+        &:has([data-window-fullscreen])[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen::before {
             background: CanvasText;
         }
     }

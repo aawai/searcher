@@ -42,6 +42,8 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     onEditAndResend: (messageId: string, newContent: string) => Promise<void>;
     sidebarCollapsed?: boolean;
     hideDesktopSidebarToggle?: boolean;
+    hideDrawerToggle?: boolean;
+    fullScreen?: boolean;
     onExpandSidebar?: () => void;
     onNewConversation?: () => void;
     onOpenDrawer: () => void;
@@ -54,6 +56,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     newConversationInstruction?: string | null;
     platform?: ShortcutPlatform;
     windowToolbar?: HTMLElement | null;
+    mergeIntoTitlebar?: boolean;
     /** Reports how many attachments the composer holds but has not sent. */
     onAttachmentCountChange?: (count: number) => void;
 }
@@ -73,6 +76,8 @@ export function ConversationWorkspace({
     onEditAndResend,
     sidebarCollapsed = false,
     hideDesktopSidebarToggle = false,
+    hideDrawerToggle = false,
+    fullScreen = false,
     onExpandSidebar,
     onNewConversation,
     onOpenDrawer,
@@ -85,6 +90,7 @@ export function ConversationWorkspace({
     newConversationInstruction = null,
     platform,
     windowToolbar = null,
+    mergeIntoTitlebar,
     onAttachmentCountChange,
     ...composerProps
 }: ConversationWorkspaceProps) {
@@ -256,6 +262,8 @@ export function ConversationWorkspace({
                     onSelectTurn={handleSelectMapTurn}
                     sidebarCollapsed={sidebarCollapsed}
                     hideDesktopSidebarToggle={hideDesktopSidebarToggle}
+                    hideDrawerToggle={hideDrawerToggle}
+                    fullScreen={fullScreen}
                     onExpandSidebar={onExpandSidebar}
                     onNewConversation={onNewConversation}
                     onOpenDrawer={onOpenDrawer}
@@ -277,9 +285,10 @@ export function ConversationWorkspace({
                     newConversationInstruction={newConversationInstruction}
                     platform={platform}
                     windowToolbar={windowToolbar}
-                    mergeIntoTitlebar={Boolean(
-                        host.inWindow && host.narrow && windowToolbar,
-                    )}
+                    mergeIntoTitlebar={mergeIntoTitlebar ??
+                        Boolean(
+                            host.inWindow && host.narrow && windowToolbar,
+                        )}
                 />
 
                 <SearcherThread

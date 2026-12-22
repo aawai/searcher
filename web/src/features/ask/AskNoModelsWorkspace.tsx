@@ -9,6 +9,7 @@ export function AskNoModelsWorkspace({
     isAdmin,
     desktopSidebarCollapsed,
     hideDesktopSidebarToggle = false,
+    hideDrawerToggle = false,
     onOpenDrawer,
     onExpandSidebar,
     Link,
@@ -18,6 +19,7 @@ export function AskNoModelsWorkspace({
     isAdmin: boolean;
     desktopSidebarCollapsed: boolean;
     hideDesktopSidebarToggle?: boolean;
+    hideDrawerToggle?: boolean;
     onOpenDrawer: () => void;
     onExpandSidebar: () => void;
     Link: PageHost["Link"];
@@ -36,6 +38,7 @@ export function AskNoModelsWorkspace({
                 <AskHeaderNavControls
                     sidebarCollapsed={desktopSidebarCollapsed}
                     hideDesktopSidebarToggle={hideDesktopSidebarToggle}
+                    hideDrawerToggle={hideDrawerToggle}
                     onExpandSidebar={onExpandSidebar}
                     onOpenDrawer={onOpenDrawer}
                 />

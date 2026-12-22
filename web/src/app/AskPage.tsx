@@ -123,6 +123,7 @@ export function AskContent(props: {
     aiModelsLoaded?: boolean;
     windowToolbar?: HTMLElement | null;
     windowLeading?: HTMLElement | null;
+    fullScreen?: boolean;
 }) {
     const { user } = useAppState();
     return (
@@ -140,6 +141,7 @@ function AskWorkspaceContent(
         aiModelsLoaded: sharedAiModelsLoaded,
         windowToolbar,
         windowLeading = null,
+        fullScreen = false,
     }: {
         host: PageHost;
         routeId?: string;
@@ -147,6 +149,7 @@ function AskWorkspaceContent(
         aiModelsLoaded?: boolean;
         windowToolbar?: HTMLElement | null;
         windowLeading?: HTMLElement | null;
+        fullScreen?: boolean;
     },
 ) {
     const { user, loadPreferences, updatePreferencesCache } = useAppState();
@@ -250,6 +253,12 @@ function AskWorkspaceContent(
     // UI state
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
+    const [prevFullScreen, setPrevFullScreen] = useState(fullScreen);
+    if (prevFullScreen !== fullScreen) {
+        setPrevFullScreen(fullScreen);
+        if (fullScreen) setDrawerOpen(false);
+    }
     const [error, setError] = useState<string | null>(null);
     const [leaseOwner] = useState(() => new TemporaryLeaseOwner(setError));
     const [undoConversation, setUndoConversation] = useState<
@@ -701,7 +710,7 @@ function AskWorkspaceContent(
             if (liveModel) {
                 handleSelectModel(liveModel.id);
             }
-            setDrawerOpen(false);
+            if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
             setError(null);
             return;
         }
@@ -725,10 +734,10 @@ function AskWorkspaceContent(
             } else if (activeMessage?.modelId) {
                 setSelectedModelId(null);
                 setError("原模型不可用，请重选模型");
-                setDrawerOpen(false);
+                if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
                 return;
             }
-            setDrawerOpen(false);
+            if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
             setError(null);
         } catch (e) {
             if (epoch !== generationEpochRef.current) return;
@@ -920,9 +929,15 @@ function AskWorkspaceContent(
         provider: providers.find((p) => p.id === model.providerId)?.name ??
             "服务商",
     }));
-    const desktopSidebarCollapsed = !host.narrow && sidebarCollapsed;
-    const useLeadingToggle = Boolean(
-        host.inWindow && !host.narrow && user && windowLeading,
+    const useDrawerMode = host.narrow || Boolean(fullScreen);
+    const keepDrawerOpenOnSelect = !host.narrow && Boolean(fullScreen);
+    const keepDrawerOpenOnSelectRef = useRef(keepDrawerOpenOnSelect);
+    keepDrawerOpenOnSelectRef.current = keepDrawerOpenOnSelect;
+    const desktopSidebarCollapsed = !useDrawerMode && sidebarCollapsed;
+    const sidebarOpen = useDrawerMode ? drawerOpen : !sidebarCollapsed;
+    const useLeadingToggle = Boolean(host.inWindow && user && windowLeading);
+    const mergeIntoTitlebar = Boolean(
+        host.inWindow && (host.narrow || fullScreen) && windowToolbar,
     );
 
     return (
@@ -931,6 +946,7 @@ function AskWorkspaceContent(
             archetype="workbench"
             className="ask-page-shell"
             data-host-narrow={host.narrow ? "true" : undefined}
+            data-sidebar-drawer-mode={useDrawerMode ? "true" : undefined}
             data-sidebar-collapsed={desktopSidebarCollapsed
                 ? "true"
                 : undefined}
@@ -940,29 +956,33 @@ function AskWorkspaceContent(
                     <TooltipTrigger
                         render={
                             <Button
+                                ref={sidebarTriggerRef}
                                 type="button"
                                 variant="ghost"
                                 size="icon"
+                                data-ask-action="history"
                                 className="window-frame__button touch-target"
-                                aria-label={sidebarCollapsed
-                                    ? "展开历史侧栏"
-                                    : "收起历史侧栏"}
-                                aria-expanded={!sidebarCollapsed}
+                                aria-label={sidebarOpen
+                                    ? "收起历史侧栏"
+                                    : "展开历史侧栏"}
+                                aria-expanded={sidebarOpen}
                                 onClick={() =>
-                                    setSidebarCollapsed((prev) => !prev)}
+                                    useDrawerMode
+                                        ? setDrawerOpen((prev) => !prev)
+                                        : setSidebarCollapsed((prev) => !prev)}
                             />
                         }
                     >
-                        {sidebarCollapsed
+                        {sidebarOpen
                             ? (
-                                <PanelLeftOpen
+                                <PanelLeftClose
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"
                                 />
                             )
                             : (
-                                <PanelLeftClose
+                                <PanelLeftOpen
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"
@@ -970,7 +990,7 @@ function AskWorkspaceContent(
                             )}
                     </TooltipTrigger>
                     <TooltipContent>
-                        {sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+                        {sidebarOpen ? "收起侧栏" : "展开侧栏"}
                     </TooltipContent>
                 </Tooltip>,
                 windowLeading,
@@ -982,6 +1002,10 @@ function AskWorkspaceContent(
                     activeId={conversation?.conversation.id ?? null}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
+                    narrow={host.narrow}
+                    keepDrawerOpenOnSelect={keepDrawerOpenOnSelect}
+                    transparentBackdrop={keepDrawerOpenOnSelect}
+                    restoreFocusRef={sidebarTriggerRef}
                     onCollapse={useLeadingToggle
                         ? undefined
                         : () => setSidebarCollapsed(true)}
@@ -1003,13 +1027,12 @@ function AskWorkspaceContent(
                             isAdmin={user.role === "admin"}
                             desktopSidebarCollapsed={desktopSidebarCollapsed}
                             hideDesktopSidebarToggle={useLeadingToggle}
+                            hideDrawerToggle={useLeadingToggle}
                             onOpenDrawer={() => setDrawerOpen(true)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
                             Link={Link}
                             windowToolbar={windowToolbar}
-                            mergeIntoTitlebar={Boolean(
-                                host.inWindow && host.narrow && windowToolbar,
-                            )}
+                            mergeIntoTitlebar={mergeIntoTitlebar}
                         />
                     )
                     : (
@@ -1088,6 +1111,8 @@ function AskWorkspaceContent(
                             onOpenDrawer={() => setDrawerOpen(true)}
                             sidebarCollapsed={desktopSidebarCollapsed}
                             hideDesktopSidebarToggle={useLeadingToggle}
+                            hideDrawerToggle={useLeadingToggle}
+                            fullScreen={Boolean(fullScreen)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
                             onNewConversation={() => {
                                 if (routeId) navigate(routes.ask);
@@ -1114,6 +1139,7 @@ function AskWorkspaceContent(
                             isNewConversationTemporary={!newConvHistoryEnabled}
                             newConversationInstruction={newConvSystemInstruction}
                             windowToolbar={windowToolbar}
+                            mergeIntoTitlebar={mergeIntoTitlebar}
                         />
                     )}
             </div>

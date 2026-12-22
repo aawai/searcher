@@ -24,6 +24,10 @@ export interface LibraryWindowSlot {
     hostWidth: number;
     /** The notes sidebar can be presented persistently at this width. */
     persistentSidebar: boolean;
+    /** Whether this window is currently in full-screen focus mode. */
+    fullScreen: boolean;
+    /** Updates this window's full-screen focus mode. */
+    onFullScreenChange: (fullScreen: boolean) => void;
 }
 
 /** `null` means the window is closed, so its content is destroyed. */

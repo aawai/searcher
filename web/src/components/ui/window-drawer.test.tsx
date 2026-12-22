@@ -8,12 +8,27 @@ import {
     WindowSurfaceProvider,
 } from "./window-surface.tsx";
 
-function DrawerHarness() {
+function DrawerHarness({
+    variant = "default",
+    keepMounted = false,
+    transparentBackdrop = false,
+    title = "页面设置",
+    initialFocus,
+    backdropAttributes,
+}: {
+    variant?: "default" | "floating-sidebar";
+    keepMounted?: boolean;
+    transparentBackdrop?: boolean;
+    title?: string;
+    initialFocus?: (panel: HTMLElement) => HTMLElement | null;
+    backdropAttributes?: Record<string, string | undefined>;
+}) {
     const frameRef = useRef<HTMLElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
     const [frameNode, setFrameNode] = useState<HTMLElement | null>(null);
     const [open, setOpen] = useState(true);
+    const [counter, setCounter] = useState(0);
     const locks = useRef<ReturnType<typeof createWindowLockController> | null>(
         null,
     );
@@ -27,7 +42,7 @@ function DrawerHarness() {
         active: true,
         acquireModal: (onChange, parentId) =>
             locks.current!.acquireModal(onChange, parentId),
-        acquireDrawer: () => locks.current!.acquireDrawer(),
+        acquireDrawer: (layer) => locks.current!.acquireDrawer(layer),
         isTopModal: (el) => locks.current!.isTopModal(el),
     }), [overlayHost, frameNode]);
 
@@ -58,12 +73,28 @@ function DrawerHarness() {
                     <WindowDrawer
                         open={open}
                         onOpenChange={setOpen}
-                        side="right"
+                        side={variant === "floating-sidebar" ? "left" : "right"}
+                        variant={variant}
+                        keepMounted={keepMounted}
+                        transparentBackdrop={transparentBackdrop}
                         label="页面设置"
-                        title="页面设置"
+                        title={title || undefined}
                         restoreFocusRef={triggerRef}
+                        initialFocus={initialFocus}
+                        backdropAttributes={backdropAttributes}
                     >
-                        <button type="button" className="drawer-btn">A4</button>
+                        <input
+                            type="text"
+                            className="drawer-input"
+                            aria-label="搜索"
+                        />
+                        <button
+                            type="button"
+                            className="drawer-btn"
+                            onClick={() => setCounter((c) => c + 1)}
+                        >
+                            Count:{counter}
+                        </button>
                     </WindowDrawer>
                 </WindowSurfaceProvider>
             </div>
@@ -106,3 +137,96 @@ Deno.test("window-drawer: locks only content (keeps titlebar interactive) and cl
             mustQuery<HTMLButtonElement>(".drawer-toggle", host),
         );
     }));
+
+Deno.test("window-drawer: floating-sidebar omits header, preserves state when keepMounted, and respects initialFocus", () =>
+    withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
+        await render(
+            <ui.EscapeLayerProvider>
+                <DrawerHarness
+                    variant="floating-sidebar"
+                    keepMounted
+                    transparentBackdrop
+                    title=""
+                    initialFocus={(panel) =>
+                        panel.querySelector<HTMLElement>(".drawer-btn")}
+                    backdropAttributes={{
+                        "data-notes-action": "close-sidebar",
+                    }}
+                />
+            </ui.EscapeLayerProvider>,
+        );
+        await actFlush(() => {}, 20);
+
+        const overlay = mustQuery("[data-window-overlays]", host);
+        const layer = mustQuery<HTMLElement>(".window-drawer-layer", overlay);
+        const drawer = mustQuery<HTMLElement>("[data-window-drawer]", overlay);
+        const btn = mustQuery<HTMLButtonElement>(".drawer-btn", drawer);
+        const backdrop = mustQuery<HTMLElement>(
+            '[data-notes-action="close-sidebar"]',
+            overlay,
+        );
+        assertEquals(layer.getAttribute("data-variant"), "floating-sidebar");
+        assertEquals(layer.getAttribute("data-backdrop"), "transparent");
+        assertEquals(drawer.getAttribute("data-variant"), "floating-sidebar");
+        assertEquals(overlay.querySelector(".window-drawer-header"), null);
+        assertEquals(backdrop.getAttribute("role"), "presentation");
+        assertEquals(backdrop.getAttribute("aria-hidden"), "true");
+        assertEquals(document.activeElement === btn, true);
+
+        await actFlush(() => {
+            btn.click();
+        }, 20);
+        assertEquals(btn.textContent, "Count:1");
+
+        await actFlush(() => {
+            keyDown(drawer, "Escape");
+        }, 20);
+        assertEquals(layer.hidden, true);
+        assertEquals(layer.inert, true);
+        assertEquals(btn.textContent, "Count:1");
+
+        // Reopening keeps previous internal state
+        await actFlush(() => {
+            mustQuery<HTMLButtonElement>(".drawer-toggle", host).click();
+        }, 20);
+        assertEquals(layer.hidden, false);
+        assertEquals(layer.inert, false);
+        assertEquals(btn.textContent, "Count:1");
+    }));
+
+Deno.test("window-surface: acquiring a modal locks registered drawer layers inert until released", () => {
+    const fakeFrame = {
+        children: [] as HTMLElement[],
+    } as unknown as HTMLElement;
+    const titlebar = {
+        classList: { contains: (c: string) => c === "window-frame__titlebar" },
+        inert: false,
+    } as unknown as HTMLElement;
+    const content = {
+        classList: { contains: (c: string) => c === "window-frame__content" },
+        inert: false,
+    } as unknown as HTMLElement;
+    const drawerLayer = { inert: false } as HTMLElement;
+    (fakeFrame as unknown as { children: HTMLElement[] }).children = [
+        titlebar,
+        content,
+    ];
+
+    const controller = createWindowLockController(() => fakeFrame);
+    const releaseDrawer = controller.acquireDrawer(drawerLayer);
+    assertEquals(content.inert, true);
+    assertEquals(titlebar.inert, false);
+    assertEquals(drawerLayer.inert, false);
+
+    const modal = controller.acquireModal();
+    assertEquals(titlebar.inert, true);
+    assertEquals(drawerLayer.inert, true);
+
+    modal.release();
+    assertEquals(titlebar.inert, false);
+    assertEquals(drawerLayer.inert, false);
+    assertEquals(content.inert, true);
+
+    releaseDrawer();
+    assertEquals(content.inert, false);
+});

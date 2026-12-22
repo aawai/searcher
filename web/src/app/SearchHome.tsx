@@ -12,7 +12,7 @@ import {
     type EngineId,
     SEARCH_ENGINES,
 } from "@shared/engines.ts";
-import { Expand, Shrink, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
     useCallback,
     useEffect,
@@ -91,10 +91,7 @@ import type {
 import "../features/workspace/documents-workspace.css";
 import type { AskNoteHandoffState } from "../features/ask/NoteMentionPicker.tsx";
 import { HomeWorkspaceContent } from "../features/workspace/HomeWorkspaceContent.tsx";
-import {
-    LibraryWindowBody,
-    LibraryWindowToolbar,
-} from "../features/workspace/LibraryWindowBody.tsx";
+import { LibraryWindowBody } from "../features/workspace/LibraryWindowBody.tsx";
 import type {
     DocumentsAction,
     DocumentsRoute,
@@ -289,7 +286,7 @@ export function DesktopHost(
         : null;
 
     const dock = useDock();
-    const [noteFullScreen, setNoteFullScreen] = useState(false);
+    const noteFullScreen = Boolean(notesWindow?.fullScreen);
     const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [drawerOpen, setDrawerOpen] = useState(false);
@@ -300,15 +297,22 @@ export function DesktopHost(
         setDrawerOpen(false);
     }, [user?.id]);
     const persistentSidebar = Boolean(notesWindow?.persistentSidebar);
-    const visibleSidebar = !noteFullScreen &&
-        (persistentSidebar ? sidebarOpen : drawerOpen);
+    const useDrawerMode = !persistentSidebar || noteFullScreen;
+    const visibleSidebar = useDrawerMode ? drawerOpen : sidebarOpen;
     function changeSidebar(open: boolean) {
-        if (persistentSidebar) {
+        if (useDrawerMode) {
+            setDrawerOpen(open);
+        } else {
             setSidebarOpen(open);
             if (user) writeSidebarCollapsed(localStorage, user.id, !open);
-        } else {
-            setDrawerOpen(open);
         }
+    }
+    const [prevNoteFullScreen, setPrevNoteFullScreen] = useState(
+        noteFullScreen,
+    );
+    if (prevNoteFullScreen !== noteFullScreen) {
+        setPrevNoteFullScreen(noteFullScreen);
+        if (noteFullScreen) setDrawerOpen(false);
     }
     const pendingDocumentNavigation = readRouteIntent(location.state) !== null;
     const notesRestoreSettled = restoreSettledFor?.userId === user?.id &&
@@ -317,25 +321,16 @@ export function DesktopHost(
     useEffect(() => {
         if (!notesWindow) setDrawerOpen(false);
         else if (
-            notesRestoreSettled && !persistentSidebar &&
+            notesRestoreSettled && !persistentSidebar && !noteFullScreen &&
             libraryState.documents.route.view === "documents/root"
         ) setDrawerOpen(true);
     }, [
         Boolean(notesWindow),
         persistentSidebar,
+        noteFullScreen,
         libraryState.documents.route.view,
         notesRestoreSettled,
     ]);
-    const notesActive = Boolean(notesWindow?.active);
-    useEffect(() => {
-        // Full screen belongs to the focused note; leaving it restores the chrome.
-        if (!notesActive) setNoteFullScreen(false);
-    }, [notesActive]);
-
-    useEffect(() => {
-        dock.setSuppressed(noteFullScreen);
-        return () => dock.setSuppressed(false);
-    }, [noteFullScreen, dock.setSuppressed]);
 
     const libraryRef = useRef(libraryState);
     libraryRef.current = libraryState;
@@ -428,7 +423,7 @@ export function DesktopHost(
     }
     /** A library window leaves the screen but keeps its content. */
     function minimizeLibrary() {
-        if (noteFullScreen) setNoteFullScreen(false);
+        if (noteFullScreen) notesWindow?.onFullScreenChange(false);
         if (activeLibrary) windowManager?.minimize(activeLibrary);
     }
     function openCreateApp(groupId?: string) {
@@ -1255,7 +1250,7 @@ export function DesktopHost(
         }
         wasLibraryOpen.current = libraryOpen;
     }, [libraryOpen]);
-    useEscapeLayer(libraryOpen, () => {
+    useEscapeLayer(libraryOpen && !noteFullScreen, () => {
         if (activeLibrary === "notes") {
             const active = document.activeElement;
             if (
@@ -1266,8 +1261,7 @@ export function DesktopHost(
                 return;
             }
         }
-        if (noteFullScreen) setNoteFullScreen(false);
-        else minimizeLibrary();
+        minimizeLibrary();
     }, "host");
     function renderLibraryWindow(id: LibraryWindowId) {
         const slot = libraryWindows[id];
@@ -1280,21 +1274,6 @@ export function DesktopHost(
             });
         const dispatchDocuments = (action: DocumentsAction) =>
             dispatchLibrary({ type: "documents", action });
-        const headerActions = !isNotes ? undefined : (
-            <Button
-                variant="ghost"
-                size="icon"
-                aria-label={noteFullScreen ? "退出全屏" : "全屏编辑"}
-                onClick={() => {
-                    if (!noteFullScreen) setDrawerOpen(false);
-                    setNoteFullScreen((prev) => !prev);
-                }}
-            >
-                {noteFullScreen
-                    ? <Shrink size="1em" className="icon-md" />
-                    : <Expand size="1em" className="icon-md" />}
-            </Button>
-        );
         const content = isNotes
             ? (
                 <HomeWorkspaceContent
@@ -1395,16 +1374,9 @@ export function DesktopHost(
             );
         return (
             <>
-                {slot.toolbar && createPortal(
-                    <LibraryWindowToolbar actions={headerActions} />,
-                    slot.toolbar,
-                )}
                 {slot.node && createPortal(
                     <WindowSurfaceProvider value={slot.surface}>
-                        <LibraryWindowBody
-                            fullScreen={isNotes && noteFullScreen}
-                            editor={isNotes && editor}
-                        >
+                        <LibraryWindowBody editor={isNotes && editor}>
                             {content}
                         </LibraryWindowBody>
                     </WindowSurfaceProvider>,

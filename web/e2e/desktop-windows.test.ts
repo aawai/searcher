@@ -1918,7 +1918,7 @@ Deno.test("desktop windows contracts", async (t) => {
                     '.ask-page-shell:not([data-sidebar-collapsed="true"])',
                 );
 
-                // Fullscreen degradation for notes: margin & radius drop to 0px, leading hidden.
+                // Fullscreen degradation for notes: margin & radius drop to 0px, leading toggle stays visible.
                 const notes = windowFrame(page, "notes");
                 await dockItem(page, "notes").click();
                 await notes.waitFor({ state: "visible" });
@@ -1948,10 +1948,92 @@ Deno.test("desktop windows contracts", async (t) => {
                 assertEquals(fsStyles.marginRight, "0px");
                 assertEquals(fsStyles.marginBottom, "0px");
                 assertEquals(fsStyles.borderTopLeftRadius, "0px");
-                assertEquals(fsStyles.leadingDisplay, "none");
+                assertEquals(fsStyles.leadingDisplay !== "none", true);
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 await notes.getByRole("button", { name: "退出全屏" }).click();
                 await notes.locator("[data-window-fullscreen]").waitFor({
+                    state: "detached",
+                });
+
+                // AI desktop fullscreen: single-row merged titlebar + floating sidebar drawer + Escape layering.
+                const ai = windowFrame(page, "ai");
+                await dockItem(page, "ai").click();
+                await ai.waitFor({ state: "visible" });
+                await ai.locator('[data-window-action="fullscreen"]').click();
+                await ai.locator("[data-window-fullscreen]").waitFor({
+                    state: "attached",
+                });
+                await ai.locator(".ask-header--in-titlebar").waitFor({
+                    state: "visible",
+                });
+                assertEquals(
+                    await ai.locator('[data-ask-action="history"]').count(),
+                    1,
+                );
+                await ai.locator('[data-ask-action="history"]').click();
+                await ai.locator("[data-ask-drawer]").waitFor({
+                    state: "visible",
+                });
+                const aiFsCheck = await ai.evaluate((el) => {
+                    const bar = el.querySelector<HTMLElement>(
+                        ".window-frame__titlebar",
+                    )!.getBoundingClientRect();
+                    const drawer = el.querySelector<HTMLElement>(
+                        "[data-ask-drawer]",
+                    )!.getBoundingClientRect();
+                    const layer = el.querySelector<HTMLElement>(
+                        ".window-drawer-layer",
+                    )!;
+                    const list = el.querySelector<HTMLElement>(
+                        "[data-ask-drawer] .ask-sidebar__list",
+                    );
+                    return {
+                        backdrop: layer.getAttribute("data-backdrop"),
+                        drawerTop: drawer.top,
+                        titlebarBottom: bar.bottom,
+                        drawerWidth: drawer.width,
+                        listHOverflow: list
+                            ? list.scrollWidth > list.clientWidth + 1
+                            : false,
+                    };
+                });
+                assertEquals(aiFsCheck.backdrop, "transparent");
+                assert(
+                    aiFsCheck.drawerTop >= aiFsCheck.titlebarBottom - 1,
+                    `AI drawer overlaps titlebar: ${JSON.stringify(aiFsCheck)}`,
+                );
+                assertEquals(aiFsCheck.listHOverflow, false);
+                // P1 guard: transparent backdrop must stay transparent in both light and dark themes.
+                const prevTheme = await page.evaluate(() =>
+                    document.documentElement.dataset.theme ?? ""
+                );
+                for (const theme of ["light", "dark"] as const) {
+                    const bg = await ai.evaluate((el, t) => {
+                        document.documentElement.dataset.theme = t;
+                        const backdrop = el.querySelector<HTMLElement>(
+                            ".window-drawer-backdrop",
+                        )!;
+                        return getComputedStyle(backdrop).backgroundColor;
+                    }, theme);
+                    assertEquals(
+                        bg,
+                        "rgba(0, 0, 0, 0)",
+                        `AI PC fullscreen backdrop must be transparent in ${theme} theme`,
+                    );
+                }
+                await page.evaluate((t) => {
+                    if (t) document.documentElement.dataset.theme = t;
+                    else delete document.documentElement.dataset.theme;
+                }, prevTheme);
+                await page.keyboard.press("Escape");
+                await ai.locator("[data-ask-drawer]").waitFor({
+                    state: "detached",
+                });
+                await ai.locator("[data-window-fullscreen]").waitFor({
+                    state: "attached",
+                });
+                await page.keyboard.press("Escape");
+                await ai.locator("[data-window-fullscreen]").waitFor({
                     state: "detached",
                 });
 
@@ -2007,6 +2089,85 @@ Deno.test("desktop windows contracts", async (t) => {
                         "0px",
                         `${id} narrow borderTopLeftRadius`,
                     );
+                }
+
+                // 390px mobile fullscreen & single-toggle checks for AI and Notes.
+                for (
+                    const [id, actionSel, drawerSel] of [
+                        [
+                            "ai",
+                            '[data-ask-action="history"]',
+                            "[data-ask-drawer]",
+                        ],
+                        [
+                            "notes",
+                            'button[aria-controls="notes-sidebar"]',
+                            "[data-notes-drawer]",
+                        ],
+                    ] as const
+                ) {
+                    await dockItem(page, id).click();
+                    const frame = windowFrame(page, id);
+                    await frame.waitFor({ state: "visible" });
+                    await frame.locator('[data-window-action="fullscreen"]')
+                        .click();
+                    await frame.locator("[data-window-fullscreen]").waitFor({
+                        state: "attached",
+                    });
+                    assertEquals(
+                        await frame.locator(actionSel).count(),
+                        1,
+                        `${id} 390px fullscreen must have a single sidebar toggle`,
+                    );
+                    await frame.locator(actionSel).click();
+                    await frame.locator(drawerSel).waitFor({
+                        state: "visible",
+                    });
+                    const mobileCheck = await frame.evaluate(
+                        (el, sel) => {
+                            const bar = el.querySelector<HTMLElement>(
+                                ".window-frame__titlebar",
+                            )!.getBoundingClientRect();
+                            const drawer = el.querySelector<HTMLElement>(sel)!
+                                .getBoundingClientRect();
+                            const list = el.querySelector<HTMLElement>(
+                                "[data-ask-drawer] .ask-sidebar__list",
+                            );
+                            return {
+                                drawerTop: drawer.top,
+                                titlebarBottom: bar.bottom,
+                                drawerWidth: drawer.width,
+                                listHOverflow: list
+                                    ? list.scrollWidth > list.clientWidth + 1
+                                    : false,
+                            };
+                        },
+                        drawerSel,
+                    );
+                    assert(
+                        mobileCheck.drawerTop >= mobileCheck.titlebarBottom - 1,
+                        `${id} 390px drawer overlaps titlebar: ${
+                            JSON.stringify(mobileCheck)
+                        }`,
+                    );
+                    assert(
+                        mobileCheck.drawerWidth >= 290 &&
+                            mobileCheck.drawerWidth <= 325,
+                        `${id} 390px drawer width expected ~308px, got ${mobileCheck.drawerWidth}`,
+                    );
+                    assertEquals(
+                        mobileCheck.listHOverflow,
+                        false,
+                        `${id} 390px list must not overflow horizontally`,
+                    );
+                    await page.keyboard.press("Escape");
+                    await frame.locator(drawerSel).waitFor({
+                        state: "hidden",
+                    });
+                    await page.keyboard.press("Escape");
+                    await frame.locator("[data-window-fullscreen]").waitFor({
+                        state: "detached",
+                    });
                 }
             }),
     );

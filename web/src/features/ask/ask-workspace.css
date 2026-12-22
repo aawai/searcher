@@ -14,7 +14,7 @@
     .ask-table-wrap {
         --overflow-fade-bg: var(--ask-host-bg);
     }
-    &:is([data-sidebar-collapsed="true"], [data-host-narrow="true"]) .ask-sidebar {
+    &:is([data-sidebar-collapsed="true"], [data-host-narrow="true"], [data-sidebar-drawer-mode="true"]) .ask-sidebar {
         display: none;
     }
 }
@@ -60,6 +60,12 @@
 /* Sidebar & sheet */
 .ask-sidebar {
     border-inline-end: var(--space-hairline) solid var(--border);
+}
+.ask-sidebar__list {
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+        display: none;
+    }
 }
 [data-slot="button"].ask-sidebar__new-btn {
     min-height: var(--control-height);
@@ -119,8 +125,8 @@
 .ask-history-drawer {
     .ask-sidebar__content {
         flex: 1;
-        height: auto;
-        padding: 0 var(--space-3) var(--space-3);
+        height: 100%;
+        padding: var(--space-3);
     }
 }
 
@@ -1513,13 +1519,32 @@
     }
 }
 .ask-page-shell[data-host-narrow="true"] .ask-header,
-.ask-header--in-titlebar {
+.ask-header--in-titlebar:not([data-fullscreen="true"]) {
     :is([data-slot="button"].ask-header__drawer-toggle, [data-slot="button"].ask-header__new-btn--narrow) {
         display: inline-flex;
     }
     &:not([data-search-open="true"]) .ask-inline-search,
     [data-slot="button"].ask-header__new-btn--desktop {
         display: none;
+    }
+}
+.ask-header--in-titlebar[data-fullscreen="true"] {
+    [data-slot="button"].ask-header__new-btn--desktop {
+        display: inline-flex;
+    }
+    [data-slot="button"].ask-header__new-btn--narrow {
+        display: none;
+    }
+    @media (max-width: 767px) {
+        [data-slot="button"].ask-header__new-btn--desktop {
+            display: none;
+        }
+        [data-slot="button"].ask-header__new-btn--narrow {
+            display: inline-flex;
+        }
+        &:not([data-search-open="true"]) .ask-inline-search {
+            display: none;
+        }
     }
 }
 .ask-page-shell[data-host-narrow="true"] .ask-header .ask-header__left {
@@ -1532,6 +1557,11 @@
 }
 .window-frame[data-window-id="ai"][data-host-narrow="true"] .window-frame__content > .ask-page-shell {
     background: var(--surface-l3);
+}
+@media (max-width: 479px) {
+    .ask-header--in-titlebar [data-slot="button"].ask-header__instruction-chip {
+        display: none;
+    }
 }
 @media (max-width: 767px) {
     .window-frame[data-window-id="ai"] .window-frame__content > .ask-page-shell {
@@ -1556,6 +1586,15 @@
     }
 }
 @media (min-width: 768px) {
+    .window-frame[data-window-id="ai"]:has([data-window-fullscreen]) .ask-page-shell:not([data-host-narrow="true"]) {
+        .ask-thread:has(.ask-thread__viewport)::before {
+            display: none;
+        }
+        .ask-thread__viewport {
+            padding-top: var(--space-6);
+            scroll-padding-top: var(--space-6);
+        }
+    }
     .ask-page-shell:not([data-host-narrow="true"]) {
         .ask-header {
             position: absolute;
