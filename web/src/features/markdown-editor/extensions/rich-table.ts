@@ -20,6 +20,7 @@ import {
     columnResizingPluginKey,
     goToNextCell,
     isInTable,
+    selectedRect,
     tableEditing,
     TableMap,
 } from "@milkdown/prose/tables";
@@ -991,6 +992,204 @@ const richTableResizeEnhancementsPlugin = $prose(() => {
     });
 });
 
+function insertParagraphAt(view: EditorView, pos: number): boolean {
+    const paragraphType = view.state.schema.nodes.paragraph;
+    if (!paragraphType) return false;
+    const $insert = view.state.doc.resolve(pos);
+    if (
+        !$insert.parent.canReplaceWith(
+            $insert.index(),
+            $insert.index(),
+            paragraphType,
+        )
+    ) {
+        return false;
+    }
+    const tr = view.state.tr.insert(pos, paragraphType.create());
+    view.dispatch(
+        tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1)))
+            .scrollIntoView(),
+    );
+    return true;
+}
+
+/**
+ * Activates an editable trailing line at the end of the document.
+ * Inserts a new paragraph when the last block is a `table` or `code_block`,
+ * otherwise moves focus to the end without appending duplicate empty lines.
+ */
+export function activateEditorTrailingLine(view: EditorView): boolean {
+    if (view.isDestroyed) return false;
+    const { doc } = view.state;
+    const lastChild = doc.lastChild;
+    if (
+        lastChild &&
+        (lastChild.type.name === "table" ||
+            lastChild.type.name === "code_block")
+    ) {
+        const inserted = insertParagraphAt(view, doc.content.size);
+        if (inserted) view.focus();
+        return inserted;
+    }
+    const tr = view.state.tr.setSelection(Selection.atEnd(doc))
+        .scrollIntoView();
+    view.dispatch(tr);
+    view.focus();
+    return true;
+}
+
+function isAtTableCellVerticalEdge(
+    view: EditorView,
+    dir: "up" | "down",
+): boolean {
+    const { $from } = view.state.selection;
+    if (view.dom.getBoundingClientRect().height > 0) {
+        try {
+            return view.endOfTextblock(dir);
+        } catch {
+            // Fall through to offset check when layout coords are unavailable.
+        }
+    }
+    return dir === "down"
+        ? $from.parentOffset === $from.parent.content.size
+        : $from.parentOffset === 0;
+}
+
+/** Lets authors exit tables via click below/above or ArrowDown/ArrowUp at document edges. */
+const richTableExitPlugin = $prose(() =>
+    new Plugin({
+        key: new PluginKey("richTableExit"),
+        props: {
+            handleKeyDown(view, event) {
+                if (
+                    view.composing || event.isComposing || event.keyCode === 229
+                ) {
+                    return false;
+                }
+                if (
+                    event.shiftKey || event.ctrlKey || event.metaKey ||
+                    event.altKey ||
+                    (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+                ) {
+                    return false;
+                }
+                const { state } = view;
+                const { selection } = state;
+                if (
+                    !(selection instanceof TextSelection) ||
+                    !selection.empty ||
+                    !isInTable(state)
+                ) {
+                    return false;
+                }
+
+                const { $from } = selection;
+                let tableDepth = -1;
+                let cellDepth = -1;
+                for (let d = $from.depth; d > 0; d--) {
+                    const name = $from.node(d).type.name;
+                    if (
+                        cellDepth < 0 &&
+                        (name === "table_cell" || name === "table_header")
+                    ) {
+                        cellDepth = d;
+                    } else if (name === "table") {
+                        tableDepth = d;
+                        break;
+                    }
+                }
+                if (tableDepth !== 1 || cellDepth < 0) return false;
+
+                let rect;
+                try {
+                    rect = selectedRect(state);
+                } catch {
+                    return false;
+                }
+
+                if (
+                    event.key === "ArrowDown" &&
+                    $from.index(0) === state.doc.childCount - 1 &&
+                    rect.bottom === rect.map.height &&
+                    $from.index(cellDepth) ===
+                        $from.node(cellDepth).childCount - 1 &&
+                    isAtTableCellVerticalEdge(view, "down")
+                ) {
+                    event.preventDefault();
+                    return insertParagraphAt(view, state.doc.content.size);
+                }
+
+                if (
+                    event.key === "ArrowUp" &&
+                    $from.index(0) === 0 &&
+                    rect.top === 0 &&
+                    $from.index(cellDepth) === 0 &&
+                    isAtTableCellVerticalEdge(view, "up")
+                ) {
+                    event.preventDefault();
+                    return insertParagraphAt(view, 0);
+                }
+
+                return false;
+            },
+            handleDOMEvents: {
+                mousedown(view, event) {
+                    const e = event as MouseEvent;
+                    if (
+                        e.button !== 0 || e.defaultPrevented ||
+                        e.target !== view.dom
+                    ) {
+                        return false;
+                    }
+                    const { doc } = view.state;
+                    const HtmlElementCtor =
+                        view.dom.ownerDocument.defaultView?.HTMLElement;
+                    const isHtmlEl = (node: unknown): node is HTMLElement =>
+                        Boolean(
+                            node &&
+                                ((HtmlElementCtor &&
+                                    node instanceof HtmlElementCtor) ||
+                                    (typeof HTMLElement === "function" &&
+                                        node instanceof HTMLElement)),
+                        );
+                    const lastChild = doc.lastChild;
+                    if (lastChild?.type.name === "table") {
+                        const lastDom = view.nodeDOM(
+                            doc.content.size - lastChild.nodeSize,
+                        );
+                        if (
+                            isHtmlEl(lastDom) &&
+                            e.clientY > lastDom.getBoundingClientRect().bottom
+                        ) {
+                            e.preventDefault();
+                            const inserted = insertParagraphAt(
+                                view,
+                                doc.content.size,
+                            );
+                            if (inserted) view.focus();
+                            return inserted;
+                        }
+                    }
+                    const firstChild = doc.firstChild;
+                    if (firstChild?.type.name === "table") {
+                        const firstDom = view.nodeDOM(0);
+                        if (
+                            isHtmlEl(firstDom) &&
+                            e.clientY < firstDom.getBoundingClientRect().top
+                        ) {
+                            e.preventDefault();
+                            const inserted = insertParagraphAt(view, 0);
+                            if (inserted) view.focus();
+                            return inserted;
+                        }
+                    }
+                    return false;
+                },
+            },
+        },
+    })
+);
+
 export const richTablePlugins: MilkdownPlugin[] = [
     ...remarkRichTablePlugin,
     ...richTableSchema,
@@ -1003,5 +1202,6 @@ export const richTablePlugins: MilkdownPlugin[] = [
     ...richTableKeymap,
     richTableColumnResizingPlugin,
     richTableResizeEnhancementsPlugin,
+    richTableExitPlugin,
     richTableEditingPlugin,
 ].flat();

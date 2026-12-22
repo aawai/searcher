@@ -182,3 +182,77 @@ export function resolveBlockMenuPosition(
 
     return { top, left, flippedAbove };
 }
+
+export interface FloatingBarPositionParams {
+    anchorRect: ViewportAnchorRect;
+    host: HTMLElement | null | undefined;
+    clipRect?: ViewportAnchorRect | null;
+    overlaySize: OverlaySize;
+    gap?: number;
+    padding?: number;
+    horizontalAlign?: "left" | "center";
+}
+
+/**
+ * Positions a floating editor bar in host-local coordinates while respecting
+ * a vertical safe clip rect (e.g. the scroll viewport below the main toolbar
+ * and above the status bar).
+ *
+ * Placement priority:
+ * 1. Above the anchor when it fits below `clipRect.top + padding`.
+ * 2. Below the anchor when it fits above `clipRect.bottom - padding`.
+ * 3. Pinned to the top safe boundary when the anchor is taller than the viewport.
+ */
+export function resolveFloatingBarPosition(
+    params: FloatingBarPositionParams,
+): OverlayPoint {
+    const gap = params.gap ?? 6;
+    const padding = params.padding ?? 8;
+    const { anchorRect, host, clipRect, overlaySize } = params;
+
+    const hostRect = host
+        ? host.getBoundingClientRect()
+        : (() => {
+            const width = globalThis.innerWidth || 1200;
+            const height = globalThis.innerHeight || 800;
+            return { top: 0, left: 0, width, height, right: width, bottom: height };
+        })();
+
+    const safeTop =
+        (clipRect ? Math.max(hostRect.top, clipRect.top) : hostRect.top) +
+        padding;
+    const safeBottom =
+        (clipRect ? Math.min(hostRect.bottom, clipRect.bottom) : hostRect.bottom) -
+        padding;
+    const maxTopViewport = Math.max(safeTop, safeBottom - overlaySize.height);
+
+    const aboveTop = anchorRect.top - overlaySize.height - gap;
+    const belowTop = anchorRect.bottom + gap;
+
+    let viewportTop: number;
+    if (aboveTop >= safeTop) {
+        viewportTop = Math.min(maxTopViewport, aboveTop);
+    } else if (belowTop + overlaySize.height <= safeBottom) {
+        viewportTop = Math.max(safeTop, belowTop);
+    } else {
+        viewportTop = safeTop;
+    }
+
+    const effectiveWidth = Math.min(
+        overlaySize.width,
+        Math.max(0, hostRect.width - padding * 2),
+    );
+    const desiredLeft = params.horizontalAlign === "center"
+        ? (anchorRect.left + anchorRect.right) / 2 -
+            effectiveWidth / 2 -
+            hostRect.left
+        : anchorRect.left - hostRect.left;
+    const maxLeft = Math.max(
+        padding,
+        hostRect.width - effectiveWidth - padding,
+    );
+    const localLeft = Math.max(padding, Math.min(maxLeft, desiredLeft));
+    const localTop = viewportTop - hostRect.top;
+
+    return { top: localTop, left: localLeft };
+}

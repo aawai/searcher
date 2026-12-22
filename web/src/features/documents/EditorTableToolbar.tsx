@@ -32,16 +32,22 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import type { ActiveTableInfo } from "../markdown-editor/commands.ts";
 import type { TableCommand } from "../markdown-editor/types.ts";
-import { toLocalOverlayPosition } from "./editor-overlay-position.ts";
+import {
+    resolveFloatingBarPosition,
+    type ViewportAnchorRect,
+} from "./editor-overlay-position.ts";
 
 export interface EditorTableToolbarProps {
-    position: { top: number; left: number };
+    anchorRect: ViewportAnchorRect;
     portalContainer?: HTMLElement | null;
+    clipContainer?: HTMLElement | null;
     editorOwner?: string;
     tableInfo: ActiveTableInfo;
     toolbarRef?: RefObject<HTMLDivElement | null>;
@@ -50,7 +56,9 @@ export interface EditorTableToolbarProps {
 }
 
 const preventFocusLoss = (event: PointerEvent<HTMLElement>) => {
-    if (event.button === 0) event.preventDefault();
+    if (event.pointerType === "mouse" && event.button === 0) {
+        event.preventDefault();
+    }
 };
 
 const COMMAND_ANNOUNCEMENTS: Partial<Record<TableCommand, string>> = {
@@ -68,8 +76,9 @@ const COMMAND_ANNOUNCEMENTS: Partial<Record<TableCommand, string>> = {
 };
 
 export function EditorTableToolbar({
-    position,
+    anchorRect,
     portalContainer,
+    clipContainer,
     editorOwner,
     tableInfo,
     toolbarRef: externalRef,
@@ -79,33 +88,92 @@ export function EditorTableToolbar({
     const internalRef = useRef<HTMLDivElement>(null);
     const barRef = externalRef ?? internalRef;
     const [menuOpen, setMenuOpen] = useState(false);
-    const [measuredWidth, setMeasuredWidth] = useState(460);
+    const [measuredSize, setMeasuredSize] = useState({
+        width: 0,
+        height: 0,
+    });
+    const [hostWidth, setHostWidth] = useState(() =>
+        portalContainer
+            ? portalContainer.getBoundingClientRect().width
+            : (globalThis.innerWidth || 1200)
+    );
     const [announcement, setAnnouncement] = useState("");
 
     const target = portalContainer ??
         (typeof document !== "undefined" ? document.body : null);
 
     useLayoutEffect(() => {
+        const readHostWidth = () => {
+            const next = portalContainer
+                ? portalContainer.getBoundingClientRect().width
+                : (globalThis.innerWidth || 1200);
+            setHostWidth((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+        };
+        readHostWidth();
+
+        if (portalContainer && typeof ResizeObserver === "function") {
+            const observer = new ResizeObserver(readHostWidth);
+            observer.observe(portalContainer);
+            return () => observer.disconnect();
+        }
+        if (typeof globalThis.addEventListener === "function") {
+            globalThis.addEventListener("resize", readHostWidth);
+            return () =>
+                globalThis.removeEventListener("resize", readHostWidth);
+        }
+    }, [portalContainer]);
+
+    const availableWidth = Math.max(0, hostWidth - 16);
+    const isCompact = availableWidth > 0 && availableWidth < 460;
+
+    useLayoutEffect(() => {
         const el = barRef.current;
         if (!el) return;
         const nextWidth = el.offsetWidth;
-        if (nextWidth > 0 && Math.abs(nextWidth - measuredWidth) > 4) {
-            setMeasuredWidth(nextWidth);
-        }
-    }, [tableInfo.canMergeCells, tableInfo.canSplitCell, target]);
+        const nextHeight = el.offsetHeight;
+        setMeasuredSize((prev) => {
+            const widthChanged = nextWidth > 0 &&
+                Math.abs(prev.width - nextWidth) > 4;
+            const heightChanged = nextHeight > 0 &&
+                Math.abs(prev.height - nextHeight) > 2;
+            if (!widthChanged && !heightChanged) return prev;
+            return {
+                width: nextWidth > 0 ? nextWidth : prev.width,
+                height: nextHeight > 0 ? nextHeight : prev.height,
+            };
+        });
+    }, [
+        isCompact,
+        tableInfo.canMergeCells,
+        tableInfo.canSplitCell,
+        hostWidth,
+        target,
+    ]);
 
     if (!target) return null;
 
-    const estimatedWidth = tableInfo.canMergeCells || tableInfo.canSplitCell
-        ? Math.max(measuredWidth, 500)
-        : Math.max(measuredWidth, 436);
+    const fallbackWidth = isCompact
+        ? (tableInfo.canMergeCells || tableInfo.canSplitCell ? 380 : 320)
+        : (tableInfo.canMergeCells || tableInfo.canSplitCell ? 500 : 436);
+    const rawEstimatedWidth = measuredSize.width > 0
+        ? measuredSize.width
+        : fallbackWidth;
+    const effectiveWidth = availableWidth > 0
+        ? Math.min(rawEstimatedWidth, Math.max(120, availableWidth))
+        : rawEstimatedWidth;
 
-    const localPos = toLocalOverlayPosition(
-        portalContainer,
-        position,
-        { width: estimatedWidth, height: 38 },
-        8,
-    );
+    const localPos = resolveFloatingBarPosition({
+        anchorRect,
+        host: portalContainer,
+        clipRect: clipContainer?.getBoundingClientRect() ?? null,
+        overlaySize: {
+            width: effectiveWidth,
+            height: measuredSize.height || 38,
+        },
+        gap: 6,
+        padding: 8,
+        horizontalAlign: "left",
+    });
 
     const runCommand = (command: TableCommand) => {
         const result = onCommand(command);
@@ -300,63 +368,75 @@ export function EditorTableToolbar({
                 </>
             )}
 
-            <span
-                className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
-                aria-hidden="true"
-            />
+            {!isCompact && (
+                <>
+                    <span
+                        className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
+                        aria-hidden="true"
+                    />
 
-            <ToolbarButton
-                render={
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="editor-floating-bar__btn"
-                        aria-label="左对齐"
-                        aria-pressed={align === "left"}
-                        title="左对齐"
-                        onClick={() => runCommand("alignLeft")}
-                    />
-                }
-            >
-                <AlignLeft size="1em" className="icon-sm" aria-hidden="true" />
-            </ToolbarButton>
-            <ToolbarButton
-                render={
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="editor-floating-bar__btn"
-                        aria-label="居中对齐"
-                        aria-pressed={align === "center"}
-                        title="居中对齐"
-                        onClick={() => runCommand("alignCenter")}
-                    />
-                }
-            >
-                <AlignCenter
-                    size="1em"
-                    className="icon-sm"
-                    aria-hidden="true"
-                />
-            </ToolbarButton>
-            <ToolbarButton
-                render={
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="editor-floating-bar__btn"
-                        aria-label="右对齐"
-                        aria-pressed={align === "right"}
-                        title="右对齐"
-                        onClick={() => runCommand("alignRight")}
-                    />
-                }
-            >
-                <AlignRight size="1em" className="icon-sm" aria-hidden="true" />
-            </ToolbarButton>
+                    <ToolbarButton
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="editor-floating-bar__btn"
+                                aria-label="左对齐"
+                                aria-pressed={align === "left"}
+                                title="左对齐"
+                                onClick={() => runCommand("alignLeft")}
+                            />
+                        }
+                    >
+                        <AlignLeft
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                    </ToolbarButton>
+                    <ToolbarButton
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="editor-floating-bar__btn"
+                                aria-label="居中对齐"
+                                aria-pressed={align === "center"}
+                                title="居中对齐"
+                                onClick={() => runCommand("alignCenter")}
+                            />
+                        }
+                    >
+                        <AlignCenter
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                    </ToolbarButton>
+                    <ToolbarButton
+                        render={
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="editor-floating-bar__btn"
+                                aria-label="右对齐"
+                                aria-pressed={align === "right"}
+                                title="右对齐"
+                                onClick={() => runCommand("alignRight")}
+                            />
+                        }
+                    >
+                        <AlignRight
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                    </ToolbarButton>
+                </>
+            )}
 
             <span
                 className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
@@ -398,6 +478,34 @@ export function EditorTableToolbar({
                     data-document-editor-owner={editorOwner}
                     onPointerDown={preventFocusLoss}
                 >
+                    {isCompact && (
+                        <>
+                            <DropdownMenuRadioGroup
+                                value={align ?? ""}
+                                aria-label="对齐方式"
+                                onValueChange={(value) => {
+                                    if (value === "left") {
+                                        runCommand("alignLeft");
+                                    } else if (value === "center") {
+                                        runCommand("alignCenter");
+                                    } else if (value === "right") {
+                                        runCommand("alignRight");
+                                    }
+                                }}
+                            >
+                                <DropdownMenuRadioItem value="left">
+                                    <span>左对齐</span>
+                                </DropdownMenuRadioItem>
+                                <DropdownMenuRadioItem value="center">
+                                    <span>居中对齐</span>
+                                </DropdownMenuRadioItem>
+                                <DropdownMenuRadioItem value="right">
+                                    <span>右对齐</span>
+                                </DropdownMenuRadioItem>
+                            </DropdownMenuRadioGroup>
+                            <DropdownMenuSeparator />
+                        </>
+                    )}
                     <DropdownMenuItem
                         disabled={!tableInfo.canMoveRowUp}
                         onClick={() => runCommand("moveRowUp")}

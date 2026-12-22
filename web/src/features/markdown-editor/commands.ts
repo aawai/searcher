@@ -44,7 +44,12 @@ import {
     normalizeTableColWidth,
 } from "@shared/rich-table.ts";
 
-import { insertRichTableCommand } from "./extensions/rich-table.ts";
+import {
+    activateEditorTrailingLine,
+    insertRichTableCommand,
+} from "./extensions/rich-table.ts";
+
+export { activateEditorTrailingLine };
 
 import type {
     MarkdownEditorCommand,
@@ -539,7 +544,15 @@ export interface ActiveTableInfo {
     canWidenCol: boolean;
     canNarrowCol: boolean;
     canClearCells: boolean;
+    isCellSelection: boolean;
     isResizing: boolean;
+}
+
+/** Returns whether `selection` is a ProseMirror table `CellSelection`. */
+export function isCellSelection(
+    selection: EditorState["selection"],
+): boolean {
+    return selection instanceof CellSelection;
 }
 
 function getColumnWidth(
@@ -772,7 +785,8 @@ export function getActiveTableInfo(state: EditorState): ActiveTableInfo | null {
                 to: rect.left + 1,
                 pos: rect.tableStart,
             })(state);
-        const canClearCells = state.selection instanceof CellSelection
+        const cellSelection = isCellSelection(state.selection);
+        const canClearCells = cellSelection
             ? deleteCellSelection(state)
             : Boolean(cellNode && cellNode.textContent.length > 0);
         const effectiveWidth = currentColWidth ?? DEFAULT_STEP_COL_WIDTH;
@@ -799,6 +813,7 @@ export function getActiveTableInfo(state: EditorState): ActiveTableInfo | null {
             canWidenCol: effectiveWidth < MAX_TABLE_COL_WIDTH,
             canNarrowCol: effectiveWidth > MIN_TABLE_COL_WIDTH,
             canClearCells,
+            isCellSelection: cellSelection,
             isResizing,
         };
     } catch {

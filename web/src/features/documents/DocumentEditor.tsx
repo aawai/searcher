@@ -87,12 +87,14 @@ import type {
     TableCommand,
 } from "../markdown-editor/types.ts";
 import {
+    activateEditorTrailingLine,
     type ActiveTableInfo,
     type ActiveTextStyle,
     applyLinkAtRange,
     getActiveLinkInfo,
     getActiveTableInfo,
     getActiveTextStyle,
+    isCellSelection,
     removeLinkAtRange,
 } from "../markdown-editor/commands.ts";
 import { createDocumentSession } from "./document-session.ts";
@@ -113,6 +115,7 @@ import {
 import { EditorSelectionToolbar } from "./EditorSelectionToolbar.tsx";
 import { EditorLinkPopover } from "./EditorLinkPopover.tsx";
 import { EditorTableToolbar } from "./EditorTableToolbar.tsx";
+import type { ViewportAnchorRect } from "./editor-overlay-position.ts";
 import {
     EditorImagePopover,
     type SelectedImageState,
@@ -837,10 +840,11 @@ export function DocumentEditor({
         color: "",
         backgroundColor: "",
     });
+    const scrollAreaRef = useRef<HTMLDivElement>(null);
     const tableToolbarRef = useRef<HTMLDivElement>(null);
     const [activeTableUi, setActiveTableUi] = useState<
         {
-            position: { top: number; left: number };
+            anchorRect: ViewportAnchorRect;
             info: ActiveTableInfo;
         } | null
     >(null);
@@ -857,6 +861,10 @@ export function DocumentEditor({
     const [selectedImage, setSelectedImage] = useState<
         SelectedImageState | null
     >(null);
+    const hasVisibleOverlayRef = useRef(false);
+    hasVisibleOverlayRef.current = Boolean(
+        activeTableUi || selectedImage || linkPopover,
+    );
     const [slashState, setSlashState] = useState<
         {
             match: SlashQueryMatch;
@@ -1480,14 +1488,17 @@ export function DocumentEditor({
             const dom = view.nodeDOM(pos);
             if (dom instanceof HTMLElement) {
                 const rect = dom.getBoundingClientRect();
+                const clipRect = scrollAreaRef.current?.getBoundingClientRect();
+                const clipTop = clipRect ? clipRect.top + 8 : 12;
+                const clipBottom = clipRect
+                    ? clipRect.bottom - 56
+                    : (globalThis.innerHeight || 800) - 56;
+                const maxTop = Math.max(clipTop, clipBottom);
                 const containerWidth = view.dom.getBoundingClientRect().width;
                 const rawTop = rect.top - 48;
-                const top = rawTop < 12
-                    ? Math.min(
-                        (globalThis.innerHeight || 800) - 56,
-                        rect.bottom + 8,
-                    )
-                    : rawTop;
+                const top = rawTop < clipTop
+                    ? Math.max(clipTop, Math.min(maxTop, rect.bottom + 8))
+                    : Math.min(maxTop, rawTop);
                 setSelectedImage({
                     pos,
                     src: String(imgNode.attrs.src ?? ""),
@@ -1506,14 +1517,20 @@ export function DocumentEditor({
 
         // 3. Active table detection (hide floating bar during active column resize drag)
         const tableInfo = getActiveTableInfo(state);
+        if (tableInfo?.isCellSelection) {
+            setSelectionTriggerPos(null);
+        }
         if (tableInfo && !tableInfo.isResizing) {
             const dom = view.nodeDOM(tableInfo.tablePos);
             if (dom instanceof HTMLElement) {
                 const rect = dom.getBoundingClientRect();
-                const rawTop = rect.top - 44;
-                const top = rawTop < 12 ? rect.bottom + 8 : rawTop;
                 setActiveTableUi({
-                    position: { top, left: rect.left },
+                    anchorRect: {
+                        top: rect.top,
+                        bottom: rect.bottom,
+                        left: rect.left,
+                        right: rect.right,
+                    },
                     info: tableInfo,
                 });
             } else {
@@ -1553,6 +1570,24 @@ export function DocumentEditor({
 
     const syncContextualOverlaysRef = useRef(syncContextualOverlays);
     syncContextualOverlaysRef.current = syncContextualOverlays;
+
+    useEffect(() => {
+        if (
+            !richMode || aiAssistOpen || notesWindowHiddenOrInactive ||
+            !hasVisibleOverlayRef.current
+        ) {
+            return;
+        }
+        const view = editorHandleRef.current?.view;
+        if (!view || view.isDestroyed) return;
+        syncContextualOverlaysRef.current(view);
+    }, [
+        showToolbar,
+        editorWidth,
+        richMode,
+        aiAssistOpen,
+        notesWindowHiddenOrInactive,
+    ]);
 
     const handleEditorKeyDown = (
         _view: EditorView,
@@ -1735,6 +1770,7 @@ export function DocumentEditor({
         if (
             empty || from >= to ||
             state.selection instanceof NodeSelection ||
+            isCellSelection(state.selection) ||
             $from.parent.type.name === "code_block"
         ) {
             setSelectionTriggerPos(null);
@@ -1748,13 +1784,21 @@ export function DocumentEditor({
         try {
             const startCoords = handle.view.coordsAtPos(from);
             const endCoords = handle.view.coordsAtPos(to);
+            const clipRect = scrollAreaRef.current?.getBoundingClientRect();
+            const safeTop = (clipRect?.top ?? 0) + 8;
+            const safeBottom =
+                (clipRect?.bottom ?? (globalThis.innerHeight || 800)) - 48;
+            const maxTop = Math.max(safeTop, safeBottom);
             const rawTop = Math.min(startCoords.top, endCoords.top) - 42;
-            const top = rawTop < 12
-                ? Math.min(
-                    globalThis.innerHeight - 48,
-                    Math.max(startCoords.bottom, endCoords.bottom) + 8,
+            const top = rawTop < safeTop
+                ? Math.max(
+                    safeTop,
+                    Math.min(
+                        maxTop,
+                        Math.max(startCoords.bottom, endCoords.bottom) + 8,
+                    ),
                 )
-                : rawTop;
+                : Math.min(maxTop, rawTop);
             const midLeft = (startCoords.left + endCoords.right) / 2 - 110;
             const left = Math.max(
                 12,
@@ -2498,6 +2542,7 @@ export function DocumentEditor({
 
             <div className="document-editor-content-layout relative flex min-h-[var(--editor-min-content-height)] flex-1 overflow-hidden">
                 <div
+                    ref={scrollAreaRef}
                     className="document-editor-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth"
                     tabIndex={0}
                     role="region"
@@ -2509,6 +2554,56 @@ export function DocumentEditor({
                         setLinkPopover((prev) =>
                             prev?.mode === "edit" ? prev : null
                         );
+                    }}
+                    onMouseDown={(event) => {
+                        if (
+                            !richMode ||
+                            viewMode === "page" ||
+                            event.button !== 0 ||
+                            event.defaultPrevented
+                        ) {
+                            return;
+                        }
+                        if (
+                            event.target !== scrollAreaRef.current &&
+                            event.target !== paginationViewportRef.current &&
+                            event.target !== editorRootRef.current
+                        ) {
+                            return;
+                        }
+                        if (
+                            event.target === scrollAreaRef.current &&
+                            scrollAreaRef.current
+                        ) {
+                            const areaRect = scrollAreaRef.current
+                                .getBoundingClientRect();
+                            if (
+                                event.clientX >
+                                    areaRect.left +
+                                        scrollAreaRef.current.clientWidth ||
+                                event.clientY >
+                                    areaRect.top +
+                                        scrollAreaRef.current.clientHeight
+                            ) {
+                                return;
+                            }
+                        }
+                        const view = editorHandleRef.current?.view;
+                        if (!view || view.isDestroyed) return;
+                        const { doc } = view.state;
+                        const lastChild = doc.lastChild;
+                        if (!lastChild) return;
+                        const lastDom = view.nodeDOM(
+                            doc.content.size - lastChild.nodeSize,
+                        );
+                        if (
+                            lastDom instanceof HTMLElement &&
+                            event.clientY >
+                                lastDom.getBoundingClientRect().bottom
+                        ) {
+                            event.preventDefault();
+                            activateEditorTrailingLine(view);
+                        }
                     }}
                 >
                     <div
@@ -2552,6 +2647,7 @@ export function DocumentEditor({
                                     ref={sourceTextareaRef}
                                     className="document-source-textarea box-border min-h-[400px] w-full flex-1 resize-y rounded-[var(--multiline-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] p-[var(--space-4)] font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--foreground)]"
                                     data-notes-field="source"
+                                    spellCheck={false}
                                     placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"
                                     value={snapshot.body}
@@ -2657,6 +2753,7 @@ export function DocumentEditor({
             />
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive &&
+                !activeTableUi?.info.isCellSelection &&
                 selectionTriggerPos && linkPopover?.mode !== "edit" && (
                 <EditorSelectionToolbar
                     position={selectionTriggerPos}
@@ -2728,10 +2825,12 @@ export function DocumentEditor({
             )}
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive &&
-                !selectionTriggerPos && activeTableUi && (
+                activeTableUi &&
+                (!selectionTriggerPos || activeTableUi.info.isCellSelection) && (
                 <EditorTableToolbar
-                    position={activeTableUi.position}
+                    anchorRect={activeTableUi.anchorRect}
                     portalContainer={overlayHost}
+                    clipContainer={scrollAreaRef.current}
                     editorOwner={documentEditorOwner}
                     tableInfo={activeTableUi.info}
                     toolbarRef={tableToolbarRef}
