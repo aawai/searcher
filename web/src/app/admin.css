@@ -95,9 +95,13 @@
 .admin-panel-meta:not(:has(.admin-pill)) {
     height: 22px;
     padding: 0 var(--space-2);
+    border: 1px solid transparent;
     border-radius: var(--radius-pill);
-    background: var(--surface-soft);
+    background: var(--surface-chip);
     font-weight: var(--font-label-weight);
+    [data-contrast="more"] & {
+        border-color: var(--border);
+    }
 }
 .admin-surface-header {
     border-bottom: 1px solid var(--border-subtle);
@@ -106,23 +110,31 @@
     height: 22px;
     gap: 5px;
     padding: 0 var(--space-2);
+    border: 1px solid transparent;
     border-radius: var(--radius-pill);
-    background: var(--surface-soft);
+    background: var(--surface-chip);
     color: var(--muted);
+    [data-contrast="more"] & {
+        border-color: var(--border);
+    }
     &[data-tone="accent"] {
         background: var(--accent-soft);
+        border-color: transparent;
         color: var(--accent);
     }
     &[data-tone="success"] {
-        background: color-mix(in srgb, var(--success) 12%, var(--surface));
+        background: var(--success-soft);
+        border-color: transparent;
         color: var(--success);
     }
     &[data-tone="warning"] {
         background: var(--warning-soft);
+        border-color: transparent;
         color: var(--warning);
     }
     &[data-tone="danger"] {
-        background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+        background: var(--danger-soft);
+        border-color: transparent;
         color: var(--danger);
     }
 }
@@ -138,11 +150,13 @@
 .admin-kpi-icon {
     width: var(--control-compact-height);
     height: var(--control-compact-height);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--control-radius);
-    background: var(--surface-soft);
+    background: var(--surface-code-well);
     color: var(--muted);
     &[data-tone="accent"] {
         background: var(--accent-soft);
+        border-color: transparent;
         color: var(--accent);
     }
 }

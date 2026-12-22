@@ -399,7 +399,7 @@ export function ProfileSection({
                         />
                     </SettingsRow>
                     <div
-                        className="account-card-footer flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5 bg-[var(--surface-ink-1)]"
+                        className="account-card-footer flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5"
                         data-dirty={!profileUnchanged || undefined}
                     >
                         <div className="account-profile-actions flex items-center justify-end gap-2 shrink-0">

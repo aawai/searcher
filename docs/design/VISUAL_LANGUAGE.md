@@ -40,6 +40,16 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
 以下内容记录项目当前的默认视觉语言，供保持风格一致时参考；做创意改造时可直接覆盖或重构：
 
 - **默认材质与画布**：壁纸作为画布，首页搜索框、应用底板与任务栏默认使用半透明毛玻璃（Material / Floating），应用/笔记/AI/设置窗口默认使用实色 Overlay；Token 定义位于 `web/src/design-system/tokens.css`。
+- **表面材质分层（4 层 + 2 条特例）**：区分信息优先用留白、字重/墨阶与细线，并遵循「有框不涂底、涂底不画框」；勿将 `--surface-soft` 当作通用内容底色。
+
+  | 层级 / 特例 | Token | 适用对象 |
+  | :--- | :--- | :--- |
+  | **L0 氛围与壳层** | `--material-*`、`--window-shell-*` | 首页浮层、窗口外框、Vibrancy 侧栏 |
+  | **L1 宣纸主面** | `--surface` / 透明底 + `--border-subtle`、`--border-table-header` | 全部表格统一纯三线表（去竖线，`1.5px` 顶/底墨线 + `1px` 表头分隔线）、卡片头尾、指标格、常规预览、空态留白 |
+  | **L2 轻浮 / 轻嵌瓷面** | `--surface-user-note*`（无框轻浮）、`--surface-chip`（无框轻嵌）、`--surface-code-well`（轻嵌瓷井） | 无框雾化：AI 用户便签（浅色 `7.5%` 强调色混白去边框，深色微亮 + 微光刃）与卡片内嵌小序号/次级徽标/Tag（消除框套框）；轻嵌瓷井：代码块、行内代码、Markdown 源码、Tool Payload、上传拖拽区 |
+  | **L3 物理凹槽** | `--surface-soft` | 仅限交互凹槽控件（Segmented、TabsList、Slider 轨道、Switch 关态、禁用发送键、Hover/Active 反馈） |
+  | **特例 1：媒体舞台** | `--surface-stage` | 纯中性无色相预览底（图片灯箱、头像裁剪、AI 图标候选框、壁纸缩略图占位），避免白图隐身或染色偏色 |
+  | **特例 2：语义微染** | `--success-soft`、`--warning-soft`、`--danger-soft` | 成功、中断/警告/离线、失败与受保护提示条（高对比下配合实体边框保持可读） |
 - **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（ui-sdk primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
 - **响应式断点**：`web/src/design-system/breakpoints.ts` 提供默认的窄/小/中/宽四档断点常量（`640` / `768` / `1024`）及指针能力媒体查询。
 - **代码卫生门禁**：`deno task check:ui` 执行防 bug 与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`）。

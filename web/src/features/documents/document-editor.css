@@ -374,7 +374,8 @@
             margin: var(--space-3) 0;
         }
         & code {
-            background-color: var(--surface-soft);
+            background-color: var(--surface-code-well);
+            border: 1px solid var(--border-subtle);
             color: var(--foreground);
             font-family: var(--font-mono);
             font-size: var(--font-inline-code-size);
@@ -382,7 +383,8 @@
             border-radius: var(--radius-inline-code);
         }
         & pre {
-            background-color: var(--surface-soft);
+            background-color: var(--surface-code-well);
+            border: 1px solid var(--border-subtle);
             padding: var(--space-row-gap);
             border-radius: var(--radius);
             font-family: var(--font-mono);
@@ -392,6 +394,7 @@
             margin: var(--space-3) 0;
             & code {
                 background: transparent;
+                border: 0;
                 padding: 0;
                 font-size: inherit;
             }
@@ -402,13 +405,25 @@
             margin: var(--space-3) 0;
             font-size: var(--font-body-size);
             font-variant-numeric: tabular-nums;
+            border-top: 1.5px solid var(--border-table-header);
+            border-bottom: 1.5px solid var(--border-table-header);
+            [data-contrast="more"] & {
+                border-block: 2px solid var(--border-control);
+            }
+            @media (forced-colors: active) {
+                border-block-color: CanvasText;
+            }
         }
         & :is(th, td) {
             position: relative;
-            border: 1px solid var(--border);
+            border: 0;
+            border-bottom: 1px solid var(--border-subtle);
             padding: var(--space-2) var(--space-3);
             text-align: left;
             vertical-align: top;
+            [data-contrast="more"] & {
+                border-bottom-color: var(--border);
+            }
             &.selectedCell::after {
                 content: "";
                 position: absolute;
@@ -420,6 +435,12 @@
                     42%, transparent);
                 pointer-events: none;
             }
+        }
+        & table[data-has-spans="true"] :is(th, td) {
+            border: 1px solid var(--border);
+        }
+        & tr:last-child :is(th, td) {
+            border-bottom: 0;
         }
         & .column-resize-handle {
             position: absolute;
@@ -452,17 +473,20 @@
             table-layout: fixed;
         }
         & th {
-            background-color: var(--surface-ink-1);
+            background-color: transparent;
+            border-bottom: 1px solid var(--border-table-header);
             font-size: var(--font-metadata-size);
-            font-weight: var(--font-label-weight);
+            font-weight: var(--font-title-weight);
             color: color-mix(in srgb, var(--foreground) 84%, var(--muted));
             [data-contrast="more"] & {
-                background-color: var(--surface-soft);
+                background-color: transparent;
+                border-bottom: 1.5px solid var(--border-control);
                 color: var(--foreground);
             }
             @media (forced-colors: active) {
                 background-color: Canvas;
                 color: CanvasText;
+                border-bottom-color: CanvasText;
             }
         }
         & a {
@@ -500,11 +524,12 @@
     & .document-code-block {
         margin: var(--space-3) 0;
         border-radius: var(--radius);
-        background-color: var(--surface-soft);
+        background-color: var(--surface-code-well);
         border: 1px solid var(--border-subtle);
         overflow: hidden;
         & .document-code-block__pre {
             margin: 0;
+            border: 0;
             border-radius: 0;
             background: transparent;
         }
@@ -516,7 +541,7 @@
         gap: var(--space-2);
         padding: var(--space-1) var(--space-2);
         border-bottom: 1px solid var(--border-subtle);
-        background-color: var(--surface-ink-1);
+        background-color: transparent;
         user-select: none;
     }
     & :is(.document-code-block__lang-select, .document-code-block__copy-btn) {
@@ -549,7 +574,7 @@
         }
     }
     & .document-code-block__body {
-        --overflow-fade-bg: var(--surface-soft);
+        --overflow-fade-bg: var(--surface-code-well);
     }
     & .document-table-wrap {
         --overflow-fade-bg: var(--surface-l3);
@@ -671,7 +696,7 @@
     padding-block-end: var(--document-status-clearance);
     tab-size: 2;
     &:not(:focus-visible, [aria-invalid="true"]) {
-        border-color: transparent;
+        border-color: var(--border-subtle);
     }
 }
 /* Outline Panel */

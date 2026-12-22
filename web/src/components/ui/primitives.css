@@ -945,8 +945,12 @@
             color: var(--accent-foreground);
         }
         &[data-variant="secondary"] {
-            background: var(--surface-soft);
+            background: var(--surface-chip);
+            border: 1px solid transparent;
             color: var(--muted);
+            [data-contrast="more"] & {
+                border-color: var(--border);
+            }
         }
         &[data-variant="destructive"] {
             background: color-mix(in srgb, var(--danger) 14%, transparent);
@@ -1186,7 +1190,11 @@
     font-variant-numeric: tabular-nums;
 }
 [data-slot="table-header"] {
-    background: var(--surface-titlebar);
+    background: transparent;
+    border-bottom: 1.5px solid var(--border-table-header);
+    & [data-slot="table-row"] {
+        border-bottom: 0;
+    }
 }
 @layer components {
     [data-slot="table-head"] {
@@ -1203,10 +1211,13 @@
     vertical-align: middle;
 }
 [data-slot="table-row"] {
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-subtle);
     transition: background var(--motion-fast) var(--ease-standard);
     &[data-state="selected"] {
         background: var(--accent-soft);
+    }
+    [data-contrast="more"] & {
+        border-bottom-color: var(--border);
     }
 }
 [data-slot="table-body"] [data-slot="table-row"]:last-child {

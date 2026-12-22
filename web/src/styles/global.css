@@ -160,7 +160,8 @@
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     color: var(--foreground);
-    background: var(--surface-soft);
+    background: var(--warning-soft);
+    border-bottom: 1px solid var(--border-subtle);
     position: relative;
     z-index: var(--elevation-dock);
 }

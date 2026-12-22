@@ -2550,7 +2550,7 @@ export function DocumentEditor({
                             <div className="flex min-h-[400px] w-full flex-1 flex-col">
                                 <Textarea
                                     ref={sourceTextareaRef}
-                                    className="document-source-textarea box-border min-h-[400px] w-full flex-1 resize-y rounded-[var(--multiline-radius)] bg-[var(--surface-soft)] p-[var(--space-4)] font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--foreground)]"
+                                    className="document-source-textarea box-border min-h-[400px] w-full flex-1 resize-y rounded-[var(--multiline-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] p-[var(--space-4)] font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--foreground)]"
                                     data-notes-field="source"
                                     placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"

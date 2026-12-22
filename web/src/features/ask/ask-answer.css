@@ -43,10 +43,7 @@
 }
 
 .ask-codeblock {
-    --codeblock-bg: light-dark(
-        color-mix(in srgb, var(--surface-soft) 55%, var(--surface)),
-        var(--surface-code-well)
-    );
+    --codeblock-bg: var(--surface-code-well);
     margin: var(--space-4) 0;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
@@ -54,7 +51,7 @@
     overflow: hidden;
     .ask-codeblock__header {
         border-block-end: 1px solid var(--border-subtle);
-        background: color-mix(in srgb, var(--foreground) 2%, transparent);
+        background: transparent;
     }
     .ask-codeblock__body {
         --overflow-fade-bg: var(--codeblock-bg);
@@ -79,7 +76,7 @@
 }
 
 [data-contrast="more"] .ask-codeblock {
-    --codeblock-bg: var(--surface-soft);
+    --codeblock-bg: var(--surface-code-well);
     border-color: var(--border);
     .ask-codeblock__header {
         border-block-end-color: var(--border);

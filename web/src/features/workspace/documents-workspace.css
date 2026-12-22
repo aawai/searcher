@@ -205,7 +205,11 @@
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
     color: var(--muted);
-    background: var(--surface-soft);
+    background: var(--surface-chip);
+    border: 1px solid transparent;
+    [data-contrast="more"] & {
+        border-color: var(--border);
+    }
 }
 [data-slot="button"].documents-tag-chip[aria-pressed="true"],
 [data-slot="button"].documents-entry[aria-pressed="true"],

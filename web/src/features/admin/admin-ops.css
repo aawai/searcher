@@ -39,19 +39,23 @@
 .admin-ops-icon-chip {
     width: 34px;
     height: 34px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--control-radius);
-    background: var(--surface-soft);
+    background: var(--surface-code-well);
     color: var(--foreground);
     &[data-tone="accent"] {
         background: var(--accent-soft);
+        border-color: transparent;
         color: var(--accent);
     }
     &[data-tone="success"] {
-        background: color-mix(in srgb, var(--success) 12%, var(--surface));
+        background: var(--success-soft);
+        border-color: transparent;
         color: var(--success);
     }
     &[data-tone="danger"] {
-        background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+        background: var(--danger-soft);
+        border-color: transparent;
         color: var(--danger);
     }
 }
@@ -172,7 +176,7 @@
     }
 }
 :is(.admin-ops-callout, .admin-ops-manifest-cell) {
-    background: var(--surface-soft);
+    background: var(--surface);
     border: 1px solid var(--border-subtle);
 }
 .admin-ops-callout code {
@@ -181,7 +185,7 @@
     color: var(--foreground);
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background: var(--surface);
+    background: var(--surface-code-well);
 }
 :is(.admin-ops-callout-icon, .admin-ops-reassurance-icon) {
     width: var(--icon-sm);
@@ -193,7 +197,7 @@
 }
 .admin-ops-dropzone {
     border: 1.5px dashed var(--field-border);
-    background: color-mix(in srgb, var(--surface-soft) 45%, var(--surface));
+    background: var(--surface-code-well);
     transition: border-color var(--motion-fast) var(--ease-standard),
         background var(--motion-fast) var(--ease-standard);
     &[data-dragging="true"] {
@@ -210,13 +214,13 @@
 }
 .admin-ops-file-card {
     border: 1px solid var(--border);
-    background: var(--surface-soft);
+    background: var(--surface);
 }
 .admin-ops-file-info {
     flex: 1 1 160px;
 }
 .admin-ops-verified-strip {
-    background: color-mix(in srgb, var(--success) 12%, var(--surface));
+    background: var(--success-soft);
     border: 1px solid color-mix(in srgb, var(--success) 26%, var(--border));
     color: var(--success);
 }
@@ -242,7 +246,7 @@
 @media (hover: hover) {
     .admin-ops-dropzone:hover:not([data-disabled="true"]) {
         border-color: var(--field-border-hover);
-        background: var(--surface-soft);
+        background: var(--surface-hover);
     }
     .admin-ops-restore-box .button--danger:hover {
         background: color-mix(in srgb, var(--danger) 88%, var(--foreground));

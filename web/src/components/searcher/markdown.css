@@ -183,12 +183,15 @@
         display: table;
         width: 100%;
         border-collapse: collapse;
+        border-top: 1.5px solid var(--border-table-header);
+        border-bottom: 1.5px solid var(--border-table-header);
         &[data-has-colwidth="true"] {
             table-layout: fixed;
         }
     }
     :is(td, th) {
-        border: 1px solid var(--border);
+        border: 0;
+        border-bottom: 1px solid var(--border-subtle);
         padding: var(--space-control-gap) var(--space-3);
         vertical-align: top;
         text-align: left;
@@ -197,13 +200,20 @@
         word-break: break-word;
         font-variant-numeric: tabular-nums;
     }
+    table[data-has-spans="true"] :is(td, th) {
+        border: 1px solid var(--border);
+    }
+    tbody tr:last-child td {
+        border-bottom: 0;
+    }
     table:not([data-has-colwidth="true"]) :is(td, th) {
         min-width: 72px;
     }
     th {
-        background: var(--surface-ink-1);
+        background: transparent;
+        border-bottom: 1px solid var(--border-table-header);
         font-size: var(--font-metadata-size);
-        font-weight: var(--font-label-weight);
+        font-weight: var(--font-title-weight);
         color: color-mix(in srgb, var(--foreground) 84%, var(--muted));
     }
     hr {
@@ -303,9 +313,18 @@
     box-decoration-break: clone;
 }
 
-[data-contrast="more"] .markdown th {
-    background: var(--surface-soft);
-    color: var(--foreground);
+[data-contrast="more"] .markdown {
+    table {
+        border-block: 2px solid var(--border-control);
+    }
+    :is(td, th) {
+        border-bottom-color: var(--border);
+    }
+    th {
+        background: transparent;
+        border-bottom: 1.5px solid var(--border-control);
+        color: var(--foreground);
+    }
 }
 
 @media (forced-colors: active) {
@@ -320,8 +339,12 @@
             }
         }
     }
+    .markdown table {
+        border-block-color: CanvasText;
+    }
     .markdown th {
         background: Canvas;
         color: CanvasText;
+        border-bottom-color: CanvasText;
     }
 }

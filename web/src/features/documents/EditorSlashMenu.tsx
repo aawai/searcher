@@ -116,7 +116,7 @@ export function EditorSlashMenu({
                                 onClick={() => onSelect(item)}
                             >
                                 <span
-                                    className="inline-flex h-[26px] w-[26px] flex-none items-center justify-center rounded-[var(--radius-inline-code)] bg-[var(--surface-soft)] text-[var(--foreground)]"
+                                    className="inline-flex h-[26px] w-[26px] flex-none items-center justify-center rounded-[var(--radius-inline-code)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] text-[var(--foreground)]"
                                     aria-hidden="true"
                                 >
                                     <Icon size="1em" className="icon-md" />

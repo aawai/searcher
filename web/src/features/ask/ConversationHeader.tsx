@@ -317,7 +317,7 @@ export function ConversationHeader({
 
                     {isTemporary && (
                         <span
-                            className="ask-header__temp-badge inline-flex min-h-[var(--control-compact-height)] shrink-0 items-center rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--muted)]"
+                            className="ask-header__temp-badge inline-flex min-h-[var(--control-compact-height)] shrink-0 items-center rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--muted)]"
                             title="切换或关闭后不会保存"
                         >
                             临时对话

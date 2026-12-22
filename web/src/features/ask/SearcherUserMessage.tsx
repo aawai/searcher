@@ -316,7 +316,7 @@ export function SearcherUserMessage() {
                             {parsed.notes.map((note) => (
                                 <span
                                     key={note.id}
-                                    className="ask-user-ref-chip inline-flex max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-[7px] py-px text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
+                                    className="ask-user-ref-chip inline-flex max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-[7px] py-px text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
                                 >
                                     <span className="ask-user-ref-chip__title min-w-0 truncate">
                                         {note.title}
@@ -341,14 +341,14 @@ export function SearcherUserMessage() {
                                     className="ask-user-ref-note-preview flex min-w-0 flex-col gap-1"
                                 >
                                     <div className="ask-user-ref-note-preview__head flex min-w-0 items-center gap-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                                        <span className="ask-user-ref-note-preview__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-1 font-mono text-[var(--muted)] tabular-nums">
+                                        <span className="ask-user-ref-note-preview__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-1 font-mono text-[var(--muted)] tabular-nums">
                                             {note.index}
                                         </span>
                                         <span className="ask-user-ref-note-preview__title min-w-0 truncate font-medium text-[var(--foreground)]">
                                             {note.title}
                                         </span>
                                         {note.truncated && (
-                                            <span className="ask-user-ref-note-preview__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-1.5 text-[var(--muted)]">
+                                            <span className="ask-user-ref-note-preview__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-1.5 text-[var(--muted)]">
                                                 已截断
                                             </span>
                                         )}

@@ -202,13 +202,13 @@ function AuditSummaryChips(
     return (
         <div className="admin-meta-chips flex flex-wrap items-center gap-1 min-w-0">
             {visible.map(({ label, value }) => (
-                <span key={label} className="admin-meta-chip inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] [overflow-wrap:anywhere]">
+                <span key={label} className="admin-meta-chip inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-chip)] [overflow-wrap:anywhere]">
                     <span className="text-[var(--muted)]">{label}</span>
                     <span className="text-[var(--foreground)] font-medium tabular-nums">{value}</span>
                 </span>
             ))}
             {remaining > 0 && (
-                <span className="admin-meta-chip admin-meta-chip--more inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] font-medium">
+                <span className="admin-meta-chip admin-meta-chip--more inline-flex items-baseline gap-1 max-w-full px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-chip)] text-[var(--muted)] font-medium">
                     +{remaining}
                 </span>
             )}
@@ -222,8 +222,8 @@ function AuditActorChip(
     return (
         <span
             className={actor.muted
-                ? "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] font-normal max-w-full [overflow-wrap:anywhere]"
-                : "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--foreground)] font-medium max-w-full [overflow-wrap:anywhere]"}
+                ? "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-chip)] text-[var(--muted)] font-normal max-w-full [overflow-wrap:anywhere]"
+                : "admin-actor-chip inline-flex items-center px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-chip)] text-[var(--foreground)] font-medium max-w-full [overflow-wrap:anywhere]"}
         >
             {actor.label}
         </span>
@@ -280,7 +280,7 @@ function AuditEventInspectorDialog({
                                 <AdminPill tone={row.tone}>
                                     {row.action.label}
                                 </AdminPill>
-                                <code className="admin-mono-tag px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--muted)] [overflow-wrap:anywhere]">
+                                <code className="admin-mono-tag px-2 py-[var(--space-half)] rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] text-[var(--muted)] [overflow-wrap:anywhere]">
                                     {activeLog.action}
                                 </code>
                             </div>

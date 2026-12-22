@@ -793,7 +793,7 @@
     padding: 0;
     border-radius: var(--radius-sm);
     overflow: hidden;
-    background: var(--surface-soft);
+    background: var(--surface-stage);
     color: var(--muted);
     justify-content: center;
     transition: box-shadow var(--motion-fast) var(--ease-standard);
@@ -1000,22 +1000,26 @@
 .status-banner {
     padding: var(--space-2) var(--space-3);
     border-radius: var(--control-radius);
-    background: var(--surface-soft);
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     overflow-wrap: anywhere;
 }
 .status-banner[data-tone="error"] {
     color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 22%, var(--border-subtle));
 }
 .status-banner[data-tone="warning"] {
     color: var(--warning);
     background: var(--warning-soft);
+    border-color: color-mix(in srgb, var(--warning) 22%, var(--border-subtle));
 }
 .status-banner[data-tone="success"] {
     color: var(--success);
-    background: color-mix(in srgb, var(--success) 10%, var(--surface));
+    background: var(--success-soft);
+    border-color: color-mix(in srgb, var(--success) 22%, var(--border-subtle));
 }
 :is(.status-banner, .loading-state)[data-density="compact"] {
     padding: var(--space-2) var(--space-3);
@@ -1098,7 +1102,8 @@
         max-width: none;
         margin: var(--space-2) var(--space-4);
         flex: 0 0 auto;
-        background: var(--surface-soft);
+        background: var(--surface);
+        border: 1px solid var(--border);
         backdrop-filter: none;
         box-shadow: none;
         z-index: auto;

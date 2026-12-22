@@ -326,7 +326,7 @@ export function ProviderModelsSection({
         >
             <SettingsCard className="ai-provider-card">
                 <header
-                    className="ai-provider-header flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5 bg-[var(--surface-ink-1)] min-w-0"
+                    className="ai-provider-header flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-2.5 min-w-0"
                     data-collapsed={collapsed || undefined}
                 >
                     <CollapsibleTrigger className="ai-provider-collapse-btn flex items-start gap-2 flex-auto min-w-0 px-1.5 py-1 border-0 rounded-[var(--control-radius)] bg-transparent text-[var(--foreground)] text-start cursor-pointer">

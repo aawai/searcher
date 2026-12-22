@@ -198,7 +198,7 @@ export function AvatarCropDialog({
                         </ImageCropperViewport>
 
                         <div className="avatar-crop-controls flex flex-col gap-3 w-full">
-                            <div className="avatar-crop-preview-row flex items-center gap-3 px-3 py-2 rounded-[var(--radius)] bg-[var(--surface-soft)]">
+                            <div className="avatar-crop-preview-row flex items-center gap-3 px-3 py-2 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)]">
                                 <div
                                     className="avatar-crop-preview relative flex-none overflow-hidden rounded-[var(--radius-pill)]"
                                     aria-hidden="true"

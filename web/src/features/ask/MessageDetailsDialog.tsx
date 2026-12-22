@@ -114,7 +114,7 @@ export function MessageDetailsDialog({
                         {timingMetrics.map(([label, value]) => (
                             <div
                                 key={label}
-                                className="ask-message-details__metric flex flex-col gap-0.5 rounded bg-[var(--surface-soft)] p-2.5"
+                                className="ask-message-details__metric flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2.5"
                             >
                                 <dt className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                     {label}
@@ -137,7 +137,7 @@ export function MessageDetailsDialog({
                         {metrics.map(([label, value]) => (
                             <div
                                 key={label}
-                                className="ask-message-details__metric flex flex-col gap-0.5 rounded bg-[var(--surface-soft)] p-2.5"
+                                className="ask-message-details__metric flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2.5"
                             >
                                 <dt className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                     {label}

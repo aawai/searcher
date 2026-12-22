@@ -351,7 +351,7 @@ export function AppForm() {
                                         title=""
                                         className="settings-row--vertical"
                                     >
-                                        <label className="app-upload-dropzone relative flex flex-col items-center justify-center gap-1 w-full p-3 border border-dashed border-[var(--field-border)] rounded-[var(--control-radius)] bg-[var(--surface-soft)] cursor-pointer text-center">
+                                        <label className="app-upload-dropzone relative flex flex-col items-center justify-center gap-1 w-full p-3 border border-dashed border-[var(--field-border)] rounded-[var(--control-radius)] bg-[var(--surface-code-well)] cursor-pointer text-center">
                                             <Upload
                                                 size="1em"
                                                 className="icon-lg text-[var(--muted)]"
