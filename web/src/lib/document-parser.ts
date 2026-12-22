@@ -1,3 +1,4 @@
+import { createDeferred } from "./deferred.ts";
 import { tryParseLegacyOfficeTextToMarkdown } from "./legacy-office-parser.ts";
 
 type AnydocModule = typeof import("@firecrawl/anydoc-wasm");
@@ -288,7 +289,7 @@ function parseInWorker(
     fileName: string,
 ): Promise<string> {
     const id = parserRuntime.nextId++;
-    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const { promise, resolve, reject } = createDeferred<string>();
     parserRuntime.pending.set(id, { resolve, reject });
     // Copy bytes so main-thread fallback still has intact bytes if worker fails.
     const copy = new Uint8Array(bytes);

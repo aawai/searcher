@@ -41,14 +41,22 @@ Deno.test("manifest: the share target is a GET to /share, never a POST", () => {
     });
 });
 
-Deno.test("index.html: first-paint theme-color matches each theme's background token", () => {
-    const metas = [...indexHtml.matchAll(
+Deno.test("index.html: first-paint theme-color matches each theme's background token inside noscript and icon precedes title", () => {
+    const noscript = indexHtml.match(/<noscript>([\s\S]*?)<\/noscript>/i);
+    assert(noscript, "Expected <noscript> fallback for static theme-color");
+    const metas = [...noscript[1].matchAll(
         /<meta\s+name="theme-color"\s+content="([^"]+)"\s+media="\(prefers-color-scheme: (light|dark)\)"/g,
     )].map(([, color, scheme]) => [scheme, color]);
     assertEquals(Object.fromEntries(metas), {
         light: background(":root"),
         dark: background('[data-theme="dark"]'),
     });
+    const iconIdx = indexHtml.indexOf('<link rel="icon"');
+    const titleIdx = indexHtml.indexOf("<title>");
+    assert(
+        iconIdx !== -1 && titleIdx !== -1 && iconIdx < titleIdx,
+        "Expected <link rel=\"icon\"> before <title> so early first-frame script finds it",
+    );
 });
 
 Deno.test("manifest: installable with existing icons of the declared sizes", async () => {

@@ -13,6 +13,8 @@
  *   over quota — never throwing uncaught errors into the main UI flow.
  */
 
+import { createDeferred } from "./deferred.ts";
+
 export const OFFLINE_SNAPSHOT_DB_NAME = "searcher-offline-snapshots";
 export const OFFLINE_SNAPSHOT_STORE_NAME = "snapshots";
 export const RECENT_DOC_KEY_PREFIX = "recent-doc:";
@@ -83,7 +85,7 @@ function openSnapshotDb(): Promise<IDBDatabase | null> {
         runtime.dbPromise = null;
     }
     if (!runtime.dbPromise) {
-        const { promise, resolve, reject } = Promise.withResolvers<
+        const { promise, resolve, reject } = createDeferred<
             IDBDatabase
         >();
         try {
@@ -118,7 +120,7 @@ function openSnapshotDb(): Promise<IDBDatabase | null> {
 }
 
 function idbGet<T>(db: IDBDatabase, key: string): Promise<T | undefined> {
-    const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
+    const { promise, resolve, reject } = createDeferred<T | undefined>();
     const request = db
         .transaction(OFFLINE_SNAPSHOT_STORE_NAME, "readonly")
         .objectStore(OFFLINE_SNAPSHOT_STORE_NAME)
@@ -133,7 +135,7 @@ function idbPut(
     key: string,
     value: unknown,
 ): Promise<void> {
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const { promise, resolve, reject } = createDeferred<void>();
     const tx = db.transaction(OFFLINE_SNAPSHOT_STORE_NAME, "readwrite");
     const request = tx.objectStore(OFFLINE_SNAPSHOT_STORE_NAME).put(value, key);
     tx.oncomplete = () => resolve();
@@ -149,7 +151,7 @@ function idbPut(
 }
 
 function idbDelete(db: IDBDatabase, key: string): Promise<void> {
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const { promise, resolve, reject } = createDeferred<void>();
     const tx = db.transaction(OFFLINE_SNAPSHOT_STORE_NAME, "readwrite");
     const request = tx.objectStore(OFFLINE_SNAPSHOT_STORE_NAME).delete(key);
     tx.oncomplete = () => resolve();
@@ -165,7 +167,7 @@ function idbDelete(db: IDBDatabase, key: string): Promise<void> {
 }
 
 function idbGetAllKeys(db: IDBDatabase): Promise<string[]> {
-    const { promise, resolve, reject } = Promise.withResolvers<string[]>();
+    const { promise, resolve, reject } = createDeferred<string[]>();
     const request = db
         .transaction(OFFLINE_SNAPSHOT_STORE_NAME, "readonly")
         .objectStore(OFFLINE_SNAPSHOT_STORE_NAME)

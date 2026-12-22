@@ -1,5 +1,5 @@
-// Inlined at the end of <head> by web/vite-first-frame.ts, so it runs after the
-// stylesheets and before the first paint.
+// Inlined before <title> and stylesheets by web/vite-first-frame.ts, so it
+// runs unblocked before first paint and before WebView chrome reads metadata.
 import { applyStoredFirstFrame } from "./appearance-first-frame.ts";
 
 applyStoredFirstFrame(document);

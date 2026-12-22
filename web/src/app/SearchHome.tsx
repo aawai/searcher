@@ -103,6 +103,7 @@ import type {
 import { useWindowManager } from "../features/windowing/window-context.tsx";
 import { rectFromElement } from "../features/windowing/window-motion.ts";
 import { api, ApiError, json } from "../lib/api.ts";
+import { createDeferred } from "../lib/deferred.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { routes } from "./routes.ts";
 import type { NavigationIntent } from "./navigation-guards.tsx";
@@ -380,7 +381,7 @@ export function DesktopHost(
             (action.type === "documents" && action.action.type === "navigate")
         ) restoreIntentRef.current++;
         if (shouldConfirmLibraryAction(dirtyForm.current, action)) {
-            const { promise, resolve } = Promise.withResolvers<boolean>();
+            const { promise, resolve } = createDeferred<boolean>();
             updatePendingAction({ kind: "library", action, resolve });
             return promise;
         }
