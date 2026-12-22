@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 修复旧版移动端浏览器内核兼容报错并前置首帧主题色脚本：将前端生产代码中 14 处 `Promise.withResolvers` 替换为兼容 Chrome 114 / Safari 17 的 `createDeferred` 工具函数，并将 `ConversationSidebar` 的 `Object.groupBy` 改为标准分组循环（新增防回潮静态测试），解决夸克等低版本内核首屏报错 `Promise.withResolvers is not a function` 的问题；同时将首帧外观内联脚本前置至 `<title>` 与样式表之前、静态双 `media` `theme-color` 移入 `<noscript>`（使用回调替换防 `$` 转义），避免 Via 等 WebView 浏览器在样式加载前提前锁死浅色 `#F4F4F6`。
+
 - 修复手机浏览器操作栏自适应色彩并补齐安全区适配：首帧保留双 `media` `<meta name="theme-color">`，运行时收敛为单条无 `media` 标签并在换色时替换节点触发重绘（兼容安卓第三方/国产浏览器与站内深浅色手动切换）；首页图片壁纸态采集顶边 8% OKLab 均色并同步至 `--chrome-edge-bg` / `html` / `body`（兼容新版 Safari 等按 CSS 背景自动采样的浏览器及回弹底色），高对比度模式与全屏窗口自动回退主题底色；同时启用 `viewport-fit=cover` 并补齐顶栏、页面壳体、横屏非对称刘海居中容器、全屏窗口标题栏与弹窗/抽屉的 `env(safe-area-inset-*)` 安全区留白（内嵌壁纸预览不受影响）。
 
 - 优化笔记 `/` 斜杠快捷菜单视觉与定位：补齐缺失的「附件」回形针图标；容器对齐全站 `.menu-popup` 的微透材质、投影、`var(--radius)` 外圆角与同心内项圆角，并补充细滚动条与 `forced-colors` / `prefers-reduced-motion` 适配；精简冗余副文为紧凑单行（无框 16px 图标 + `基础文本` / `列表` / `块与媒体` 三组语义分组 + 右侧 Markdown 快捷提示，单屏完整呈现 9 项）；改为按真实菜单高度动态计算向上翻转定位，修复过滤至少数命令时菜单悬空远离光标的问题。

@@ -1,4 +1,5 @@
 import type { AttachmentItem } from "./types.ts";
+import { createDeferred } from "../../lib/deferred.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import {
     isParseableDocumentFile,
@@ -267,7 +268,7 @@ export function processFileToAttachment(
     const mimeType = isDocument
         ? "text/markdown"
         : inferAttachmentMimeType(file, isImage ? "image" : "text");
-    const { promise, resolve, reject } = Promise.withResolvers<
+    const { promise, resolve, reject } = createDeferred<
         AttachmentItem
     >();
     const reader = new FileReader();

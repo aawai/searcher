@@ -1,3 +1,5 @@
+import { createDeferred } from "../lib/deferred.ts";
+
 export type AppearanceSyncQueue = {
     owner: string | null;
     tail: Promise<void>;
@@ -74,7 +76,7 @@ export function createAppearanceOwnerStore<T extends Record<string, unknown>>(
     let state: T = options.initial;
     let pendingBeforeHydration: Partial<T> | null = null;
     let localTail: Promise<void> = Promise.resolve();
-    const hydrationGate = Promise.withResolvers<void>();
+    const hydrationGate = createDeferred<void>();
 
     function trackWrite(value: T): Promise<void> {
         const write = options.writeLocal(key, value);

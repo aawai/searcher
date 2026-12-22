@@ -249,10 +249,13 @@ export function ConversationSidebar({
         item.title.toLowerCase().includes(filter.toLowerCase())
     );
 
-    const grouped = Object.groupBy(
-        filtered,
-        (item) => bucket(item.updatedAt),
-    );
+    const grouped: Partial<
+        Record<ReturnType<typeof bucket>, AiConversationDto[]>
+    > = {};
+    for (const item of filtered) {
+        const key = bucket(item.updatedAt);
+        (grouped[key] ??= []).push(item);
+    }
 
     const renderContent = (isSheet: boolean) => (
         <div className="ask-sidebar__content flex h-full min-h-0 min-w-0 flex-col gap-3 p-3">

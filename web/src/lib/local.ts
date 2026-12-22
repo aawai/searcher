@@ -1,3 +1,5 @@
+import { createDeferred } from "./deferred.ts";
+
 export type Stored = {
     preferences: Record<string, unknown>;
     reachability: Record<
@@ -15,7 +17,7 @@ function open(): Promise<IDBDatabase> {
         return Promise.reject(new Error("IndexedDB is not available"));
     }
     if (!dbPromise) {
-        const { promise, resolve, reject } = Promise.withResolvers<
+        const { promise, resolve, reject } = createDeferred<
             IDBDatabase
         >();
         const request = indexedDB.open(name, 1);
@@ -57,7 +59,7 @@ export function withLocalLock<T>(
 export async function getLocal<T>(key: string): Promise<T | undefined> {
     return await enqueue(key, async () => {
         const db = await open();
-        const { promise, resolve, reject } = Promise.withResolvers<
+        const { promise, resolve, reject } = createDeferred<
             T | undefined
         >();
         const request = db.transaction(store, "readonly").objectStore(store)
@@ -71,7 +73,7 @@ export async function getLocal<T>(key: string): Promise<T | undefined> {
 export async function setLocal(key: string, value: unknown): Promise<void> {
     await enqueue(key, async () => {
         const db = await open();
-        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        const { promise, resolve, reject } = createDeferred<void>();
         const tx = db.transaction(store, "readwrite");
         tx.objectStore(store).put(value, key);
         tx.oncomplete = () => resolve();
@@ -91,7 +93,7 @@ export async function setLocal(key: string, value: unknown): Promise<void> {
 export async function deleteLocal(key: string): Promise<void> {
     await enqueue(key, async () => {
         const db = await open();
-        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        const { promise, resolve, reject } = createDeferred<void>();
         const tx = db.transaction(store, "readwrite");
         tx.objectStore(store).delete(key);
         tx.oncomplete = () => resolve();
@@ -111,7 +113,7 @@ export async function deleteLocal(key: string): Promise<void> {
 /** 列出指定前缀的全部 key（用于登出前扫描未同步草稿等）。 */
 export async function listLocalKeys(prefix: string): Promise<string[]> {
     const db = await open();
-    const { promise, resolve, reject } = Promise.withResolvers<string[]>();
+    const { promise, resolve, reject } = createDeferred<string[]>();
     const request = db.transaction(store, "readonly").objectStore(store)
         .getAllKeys();
     request.onsuccess = () => {

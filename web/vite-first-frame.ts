@@ -8,17 +8,16 @@ const entry = fileURLToPath(
 const shared = fileURLToPath(new URL("../src/shared", import.meta.url));
 
 /**
- * Inlines `first-frame-boot.ts` as a classic script at the end of `<head>`:
- * after the stylesheets (so the theme colour can be read from the tokens) and
- * before the first paint, which module scripts cannot guarantee.
+ * Inlines `first-frame-boot.ts` as a classic script before `<title>` and
+ * Vite-injected stylesheets, so WebView browsers (e.g. Via) never block on CSS
+ * or capture a stale static `theme-color` before the stored theme is applied.
  */
 export function firstFramePlugin(): Plugin {
     return {
         name: "searcher-first-frame",
         transformIndexHtml: {
-            // After Vite has injected the stylesheet links into <head>.
-            order: "post",
-            async handler() {
+            order: "pre",
+            async handler(html) {
                 const bundle = await rolldown({
                     input: entry,
                     resolve: { alias: { "@shared": shared } },
@@ -39,11 +38,13 @@ export function firstFramePlugin(): Plugin {
                 if (/<\/script/i.test(chunk.code)) {
                     throw new Error("First-frame script cannot be inlined");
                 }
-                return [{
-                    tag: "script",
-                    children: chunk.code.trim(),
-                    injectTo: "head",
-                }];
+                if (!html.includes("<title>")) {
+                    throw new Error("Expected <title> in index.html");
+                }
+                return html.replace(
+                    "<title>",
+                    () => `<script>${chunk.code.trim()}</script>\n        <title>`,
+                );
             },
         },
     };
