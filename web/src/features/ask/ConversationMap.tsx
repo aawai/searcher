@@ -72,7 +72,7 @@ function ConversationMapList({
                         </span>
                         {turn.branchCount > 1 && (
                             <span
-                                className="ask-map-item__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-[5px] text-[0.6875rem] text-[var(--muted)] tabular-nums"
+                                className="ask-map-item__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-[5px] text-[0.6875rem] text-[var(--muted)] tabular-nums"
                                 aria-label={`第 ${turn.branchIndex} 个分支，共 ${turn.branchCount} 个`}
                             >
                                 {turn.branchIndex}/{turn.branchCount}

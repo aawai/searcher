@@ -258,7 +258,7 @@ export function SearcherAssistantMessage() {
                                                     : ""}
                                             </span>
                                         </div>
-                                        <div className="ask-tool-item__payload overflow-x-auto rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-3 py-2 font-mono text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--muted)]">
+                                        <div className="ask-tool-item__payload overflow-x-auto rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] px-3 py-2 font-mono text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--muted)]">
                                             <div>
                                                 参数：{JSON.stringify(
                                                     call.args,
@@ -355,7 +355,7 @@ export function SearcherAssistantMessage() {
                             const content = (
                                 <>
                                     <span
-                                        className="ask-source-card__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-1 font-mono text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums"
+                                        className="ask-source-card__index inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-1 font-mono text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums"
                                         aria-hidden="true"
                                     >
                                         {idx + 1}
@@ -366,7 +366,7 @@ export function SearcherAssistantMessage() {
                                     {source.type === "document"
                                         ? (
                                             <>
-                                                <span className="ask-source-card__kind shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-soft)] px-[5px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                                <span className="ask-source-card__kind shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-[5px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                                     笔记
                                                 </span>
                                                 <ArrowRight
@@ -432,7 +432,7 @@ export function SearcherAssistantMessage() {
 
             {(isInterrupted || isFailed) && (
                 <div
-                    className="ask-interrupted-banner flex flex-wrap items-center justify-between gap-3 rounded bg-[var(--surface-soft)] px-4 py-3"
+                    className="ask-interrupted-banner flex flex-wrap items-center justify-between gap-3 rounded px-4 py-3"
                     data-ask-status={isFailed ? "failed" : "interrupted"}
                     role="alert"
                 >

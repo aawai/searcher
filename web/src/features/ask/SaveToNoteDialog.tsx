@@ -159,13 +159,13 @@ export function SaveToNoteDialog({
                     ? (
                         <>
                             <div
-                                className="ask-save-note-dialog__success flex items-start gap-3 rounded bg-[var(--surface-soft)] px-4 py-3"
+                                className="ask-save-note-dialog__success flex items-start gap-3 rounded px-4 py-3"
                                 role="status"
                                 aria-live="polite"
                             >
                                 <CheckCircle2
                                     size="1em"
-                                    className="icon-md ask-save-note-dialog__success-icon mt-0.5 shrink-0 text-[var(--accent)]"
+                                    className="icon-md ask-save-note-dialog__success-icon mt-0.5 shrink-0 text-[var(--success)]"
                                     aria-hidden="true"
                                 />
                                 <div className="ask-save-note-dialog__success-body flex min-w-0 flex-col gap-1">
@@ -253,7 +253,7 @@ export function SaveToNoteDialog({
                                         {loadingRecent
                                             ? (
                                                 <div
-                                                    className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                                                    className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-transparent px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                                     role="status"
                                                 >
                                                     加载中…
@@ -261,7 +261,7 @@ export function SaveToNoteDialog({
                                             )
                                             : recentError
                                             ? (
-                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-transparent px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                     <span>{recentError}</span>
                                                     <Button
                                                         type="button"
@@ -276,7 +276,7 @@ export function SaveToNoteDialog({
                                             )
                                             : recentNotes.length === 0
                                             ? (
-                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-[var(--surface-soft)] px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                                <div className="ask-save-note-dialog__state flex flex-col items-center gap-2 rounded bg-transparent px-3 py-5 text-center text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                                                     暂无笔记
                                                 </div>
                                             )

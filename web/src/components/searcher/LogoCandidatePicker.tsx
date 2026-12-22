@@ -382,7 +382,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                         index + 1
                                     } 个 AI 图标`}
                                 >
-                                    <div className="w-full aspect-square grid place-items-center overflow-hidden rounded-[calc(var(--radius)-8px)] bg-[var(--surface-soft)]">
+                                    <div className="w-full aspect-square grid place-items-center overflow-hidden rounded-[calc(var(--radius)-8px)] bg-[var(--surface-stage)]">
                                         <img
                                             src={candidate.dataUrl}
                                             alt=""
@@ -491,7 +491,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     <div className="text-[length:var(--font-metadata-size)] text-[var(--muted)]">
                                         提示词
                                     </div>
-                                    <pre className="m-0 p-2 rounded-[var(--radius-sm)] bg-[var(--surface-soft)] text-[var(--foreground)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
+                                    <pre className="m-0 p-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] text-[var(--foreground)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
                                         {confirmSnapshot.finalPrompt}
                                     </pre>
                                 </div>

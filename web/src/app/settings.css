@@ -445,7 +445,7 @@
     padding: var(--space-1) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--control-radius);
-    background: var(--surface-ink-1);
+    background: var(--surface);
     color: var(--foreground);
     font-size: var(--font-body-size);
     font-weight: var(--font-label-weight);
@@ -457,7 +457,7 @@
     }
     &:hover {
         border-color: var(--field-border-hover);
-        background: var(--surface-soft);
+        background: var(--surface-hover);
     }
     &[data-checked] {
         border-color: var(--accent);
@@ -595,7 +595,7 @@
     min-width: 0;
     overflow: hidden;
     border-radius: var(--control-radius);
-    background: var(--surface-soft);
+    background: var(--surface-stage);
     &[data-current="true"] {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
@@ -755,7 +755,7 @@
 @media (hover: hover) {
     .settings-preset-card:not([aria-pressed="true"]):hover {
         border-color: var(--field-border-hover);
-        background: var(--surface-ink-1);
+        background: var(--surface-hover);
     }
 }
 .settings-preset-swatch {

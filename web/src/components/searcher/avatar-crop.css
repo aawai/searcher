@@ -4,7 +4,7 @@
 }
 .avatar-crop-stage {
     width: min(280px, 100%);
-    background: var(--surface-soft);
+    background: var(--surface-stage);
     box-shadow: var(--shadow-avatar-edge);
     &[data-dragging] {
         cursor: grabbing;

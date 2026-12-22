@@ -103,10 +103,6 @@
     width: auto;
     max-width: min(380px, calc(100vw - var(--space-6)));
 }
-.admin-inspector-hero .admin-pill[data-tone="neutral"] {
-    background: var(--surface);
-    border: 1px solid var(--border-subtle);
-}
 .admin-inspector-name {
     font-size: var(--font-title-size);
     line-height: var(--font-title-line-height);

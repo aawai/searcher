@@ -1173,7 +1173,7 @@ export function EditorAiAssistPanel({
 
                 {truncatedNotice && (
                     <div
-                        className="rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                        className="rounded-[var(--control-radius)] bg-[var(--warning-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--warning)]"
                         role="status"
                     >
                         长笔记已按大纲与摘要范围截断
@@ -1182,7 +1182,7 @@ export function EditorAiAssistPanel({
 
                 {targetStale && (output.length > 0 || isStreaming) && (
                     <div
-                        className="rounded-[var(--control-radius)] bg-[var(--surface-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                        className="rounded-[var(--control-radius)] bg-[var(--warning-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--warning)]"
                         role="status"
                     >
                         正文已变动，仅支持复制或插入末尾
@@ -1291,7 +1291,7 @@ export function EditorAiAssistPanel({
                                     previewMode === "rendered"
                             ? (
                                 <div
-                                    className="editor-ai-assist__structured-box flex flex-col gap-[var(--space-3)] rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
+                                    className="editor-ai-assist__structured-box flex flex-col gap-[var(--space-3)] rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
                                     aria-label="推荐标签与双链"
                                 >
                                     {tagLinkSuggestions.tags.length === 0 &&
@@ -1412,7 +1412,7 @@ export function EditorAiAssistPanel({
                             : previewMode === "diff" && canShowDiff
                             ? (
                                 <div
-                                    className="editor-ai-assist__preview editor-ai-assist__diff flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
+                                    className="editor-ai-assist__preview editor-ai-assist__diff flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
                                     aria-label="原文与改写对比"
                                 >
                                     {diffSegments.map((seg, idx) =>
@@ -1445,7 +1445,7 @@ export function EditorAiAssistPanel({
                             : !isStreaming && previewMode === "rendered"
                             ? (
                                 <div
-                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown flex-1 overflow-y-auto wrap-anywhere rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
+                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown flex-1 overflow-y-auto wrap-anywhere rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
                                     aria-label="AI 生成结果预览"
                                 >
                                     <Suspense fallback={<>{output}</>}>
@@ -1455,7 +1455,7 @@ export function EditorAiAssistPanel({
                             )
                             : (
                                 <div
-                                    className="editor-ai-assist__preview flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]"
+                                    className="editor-ai-assist__preview flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
                                     aria-label="AI 生成结果预览"
                                 >
                                     {output}

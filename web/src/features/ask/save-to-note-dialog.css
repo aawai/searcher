@@ -15,6 +15,11 @@
     text-align: left;
 }
 
+.ask-save-note-dialog__success {
+    background: var(--success-soft);
+    border: 1px solid color-mix(in srgb, var(--success) 22%, var(--border-subtle));
+}
+
 .ask-save-note-dialog__error {
-    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    background: var(--danger-soft);
 }

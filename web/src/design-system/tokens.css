@@ -39,7 +39,14 @@
     --danger: #a83942;
     --success: #1c6e4e;
     --warning: #855800;
+    --success-soft: color-mix(in srgb, var(--success) 10%, var(--surface));
     --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    --border-table-header: rgb(0 0 0 / 0.18);
+    --surface-stage: #F4F4F6;
+    --surface-chip-base: rgb(15 23 42 / 0.045);
+    --surface-chip-tint-mix: 3%;
+    --surface-chip: rgb(15 23 42 / 0.045);
     --accent-soft-mix: 9%;
     --accent-subtle-mix: 15%;
     --accent-border-mix: 30%;
@@ -53,7 +60,12 @@
     --surface-edge-width: 1px;
     --surface-edge-top: transparent;
     --surface-grouped-canvas: #F4F4F6;
-    --surface-code-well: #F4F5F8;
+    --surface-code-well-base: #F8F9FB;
+    --surface-code-well-tint-mix: 1.8%;
+    --surface-code-well: #F8F9FB;
+    --surface-user-note-base: var(--surface-solid);
+    --surface-user-note-tint-mix: 7.5%;
+    --surface-user-note-shadow: none;
     --surface-scrim: rgb(15 23 42 / 0.24);
     --shadow-l2: 0 0 0 var(--surface-edge-width) rgb(15 23 42 / 0.06), 0 8px 24px -8px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.04);
     --shadow-l2-framed: 0 0 0 0.5px rgb(15 23 42 / 0.07), 0 2px 6px -1px rgb(15 23 42 / 0.05), 0 10px 26px -10px rgb(15 23 42 / 0.09);
@@ -501,6 +513,7 @@
     --masthead-clear-muted: #E4E4E9;
     --border: rgb(255 255 255 / 0.09);
     --border-subtle: rgb(255 255 255 / 0.055);
+    --border-table-header: rgb(255 255 255 / 0.22);
     --border-control: #74747D;
     --field-border: rgb(255 255 255 / 0.14);
     --field-border-hover: rgb(255 255 255 / 0.24);
@@ -511,7 +524,16 @@
     --warning: #f6cc75;
     --surface-edge-top: rgb(255 255 255 / 0.09);
     --surface-grouped-canvas: #101116;
+    --surface-stage: #111218;
+    --surface-chip-base: rgb(255 255 255 / 0.07);
+    --surface-chip-tint-mix: 0%;
+    --surface-chip: rgb(255 255 255 / 0.07);
+    --surface-code-well-base: #0E0F14;
+    --surface-code-well-tint-mix: 0%;
     --surface-code-well: #0E0F14;
+    --surface-user-note-base: color-mix(in srgb, var(--foreground) 4%, var(--surface-solid));
+    --surface-user-note-tint-mix: 11%;
+    --surface-user-note-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
     --surface-scrim: rgb(0 0 0 / 0.52);
     --glass-edge-top: rgb(255 255 255 / 0.12);
     --glass-edge-ring: rgb(255 255 255 / 0.07);
@@ -659,6 +681,9 @@
     --accent-soft-mix: var(--accent-mono-soft-mix);
     --accent-subtle-mix: var(--accent-mono-subtle-mix);
     --accent-border-mix: var(--accent-mono-border-mix);
+    --surface-code-well-tint-mix: 0%;
+    --surface-user-note-tint-mix: 5.5%;
+    --surface-chip-tint-mix: 0%;
 }
 [data-accent="wallpaper"] {
     --accent: var(--wallpaper-accent);
@@ -684,7 +709,11 @@
     --switch-thumb: #000000;
     --surface-l3: #FFFFFF;
     --surface-grouped-canvas: #F2F2F2;
+    --surface-stage: var(--surface-soft);
+    --surface-code-well-base: var(--surface-soft);
+    --surface-code-well-tint-mix: 0%;
     --surface-code-well: var(--surface-soft);
+    --surface-user-note-shadow: none;
     --window-shell-tint-mix: 0%;
     --window-shell-inactive-tint-mix: 0%;
     --window-shell-solid-tint-mix: 0%;
@@ -728,6 +757,7 @@
     --appearance-chip-surface: var(--surface-solid);
     --border: #6E6E73;
     --border-subtle: #A1A1A6;
+    --border-table-header: var(--border-control);
     --border-control: #000000;
     --field-border: #6E6E73;
     --field-border-hover: #000000;
@@ -828,7 +858,13 @@
 [data-accent],
 [data-contrast],
 [data-ink-polarity] {
+    --success-soft: color-mix(in srgb, var(--success) 10%, var(--surface));
     --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    --surface-code-well: color-mix(in oklab, var(--accent) var(--surface-code-well-tint-mix), var(--surface-code-well-base));
+    --surface-chip: color-mix(in oklab, var(--accent) var(--surface-chip-tint-mix), var(--surface-chip-base));
+    --surface-user-note: color-mix(in oklab, var(--accent) var(--surface-user-note-tint-mix), var(--surface-user-note-base));
+    --surface-user-note-border: transparent;
     --ring: var(--accent);
     --accent-soft: color-mix(in srgb, var(--accent) var(--accent-soft-mix), var(--surface));
     --accent-subtle: color-mix(in srgb, var(--accent) var(--accent-subtle-mix), var(--surface-soft));
@@ -1072,6 +1108,11 @@
     --window-sidebar-active-bg: var(--accent-soft);
     --window-sidebar-active-shadow: none;
     --window-sidebar-active-ink: var(--foreground);
+    --surface-code-well: var(--surface-soft);
+    --surface-chip: var(--surface-soft);
+    --surface-user-note: var(--surface-soft);
+    --surface-user-note-border: var(--border);
+    --surface-user-note-shadow: none;
 }
 [data-theme="dark"][data-contrast="more"],
 [data-theme="dark"][data-contrast="more"] [data-accent] {

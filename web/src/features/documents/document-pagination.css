@@ -35,8 +35,9 @@
             margin-block: var(--space-row-gap);
             padding: var(--space-control-gap);
             text-align: center;
-            border-block: 1px dashed var(--border);
-            background: var(--surface-soft);
+            border-block: 0;
+            border-top: 1px dashed var(--border);
+            background: transparent;
         }
         & .milkdown-pagebreak-separator {
             display: inline-block;
@@ -116,9 +117,9 @@
             }
             & th {
                 background-color: transparent;
-                border-bottom: 1px solid var(--border);
+                border-bottom: 1px solid var(--border-table-header);
                 font-size: var(--font-metadata-size);
-                font-weight: var(--font-label-weight);
+                font-weight: var(--font-title-weight);
                 color: var(--muted);
             }
         }

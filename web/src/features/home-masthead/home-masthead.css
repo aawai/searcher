@@ -806,9 +806,9 @@
     gap: var(--space-1);
     min-height: var(--control-compact-height);
     padding: 0 var(--space-3);
-    border: 0;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--shape-button-radius);
-    background: var(--surface-soft);
+    background: transparent;
     color: var(--muted);
     font-weight: var(--font-label-weight);
     cursor: pointer;
@@ -835,6 +835,9 @@
     }
     :is(.home-masthead__continue-item, [data-slot="button"].home-masthead__continue-item, [data-slot="button"].home-masthead__collapse):hover {
         color: var(--foreground);
+    }
+    [data-slot="button"].home-masthead__collapse:hover {
+        background: var(--surface-hover);
     }
     .home-masthead__entry-menu-btn:hover {
         background: var(--surface-soft);

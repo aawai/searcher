@@ -108,7 +108,7 @@ export function ImagePreviewDialog({
                         </DialogTitle>
                         {hasMultiple && (
                             <span
-                                className="ask-image-lightbox__counter shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-soft)] px-2 py-0.5 text-[length:var(--font-metadata-size)] text-[var(--muted)] tabular-nums"
+                                className="ask-image-lightbox__counter shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-2 py-0.5 text-[length:var(--font-metadata-size)] text-[var(--muted)] tabular-nums"
                                 aria-live="polite"
                             >
                                 {currentIndex + 1} / {images.length}
@@ -152,7 +152,7 @@ export function ImagePreviewDialog({
                     </div>
                 </DialogHeader>
 
-                <div className="ask-image-lightbox__stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--surface-soft)] p-4">
+                <div className="ask-image-lightbox__stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--surface-stage)] p-4">
                     {hasMultiple && (
                         <Button
                             type="button"

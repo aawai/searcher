@@ -46,9 +46,9 @@
     align-items: center;
     gap: var(--space-inline-gap);
     padding: var(--space-control-gap);
-    border: none;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
-    background: var(--surface-soft);
+    background: var(--surface);
     white-space: normal;
     cursor: pointer;
     transition: background var(--motion-fast) var(--ease-standard);
@@ -70,7 +70,8 @@
 }
 @media (hover: hover) {
     :is(.app-upload-dropzone, [data-slot="radio"].app-ai-candidate-card):hover {
-        background: color-mix(in srgb, var(--surface-soft) 92%, var(--foreground));
+        border-color: var(--field-border-hover);
+        background: var(--surface-hover);
     }
     .app-ai-settings-link:hover {
         text-decoration: underline;

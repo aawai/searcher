@@ -566,15 +566,17 @@
 .ask-user-msg-bubble {
     max-width: 85%;
     padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--surface-soft);
+    border: 1px solid var(--surface-user-note-border);
+    border-radius: var(--radius);
+    background: var(--surface-user-note);
     color: var(--foreground);
-    box-shadow: inset 0 0 0 1px var(--border-subtle);
+    box-shadow: var(--surface-user-note-shadow);
     overflow-wrap: anywhere;
     &.is-editing {
         width: 100%;
         max-width: 100%;
         padding: 0;
+        border-color: transparent;
         background: transparent;
         box-shadow: none;
     }
@@ -713,6 +715,16 @@
 .ask-interrupted-banner__icon.is-failed,
 .ask-inline-search__count[data-empty="true"] {
     color: var(--danger);
+}
+.ask-interrupted-banner {
+    &[data-ask-status="interrupted"] {
+        background: var(--warning-soft);
+        border: 1px solid color-mix(in srgb, var(--warning) 22%, var(--border-subtle));
+    }
+    &[data-ask-status="failed"] {
+        background: var(--danger-soft);
+        border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--border-subtle));
+    }
 }
 .ask-interrupted-banner__icon.is-interrupted {
     color: var(--warning);
@@ -1188,10 +1200,6 @@
     .ask-composer-surface .model-trigger {
         border: var(--space-hairline) solid var(--border);
     }
-    .ask-user-msg-bubble:not(.is-editing) {
-        border: 1px solid var(--border);
-        background: var(--surface-soft);
-    }
     :is(.ask-inline-search__results-panel, .ask-inline-search__mobile-stepper, .ask-header__right:has(.ask-inline-search[data-expanded="true"]), .ask-header[data-search-open="true"] .ask-inline-search__bar) {
         border-color: var(--border-control);
     }
@@ -1222,13 +1230,11 @@
             }
         }
     }
-    [data-theme="dark"]:not([data-contrast="more"]) .ask-user-msg-bubble:not(.is-editing) {
-        background: color-mix(in oklab, var(--accent) 14%, var(--surface));
-        box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 8%, transparent),
-            inset 0 0 0 1px color-mix(in oklab, var(--accent) 16%, transparent);
-    }
 }
 @media (forced-colors: active) {
+    .ask-user-msg-bubble:not(.is-editing) {
+        border: 1px solid CanvasText;
+    }
     :is(.ask-sidebar__item.is-active, .ask-search-highlight) {
         forced-color-adjust: none;
         background: Highlight;

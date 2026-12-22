@@ -69,7 +69,7 @@ function AdminProtectedNotice({
     otherText: string;
 }) {
     return (
-        <div className="admin-protected-notice flex items-start gap-3 p-3 rounded-[var(--control-radius)] bg-[var(--surface-soft)] text-[var(--foreground)]">
+        <div className="admin-protected-notice flex items-start gap-3 p-3 rounded-[var(--control-radius)] bg-[var(--warning-soft)] text-[var(--foreground)]">
             <Lock
                 size="1em"
                 className="icon-md admin-protected-notice-icon mt-[var(--space-half)] shrink-0 text-[var(--muted)]"
@@ -596,7 +596,7 @@ export function UserDetailDialog({
                 </DialogHeader>
                 {activeUser && (
                     <div className="admin-inspector-body flex flex-col gap-4 min-w-0">
-                        <div className="admin-inspector-hero flex items-center gap-4 p-3 rounded-[var(--radius)] bg-[var(--surface-soft)] min-w-0">
+                        <div className="admin-inspector-hero flex items-center gap-4 p-3 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)] min-w-0">
                             <span
                                 className="admin-user-avatar admin-user-avatar--lg inline-flex items-center justify-center shrink-0 rounded-[var(--radius-pill)] font-semibold overflow-hidden select-none"
                                 aria-hidden="true"

@@ -231,7 +231,7 @@ export function ProviderDialog({
                             />
                         </FormField>
                         {editing && (
-                            <div className="ai-provider-enable-row flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--control-radius)] bg-[var(--surface-soft)]">
+                            <div className="ai-provider-enable-row flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--control-radius)] bg-[var(--surface)]">
                                 <div className="ai-provider-enable-copy flex flex-col gap-[var(--space-half)] min-w-0">
                                     <label
                                         htmlFor="ai-provider-enabled-switch"

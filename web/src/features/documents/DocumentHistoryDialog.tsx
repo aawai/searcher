@@ -200,7 +200,7 @@ export function DocumentHistoryDialog({
                                     {restoring ? "恢复中…" : "恢复"}
                                 </Button>
                             </div>
-                            <div className="min-h-0 flex-1 overflow-y-auto rounded-[var(--control-radius)] bg-[var(--surface-soft)] p-[var(--space-3)]">
+                            <div className="min-h-0 flex-1 overflow-y-auto rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] p-[var(--space-3)]">
                                 <pre className="m-0 font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] wrap-anywhere whitespace-pre-wrap text-[var(--foreground)]">
                                     {selectedVersion.body || "无正文"}
                                 </pre>

@@ -179,9 +179,9 @@
     max-width: 160px;
     min-height: var(--control-compact-height);
     padding: 0 var(--space-2);
-    border: 0;
+    border: 1px solid transparent;
     border-radius: var(--radius-search-inner);
-    background: var(--surface-soft);
+    background: transparent;
     color: var(--muted);
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
@@ -189,6 +189,14 @@
 }
 .model-trigger {
     cursor: pointer;
+    transition: background var(--motion-fast) var(--ease-standard),
+        color var(--motion-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+    .model-trigger:hover {
+        background: var(--surface-hover);
+        color: var(--foreground);
+    }
 }
 .model-pill-label {
     min-width: 0;
